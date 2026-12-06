@@ -1,0 +1,73 @@
+"""Find the files under a lint root and read them without leaving it."""
+import os
+import stat
+from collections.abc import Callable
+from pathlib import Path
+
+SKIP_DIRS = frozenset({".git"})
+MAX_BYTES = 1 << 20  # larger files are not read; skill text files are far smaller
+
+
+def _inside(path: str, root: str) -> bool:
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def discover(root: Path, kind_of: Callable[[str], str | None]
+             ) -> tuple[list[tuple[str, str, Path]], list[tuple[str, str]]]:
+    """([(relative POSIX path, kind, path to open)], [(relative path, why it was not walked)]).
+    Directory links that stay inside the root are followed, as hosts follow them; one that
+    leads back up the tree is skipped, and one that leads outside the root is reported."""
+    real_root = os.path.realpath(root)
+    files: list[tuple[str, str, Path]] = []
+    problems: list[tuple[str, str]] = []
+
+    def walk(directory: Path, prefix: str, chain: frozenset[str]) -> None:
+        try:
+            with os.scandir(directory) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except OSError as exc:
+            problems.append((prefix.rstrip("/") or ".", f"directory not readable ({exc.strerror})"))
+            return
+        for entry in entries:
+            rel = prefix + entry.name
+            try:
+                is_dir = entry.is_dir()  # follows a link
+            except OSError:
+                is_dir = False
+            if not is_dir:
+                kind = kind_of(rel)
+                if kind is not None:
+                    files.append((rel, kind, Path(entry.path)))
+                continue
+            if entry.name in SKIP_DIRS:
+                continue
+            real = os.path.realpath(entry.path)
+            if not _inside(real, real_root):
+                problems.append((rel, "symlink to a directory outside the lint root"))
+            elif real not in chain:  # a link back up the tree would loop
+                walk(Path(entry.path), rel + "/", chain | {real})
+
+    walk(Path(root), "", frozenset({real_root}))
+    return files, problems
+
+
+def read(path: Path, root: Path) -> bytes | str:
+    """The bytes of a regular file inside `root`, or why it was not read."""
+    try:
+        real = os.path.realpath(path, strict=True)
+    except OSError:
+        return "broken symlink"
+    if not _inside(real, os.path.realpath(root)):
+        return "symlink to a file outside the lint root"
+    try:
+        if not stat.S_ISREG(os.stat(real).st_mode):
+            return "not a regular file"  # a FIFO or a device may never reach end of file
+        # Non-blocking, so a file swapped for a FIFO after the check cannot hang the open.
+        fd = os.open(real, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+        with os.fdopen(fd, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return "not a regular file"
+            data = handle.read(MAX_BYTES + 1)
+    except OSError as exc:
+        return f"not readable ({exc.strerror})"
+    return "over 1 MiB" if len(data) > MAX_BYTES else data

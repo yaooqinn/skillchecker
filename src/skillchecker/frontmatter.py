@@ -115,6 +115,22 @@ def _error_line(exc: Exception, block: str) -> int:
     return 1
 
 
+def parse_bytes(data: bytes) -> Document:
+    """A file's bytes as a Document. Bytes that are not UTF-8 text (a NUL byte, an invalid
+    sequence) give no lines, so text rules skip the file, and an error at the bad byte's line,
+    so a manifest that needs its frontmatter cannot pass."""
+    first = data.split(b"\n", 1)[0].removeprefix(b"\xef\xbb\xbf").rstrip()
+    if b"\0" in data:
+        offset, problem = data.index(b"\0"), "not text: NUL byte"
+    else:
+        try:
+            return parse(data.decode("utf-8"))
+        except UnicodeDecodeError as exc:
+            offset, problem = exc.start, f"not UTF-8: byte 0x{data[exc.start]:02x}"
+    return Document([], {}, error=(problem, data.count(b"\n", 0, offset) + 1),
+                    present=first == b"---")
+
+
 def parse(text: str) -> Document:
     lines = text.splitlines()
     # A BOM is part of the text (rules may look for it) but does not hide the frontmatter.

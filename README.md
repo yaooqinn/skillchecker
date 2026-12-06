@@ -117,6 +117,15 @@ The defaults:
 A `kinds` map in the config replaces this list. `**/` matches any number of directories,
 `**` matches anything, and `*` matches within one path segment.
 
+A file is opened only if a selected host or repository rule applies to its kind. Only regular
+files inside the root are read, up to 1 MiB. Directory links inside the root are followed, as
+hosts follow them. Anything else is reported as `repo.not-checked` (an error) and not read: a
+link to a file or directory outside the root, a broken link, a special file such as a FIFO, a
+file over 1 MiB, or a directory that cannot be listed.
+
+A file that is not UTF-8 text, or holds a NUL byte, is treated as binary: text rules skip it,
+and a file whose frontmatter rules apply gets a parse error.
+
 ## Frontmatter that does not parse
 
 When a file's frontmatter is not closed or is not a YAML mapping, the schema checks of every

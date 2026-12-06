@@ -9,10 +9,9 @@ from urllib.parse import unquote
 
 from jsonschema import Draft202012Validator, ValidationError
 
-from .frontmatter import Document, parse
+from .files import discover, read
+from .frontmatter import Document, parse_bytes
 from .model import Finding, HostProfile, KindProfile, RepoConfig, Rule, Severity
-
-SKIP_DIRS = frozenset({".git"})
 
 # Check types that read the parsed frontmatter mapping; they cannot run when it does not parse.
 MAPPING_CHECKS = frozenset({"schema", "name-matches-dir", "duplicate-keys"})
@@ -22,6 +21,12 @@ FRONTMATTER_UNCHECKED = Rule(
     source="https://github.com/yaooqinn/skillchecker#frontmatter-that-does-not-parse (a file "
            "whose frontmatter checks could not run must not pass)",
     message="frontmatter does not parse, so these checks did not run", check=None)
+
+NOT_CHECKED = Rule(
+    id="repo.not-checked", host="repo", severity=Severity.ERROR,
+    source="https://github.com/yaooqinn/skillchecker#files-it-checks (only regular files inside "
+           "the lint root are read)",
+    message="not checked", check=None)
 
 
 @lru_cache(maxsize=None)
@@ -48,17 +53,9 @@ def matches(path: str, globs: tuple[str, ...]) -> bool:
     return any(glob_regex(g).match(path) for g in globs)
 
 
-def discover(root: Path, kinds: dict[str, tuple[str, ...]]) -> list[tuple[str, str]]:
-    """(relative POSIX path, kind) for every file that some kind claims, in sorted order."""
-    found = []
-    for directory, subdirs, files in os.walk(root):
-        subdirs[:] = sorted(d for d in subdirs if d not in SKIP_DIRS)
-        for name in sorted(files):
-            rel = (Path(directory) / name).relative_to(root).as_posix()
-            kind = next((k for k, globs in kinds.items() if matches(rel, globs)), None)
-            if kind is not None:
-                found.append((rel, kind))
-    return found
+def kind_of(rel: str, kinds: dict[str, tuple[str, ...]]) -> str | None:
+    """The first kind whose globs match `rel`."""
+    return next((k for k, globs in kinds.items() if matches(rel, globs)), None)
 
 
 @dataclass(frozen=True)
@@ -230,13 +227,20 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
     selected = [profiles[h] for h in config.hosts]
     validators = {(p.host, kind): (Draft202012Validator(kp.schema), {r.id: r for r in kp.rules})
                   for p in selected for kind, kp in p.kinds.items() if kp.schema}
-    findings: list[Finding] = []
-    for rel, kind in discover(root, config.kinds):
-        # Skill directories may hold binary files; text rules then see replacement chars.
-        doc = parse((root / rel).read_text(encoding="utf-8", errors="replace"))
-        ctx = Context(rel, doc, root)
+    files, problems = discover(root, lambda rel: kind_of(rel, config.kinds))
+    findings = [Finding.make(NOT_CHECKED, rel, None, [], reason) for rel, reason in problems]
+    for rel, kind, path in files:
         kinds = [(p.host, p.kinds[kind]) for p in selected if kind in p.kinds]
-        unchecked = _unchecked(doc, kinds, config.rules.get(kind, ()))
+        repo_rules = config.rules.get(kind, ())
+        if not kinds and not repo_rules:
+            continue  # no selected rule reads this file, so it is never opened
+        data = read(path, root)
+        if isinstance(data, str):
+            findings.append(Finding.make(NOT_CHECKED, rel, None, [], data))
+            continue
+        doc = parse_bytes(data)
+        ctx = Context(rel, doc, root)
+        unchecked = _unchecked(doc, kinds, repo_rules)
         if unchecked:
             findings.append(Finding.make(FRONTMATTER_UNCHECKED, rel, doc.error[1], doc.lines,
                                          f"{doc.error[0]} ({', '.join(unchecked)})"))
@@ -254,5 +258,5 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
                 for err, line, detail in _schema_errors(validator, doc, allowed):
                     findings.append(Finding.make(by_id[_x_rule(err)], rel, line, doc.lines, detail))
             findings.extend(_run_checks(kind_profile.rules, ctx))
-        findings.extend(_run_checks(config.rules.get(kind, ()), ctx))
+        findings.extend(_run_checks(repo_rules, ctx))
     return sorted(findings, key=Finding.sort_key)
