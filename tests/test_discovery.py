@@ -124,3 +124,42 @@ def test_an_unreadable_directory_is_reported(tree, monkeypatch):
     assert found(run(root, ["spec"])) == [
         ("repo.not-checked", ".agents/skills/b", None,
          "not checked: directory not readable (Permission denied)")]
+
+
+def _data_file_cases():
+    def link_config(root, base):
+        os.symlink(base / "outside/config.yaml", root / ".skillchecker.yaml")
+
+    def fifo_config(root, base):
+        os.mkfifo(root / ".skillchecker.yaml")
+
+    def baseline_above(root, base):
+        (root / ".skillchecker.yaml").write_text("version: 1\nbaseline: ../outside/baseline.yaml\n")
+
+    def link_baseline(root, base):
+        (root / ".skillchecker.yaml").write_text("version: 1\nbaseline: baseline.yaml\n")
+        os.symlink(base / "outside/baseline.yaml", root / "baseline.yaml")
+
+    def link_profile(root, base):
+        (root / ".skillchecker.yaml").write_text("version: 1\nhost-dirs: [hosts]\n")
+        (root / "hosts/acme").mkdir(parents=True)
+        os.symlink(base / "outside/profile.yaml", root / "hosts/acme/profile.yaml")
+
+    return {"config link": (link_config, "outside the lint root"),
+            "config FIFO": (fifo_config, "not a regular file"),
+            "baseline above the root": (baseline_above, "outside the lint root"),
+            "baseline link": (link_baseline, "outside the lint root"),
+            "profile link": (link_profile, "outside the lint root")}
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs a FIFO")
+@pytest.mark.parametrize("case", list(_data_file_cases()))
+def test_repository_data_files_are_read_only_inside_the_root(tree, case):
+    make, reason = _data_file_cases()[case]
+    base = tree({"outside/config.yaml": "version: 1\n", "outside/baseline.yaml": "entries: []\n",
+                 "outside/profile.yaml": "host: acme\ntitle: t\nkinds: {}\n",
+                 "root/.agents/skills/a/SKILL.md": skill("a")})
+    make(base / "root", base)
+    proc = _lint_in_subprocess(base / "root")
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert reason in proc.stderr

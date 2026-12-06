@@ -10,6 +10,7 @@ import yaml
 from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.exceptions import SchemaError
 
+from . import files
 from .frontmatter import PARSERS
 from .model import HostProfile, KindProfile, RepoConfig, Rule, Severity
 
@@ -34,10 +35,20 @@ def validate(doc: Any, definition: str, where: str) -> None:
         raise ConfigError(f"{where}: {error.json_path}: {error.message}")
 
 
-def read_text(path: Path) -> str:
-    """A data file's text, decoded as UTF-8 whatever the locale."""
+def read_text(path: Path, within: Path | None = None) -> str:
+    """A data file's text, decoded as UTF-8 whatever the locale. With `within`, the checkout
+    chose the file, so it is read like a linted file: a regular file inside `within`, up to
+    1 MiB. Without, the user named it (--config) or it ships with the tool."""
     try:
-        return path.read_bytes().decode("utf-8")
+        if within is None:
+            data = path.read_bytes()
+        elif not files.inside(os.path.abspath(path), os.path.abspath(within)):
+            raise ConfigError(f"{path}: outside the lint root")
+        else:
+            data = files.read(path, within)
+            if isinstance(data, str):
+                raise ConfigError(f"{path}: {data}")
+        return data.decode("utf-8")
     except OSError as exc:
         raise ConfigError(f"{path}: {exc.strerror or exc}") from exc
     except UnicodeDecodeError as exc:
@@ -53,8 +64,8 @@ def parse_yaml(text: str, where: object) -> Any:
         raise ConfigError(f"{where}: {exc}") from exc
 
 
-def read_yaml(path: Path) -> Any:
-    return parse_yaml(read_text(path), path)
+def read_yaml(path: Path, within: Path | None = None) -> Any:
+    return parse_yaml(read_text(path, within), path)
 
 
 # Keywords that raise a validation error of their own; the others only apply subschemas,
@@ -170,8 +181,9 @@ def schema_rule_ids(node: object) -> set[str]:
     return found
 
 
-def load_profile(directory: Path) -> HostProfile:
-    raw = read_yaml(directory / "profile.yaml")
+def load_profile(directory: Path, within: Path | None = None) -> HostProfile:
+    """The host profile in `directory`; `within` as for read_text."""
+    raw = read_yaml(directory / "profile.yaml", within)
     validate(raw, "profile", str(directory / "profile.yaml"))
     host = raw["host"]
     if host != directory.name:
@@ -187,7 +199,7 @@ def load_profile(directory: Path) -> HostProfile:
         if "schema" in spec:
             schema_path = directory / spec["schema"]
             try:
-                schema = json.loads(read_text(schema_path))
+                schema = json.loads(read_text(schema_path, within))
             except (json.JSONDecodeError, RecursionError) as exc:
                 raise ConfigError(f"{schema_path}: {exc}") from exc
             check_schema(schema, str(schema_path))
@@ -203,15 +215,18 @@ def load_profile(directory: Path) -> HostProfile:
     return HostProfile(host, kinds, raw.get("yaml", "pyyaml"))
 
 
-def load_profiles(extra_dirs: list[Path]) -> dict[str, HostProfile]:
-    dirs = sorted(p for p in (DATA / "hosts").iterdir() if p.is_dir())
+def load_profiles(extra_dirs: list[Path], within: Path | None = None) -> dict[str, HostProfile]:
+    """The shipped profiles and those in `extra_dirs`, read as read_text reads with `within`."""
+    dirs = [(p, None) for p in sorted((DATA / "hosts").iterdir()) if p.is_dir()]
     for extra in extra_dirs:
+        if within is not None and not files.inside(os.path.abspath(extra), os.path.abspath(within)):
+            raise ConfigError(f"host-dirs: {extra} is outside the lint root")
         if not extra.is_dir():
             raise ConfigError(f"host-dirs: {extra} is not a directory")
-        dirs += sorted(p for p in extra.iterdir() if p.is_dir())
+        dirs += [(p, within) for p in sorted(extra.iterdir()) if p.is_dir()]
     profiles: dict[str, HostProfile] = {}
-    for directory in dirs:
-        profile = load_profile(directory)
+    for directory, data_root in dirs:
+        profile = load_profile(directory, data_root)
         if profile.host in profiles:
             raise ConfigError(f"{directory}: host '{profile.host}' is defined twice")
         profiles[profile.host] = profile
@@ -221,9 +236,10 @@ def load_profiles(extra_dirs: list[Path]) -> dict[str, HostProfile]:
 def load_config(root: Path, path: Path | None = None) -> RepoConfig:
     """Read <root>/.skillchecker.yaml, or `path` for every root; a missing default file means
     the defaults. The config's paths are relative to its own directory."""
+    within = root if path is None else None
     if path is None:
         path = root / CONFIG_NAME
-        raw: Any = read_yaml(path) if os.path.lexists(path) else {"version": 1}
+        raw: Any = read_yaml(path, within) if os.path.lexists(path) else {"version": 1}
     else:
         raw = read_yaml(path)
     validate(raw, "config", str(path))
@@ -244,4 +260,5 @@ def load_config(root: Path, path: Path | None = None) -> RepoConfig:
         allowed_keys={k: frozenset(v) for k, v in raw.get("allowed-keys", {}).items()},
         rules={k: tuple(v) for k, v in rules.items()},
         baseline=path.parent / raw["baseline"] if "baseline" in raw else None,
+        data_root=within,
     )

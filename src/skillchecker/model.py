@@ -42,6 +42,9 @@ class RepoConfig:
     allowed_keys: dict[str, frozenset[str]]
     rules: dict[str, tuple[Rule, ...]]  # kind -> repository rules
     baseline: Path | None
+    # Where the config's own files (host-dirs, baseline) must be: the lint root when the
+    # checkout supplies the config, None when the user names it with --config.
+    data_root: Path | None = None
 
 
 @dataclass(frozen=True)

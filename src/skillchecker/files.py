@@ -8,7 +8,7 @@ SKIP_DIRS = frozenset({".git"})
 MAX_BYTES = 1 << 20  # larger files are not read; skill text files are far smaller
 
 
-def _inside(path: str, root: str) -> bool:
+def inside(path: str, root: str) -> bool:
     return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
 
 
@@ -42,7 +42,7 @@ def discover(root: Path, kind_of: Callable[[str], str | None]
             if entry.name in SKIP_DIRS:
                 continue
             real = os.path.realpath(entry.path)
-            if not _inside(real, real_root):
+            if not inside(real, real_root):
                 problems.append((rel, "symlink to a directory outside the lint root"))
             elif real not in chain:  # a link back up the tree would loop
                 walk(Path(entry.path), rel + "/", chain | {real})
@@ -56,8 +56,8 @@ def read(path: Path, root: Path) -> bytes | str:
     try:
         real = os.path.realpath(path, strict=True)
     except OSError:
-        return "broken symlink"
-    if not _inside(real, os.path.realpath(root)):
+        return "broken symlink" if os.path.islink(path) else "file not found"
+    if not inside(real, os.path.realpath(root)):
         return "symlink to a file outside the lint root"
     try:
         if not stat.S_ISREG(os.stat(real).st_mode):

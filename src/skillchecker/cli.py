@@ -30,12 +30,14 @@ def run(root: Path, hosts: list[str] | None = None, config: Path | None = None) 
         cfg = replace(cfg, hosts=tuple(hosts))
     if not cfg.hosts:
         raise ConfigError("no hosts selected: pass --hosts or set 'hosts' in the config")
-    profiles = load_profiles(list(cfg.host_dirs))
+    profiles = load_profiles(list(cfg.host_dirs), cfg.data_root)
     unknown = [h for h in cfg.hosts if h not in profiles]
     if unknown:
         raise ConfigError(f"unknown hosts {unknown}; known: {sorted(profiles)}")
     findings = lint(root, cfg, profiles)
-    return baseline.apply(findings, root, cfg.baseline) if cfg.baseline else findings
+    if cfg.baseline is None:
+        return findings
+    return baseline.apply(findings, root, cfg.baseline, cfg.data_root)
 
 
 def _under(root: Path, finding: Finding) -> Finding:
