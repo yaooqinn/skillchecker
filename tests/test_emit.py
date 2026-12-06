@@ -25,7 +25,7 @@ def test_sarif_2_1_0_with_region_only_when_a_line_exists():
     first, second = run["results"]
     assert first["level"] == "note"
     assert first["locations"][0]["physicalLocation"]["region"] == {"startLine": 4}
-    assert first["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] == "a b/SKILL.md"
+    assert first["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] == "a%20b/SKILL.md"
     assert "region" not in second["locations"][0]["physicalLocation"]
 
 
@@ -50,3 +50,9 @@ def test_text_is_one_line_per_finding_with_the_line_when_known():
     assert out.splitlines() == [
         "a b/SKILL.md:4: error spec.unknown-key [spec] bad key",
         "a b/SKILL.md: warning spec.unknown-key [spec] bad key"]
+
+
+def test_sarif_uri_escapes_characters_that_are_not_part_of_a_path():
+    sarif = json.loads(to_sarif([_finding(Severity.ERROR, 1, path="a#b/c d%/SKILL.md")]))
+    location = sarif["runs"][0]["results"][0]["locations"][0]["physicalLocation"]
+    assert location["artifactLocation"]["uri"] == "a%23b/c%20d%25/SKILL.md"

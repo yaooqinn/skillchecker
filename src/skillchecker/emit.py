@@ -1,5 +1,6 @@
 """Output formats: plain text, JSON, SARIF 2.1.0, GitHub Actions and Azure Pipelines commands."""
 import json
+from urllib.parse import quote
 
 from .model import Finding, Severity
 
@@ -30,7 +31,8 @@ def to_sarif(findings: list[Finding]) -> str:
              for rid in rule_ids]
     results = []
     for f in findings:
-        physical: dict = {"artifactLocation": {"uri": f.path, "uriBaseId": "%SRCROOT%"}}
+        # A relative URI reference: '#', '?', '%' and spaces in a file name must be escaped.
+        physical: dict = {"artifactLocation": {"uri": quote(f.path), "uriBaseId": "%SRCROOT%"}}
         if f.line is not None:
             physical["region"] = {"startLine": f.line}
         results.append({"ruleId": f.id, "ruleIndex": rule_ids.index(f.id),
