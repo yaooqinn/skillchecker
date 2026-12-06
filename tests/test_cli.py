@@ -186,7 +186,7 @@ def test_a_redacted_match_is_never_printed(tree, capsys, fmt, token):
     root = _token_rule(tree, body=f"key = {token}\n", redact=True)
     assert main(["lint", str(root), "--hosts", "spec", "--format", fmt]) == 1
     out, err = capsys.readouterr()
-    assert token not in out + err
+    assert token[4:] not in out + err  # the hidden part, not only the whole token
     assert f"token: 'skc_***' ({len(token)} characters)" in out
 
 
@@ -197,7 +197,7 @@ def test_a_short_redacted_match_shows_no_characters(tree, capsys, fmt, token):
     root = _token_rule(tree, body=f"key = {token}\n", redact=True)
     assert main(["lint", str(root), "--hosts", "spec", "--format", fmt]) == 1
     out, err = capsys.readouterr()
-    assert "skc_" not in out + err
+    assert "skc_" not in out + err and token[4:] not in out + err
     assert f"token: '***' ({len(token)} characters)" in out
 
 
