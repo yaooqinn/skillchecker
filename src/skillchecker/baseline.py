@@ -19,7 +19,10 @@ def apply(findings: list[Finding], root: Path, path: Path, within: Path | None) 
     """Drop findings whose fingerprint has a reasoned entry; report entries without a reason.
     Like the findings, those reports have a path relative to `root`. `within` as for
     config.read_text."""
-    rel = Path(os.path.relpath(path, root)).as_posix()
+    try:
+        rel = Path(os.path.relpath(path, root)).as_posix()
+    except ValueError:  # on Windows, a drive other than the root's: no relative path
+        rel = Path(os.path.abspath(path)).as_posix()
     text = read_text(path, within)  # one read: the values and their lines come from the same text
     raw = parse_yaml(text, rel)
     validate(raw, "baseline", rel)

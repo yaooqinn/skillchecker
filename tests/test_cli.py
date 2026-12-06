@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -115,6 +116,24 @@ def test_a_shared_config_resolves_its_paths_from_its_own_directory(tree, capsys,
                  "--format", "json"]) == 1
     got = [(f["id"], f["path"], f["line"]) for f in json.loads(capsys.readouterr().out)["findings"]]
     assert got == [("repo.baseline-reason", "ci/baseline.yaml", 2)]
+
+
+def test_a_baseline_with_no_path_from_the_root_is_reported_by_its_absolute_path(tree, capsys,
+                                                                                 monkeypatch):
+    # On Windows a baseline on another drive than the root has no relative path from it.
+    base = tree({"ci/.skillchecker.yaml": "version: 1\nbaseline: baseline.yaml\n",
+                 "ci/baseline.yaml": "entries:\n  - fingerprint: 0123456789abcdef\n",
+                 "one/.agents/skills/a/SKILL.md": skill("a")})
+    monkeypatch.chdir(base)
+
+    def relpath(path, start=None):
+        raise ValueError("path is on mount 'D:', start on mount 'C:'")
+
+    monkeypatch.setattr(os.path, "relpath", relpath)
+    assert main(["lint", "one", "--config", "ci/.skillchecker.yaml", "--hosts", "spec",
+                 "--format", "json"]) == 1
+    got = [(f["id"], f["path"], f["line"]) for f in json.loads(capsys.readouterr().out)["findings"]]
+    assert got == [("repo.baseline-reason", (Path.cwd() / "ci/baseline.yaml").as_posix(), 2)]
 
 
 @pytest.mark.parametrize("fmt, start", [("text", "skillchecker: "), ("json", "skillchecker: "),
