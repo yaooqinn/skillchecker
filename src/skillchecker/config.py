@@ -8,6 +8,7 @@ import yaml
 from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.exceptions import SchemaError
 
+from .frontmatter import PARSERS
 from .model import HostProfile, KindProfile, RepoConfig, Rule, Severity
 
 DATA = Path(__file__).parent / "data"
@@ -22,7 +23,11 @@ class ConfigError(ValueError):
 def validate(doc: Any, definition: str, where: str) -> None:
     validator = Draft202012Validator({**_META, "$ref": f"#/$defs/{definition}"},
                                      format_checker=FormatChecker())
-    error = next(iter(sorted(validator.iter_errors(doc), key=lambda e: list(e.path))), None)
+    try:
+        # By path as text: a YAML mapping may mix int and str keys, which do not compare.
+        error = min(validator.iter_errors(doc), key=lambda e: [str(p) for p in e.path], default=None)
+    except RecursionError as exc:  # aliases can nest a value past Python's recursion limit
+        raise ConfigError(f"{where}: nested too deeply") from exc
     if error is not None:
         raise ConfigError(f"{where}: {error.json_path}: {error.message}")
 
@@ -38,8 +43,10 @@ def read_text(path: Path) -> str:
 
 
 def parse_yaml(text: str, where: object) -> Any:
+    """yaml.safe_load, but a value PyYAML cannot build (2024-02-31) or too deep a nesting is a
+    YAML error at its line, as in frontmatter."""
     try:
-        return yaml.safe_load(text)
+        return yaml.load(text, Loader=PARSERS["pyyaml"])
     except yaml.YAMLError as exc:
         raise ConfigError(f"{where}: {exc}") from exc
 
@@ -146,7 +153,7 @@ def load_profile(directory: Path) -> HostProfile:
             schema_path = directory / spec["schema"]
             try:
                 schema = json.loads(read_text(schema_path))
-            except json.JSONDecodeError as exc:
+            except (json.JSONDecodeError, RecursionError) as exc:
                 raise ConfigError(f"{schema_path}: {exc}") from exc
             check_schema(schema, str(schema_path))
             check_x_rules(schema, str(schema_path))

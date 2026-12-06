@@ -123,7 +123,7 @@ class _Bounded:
         try:
             if self._depth > MAX_DEPTH:
                 raise yaml.composer.ComposerError(
-                    None, None, f"frontmatter nests deeper than {MAX_DEPTH} levels",
+                    None, None, f"nesting deeper than {MAX_DEPTH} levels",
                     self.peek_event().start_mark)
             return super().compose_node(parent, index)
         finally:
