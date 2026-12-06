@@ -34,6 +34,13 @@ NOT_CHECKED = Rule(
 FORMATS = FormatChecker()
 
 
+def _strip_nfkc(value: object) -> object:
+    """A string stripped, then NFKC-normalized, as the Agent Skills reference validator reads a
+    name before its checks; any other value as is.
+    https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/validator.py#L37"""
+    return unicodedata.normalize("NFKC", value.strip()) if isinstance(value, str) else value
+
+
 @FORMATS.checks("agentskills-name")
 def _agentskills_name(value: object) -> bool:
     """A name the Agent Skills reference validator accepts: after NFKC normalization, lowercase
@@ -41,7 +48,7 @@ def _agentskills_name(value: object) -> bool:
     https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/validator.py#L25-L58"""
     if not isinstance(value, str):
         return True  # a type rule reports it
-    name = unicodedata.normalize("NFKC", value.strip())
+    name = _strip_nfkc(value)
     return (bool(name) and name == name.lower() and not name.startswith("-")
             and not name.endswith("-") and "--" not in name
             and all(c.isalnum() or c == "-" for c in name))
@@ -199,6 +206,7 @@ COERCE: dict[str, Callable[[object], object]] = {
     "str": str,
     "str-strip": lambda v: str(v).strip(),
     "str-strip-quotes": lambda v: str(v).strip().strip("'\""),
+    "strip-nfkc": _strip_nfkc,
 }
 
 
@@ -217,6 +225,8 @@ def check_name_matches_dir(check: dict, ctx: Context) -> Iterator[Hit]:
     if not present or not isinstance(value, str) or not value:
         return
     directory = Path(os.path.abspath(ctx.root / ctx.path)).parent.name
+    if check.get("coerce") == "strip-nfkc":
+        directory = unicodedata.normalize("NFKC", directory)  # validator.py#L61 does too
     if value != directory:
         yield ctx.doc.line_of((check.get("field", "name"),)), f"'{value}' vs directory '{directory}'"
 

@@ -26,6 +26,15 @@ def test_spec_rejects_a_blank_description(tree):
     assert found(run(root, ["spec"])) == [("spec.description-empty", SKILL_A, 3)]
 
 
+def test_spec_name_length_and_directory_checks_strip_and_nfkc_normalize(tree):
+    ligatures = "\ufb03" * 30  # 30 characters, 90 after NFKC ('ffi' each)
+    long_skill = f".agents/skills/{ligatures}/SKILL.md"
+    root = tree({SKILL_A: skill('" a "'),
+                 ".agents/skills/\ufb01/SKILL.md": skill("fi"),  # the directory normalizes to 'fi'
+                 long_skill: skill(ligatures)})
+    assert found(run(root, ["spec"])) == [("spec.name-max-length", long_skill, 2)]
+
+
 def test_spec_reads_scalars_as_strings_like_the_reference_parser(tree):
     root = tree({".agents/skills/on/SKILL.md": skill("on", "metadata:", "  version: 1.0", "  1: one")})
     assert run(root, ["spec"]) == []

@@ -219,7 +219,10 @@ Check types:
 
 The `name-matches-dir` and `field-*` checks take an optional `coerce`, which reads the field the
 way a host's Python code does: `none` (default; a non-string value is skipped), `str`
-(`str(value)`), `str-strip` (`str(value).strip()`) or `str-strip-quotes` (also strips quotes).
+(`str(value)`), `str-strip` (`str(value).strip()`), `str-strip-quotes` (also strips quotes) or
+`strip-nfkc` (a string stripped, then NFKC-normalized, as the Agent Skills reference validator
+reads a name; a non-string value is skipped). With `strip-nfkc`, `name-matches-dir` also
+NFKC-normalizes the directory name.
 
 The config is checked before any file is read. A rule without a source, or with an unknown
 kind or check type, stops the run with exit code 2.
@@ -327,8 +330,6 @@ entry without a reason is an error (`repo.baseline-reason`) and hides nothing.
 - Hermes keeps a legacy description over 60 characters when an edit leaves it unchanged. The
   linter cannot tell a legacy description from a new one, so it reports both; put a legacy
   one in the baseline.
-- The `spec` name checks do not apply the NFKC normalization and surrounding-space stripping
-  the reference validator applies before its length check and its directory comparison.
 - A rule's `source` must not be empty, but is not checked to be a link.
 - Windows is not supported. CI runs on Linux only; macOS is not tested.
 - If the action's install step fails, for example with no Python 3.10 or later and

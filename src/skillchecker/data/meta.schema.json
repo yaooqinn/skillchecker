@@ -3,7 +3,7 @@
   "$comment": "Shapes of the skillchecker data files: host profiles, the repository config and the baseline. Validated at load time so a bad data file fails before any lint runs.",
   "$defs": {
     "severity": {"enum": ["error", "warning", "info"]},
-    "coerce": {"enum": ["none", "str", "str-strip", "str-strip-quotes"]},
+    "coerce": {"enum": ["none", "str", "str-strip", "str-strip-quotes", "strip-nfkc"]},
     "globs": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1},
     "check": {
       "type": "object",
