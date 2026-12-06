@@ -1,0 +1,31 @@
+name: Rule request
+description: Ask for a new or changed host or repository rule.
+labels: [enhancement]
+body:
+  - type: input
+    id: host
+    attributes:
+      label: Host
+      description: The host id, such as spec, claude-code, copilot, codex or hermes, or a host that has no profile yet.
+    validations:
+      required: true
+  - type: textarea
+    id: rule
+    attributes:
+      label: Rule
+      description: What the rule should find, and the severity you suggest.
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Public source URL
+      description: The document or code line the rule comes from. Pin it to a version or a commit where you can.
+      placeholder: https://
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Example
+      description: A file that the rule should flag, and one it should accept.
