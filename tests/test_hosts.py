@@ -335,18 +335,24 @@ def test_claude_code_reports_subagent_frontmatter_without_a_closing_fence(tree):
     root = tree({".claude/agents/a.md": "---\nname: a\ndescription: Reviews code.\nBody\n"})
     for hosts in (["claude-code"], ["claude-code", "copilot"]):
         got = [(f.id, f.line, f.severity.value) for f in run(root, hosts) if f.id.startswith("host.claude")]
-        assert got == [("host.claude-code.agent-frontmatter-closed", 1, "error")]
+        assert got == [("host.claude-code.agent-frontmatter-closed", 1, "warning")]
     assert [f.id for f in run(root, ["claude-code"])] == ["host.claude-code.agent-frontmatter-closed"]
 
 
 def test_claude_code_warns_on_a_documented_field_of_the_wrong_type(tree):
     rel = ".claude/agents/a.md"
-    values = ["maxTurns: five", "background: maybe", "omitClaudeMd: 42", "initialPrompt: [1]",
-              "skills: review", "hooks: PreToolUse", "mcpServers: github",
-              "experimental:", "  cacheTtl: 2h"]
+    values = ["background: maybe", "omitClaudeMd: 42", "initialPrompt: [1]",
+              "hooks: PreToolUse", "mcpServers: github", "experimental:", "  cacheTtl: 2h"]
     root = tree({rel: agent("a", *values)})
     got = sorted((f.id, f.line) for f in run(root, ["claude-code"]))
-    assert got == [("host.claude-code.agent-field-value", line) for line in [4, 5, 6, 7, 8, 9, 10, 12]]
+    assert got == [("host.claude-code.agent-field-value", line) for line in [4, 5, 6, 7, 8, 10]]
+
+
+def test_claude_code_checks_no_value_the_reference_does_not_type(tree):
+    # The field table gives maxTurns no type, and shows skills as a list without saying a
+    # string is wrong, so neither gets a value check.
+    root = tree({".claude/agents/a.md": agent("a", "maxTurns: five", "skills: review")})
+    assert [f.id for f in run(root, ["claude-code"])] == []
 
 
 def test_claude_code_warns_on_an_mcp_server_entry_that_is_not_a_name_or_one_inline_server(tree):

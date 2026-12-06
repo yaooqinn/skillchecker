@@ -47,24 +47,13 @@
       ],
       "x-rule": "host.claude-code.agent-field-value"
     },
-    "maxTurns": {
-      "type": "integer",
-      "minimum": 1,
-      "x-rule": "host.claude-code.agent-field-value"
-    },
+    "maxTurns": {},
     "autoCompactWindow": {
       "type": "integer",
       "minimum": 100000,
       "x-rule": "host.claude-code.agent-field-value"
     },
-    "skills": {
-      "type": "array",
-      "items": {
-        "type": "string",
-        "x-rule": "host.claude-code.agent-field-value"
-      },
-      "x-rule": "host.claude-code.agent-field-value"
-    },
+    "skills": {},
     "mcpServers": {
       "type": "array",
       "items": {

@@ -36,7 +36,7 @@ kinds:
         source: "https://code.claude.com/docs/en/sub-agents#subagent-files-claude-code-skips (YAML that doesn't parse: Claude Code reads no fields from the file and skips it)"
         check: {type: frontmatter-parses}
       - id: host.claude-code.agent-frontmatter-closed
-        severity: error
+        severity: warning
         message: Claude Code reads no frontmatter without a closing '---', so the file has no name and is not a subagent
         source: "https://code.claude.com/docs/en/sub-agents#frontmatter-reference (YAML frontmatter between --- markers at the top of the file); https://code.claude.com/docs/en/sub-agents#subagent-files-claude-code-skips (no name: Claude Code treats the file as documentation)"
         check: {type: frontmatter-closed}
