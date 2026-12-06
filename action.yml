@@ -81,8 +81,9 @@ runs:
         INPUT_CONFIG: ${{ inputs.config }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
       run: |
-        # Every whitespace-separated word on every line; read stops at the missing NUL.
-        read -r -d '' -a paths <<< "$INPUT_PATHS" || true
+        # Every whitespace-separated word on every line, of LF or CRLF text; read stops at the
+        # missing NUL.
+        IFS=$' \t\r\n' read -r -d '' -a paths <<< "$INPUT_PATHS" || true
         if [ "${#paths[@]}" -eq 0 ]; then
           echo "::error::skillchecker: the paths input is empty"
           echo "exit-code=2" >> "$GITHUB_OUTPUT"

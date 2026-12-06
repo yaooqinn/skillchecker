@@ -156,6 +156,12 @@ def test_run_lints_every_path_of_a_multiline_input(tmp_path):
     assert "exit-code=1" in (tmp_path / "github_output").read_text()
 
 
+def test_run_splits_a_multiline_input_with_crlf_line_ends(tmp_path):
+    proc = _run(tmp_path, "tests/fixtures/clean\r\ntests/fixtures/repo\r\n")
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "tests/fixtures/repo/.agents/skills/" in proc.stdout
+
+
 def test_run_treats_paths_as_paths_not_options(tmp_path):
     proc = _run(tmp_path, "--help")
     assert proc.returncode == 2

@@ -12,7 +12,7 @@ All notable changes to this project are listed here. The format follows
   the action on `windows-latest` (#9). Finding paths and SARIF URIs are `/`-separated there
   too. A baseline on another drive than the lint root is reported by its absolute path, as
   an absolute `file:` URI in SARIF, and `links-exist` skips a target that decodes to a rooted path such as `/x` with Python 3.13 or
-  later on Windows.
+  later on Windows. The action splits a multiline `paths` input with CRLF line ends too.
 
 ## [0.2.0] - 2026-12-06
 
