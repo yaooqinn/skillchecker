@@ -70,10 +70,14 @@ kinds:
         severity: error
         message: description over 1,024 characters
         source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L93-L94 (1-1024 characters)"
-      - id: spec.compatibility-max-length
+      - id: spec.compatibility-type
         severity: error
-        message: compatibility must be a string of 1-500 characters
-        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L125-L126 (1-500 characters if provided)"
+        message: compatibility must be a string
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/validator.py#L87-L93 (Field 'compatibility' must be a string)"
+      - id: spec.compatibility-length
+        severity: error
+        message: compatibility must be 1-500 characters
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L125-L126 (must be 1-500 characters if provided)"
       - id: spec.metadata-string-map
         severity: error
         message: metadata must map string keys to string values

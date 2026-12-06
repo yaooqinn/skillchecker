@@ -54,6 +54,14 @@ def test_spec_name_type_still_rejects_a_list(tree):
     assert found(run(root, ["spec"])) == [("spec.name-type", SKILL_A, 2)]
 
 
+def test_spec_compatibility_type_and_length_are_separate_rules(tree):
+    b = ".agents/skills/b/SKILL.md"
+    root = tree({SKILL_A: skill("a", "compatibility:", "  - linux"),
+                 b: skill("b", "compatibility: " + "x" * 501)})
+    assert found(run(root, ["spec"])) == [("spec.compatibility-length", b, 4),
+                                          ("spec.compatibility-type", SKILL_A, 4)]
+
+
 def test_spec_warns_at_500_lines(tree):
     root = tree({SKILL_A: skill("a", body="x\n" * 495)})  # 4 + 495 = 499 lines
     assert run(root, ["spec"]) == []
