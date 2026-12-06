@@ -103,6 +103,20 @@ def test_install_stops_on_a_windows_runner(tmp_path):
     assert proc.returncode == 1
     assert proc.stdout == "::error::skillchecker does not support Windows runners yet\n"
     assert (tmp_path / "github_env").read_text() == ""
+    assert (tmp_path / "github_output").read_text() == "exit-code=2\n"
+
+
+def test_install_without_a_usable_python_reports_exit_code_2(tmp_path):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    for name in ("python", "python3"):  # found first, and neither runs
+        stub = bindir / name
+        stub.write_text("#!/bin/sh\nexit 1\n")
+        stub.chmod(0o755)
+    proc = _step("Install skillchecker", tmp_path, {"PATH": f"{bindir}:/usr/bin:/bin"}, tmp_path)
+    assert proc.returncode != 0
+    assert "needs Python 3.10 or later" in proc.stdout
+    assert (tmp_path / "github_output").read_text() == "exit-code=2\n"
 
 
 def _run(tmp_path: Path, paths: str, cwd: Path = REPO, fmt: str = "text",
