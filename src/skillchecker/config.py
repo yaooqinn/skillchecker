@@ -90,11 +90,12 @@ _MAP = frozenset({"properties", "patternProperties", "dependentSchemas"})
 
 
 def _subschemas(schema: dict, where: str, surfacing: bool = False) -> Iterator[dict]:
-    """Every schema object a validation can reach; with `surfacing`, only those whose own
-    errors reach the result. A `false` subschema is rejected: it cannot name a rule."""
+    """Every schema object a validation can reach, and those under `$defs`; with
+    `surfacing`, only those whose own errors reach the result, where a `false` subschema is
+    rejected because it cannot name a rule."""
 
     def walk(node: Any, at: str) -> Iterator[dict]:
-        if node is False:
+        if node is False and surfacing:
             raise ConfigError(f"{at}: a 'false' subschema cannot name a rule; use {{\"not\": {{}}}}")
         if not isinstance(node, dict):
             return
@@ -102,7 +103,7 @@ def _subschemas(schema: dict, where: str, surfacing: bool = False) -> Iterator[d
         for key, value in node.items():
             if surfacing and key in _SILENT:
                 continue
-            if key in _MAP:
+            if key in _MAP or (key == "$defs" and not surfacing):
                 for name, sub in value.items():
                     yield from walk(sub, f"{at}/{key}/{name}")
             elif key in _LIST:
@@ -120,15 +121,17 @@ _DIALECT = "https://json-schema.org/draft/2020-12/schema"
 def check_schema(schema: dict, where: str) -> None:
     try:
         Draft202012Validator.check_schema(schema)
+        subs = list(_subschemas(schema, where))
     except SchemaError as exc:
         raise ConfigError(f"{where}: invalid JSON Schema: {exc.message}") from exc
+    except RecursionError as exc:  # a YAML alias can make a schema contain itself
+        raise ConfigError(f"{where}: the schema contains itself or nests too deeply") from exc
     # A reference could reach a value that is not a schema, or loop, only at lint time; and
     # a lint run must not fetch a file or a URL.
-    subs = list(_subschemas(schema, where))
     if any("$ref" in sub or "$dynamicRef" in sub for sub in subs):
         raise ConfigError(f"{where}: $ref and $dynamicRef are not supported")
     # Another dialect brings keywords the walk above does not visit.
-    if any(sub.get("$schema", _DIALECT) != _DIALECT for sub in subs):
+    if any(sub.get("$schema", _DIALECT) not in (_DIALECT, _DIALECT + "#") for sub in subs):
         raise ConfigError(f"{where}: only JSON Schema draft 2020-12 is supported")
 
 

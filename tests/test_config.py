@@ -162,3 +162,50 @@ def test_a_host_dir_that_is_not_a_valid_path_exits_2(tree, capsys):
     (root / ".skillchecker.yaml").write_text('version: 1\nhost-dirs: ["a\\0b"]\n', encoding="utf-8")
     assert main(["lint", str(root), "--hosts", "spec"]) == 2
     assert "host-dirs" in capsys.readouterr().err
+
+
+def _acme_inline(tree, check_schema_yaml: str, *files):
+    profile = ACME + f"""      - id: host.acme.closed
+        severity: error
+        message: unexpected field
+        source: test
+        check: {{type: schema, schema: {check_schema_yaml}}}
+"""
+    return tree({"hosts/acme/profile.yaml": profile,
+                 "hosts/acme/skill.schema.json": '{"properties": {"name": {"type": "string", '
+                                                 '"x-rule": "host.acme.name-type"}}}',
+                 ".skillchecker.yaml": {"version": 1, "host-dirs": ["hosts"]}, **dict(files)})
+
+
+def test_an_inline_host_rule_may_use_a_false_subschema(tree):
+    closed = "{additionalProperties: false, properties: {name: {}, description: {}}}"
+    root = _acme_inline(tree, closed, (".agents/skills/a/SKILL.md", skill("a")),
+                        (".agents/skills/b/SKILL.md", skill("b", "extra: 1")))
+    ids = sorted((f.id, f.path.rsplit("/", 2)[-2]) for f in run(root, ["acme"]))
+    assert ids == [("host.acme.closed", "b")]
+
+
+def test_a_recursive_inline_schema_is_a_config_error(tree, capsys):
+    root = _acme_inline(tree, "&s {properties: {name: *s}}",
+                        (".agents/skills/a/SKILL.md", skill("a")))
+    assert main(["lint", str(root), "--hosts", "spec"]) == 2
+    assert "host.acme.closed" in capsys.readouterr().err
+
+
+def test_the_2020_12_dialect_uri_may_end_with_an_empty_fragment(tree):
+    schema = {"$schema": "https://json-schema.org/draft/2020-12/schema#"}
+    rules = [{"id": "repo.x", "kinds": ["skill"], "severity": "error", "message": "m",
+              "source": "test", "check": {"type": "schema", "schema": schema}}]
+    root = tree({".skillchecker.yaml": {"version": 1, "rules": rules},
+                 ".agents/skills/a/SKILL.md": skill("a")})
+    assert list(run(root, ["spec"])) == []
+
+
+def test_a_definition_in_another_dialect_is_a_config_error(tree):
+    schema = {"$defs": {"unused": {"$schema": "http://json-schema.org/draft-07/schema#"}}}
+    rules = [{"id": "repo.x", "kinds": ["skill"], "severity": "error", "message": "m",
+              "source": "test", "check": {"type": "schema", "schema": schema}}]
+    root = tree({".skillchecker.yaml": {"version": 1, "rules": rules},
+                 ".agents/skills/a/SKILL.md": skill("a")})
+    with pytest.raises(ConfigError, match="draft 2020-12"):
+        run(root, ["spec"])
