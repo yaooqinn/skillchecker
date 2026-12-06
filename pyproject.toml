@@ -12,8 +12,16 @@ license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = ["PyYAML>=6.0", "jsonschema>=4.18"]
 classifiers = [
-    "Programming Language :: Python :: 3",
+    "Development Status :: 3 - Alpha",
     "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Software Development :: Quality Assurance",
 ]
 
@@ -25,6 +33,8 @@ skillchecker = "skillchecker.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/yaooqinn/skillchecker"
+Issues = "https://github.com/yaooqinn/skillchecker/issues"
+Changelog = "https://github.com/yaooqinn/skillchecker/blob/main/CHANGELOG.md"
 
 [tool.setuptools.packages.find]
 where = ["src"]
