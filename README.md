@@ -13,7 +13,7 @@ nearest one that holds `.git`, but read nothing there.)
 
 It runs on your machine, as a GitHub Action, and in Azure Pipelines.
 
-Status: preview. The first release is v0.1.0; the package is not on PyPI yet.
+Status: preview. Install with `pip install skillchecker` or use the GitHub Action.
 
 ## Install
 
@@ -74,7 +74,7 @@ escaped.
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: yaooqinn/skillchecker@v0.1.0
+- uses: yaooqinn/skillchecker@v0.2.0
   with:
     paths: .
     hosts: spec,claude-code,copilot

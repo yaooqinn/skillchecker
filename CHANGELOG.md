@@ -6,8 +6,14 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-06
+
 ### Added
 
+- Releases are built and published by a workflow: a version tag builds the package, publishes
+  it to PyPI with trusted publishing and creates the GitHub release.
+- CI runs the tests and the action on macOS as well as Linux.
+- The action's `exit-code` output is `2` when setting up Python or installing fails (#8).
 - Contributing guide, security policy and this changelog.
 - Issue and pull request templates, and Dependabot updates for GitHub Actions and pip.
 
@@ -50,4 +56,8 @@ First preview release.
 - Runs on Linux and macOS with Python 3.10 or later. Windows is not supported.
 
 [Unreleased]: https://github.com/yaooqinn/skillchecker/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/yaooqinn/skillchecker/releases/tag/v0.1.0
+
+[Unreleased]: https://github.com/yaooqinn/skillchecker/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/yaooqinn/skillchecker/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/yaooqinn/skillchecker/releases/tag/v0.1.0
