@@ -12,6 +12,11 @@ All notable changes to this project are listed here. The format follows
   the first 4 characters when the match has 12 or more), in every output format, so a rule whose match can hold a
   credential does not print it (#46). Other rules' findings that quote the same text are not masked.
 
+### Fixed
+
+- A config error in a rule's `check` names the bad property, such as `redact` on a check type
+  that has none, instead of blaming the rule's other properties (#46).
+
 ## [0.4.0] - 2026-12-06
 
 ### Added

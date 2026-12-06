@@ -112,6 +112,21 @@ def test_a_sibling_must_be_a_file_name_not_a_path(tree, check):
         run(root, ["spec"])
 
 
+@pytest.mark.parametrize("check, error", [
+    ({"type": "max-lines", "max": 3, "redact": True},
+     "$.rules[0].check: Additional properties are not allowed ('redact' was unexpected)"),
+    ({"type": "text-absent", "pattern": "x", "redact": "true"},
+     "$.rules[0].check.redact: 'true' is not of type 'boolean'"),
+])
+def test_a_config_error_in_a_check_names_the_bad_property(tree, check, error):
+    rule = {"id": "repo.check", "kinds": ["skill"], "severity": "error", "message": "m",
+            "source": "test", "check": check}
+    root = tree({".skillchecker.yaml": {"version": 1, "rules": [rule]}})
+    with pytest.raises(ConfigError) as exc:
+        run(root, ["spec"])
+    assert str(exc.value).endswith(error)
+
+
 @pytest.mark.parametrize("config", [
     "version: 1\nbaseline: 2024-02-31\n",  # a date PyYAML cannot build
     "version: 1\nallowed-keys: {1: 5, skill: 3}\n",  # errors under an int and a str key

@@ -7,7 +7,7 @@ from typing import Any
 
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
-from jsonschema.exceptions import SchemaError
+from jsonschema.exceptions import SchemaError, ValidationError
 
 from . import files
 from .frontmatter import PARSERS
@@ -26,12 +26,29 @@ def validate(doc: Any, definition: str, where: str) -> None:
     validator = Draft202012Validator({**_META, "$ref": f"#/$defs/{definition}"},
                                      format_checker=FormatChecker())
     try:
-        # By path as text: a YAML mapping may mix int and str keys, which do not compare.
-        error = min(validator.iter_errors(doc), key=lambda e: [str(p) for p in e.path], default=None)
+        # unevaluatedProperties also rejects the properties of a subschema that failed: the
+        # other error is the cause.
+        errors = list(validator.iter_errors(doc))
+        error = _first([e for e in errors if e.validator != "unevaluatedProperties"] or errors)
     except RecursionError as exc:  # aliases can nest a value past Python's recursion limit
         raise ConfigError(f"{where}: nested too deeply") from exc
     if error is not None:
         raise ConfigError(f"{where}: {_json_path(doc, error.absolute_path)}: {error.message}")
+
+
+def _first(errors: Iterable[ValidationError]) -> ValidationError | None:
+    """The error at the first path, or under a oneOf, at the first path of the one branch whose
+    `const` matched (the check type a rule chose), so the error names the bad property."""
+    # By path as text: a YAML mapping may mix int and str keys, which do not compare.
+    error = min(errors, key=lambda e: [str(p) for p in e.path], default=None)
+    if error is not None and error.validator == "oneOf":
+        branches: dict[str | int, list[ValidationError]] = {}
+        for sub in error.context:
+            branches.setdefault(sub.relative_schema_path[0], []).append(sub)
+        chosen = [b for b in branches.values() if all(e.validator != "const" for e in b)]
+        if len(chosen) == 1:
+            return _first(chosen[0])
+    return error
 
 
 def _json_path(doc: Any, keys: Iterable) -> str:
