@@ -10,8 +10,6 @@ from skillchecker.llm.transport import (Attempts, BaseURL, Keyring, Policy, Prot
                                         SetupError)
 from skillchecker.llm.wire import Kind, Usage, Wire, parse_skills
 
-pytestmark = pytest.mark.usefixtures("no_network")
-
 KEY = "sk-test-key-0123456789abcdef"
 SYSTEM = "## Skills\n<available_skills>\n  - release-notes: Draft notes\n</available_skills>"
 USER = "Draft the notes for 2.3 from the merged PRs, résumé ✓"
@@ -90,6 +88,16 @@ def test_an_empty_workspace_variable_is_an_error_before_any_call(monkeypatch):
     assert server.requests == []
 
 
+@pytest.mark.parametrize("value", ["wrkspc_01\r\nX-Injected: 1", "wrkspc_\u00fc", "wrkspc 01"])
+def test_a_workspace_id_that_cannot_be_a_header_value_is_an_error_before_any_call(monkeypatch,
+                                                                                  value):
+    monkeypatch.setenv("ANTHROPIC_WORKSPACE_ID", value)
+    with Server([]) as server, pytest.raises(SetupError, match="ANTHROPIC_WORKSPACE_ID") as err:
+        make_client(server, Wire.ANTHROPIC, monkeypatch)
+    assert "wrkspc" not in str(err.value)
+    assert server.requests == []
+
+
 def test_an_endpoint_without_a_key_variable_sends_no_authorization(monkeypatch):
     _, (request,) = call_with(Wire.OPENAI_CHAT, Reply(body=recorded("openai-chat/answer")),
                               monkeypatch, key_var=None)
@@ -164,6 +172,37 @@ def test_a_refusal_is_its_own_outcome(monkeypatch, fixture):
     assert len(requests) == 1
 
 
+def test_a_responses_commentary_message_is_not_part_of_the_answer(monkeypatch):
+    envelope = recorded("openai-responses/answer")
+    commentary = {"type": "message", "role": "assistant", "phase": "commentary", "content": [
+        {"type": "output_text", "text": "Let me check the skills."},
+        {"type": "refusal", "refusal": "Not this one."}]}
+    envelope["output"].insert(1, commentary)
+    outcome, _ = call_with(Wire.OPENAI_RESPONSES, Reply(body=envelope), monkeypatch)
+    assert (outcome.kind, outcome.skills) == (Kind.ANSWER, ("release-notes",))
+
+
+def test_a_filtered_responses_reply_keeps_its_refusal_text(monkeypatch):
+    envelope = recorded("openai-responses/incomplete-content-filter")
+    envelope["output"][0]["content"] = [{"type": "refusal", "refusal": "I can't help."}]
+    outcome, _ = call_with(Wire.OPENAI_RESPONSES, Reply(body=envelope), monkeypatch)
+    assert (outcome.kind, outcome.text) == (Kind.REFUSAL, "I can't help.")
+
+
+def test_a_chat_reply_cut_at_its_length_is_truncated_even_with_a_refusal(monkeypatch):
+    envelope = recorded("openai-chat/length")
+    envelope["choices"][0]["message"]["refusal"] = "I can't"
+    outcome, _ = call_with(Wire.OPENAI_CHAT, Reply(body=envelope), monkeypatch)
+    assert outcome.kind is Kind.TRUNCATED
+
+
+def test_a_model_name_that_is_not_a_string_is_not_recorded(monkeypatch):
+    envelope = recorded("anthropic/answer")
+    envelope["model"] = 7
+    outcome, _ = call_with(Wire.ANTHROPIC, Reply(body=envelope), monkeypatch)
+    assert (outcome.kind, outcome.model) == (Kind.ANSWER, None)
+
+
 def test_a_reply_text_that_does_not_parse_is_a_no_answer(monkeypatch):
     envelope = recorded("openai-chat/answer")
     envelope["choices"][0]["message"]["content"] = 'Sure! {"skills": ["release-notes"]}'
@@ -179,6 +218,7 @@ def test_a_reply_text_that_does_not_parse_is_a_no_answer(monkeypatch):
     ('  \n{"skills": ["a"]}\n', ("a",)),
     ('```json\n{"skills": ["a"]}\n```', ("a",)),
     ('```\n{"skills": ["a"]}\n```\n', ("a",)),
+    ('```json-lines\n{"skills": ["a"]}\n```', ("a",)),
     # Everything else is a parse failure.
     ('Sure: {"skills": ["a"]}', None),
     ('{"skills": ["a"]} Done.', None),
@@ -191,6 +231,10 @@ def test_a_reply_text_that_does_not_parse_is_a_no_answer(monkeypatch):
     ('{"skills": [null]}', None),
     ('{"skill": ["a"]}', None),
     ('{"skills": ["a"], "reason": "fits"}', None),
+    ('{"skills": "a", "skills": ["a"]}', None),
+    ('```json\n{"skills": ["a"]}```', None),
+    ('```js`on\n{"skills": ["a"]}\n```', None),
+    ("[" * 100000, None),
     ("", None),
 ])
 def test_reply_text_parsing(text, skills):
@@ -224,7 +268,12 @@ def test_a_status_outside_the_outcome_table_is_a_protocol_error(monkeypatch, fix
     Reply(body=b'{"skills": []}', headers={}),
     Reply(body=b"<html>gateway</html>", headers={"Content-Type": "application/json"}),
     Reply(body=b"\xff\xfe{}", headers={"Content-Type": "application/json"}),
-], ids=["text-plain-ok", "sse", "no-content-type", "not-json", "not-utf8"])
+    Reply(body=b"[" * 100000, headers={"Content-Type": "application/json"}),
+    # A valid answer envelope does not make a wrong media type right.
+    Reply(body=recorded("openai-responses/answer"), headers={"Content-Type": "text/plain"}),
+    Reply(body=recorded("openai-responses/answer"), headers={}),
+], ids=["text-plain-ok", "sse", "no-content-type", "not-json", "not-utf8", "deep-nesting",
+        "answer-as-text-plain", "answer-without-content-type"])
 def test_a_200_that_is_not_json_is_a_protocol_error(monkeypatch, reply):
     with Server([reply] * 4) as server:
         client = make_client(server, Wire.OPENAI_RESPONSES, monkeypatch)
@@ -246,11 +295,53 @@ def test_a_200_that_is_not_json_is_a_protocol_error(monkeypatch, reply):
     (Wire.ANTHROPIC, {"type": "message", "stop_reason": "end_turn",
                       "content": [{"type": "text"}]}),
     (Wire.ANTHROPIC, recorded("anthropic/overloaded-error")),
+    # A completed Responses reply holds a message and no tool call.
+    (Wire.OPENAI_RESPONSES, {"status": "completed", "output": []}),
+    (Wire.OPENAI_RESPONSES, {"status": "completed", "output": [
+        {"type": "reasoning", "summary": []}]}),
+    (Wire.OPENAI_RESPONSES, {"status": "completed", "output": [
+        {"type": "function_call", "name": "f", "arguments": "{}", "call_id": "c"}]}),
+    (Wire.OPENAI_RESPONSES, {"status": "completed", "output": [
+        {"type": "message", "content": [{"type": "output_text", "text": "{\"skills\": []}"}]},
+        {"type": "web_search_call", "status": "completed"}]}),
+    # Items and parts must be typed objects.
+    (Wire.OPENAI_RESPONSES, {"status": "completed", "output": [7]}),
+    (Wire.OPENAI_RESPONSES, {"status": "completed", "output": [{"content": []}]}),
+    (Wire.OPENAI_RESPONSES, {"status": "completed", "output": [
+        {"type": "message", "content": [7]}]}),
+    (Wire.OPENAI_RESPONSES, {"status": "completed", "output": [
+        {"type": "message", "content": [{"type": "input_image"}]}]}),
+    # Chat: content null only with a refusal, and the finish reason decides first.
+    (Wire.OPENAI_CHAT, {"choices": [{"finish_reason": "stop", "message": {"content": None}}]}),
+    (Wire.OPENAI_CHAT, {"choices": [{"finish_reason": "stop", "message": {}}]}),
+    (Wire.OPENAI_CHAT, {"choices": [{"finish_reason": "tool_calls",
+                                     "message": {"content": None, "refusal": "no"}}]}),
+    (Wire.OPENAI_CHAT, {"choices": [{"finish_reason": "stop",
+                                     "message": {"content": "{}", "refusal": 7}}]}),
+    # Anthropic: blocks must be typed objects, and an answer holds no tool call.
+    (Wire.ANTHROPIC, {"stop_reason": "end_turn", "content": [7]}),
+    (Wire.ANTHROPIC, {"stop_reason": "end_turn", "content": [{"text": "{}"}]}),
+    (Wire.ANTHROPIC, {"stop_reason": "end_turn", "content": [
+        {"type": "tool_use", "id": "t", "name": "f", "input": {}}]}),
+    # Usage the reply carries must be counts.
+    (Wire.ANTHROPIC, {**recorded("anthropic/answer"), "usage": "lots"}),
+    (Wire.ANTHROPIC, {**recorded("anthropic/answer"),
+                      "usage": {"input_tokens": -5, "output_tokens": 1}}),
+    (Wire.ANTHROPIC, {**recorded("anthropic/answer"),
+                      "usage": {"input_tokens": True, "output_tokens": 1}}),
+    (Wire.OPENAI_CHAT, {**recorded("openai-chat/answer"),
+                        "usage": {"prompt_tokens": "19", "completion_tokens": 10}}),
 ])
 def test_json_that_is_not_the_providers_envelope_is_a_protocol_error(monkeypatch, wire, body):
     with Server([Reply(body=body)]) as server:
         with pytest.raises(ProtocolError):
             make_client(server, wire, monkeypatch).call(SYSTEM, USER)
+
+
+def test_usage_set_to_null_is_unknown(monkeypatch):
+    envelope = {**recorded("openai-chat/answer"), "usage": None}
+    outcome, _ = call_with(Wire.OPENAI_CHAT, Reply(body=envelope), monkeypatch)
+    assert outcome.usage == Usage(None, None)
 
 
 # The fake provider

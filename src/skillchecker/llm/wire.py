@@ -2,7 +2,12 @@
 
 A reply's terminal status is read first. Only the status that means "answered" has its text
 parsed; a truncated reply is never parsed, even when its text is valid JSON. A status outside
-the outcome table, or a body that is not the provider's envelope, is a ProtocolError.
+the outcome table, or a body that is not the provider's envelope, is a ProtocolError. No tools
+are offered, so a reply that calls one is a ProtocolError too.
+
+An Outcome holds the reply as received, keys included if the server echoed one: whoever writes
+it to a file or to the output scrubs it there. A ProtocolError message may quote reply fields;
+Client.call scrubs and cuts it.
 """
 import json
 from dataclasses import dataclass
@@ -79,14 +84,16 @@ def parse_skills(text: str) -> tuple[str, ...] | None:
     """The skill names in a reply of exactly {"skills": [...]}, optionally inside one Markdown
     code fence; None for anything else."""
     text = text.strip()
-    if text.startswith("```") and text.endswith("```") and len(text) >= 6:
-        info, _, rest = text[3:-3].partition("\n")
-        if info.strip() and not info.strip().isalnum():  # a language tag such as json
+    if text.startswith("```") and text.endswith("```"):
+        # The opening line may carry an info string such as json; the closing fence is on a
+        # line of its own.
+        info, newline, rest = text[3:-3].partition("\n")
+        if not newline or "`" in info or (rest and not rest.endswith("\n")):
             return None
         text = rest.strip()
     try:
-        value = json.loads(text)
-    except ValueError:
+        value = json.loads(text, object_pairs_hook=_unique_keys)
+    except (ValueError, RecursionError):
         return None
     if not isinstance(value, dict) or list(value) != ["skills"]:
         return None
@@ -94,6 +101,12 @@ def parse_skills(text: str) -> tuple[str, ...] | None:
     if not isinstance(skills, list) or not all(isinstance(s, str) for s in skills):
         return None
     return tuple(skills)
+
+
+def _unique_keys(pairs: list) -> dict:
+    if len({key for key, _ in pairs}) != len(pairs):
+        raise ValueError("a key repeats")
+    return dict(pairs)
 
 
 def read_reply(wire: Wire, envelope: object) -> Outcome:
@@ -104,7 +117,9 @@ def read_reply(wire: Wire, envelope: object) -> Outcome:
     usage_fields = ("prompt_tokens", "completion_tokens") if wire is Wire.OPENAI_CHAT else (
         "input_tokens", "output_tokens")
     usage = envelope.get("usage")
-    usage = Usage(*(_count(usage, f) for f in usage_fields))
+    if usage is not None and not isinstance(usage, dict):
+        raise ProtocolError("reply field 'usage' is not an object")
+    usage = Usage(*(_count(usage or {}, f) for f in usage_fields))
     model = envelope.get("model") if isinstance(envelope.get("model"), str) else None
     skills = parse_skills(text) if kind is Kind.ANSWER else None
     if kind is Kind.ANSWER and skills is None:
@@ -112,9 +127,13 @@ def read_reply(wire: Wire, envelope: object) -> Outcome:
     return Outcome(kind, text, skills, usage, model)
 
 
-def _count(usage: object, field: str) -> int | None:
-    value = usage.get(field) if isinstance(usage, dict) else None
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
+def _count(usage: dict, field: str) -> int | None:
+    value = usage.get(field)
+    if value is None:
+        return None
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ProtocolError(f"reply usage field {field!r} is not a count")
+    return value
 
 
 def _field(obj: dict, name: str, kind: type) -> Any:
@@ -124,38 +143,55 @@ def _field(obj: dict, name: str, kind: type) -> Any:
     return value
 
 
+def _type(obj: object) -> str:
+    """The type of an output item, content part or content block, which must be an object."""
+    if not isinstance(obj, dict) or not isinstance(obj.get("type"), str):
+        raise ProtocolError("reply holds an item that is not an object with a type")
+    return obj["type"]
+
+
 def _responses(env: dict) -> tuple[Kind, str]:
     status = _field(env, "status", str)
+    messages, refusal, text = _responses_text(env)
     if status == "incomplete":
         details = env.get("incomplete_details")
         reason = details.get("reason") if isinstance(details, dict) else None
         if reason == "max_output_tokens":
-            return Kind.TRUNCATED, _responses_text(env)[1]
+            return Kind.TRUNCATED, text
         if reason == "content_filter":
-            return Kind.REFUSAL, _responses_text(env)[1]
+            return Kind.REFUSAL, text if refusal is None else refusal
         raise ProtocolError(f"Responses reply incomplete for reason {reason!r}")
     if status != "completed":
         raise ProtocolError(f"Responses reply status {status!r}")
-    refusal, text = _responses_text(env)
+    if not messages:
+        raise ProtocolError("completed Responses reply holds no message")
     if refusal is not None:
         return Kind.REFUSAL, refusal
     return Kind.ANSWER, text
 
 
-def _responses_text(env: dict) -> tuple[str | None, str]:
-    """(refusal text or None, joined output_text) over every output item of type message;
-    other item types, such as reasoning, are skipped."""
-    texts, refusals = [], []
+def _responses_text(env: dict) -> tuple[int, str | None, str]:
+    """(message items, refusal text or None, joined output_text) over every output item of
+    type message that is not intermediate commentary (phase "commentary"). A tool call item
+    (function_call, web_search_call, ...) is a ProtocolError; other items, such as reasoning,
+    are skipped."""
+    messages, texts, refusals = 0, [], []
     for item in _field(env, "output", list):
-        if not isinstance(item, dict) or item.get("type") != "message":
+        kind = _type(item)
+        if kind.endswith("_call"):
+            raise ProtocolError(f"Responses reply holds a tool call item {kind!r}")
+        if kind != "message" or item.get("phase") == "commentary":
             continue
+        messages += 1
         for part in _field(item, "content", list):
-            kind = part.get("type") if isinstance(part, dict) else None
+            kind = _type(part)
             if kind == "output_text":
                 texts.append(_field(part, "text", str))
             elif kind == "refusal":
                 refusals.append(_field(part, "refusal", str))
-    return ("".join(refusals) if refusals else None), "".join(texts)
+            else:
+                raise ProtocolError(f"Responses message holds a part of type {kind!r}")
+    return messages, ("".join(refusals) if refusals else None), "".join(texts)
 
 
 def _chat(env: dict) -> tuple[Kind, str]:
@@ -164,31 +200,36 @@ def _chat(env: dict) -> tuple[Kind, str]:
         raise ProtocolError("chat reply has no choices")
     choice = choices[0]
     message = _field(choice, "message", dict)
-    content = message.get("content")
+    content = message.get("content")  # null when the model refused
     if content is not None and not isinstance(content, str):
         raise ProtocolError("chat reply content is not a string")
-    content = content or ""
     refusal = message.get("refusal")
-    if isinstance(refusal, str) and refusal:
-        return Kind.REFUSAL, refusal
+    if refusal is not None and not isinstance(refusal, str):
+        raise ProtocolError("chat reply refusal is not a string")
     reason = choice.get("finish_reason")
     if reason == "stop":
+        if refusal:
+            return Kind.REFUSAL, refusal
+        if content is None:
+            raise ProtocolError("chat reply has neither content nor a refusal")
         return Kind.ANSWER, content
     if reason == "length":
-        return Kind.TRUNCATED, content
+        return Kind.TRUNCATED, content or ""
     if reason == "content_filter":
-        return Kind.REFUSAL, content
+        return Kind.REFUSAL, refusal or content or ""
     raise ProtocolError(f"chat reply finish_reason {reason!r}")
 
 
 def _anthropic(env: dict) -> tuple[Kind, str]:
     reason = env.get("stop_reason")
-    blocks = _field(env, "content", list)
     texts = []
-    for block in blocks:
-        if isinstance(block, dict) and block.get("type") == "text":
+    for block in _field(env, "content", list):
+        kind = _type(block)
+        if kind.endswith("tool_use"):  # tool_use, server_tool_use
+            raise ProtocolError(f"Messages reply holds a tool call block {kind!r}")
+        if kind == "text":
             texts.append(_field(block, "text", str))
-    text = "".join(texts)  # thinking and redacted_thinking blocks are skipped
+    text = "".join(texts)  # thinking, redacted_thinking and other blocks are skipped
     if reason == "end_turn":
         return Kind.ANSWER, text
     if reason in ("max_tokens", "model_context_window_exceeded"):
