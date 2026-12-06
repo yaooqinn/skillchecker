@@ -50,6 +50,17 @@ def _bin_with(tmp_path: Path, **links: str) -> str:
     return f"{bindir}:/usr/bin:/bin"
 
 
+def _path_with_python(tmp_path: Path) -> str:
+    """A PATH whose python is SYSTEM_PYTHON."""
+    if os.name == "nt":  # a Windows PATH: the directory that holds python.exe
+        return str(Path(SYSTEM_PYTHON).parent)
+    return _bin_with(tmp_path, python=SYSTEM_PYTHON)
+
+
+posix_stubs = pytest.mark.skipif(os.name == "nt", reason="stub interpreters are POSIX shell "
+                                                         "scripts and links on a POSIX PATH")
+
+
 def _installed_python(tmp_path: Path) -> str:
     env = dict(line.split("=", 1) for line in (tmp_path / "github_env").read_text().splitlines())
     return env["SKILLCHECKER_PYTHON"]
@@ -61,7 +72,7 @@ def test_install_ignores_modules_in_the_working_directory(tmp_path):
     for module in ("venv", "pip"):
         (work / f"{module}.py").write_text(
             f"open({str(tmp_path / 'hijacked')!r}, 'w').write('{module}')\nraise SystemExit(3)\n")
-    proc = _step("Install skillchecker", tmp_path, {"PATH": _bin_with(tmp_path, python=SYSTEM_PYTHON)}, work)
+    proc = _step("Install skillchecker", tmp_path, {"PATH": _path_with_python(tmp_path)}, work)
     assert proc.returncode == 0, proc.stderr
     assert not (tmp_path / "hijacked").exists()
     version = subprocess.run([_installed_python(tmp_path), "-m", "skillchecker", "lint", "--help"],
@@ -69,6 +80,7 @@ def test_install_ignores_modules_in_the_working_directory(tmp_path):
     assert version.returncode == 0
 
 
+@posix_stubs
 def test_install_uses_python3_when_there_is_no_python(tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()
@@ -80,6 +92,7 @@ def test_install_uses_python3_when_there_is_no_python(tmp_path):
     assert Path(_installed_python(tmp_path)).exists()
 
 
+@posix_stubs
 def test_install_skips_a_python_older_than_3_10(tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()
@@ -96,12 +109,13 @@ def test_install_replaces_an_existing_environment(tmp_path):
     stale = tmp_path / "runner_temp" / "skillchecker-venv" / "stale.txt"
     stale.parent.mkdir(parents=True)
     stale.write_text("from an earlier run\n")
-    proc = _step("Install skillchecker", tmp_path, {"PATH": _bin_with(tmp_path, python=SYSTEM_PYTHON)},
+    proc = _step("Install skillchecker", tmp_path, {"PATH": _path_with_python(tmp_path)},
                  tmp_path)
     assert proc.returncode == 0, proc.stderr
     assert not stale.exists()
 
 
+@posix_stubs
 def test_install_without_a_usable_python_reports_exit_code_2(tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()
@@ -115,6 +129,7 @@ def test_install_without_a_usable_python_reports_exit_code_2(tmp_path):
     assert (tmp_path / "github_output").read_text() == "exit-code=2\n"
 
 
+@posix_stubs
 def test_install_failure_after_python_selection_reports_exit_code_2(tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()

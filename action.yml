@@ -63,8 +63,13 @@ runs:
         fi
         venv="$RUNNER_TEMP/skillchecker-venv"
         "$py" -I -m venv --clear "$venv"
-        "$venv/bin/python" -I -m pip install --disable-pip-version-check --quiet "$GITHUB_ACTION_PATH"
-        echo "SKILLCHECKER_PYTHON=$venv/bin/python" >> "$GITHUB_ENV"
+        # Python on Windows puts the interpreter in Scripts/, not bin/.
+        bin="$venv/bin"
+        if [ -d "$venv/Scripts" ]; then
+          bin="$venv/Scripts"
+        fi
+        "$bin/python" -I -m pip install --disable-pip-version-check --quiet "$GITHUB_ACTION_PATH"
+        echo "SKILLCHECKER_PYTHON=$bin/python" >> "$GITHUB_ENV"
 
     - name: Run skillchecker
       id: run
