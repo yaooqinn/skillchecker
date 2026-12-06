@@ -64,3 +64,10 @@ def test_a_line_limit_fingerprint_survives_edits_to_the_text(tree):
         [finding] = run(root, ["spec"])
         prints.append(finding.fingerprint)
     assert prints[0] == prints[1]
+
+
+def test_a_large_baseline_applies(tree):
+    fp = _fingerprint(tree)
+    entries = "".join(f"  - fingerprint: '{i:016x}'\n    reason: r\n" for i in range(4000))
+    root = _tree_with_baseline(tree, entries + f"  - fingerprint: {fp}\n    reason: r\n")
+    assert run(root, ["spec"]) == []
