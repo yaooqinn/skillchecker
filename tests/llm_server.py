@@ -4,6 +4,7 @@ certificates made with the openssl command."""
 import http.server
 import json
 import shutil
+import socket
 import ssl
 import subprocess
 import threading
@@ -104,6 +105,70 @@ class Server:
     def __exit__(self, *exc):
         self.httpd.shutdown()
         self.httpd.server_close()
+
+
+class RawServer:
+    """A TCP server on 127.0.0.1 for replies http.server cannot send, such as a status line
+    and headers that arrive slowly, or a body cut short. Each connection's request head (and
+    a body of the Content-Length it declares) is read, then `serve(connection)` writes the
+    reply."""
+
+    def __init__(self, serve):
+        self._serve = serve
+        self.connections = 0
+        self._stop = threading.Event()
+        self._sock = socket.socket()
+        self._sock.bind(("127.0.0.1", 0))
+        self._sock.listen()
+        self._sock.settimeout(0.01)
+        self.port = self._sock.getsockname()[1]
+        self.url = f"http://127.0.0.1:{self.port}"
+
+    def _accept(self):
+        while not self._stop.is_set():
+            try:
+                connection, _ = self._sock.accept()
+            except OSError:  # a timeout, or the socket closed on exit
+                continue
+            self.connections += 1
+            threading.Thread(target=self._handle, args=(connection,), daemon=True).start()
+
+    def _handle(self, connection):
+        with connection:
+            try:
+                connection.settimeout(10)
+                head = b""
+                while b"\r\n\r\n" not in head:
+                    chunk = connection.recv(65536)
+                    if not chunk:
+                        return
+                    head += chunk
+                head, _, body = head.partition(b"\r\n\r\n")
+                length = 0
+                for line in head.split(b"\r\n")[1:]:
+                    name, _, value = line.partition(b":")
+                    if name.strip().lower() == b"content-length":
+                        length = int(value)
+                while len(body) < length:
+                    body += connection.recv(65536)
+                self._serve(connection)
+            except OSError:
+                pass  # the client closed the connection
+
+    def __enter__(self):
+        threading.Thread(target=self._accept, daemon=True).start()
+        return self
+
+    def __exit__(self, *exc):
+        self._stop.set()
+        self._sock.close()
+
+
+def drip(connection, data: bytes, gap: float) -> None:
+    """Send `data` one byte at a time, `gap` seconds apart."""
+    for i in range(len(data)):
+        connection.sendall(data[i:i + 1])
+        time.sleep(gap)
 
 
 class RefusingProxy:
