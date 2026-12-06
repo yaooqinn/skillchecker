@@ -26,7 +26,8 @@
       "infer",
       "models",
       "modelPolicy",
-      "reasoningEffort"
+      "reasoningEffort",
+      "sidekick"
     ],
     "x-rule": "host.copilot.agent-unknown-key"
   },

@@ -99,7 +99,7 @@ In Azure Pipelines, run the command line with `--format azure`.
 |---|---|
 | `spec` | The [Agent Skills specification](https://agentskills.io/specification) at agentskills/agentskills@83021e2: required fields, field types and lengths, name format, name equal to the directory, known fields only, under 500 lines. Like the reference parser (strictyaml), it reads every YAML scalar as a string and rejects flow style, anchors, aliases, tags and a BOM before the frontmatter. |
 | `claude-code` | The [Claude Code skills docs](https://code.claude.com/docs/en/skills): the `.claude/skills` root, plugin skills and the frontmatter reference. |
-| `copilot` | [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills) 1.0.121: skill roots, and `.agent.md` custom agent roots and fields. |
+| `copilot` | [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills) 1.0.121: skill roots, and custom agent roots and fields. |
 | `codex` | OpenAI Codex CLI 0.166.0, as recorded in the [NVIDIA SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator) v1.3.1 Codex profile: roots, BOM, repeated keys, description rules, ignored fields. |
 | `hermes` | [Hermes Agent](https://github.com/NousResearch/hermes-agent) at caafe5389a: roots, the write-path validator and the advisory linter. |
 
@@ -116,7 +116,7 @@ The defaults:
 | `skill` | `**/SKILL.md` (any `SKILL.md`; each host's location rule says whether it loads from there) |
 | `skill-file` | `**/skills/*/**` (other files in a skill directory) |
 | `agents-md` | `**/AGENTS.md` |
-| `agent` | `**/*.agent.md` |
+| `agent` | `**/*.agent.md`, and any `*.md` under `.github/agents` or `.claude/agents` |
 
 A non-empty `kinds` map in the config replaces this list. `**/` matches any number of directories,
 `**` matches anything, and `*` matches within one path segment.

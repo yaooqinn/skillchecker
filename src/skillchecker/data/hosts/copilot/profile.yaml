@@ -9,8 +9,8 @@ kinds:
       - id: host.copilot.not-in-root
         severity: warning
         message: Copilot CLI does not load a skill outside .github/skills, .agents/skills or .claude/skills
-        source: "https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills (project skills: .github/skills, .claude/skills or .agents/skills); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/copilot-cli.yaml#L9 (CP-ROOT)"
-        check: {type: in-root, roots: [".github/skills/*/SKILL.md", ".agents/skills/*/SKILL.md", ".claude/skills/*/SKILL.md"]}
+        source: "https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills (project skills: .github/skills, .claude/skills or .agents/skills); https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#skill-locations (parent .github/skills: monorepo parent directory support); Copilot CLI 1.0.121 'copilot help skills' (in the current folder and each parent up to the repository root); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/copilot-cli.yaml#L9 (CP-ROOT)"
+        check: {type: in-root, roots: ["**/.github/skills/*/SKILL.md", "**/.agents/skills/*/SKILL.md", "**/.claude/skills/*/SKILL.md"]}
   agent:
     schema: agent.schema.json
     rules:
@@ -30,4 +30,4 @@ kinds:
       - id: host.copilot.agent-unknown-key
         severity: warning
         message: key not in the Copilot CLI agent fields; ignored with a warning
-        source: "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#custom-agent-frontmatter-fields (field table); Copilot CLI 1.0.121 'copilot help agents' (the kebab-case spellings, and any other field is ignored with a warning)"
+        source: "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#custom-agent-frontmatter-fields (field table); https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#sidekick-agents (sidekick, on any agent); Copilot CLI 1.0.121 'copilot help agents' (the kebab-case spellings, and any other field is ignored with a warning)"

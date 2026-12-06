@@ -121,6 +121,15 @@ def test_copilot_loads_agents_from_a_package_directory(tree):
     assert run(root, ["copilot"]) == []
 
 
+def test_copilot_loads_package_skills_and_plain_md_agents(tree):
+    root = tree({"pkg/.github/skills/a/SKILL.md": skill("a"),
+                 "pkg/.github/agents/team/r.md": "---\ndescription: Reviews.\nsidekick:\n"
+                                                 "  triggers:\n    - session.context_changed\n---\nBody\n",
+                 "pkg/.github/agents/bad.md": "---\nname: bad\n---\nBody\n"})
+    assert found(run(root, ["copilot"])) == [
+        ("host.copilot.agent-required-field", "pkg/.github/agents/bad.md", 1)]
+
+
 # --- copilot agent fields --------------------------------------------------------------------
 
 def test_copilot_agent_fields_follow_the_cli_reference_table(tree):

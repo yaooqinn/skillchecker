@@ -4,4 +4,5 @@
 skill: ["**/SKILL.md"]
 skill-file: ["**/skills/*/**"]
 agents-md: ["**/AGENTS.md"]
-agent: ["**/*.agent.md"]
+# Copilot CLI also reads a plain <name>.md in an agents folder ('copilot help agents').
+agent: ["**/*.agent.md", "**/.github/agents/**/*.md", "**/.claude/agents/**/*.md"]
