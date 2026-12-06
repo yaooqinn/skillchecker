@@ -7,7 +7,8 @@ rules for your own repository.
 
 All rules are data. Every rule has an id, a severity, a message and a `source` that links to
 the document or code line it comes from. The tool does not read your home directory or any
-environment variable, so the same tree gives the same findings on every machine.
+environment variable, so the same tree gives the same findings on every machine. (Location
+rules also look at the names of the directories above the lint root, but read nothing there.)
 
 It runs on your machine, as a GitHub Action, and in Azure Pipelines.
 
@@ -308,8 +309,18 @@ entry without a reason is an error (`repo.baseline-reason`) and hides nothing.
   root. Skills of a plugin without one, or in folders its manifest's `skills` key adds, get a
   location warning.
 - `links-exist` skips fenced code and inline code, but still reads indented code blocks and
-  HTML.
+  HTML. It misses links whose text holds brackets or whose target nests parentheses more than
+  one level deep, reads an inline code span that spans lines, and reads fences inside block
+  quotes and list items as prose.
+- Hermes keeps a legacy description over 60 characters when an edit leaves it unchanged. The
+  linter cannot tell a legacy description from a new one, so it reports both; put a legacy
+  one in the baseline.
+- The `spec` name checks do not apply the NFKC normalization and surrounding-space stripping
+  the reference validator applies before its length check and its directory comparison.
+- A rule's `source` must not be empty, but is not checked to be a link.
 - CI runs on Linux only; the action is not tested on macOS or Windows runners.
+- If the action's install step fails, for example with no Python 3.10 or later and
+  `setup-python: false`, the step fails and `exit-code` is empty, not `2`.
 - Not covered yet: Claude Code subagents, Copilot in VS Code and in the cloud agent, host
   rules for `AGENTS.md`, Copilot rules for `SKILL.md` fields, and skills in user home
   directories.
