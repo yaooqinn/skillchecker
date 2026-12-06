@@ -49,12 +49,25 @@ jobs:
         with:
           paths: tests/fixtures/repo
 
+      - name: A failed Python setup reports 2
+        id: bad-python
+        continue-on-error: true
+        uses: ./
+        with:
+          paths: tests/fixtures/clean
+          python-version: "0.0.0"
+
       - name: Check the exit codes
         shell: bash
         env:
           CLEAN: ${{ steps.clean.outputs.exit-code }}
           ERRORS: ${{ steps.errors.outputs.exit-code }}
-        run: test "$CLEAN" = 0 && test "$ERRORS" = 1
+          BAD_PYTHON: ${{ steps.bad-python.outputs.exit-code }}
+        # One test per line: bash -e does not stop at a failure before the last && of a list.
+        run: |
+          test "$CLEAN" = 0
+          test "$ERRORS" = 1
+          test "$BAD_PYTHON" = 2
 
   # A fresh runner where only the image's own Python exists, so a broken setup-python: false
   # path (no interpreter, failed install) shows as a missing exit code, not as findings.
