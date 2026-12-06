@@ -105,7 +105,41 @@ The action installs itself into a fresh private virtual environment, so it does 
 job's Python packages. It runs Python in isolated mode, so modules in your checkout cannot
 replace the ones it imports.
 
-In Azure Pipelines, run the command line with `--format azure`.
+## Azure Pipelines
+
+`templates/azure-pipelines.yml` is a step template. It installs skillchecker from PyPI into a
+private virtual environment and runs it with `--format azure`, so findings show on the run as
+errors and warnings with their file and line. Reference this repository as a resource, then use
+the template:
+
+```yaml
+resources:
+  repositories:
+    - repository: skillchecker
+      type: github
+      name: yaooqinn/skillchecker
+      ref: refs/tags/v0.2.0
+      endpoint: github  # a GitHub service connection in your project
+
+steps:
+  - checkout: self
+  - template: templates/azure-pipelines.yml@skillchecker
+    parameters:
+      paths: .
+      hosts: spec,claude-code,copilot
+```
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `paths` | `.` | Directories to lint, separated by spaces or new lines. |
+| `hosts` | empty | Comma-separated host profiles; empty means the hosts in the config. |
+| `config` | empty | Config file used for every path. |
+| `failOn` | `error` | Fail the step at this severity or higher: `error`, `warning`, `info` or `never`. |
+| `version` | `0.2.0` | The skillchecker version installed from PyPI. |
+| `pythonVersion` | `3.13` | The Python version `UsePythonVersion@0` selects. |
+
+Without a service connection, copy the template's two steps into your pipeline. The template's
+script is tested on Linux, macOS and Windows; it has not yet run on Azure Pipelines itself.
 
 ## Hosts
 

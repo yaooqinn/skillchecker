@@ -35,7 +35,7 @@ steps:
       python -I -m venv --clear "$venv"
       bin="$venv/bin"
       [ -d "$bin" ] || bin="$venv/Scripts"
-      "$bin/python" -I -m pip install --disable-pip-version-check --quiet "skillchecker==$SC_VERSION"
+      "$bin/python" -I -m pip install --disable-pip-version-check --quiet "$SC_PACKAGE"
       read -r -d '' -a paths <<< "$(printf '%s' "$SC_PATHS" | tr -d '\r')" || true
       args=(lint --format azure --fail-on "$SC_FAIL_ON")
       [ -z "$SC_HOSTS" ] || args+=(--hosts "$SC_HOSTS")
@@ -47,4 +47,4 @@ steps:
       SC_HOSTS: ${{ parameters.hosts }}
       SC_CONFIG: ${{ parameters.config }}
       SC_FAIL_ON: ${{ parameters.failOn }}
-      SC_VERSION: ${{ parameters.version }}
+      SC_PACKAGE: skillchecker==${{ parameters.version }}

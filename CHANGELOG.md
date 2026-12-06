@@ -8,6 +8,8 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- An Azure Pipelines step template, `templates/azure-pipelines.yml`, that installs
+  skillchecker from PyPI and prints findings as Azure Pipelines logging commands.
 - Claude Code rules for subagent files in `.claude/agents` and its subfolders, from the
   subagents docs: location, the files Claude Code skips (no `name` or `description` that is a
   non-empty string, a `name` that starts with `-`, contains `:` or is over 256 characters,
