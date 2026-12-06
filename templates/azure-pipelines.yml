@@ -1,0 +1,50 @@
+# Azure Pipelines step template: install skillchecker from PyPI and lint the checkout.
+# Findings print as Azure Pipelines logging commands, so they show as errors and warnings on
+# the run with file and line. See the README section "Azure Pipelines".
+parameters:
+  - name: paths
+    type: string
+    default: "."
+  - name: hosts
+    type: string
+    default: ""
+  - name: config
+    type: string
+    default: ""
+  - name: failOn
+    type: string
+    default: error
+    values: [error, warning, info, never]
+  - name: version
+    displayName: skillchecker version on PyPI
+    type: string
+    default: "0.2.0"
+  - name: pythonVersion
+    type: string
+    default: "3.13"
+
+steps:
+  - task: UsePythonVersion@0
+    displayName: Use Python ${{ parameters.pythonVersion }}
+    inputs:
+      versionSpec: ${{ parameters.pythonVersion }}
+
+  - bash: |
+      set -eu
+      venv="$AGENT_TEMPDIRECTORY/skillchecker-venv"
+      python -I -m venv --clear "$venv"
+      bin="$venv/bin"
+      [ -d "$bin" ] || bin="$venv/Scripts"
+      "$bin/python" -I -m pip install --disable-pip-version-check --quiet "skillchecker==$SC_VERSION"
+      read -r -d '' -a paths <<< "$(printf '%s' "$SC_PATHS" | tr -d '\r')" || true
+      args=(lint --format azure --fail-on "$SC_FAIL_ON")
+      [ -z "$SC_HOSTS" ] || args+=(--hosts "$SC_HOSTS")
+      [ -z "$SC_CONFIG" ] || args+=(--config "$SC_CONFIG")
+      "$bin/python" -I -m skillchecker "${args[@]}" -- "${paths[@]}"
+    displayName: Lint agent files with skillchecker
+    env:
+      SC_PATHS: ${{ parameters.paths }}
+      SC_HOSTS: ${{ parameters.hosts }}
+      SC_CONFIG: ${{ parameters.config }}
+      SC_FAIL_ON: ${{ parameters.failOn }}
+      SC_VERSION: ${{ parameters.version }}
