@@ -10,7 +10,7 @@ All notable changes to this project are listed here. The format follows
 
 - `redact: true` on a `text-absent` check: its findings show only `***` and the match length (with
   the first 4 characters when the match has 12 or more), in every output format, so a rule whose match can hold a
-  credential does not print it (#46).
+  credential does not print it (#46). Other rules' findings that quote the same text are not masked.
 
 ## [0.4.0] - 2026-12-06
 
