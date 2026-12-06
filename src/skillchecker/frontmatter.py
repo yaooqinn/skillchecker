@@ -19,6 +19,7 @@ class Document:
     duplicate_keys: tuple[tuple[KeyPath, int], ...] = ()
     present: bool = False  # line 1 is '---' (after an optional UTF-8 BOM)
     unclosed: bool = False  # present, but no closing '---'
+    body_line: int = 1  # first line after the frontmatter (1 when there is none)
 
     def line_of(self, path: tuple) -> int:
         """Line of the key at `path`, else of its nearest parent key, else line 1 (the '---')."""
@@ -140,14 +141,17 @@ def parse(text: str) -> Document:
     if end is None:
         return Document(lines, {}, error=("frontmatter has no closing '---'", 1), present=True,
                         unclosed=True)
-    block = "\n".join(lines[1:end])
+    block, body_line = "\n".join(lines[1:end]), end + 2
     try:
         data, lines_of_keys, repeats = _load(block)
     except (yaml.YAMLError, Unwalkable) as exc:
         problem = getattr(exc, "problem", None) or str(exc)
-        return Document(lines, {}, error=(problem, _error_line(exc, block)), present=True)
+        return Document(lines, {}, error=(problem, _error_line(exc, block)), present=True,
+                        body_line=body_line)
     if data is None:
         data = {}
     if not isinstance(data, dict):
-        return Document(lines, {}, error=("frontmatter is not a mapping", 2), present=True)
-    return Document(lines, data, lines_of_keys, None, tuple(repeats), present=True)
+        return Document(lines, {}, error=("frontmatter is not a mapping", 2), present=True,
+                        body_line=body_line)
+    return Document(lines, data, lines_of_keys, None, tuple(repeats), present=True,
+                    body_line=body_line)

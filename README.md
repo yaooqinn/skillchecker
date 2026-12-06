@@ -182,12 +182,13 @@ Check types:
 | `text-absent` | Lines that match a regular expression. |
 | `max-lines` | Files longer than `max` lines. |
 | `in-root` | Files whose path matches none of the `roots` globs. |
-| `name-matches-dir` | A `field` (default `name`) not equal to the parent directory. `coerce: str` compares `str(value)`. |
+| `name-matches-dir` | A `field` (default `name`) not equal to the parent directory (the root's name for a file at the root). `coerce: str` compares `str(value)`. |
 | `frontmatter-present` | A file whose first line is not `---`. |
 | `frontmatter-closed` | Frontmatter with no closing `---`. |
 | `frontmatter-parses` | Frontmatter that is not a valid YAML mapping. |
 | `duplicate-keys` | A frontmatter key that appears twice in one mapping. |
-| `links-exist` | Relative Markdown links, outside code fences, whose target does not exist. |
+| `links-exist` | Relative Markdown links in the body, outside fenced code and inline code, whose target does not exist. |
+| `bom` | A file that starts with a UTF-8 byte order mark. |
 
 The config is checked before any file is read. A rule without a source, or with an unknown
 kind or check type, stops the run with exit code 2.

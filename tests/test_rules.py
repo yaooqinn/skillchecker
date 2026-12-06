@@ -217,3 +217,52 @@ def test_a_type_error_points_at_the_value_that_counts(tree):
               "check": {"type": "schema", "schema": {"properties": {"license": {"type": "string"}}}}}]
     tree({".skillchecker.yaml": {"version": 1, "rules": rules}})
     assert ("repo.license", ".agents/skills/a/SKILL.md", 5) in found(run(root, ["spec"]))
+
+
+def _links_tree(tree, body: str, **files):
+    rules = [{"id": "repo.links", "kinds": ["skill"], "severity": "error", "message": "broken link",
+              "source": "test", "check": {"type": "links-exist"}}]
+    return tree({".agents/skills/a/SKILL.md": skill("a", body=body),
+                 ".skillchecker.yaml": {"version": 1, "rules": rules}, **files})
+
+
+def test_links_exist_reads_markdown_link_destinations(tree):
+    body = ("[ok](a(b).md) [ok](<has space.md>) [ok](a(b).md \"title\")\n"
+            "[broken](<missing file.md>)\n")
+    root = _links_tree(tree, body, **{".agents/skills/a/a(b).md": "x\n",
+                                      ".agents/skills/a/has space.md": "x\n"})
+    assert [(f.line, f.message) for f in run(root, ["spec"])] == [
+        (6, "broken link: 'missing file.md'")]
+
+
+def test_links_exist_skips_code_and_frontmatter_but_not_text_after_them(tree):
+    body = ("````markdown\n```\n[in fence](missing-1.md)\n```\n````\n"
+            "```\n~~~\n[in fence](missing-2.md)\n```\n"
+            "```inline``` is not a fence: [broken](missing-3.md)\n"
+            "Use `[label](missing-4.md)` to link.\n")
+    rules = [{"id": "repo.links", "kinds": ["skill"], "severity": "error", "message": "broken link",
+              "source": "test", "check": {"type": "links-exist"}}]
+    root = tree({".agents/skills/a/SKILL.md": skill("a", "license: see [file](missing-0.md)", body=body),
+                 ".skillchecker.yaml": {"version": 1, "rules": rules}})
+    assert [(f.id, f.line) for f in run(root, ["spec"]) if f.id == "repo.links"] == [
+        ("repo.links", 15)]
+
+
+def test_name_matches_dir_uses_the_root_name_for_a_skill_at_the_root(tree):
+    base = tree({"a/SKILL.md": skill("a"),
+                 "a/.skillchecker.yaml": {"version": 1, "kinds": {"skill": ["SKILL.md"]}}})
+    assert run(base / "a", ["spec"]) == []
+
+
+def test_codex_bom_is_only_reported_at_the_start_of_the_file(tree):
+    root = tree({".agents/skills/a/SKILL.md": skill("a", body="# A\n\ufeffsecond line\n")})
+    assert run(root, ["codex"]) == []
+
+
+def test_text_absent_shows_invisible_characters_escaped(tree):
+    rules = [{"id": "repo.zwsp", "kinds": ["skill"], "severity": "warning", "message": "invisible",
+              "source": "test", "check": {"type": "text-absent", "pattern": "\u200b"}}]
+    root = tree({".agents/skills/a/SKILL.md": skill("a", body="a\u200bb\n"),
+                 ".skillchecker.yaml": {"version": 1, "rules": rules}})
+    [finding] = run(root, ["spec"])
+    assert finding.message == "invisible: '\\u200b'"

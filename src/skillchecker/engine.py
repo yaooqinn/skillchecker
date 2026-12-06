@@ -124,7 +124,13 @@ def check_text_absent(check: dict, ctx: Context) -> Iterator[Hit]:
     for number, text in enumerate(ctx.doc.lines, start=1):
         match = pattern.search(text)
         if match:
-            yield number, f"'{match.group(0)}'"
+            # repr(): an invisible match (a zero-width space, a tab) shows as an escape.
+            yield number, repr(match.group(0))
+
+
+def check_bom(check: dict, ctx: Context) -> Iterator[Hit]:
+    if ctx.doc.lines and ctx.doc.lines[0].startswith("\ufeff"):
+        yield 1, "U+FEFF"
 
 
 def check_name_matches_dir(check: dict, ctx: Context) -> Iterator[Hit]:
@@ -136,7 +142,7 @@ def check_name_matches_dir(check: dict, ctx: Context) -> Iterator[Hit]:
         value = str(value).strip()
     elif not isinstance(value, str):
         return  # a type rule reports it; comparing a non-string would double-report
-    directory = ctx.path.rsplit("/", 2)[-2] if ctx.path.count("/") else ""
+    directory = Path(os.path.abspath(ctx.root / ctx.path)).parent.name
     if value != directory:
         yield ctx.doc.line_of((field,)), f"'{value}' vs directory '{directory}'"
 
@@ -146,22 +152,41 @@ def check_duplicate_keys(check: dict, ctx: Context) -> Iterator[Hit]:
         yield line, f"'{'.'.join(path)}' repeated"
 
 
-# [text](target) or ![alt](target), optional <...> around the target and an optional title.
-_LINK = re.compile(r"\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+[\"'][^)]*)?\)")
+# [text](target) or ![alt](target): a <...> target may hold spaces, a bare one balanced
+# parentheses; an optional title follows.
+_LINK = re.compile(r"""\[[^\]]*\]\(\s*(?:<([^<>\n]*)>|((?:[^\s()<]|\([^\s()]*\))+))"""
+                   r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)""")
 _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:")
-_FENCE = re.compile(r"^\s*(```|~~~)")
+# A fence opens with 3+ backticks or tildes after at most 3 spaces; a backtick fence's info
+# string has no backtick (CommonMark 0.31.2, 4.5). It closes with a run of the same character
+# at least as long, and nothing else.
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_CODE_SPAN = re.compile(r"(`+)(?!`).*?(?<!`)\1(?!`)")
+
+
+def _prose_lines(doc: Document) -> Iterator[tuple[int, str]]:
+    """(line number, text) of body lines outside fenced code, with inline code removed."""
+    fence = ""
+    for number in range(doc.body_line, len(doc.lines) + 1):
+        text = doc.lines[number - 1]
+        match = _FENCE.match(text)
+        if fence:
+            if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence) \
+                    and not match.group(2).strip():
+                fence = ""
+            continue
+        if match and not (match.group(1)[0] == "`" and "`" in match.group(2)):
+            fence = match.group(1)
+            continue
+        yield number, _CODE_SPAN.sub(" ", text)
 
 
 def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
-    """Relative markdown link targets outside code fences must exist on disk."""
-    base, fenced = (ctx.root / ctx.path).parent, False
-    for number, text in enumerate(ctx.doc.lines, start=1):
-        if _FENCE.match(text):
-            fenced = not fenced
-            continue
-        if fenced:
-            continue
-        for target in _LINK.findall(text):
+    """Relative markdown link targets in the body, outside code, must exist on disk."""
+    base = (ctx.root / ctx.path).parent
+    for number, text in _prose_lines(ctx.doc):
+        for bracketed, bare in _LINK.findall(text):
+            target = bracketed or bare
             if target.startswith(("#", "/")) or _SCHEME.match(target):
                 continue  # an anchor, an absolute path or a URL: not a relative file link
             path = unquote(target.split("#", 1)[0].split("?", 1)[0])
@@ -188,6 +213,7 @@ CHECKS: dict[str, Callable[[dict, Context], Iterator[Hit]]] = {
     "links-exist": check_links_exist,
     "frontmatter-closed": check_frontmatter_closed,
     "frontmatter-present": check_frontmatter_present,
+    "bom": check_bom,
 }
 
 
