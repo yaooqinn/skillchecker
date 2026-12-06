@@ -420,12 +420,17 @@ CHECKS: dict[str, Callable[[dict, Context], Iterator[Hit]]] = {
 }
 
 
-def _run_checks(rules: tuple[Rule, ...], ctx: Context) -> Iterator[Finding]:
+def _run_checks(rules: tuple[Rule, ...], ctx: Context, reported: set[Finding]) -> Iterator[Finding]:
+    """The rules' findings; a finding a check yields itself only if it is not in `reported` yet,
+    since several checks may report the same sibling as not checked."""
     for rule in rules:
         if rule.check is not None:
             for hit in CHECKS[rule.check["type"]](rule.check, ctx):
-                yield hit if isinstance(hit, Finding) else \
-                    Finding.make(rule, ctx.path, hit[0], ctx.doc.lines, *hit[1:])
+                if not isinstance(hit, Finding):
+                    yield Finding.make(rule, ctx.path, hit[0], ctx.doc.lines, *hit[1:])
+                elif hit not in reported:
+                    reported.add(hit)
+                    yield hit
 
 
 Owner = tuple[str, tuple[Rule, ...], dict | None, str]  # (host or "repo", rules, schema, parser)
@@ -465,6 +470,7 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
     above = prefixes(root)
     files, problems = discover(root, lambda rel: kind_of(rel, above, config.kinds))
     findings = [Finding.make(NOT_CHECKED, rel, None, [], reason) for rel, reason in problems]
+    reported: set[Finding] = set()
     for rel, kind, path in files:
         owners: list[Owner] = [(p.host, p.kinds[kind].rules, p.kinds[kind].schema, p.parser)
                                for p in selected if kind in p.kinds
@@ -491,6 +497,5 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
                 allowed = config.allowed_keys.get(kind, frozenset())
                 for err, line, detail in _schema_errors(validator, doc, allowed):
                     findings.append(Finding.make(by_id[_x_rule(err)], rel, line, doc.lines, detail))
-            findings.extend(_run_checks(rules, Context(rel, doc, root, above, len(data))))
-    # set(): several checks of one file may report the same sibling as not checked.
-    return sorted(set(findings), key=Finding.sort_key)
+            findings.extend(_run_checks(rules, Context(rel, doc, root, above, len(data)), reported))
+    return sorted(findings, key=Finding.sort_key)
