@@ -63,7 +63,10 @@ def test_install_ignores_modules_in_the_working_directory(tmp_path):
 
 @pytest.mark.skipif(SYSTEM_PYTHON is None, reason="needs python3")
 def test_install_uses_python3_when_there_is_no_python(tmp_path):
-    path = _bin_with(tmp_path)
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "python3").symlink_to(SYSTEM_PYTHON)
+    path = str(bindir)
     assert shutil.which("python", path=path) is None, "this test needs a PATH without python"
     proc = _step("Install skillchecker", tmp_path, {"PATH": path}, tmp_path)
     assert proc.returncode == 0, proc.stderr
