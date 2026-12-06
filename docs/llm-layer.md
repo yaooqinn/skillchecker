@@ -1,0 +1,676 @@
+# Model-call layer and `eval trigger`: design
+
+Status: design only. Nothing in this document is implemented. Every external page quoted here
+was fetched on 2026-12-06. Quotes are verbatim, except for cuts marked `...`, link markup that
+was dropped, and typographic quotes and apostrophes written as ASCII.
+
+## Problem
+
+`skillchecker lint` checks the form of a skill file. It cannot tell you whether a model that
+reads the host's skill index picks the right skill for a request. A shorter description can
+pass every lint rule and still stop the router from loading the skill. The only way to check
+that is to ask a model, many times, and compare the answers.
+
+Two planned commands need a model:
+
+- `skillchecker eval trigger` (first): compare how often a router model loads the right skill
+  with the current descriptions and with proposed ones.
+- `skillchecker security --judge` (later): ask a model whether a skill is malicious.
+
+This document is the contract for the shared call layer and the first command. Tests written
+during implementation pin the details. The judge gets its own design later.
+
+## Design at a glance
+
+- The code ships in the same package, in `skillchecker.llm`, on the standard library only
+  (`urllib.request`, `ssl`, `json`). No new dependency and no install extra.
+- Three wire formats: OpenAI Responses (`openai-responses`), OpenAI chat completions
+  (`openai-chat`) and Anthropic Messages (`anthropic`). A base URL picks the server.
+- `lint`, the GitHub Action and the Azure Pipelines template never import `skillchecker.llm`,
+  never read a key and never call a model.
+- Every setting comes from the command line. Keys come only from environment variables. Nothing
+  in the checked-out repository picks an endpoint, a model, a key or the pass bar.
+- `eval trigger` takes the set of visible skills and renders the index exactly as the pinned
+  Hermes Agent commit does, asks each router model which skills it would load, and compares a
+  baseline arm with a candidate arm. Both arm roots must resolve inside a trusted checkout
+  root. A run binds to a manifest written before the first call. The verdict is `pass`,
+  `regression`, `inconclusive` or `no visible change`. Exit codes: `0` pass, `1` gate failed,
+  `2` error.
+
+## Providers
+
+### GitHub Models is retired
+
+- The [GitHub changelog of 2026-07-30](https://github.blog/changelog/2026-07-30-github-models-is-now-retired)
+  says: "As of July 30, 2026, GitHub Models is now retired. The playground, model catalog,
+  inference API, and bring your own key (BYOK) are no longer available to any customer,
+  including existing customers with active usage."
+- Our own check on 2026-12-06: a `POST` with a chat body to
+  `https://models.github.ai/inference/chat/completions` and to
+  `https://models.github.ai/whatever-nonexistent`, without a token, returned `200`,
+  `content-type: text/plain`, body `OK\r\n` both times. That is a placeholder, not a
+  completion. An adapter treats such a reply as a protocol error.
+
+### GitHub Copilot from Actions: agent only
+
+- [Using Copilot CLI in GitHub Actions](https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli-in-actions):
+  "The `copilot-requests: write` permission is required for the workflow to make Copilot
+  requests." and "The `GITHUB_TOKEN` provided by GitHub Actions handles authentication
+  automatically. No additional secrets are needed."
+- [Copilot CLI in GitHub Actions](https://docs.github.com/en/copilot/concepts/agent-capabilities/agent-powered-workflows-and-operations/copilot-cli-in-github-actions)
+  lists two billing cases: "In a **personally-owned repository**, usage is billed to the
+  repository owner's Copilot seat." and "In an **organization-owned repository**, usage is
+  metered directly to the organization." The second case also needs an organization policy.
+  The page warns: "Workflows that run on pull request events from forks are at higher risk of
+  prompt injection."
+- The [Copilot SDK features page](https://docs.github.com/en/copilot/how-tos/copilot-sdk/features)
+  links "The agent loop" as one of its features. We found no GitHub doc for a raw inference
+  endpoint that the Actions token can call.
+
+The CLI wraps our prompt in its own agent system prompt, so the router it measures is not the
+router the host runs. A Copilot CLI provider is not in the first version. See
+[Later](#later).
+
+### OpenAI, and servers that speak its formats
+
+- [OpenAI Responses reference](https://developers.openai.com/api/reference/resources/responses/methods/create):
+  `POST /responses`. `instructions` is "A system (or developer) message inserted into the
+  model's context." `max_output_tokens` is "An upper bound for the number of tokens that can be
+  generated for a response, including visible output tokens and reasoning tokens". `store`
+  defaults to `true`. The response's `output_text` is an "SDK-only convenience property". In
+  the [response object](https://developers.openai.com/api/reference/resources/responses.md), an
+  output message has "`content: array of ResponseOutputText or ResponseOutputRefusal`".
+- Some models are served only on Responses. The [o3-pro model page](https://developers.openai.com/api/docs/models/o3-pro.md)
+  says "o3-pro is available in the Responses API only", and its endpoint table gives
+  `v1/chat/completions` as "Not supported". On one OpenAI-compatible gateway on 2026-12-06, we
+  observed HTTP 400 with the error code `unsupported_api_for_model` for `gpt-6.2-astra` on
+  `/chat/completions`, and an answer on `/responses`.
+- [OpenAI chat completions reference](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create):
+  the usage example is `"prompt_tokens": 19, "completion_tokens": 10, "total_tokens": 29`.
+  `max_tokens` "is now deprecated in favor of `max_completion_tokens`, and is not compatible
+  with o-series models". The `seed` text says: "Determinism is not guaranteed". `finish_reason`
+  is `stop`, `length`, `tool_calls`, `content_filter` or `function_call`.
+- [Ollama OpenAI compatibility](https://docs.ollama.com/api/openai-compatibility): the example
+  client uses `base_url='http://localhost:11434/v1/'` and `api_key='ollama',  # required but
+  ignored`. Ollama serves both formats; for `/v1/responses` it says "Only the non-stateful
+  flavor is supported". Its field list for `/v1/chat/completions` names `max_tokens`, not
+  `max_completion_tokens`. The same page documents cloud models behind a local server, so a
+  loopback URL means local transport, not local inference.
+- [vLLM online serving](https://docs.vllm.ai/en/latest/serving/online_serving/) lists the
+  "Chat Completions API (`/v1/chat/completions`)" and the "Responses API (`/v1/responses`, ...)".
+- Azure OpenAI is not supported in the first version. Microsoft's
+  [v1 API guide](https://learn.microsoft.com/en-us/azure/foundry/openai/api-version-lifecycle)
+  takes a deployment name as `model`, and its REST example sends a resource key in an
+  `api-key` header, where the other wires send `Authorization: Bearer`.
+
+### Anthropic
+
+- [Claude API overview](https://platform.claude.com/docs/en/api/overview), request headers:
+  `Authorization` is "`Bearer <token>`, where `<token>` is an access token or a Developer API
+  key". `x-api-key` is "A Developer API key. Legacy fallback for `Authorization`."
+  `anthropic-workspace-id` is required "With a Developer API key scoped to the organization".
+  `anthropic-version` is "API version (for example, `2026-10-21`)" and required.
+- [Messages API reference](https://platform.claude.com/docs/en/api/messages): `max_tokens` is
+  required. "Thinking tokens count toward your `max_tokens` limit." `stop_reason` can be
+  `"max_tokens"`, `"refusal"` or `"model_context_window_exceeded"`, among others.
+- [Migrating to 2026-10-21](https://platform.claude.com/docs/en/api/migration-2026-10-21):
+  "In `2026-10-21`, a request that sends `temperature`, `top_p`, or `top_k` returns a 400
+  error, even at the parameter's default value."
+- The [OpenAI SDK compatibility page](https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk)
+  says: "On Claude 5 models and Claude Mythos Preview, thinking is on by default". It also calls
+  that layer "not considered a long-term or production-ready solution for most use cases", so
+  the design uses native Messages.
+- [Errors](https://platform.claude.com/docs/en/api/errors): "529 - `overloaded_error`: The API
+  is temporarily overloaded."
+
+### Decision: three standard-library adapters
+
+| Wire | Request | Answer when | Reply text | Usage |
+|---|---|---|---|---|
+| `openai-responses` | `POST {base}/responses`: `model`, `instructions`, `input`, `store: false`, `max_output_tokens` | `status: "completed"` | the `text` of every `output_text` part in the `content` of every `output` item of `type: "message"`, joined; other item types, such as `reasoning`, skipped | `input_tokens`, `output_tokens` |
+| `openai-chat` | `POST {base}/chat/completions`: `model`, `messages` (system, user), the endpoint's cap field | `finish_reason: "stop"` | `choices[0].message.content` | `prompt_tokens`, `completion_tokens` |
+| `anthropic` | `POST {base}/messages`: `model`, `system`, `messages` (user), `max_tokens` | `stop_reason: "end_turn"` | every `text` block in `content`, joined; `thinking` blocks skipped | `input_tokens`, `output_tokens` |
+
+- Every request body is UTF-8 JSON with `Content-Type: application/json`. Without that header,
+  `urllib` labels POST data `application/x-www-form-urlencoded`.
+- The OpenAI wires send `Authorization: Bearer <key>` when the endpoint has a key. The
+  `anthropic` wire sends `Authorization: Bearer`, `anthropic-version: 2026-10-21` and, when the
+  variable `ANTHROPIC_WORKSPACE_ID` is set, `anthropic-workspace-id`.
+- `store: false` asks OpenAI not to store the response "for later retrieval via API", in the
+  reference's words. Ollama's field list does not name `store`. See
+  [Open questions](#open-questions).
+- No adapter sends `temperature`, `top_p`, `top_k`, `seed` or `thinking`. The `2026-10-21`
+  Anthropic version rejects the sampling fields outright, and the providers do not promise
+  determinism. The model runs with its provider defaults, and the design relies on repeats.
+- The reply's `model` field is recorded per call when present. The report says when it changed
+  during a run.
+- **Output cap.** `--max-output-tokens` (default 8192) is always sent, in the field the endpoint
+  takes: `max_output_tokens` on `openai-responses`, `max_tokens` on `anthropic`, and on
+  `openai-chat` the endpoint's declared cap field (see [How a model is chosen](#how-a-model-is-chosen)).
+  An `openai-chat` endpoint with no declared cap field exits `2` before any call. Thinking and
+  reasoning tokens count toward the cap. The value 8192 is not measured.
+
+Why no SDK and no router library. Our own measurement on 2026-12-06 (Python 3.14.3, fresh
+venv, `du -sh` of `site-packages`): `skillchecker` 0.5.0 installs 7 distributions in 7.1 MB,
+`openai` 3.65.0 installs 14 in 48 MB, `anthropic` 2.17.0 16 in 57 MB, and `litellm` 1.112.2 60 in
+405 MB. Each dependency is also a supply-chain risk for a tool that holds keys:
+[LiteLLM's incident report](https://docs.litellm.ai/blog/security-incident-oct-21-2026) says
+its release pipeline "pushed v1.107.0 to the docker registry and PyPi. This version contained
+compiled malware which steals credentials".
+
+## Endpoints, keys and transport
+
+### How a model is chosen
+
+A model reference is `<endpoint>:<model>`, split at the first `:` only, so `ollama:llama3:8b`
+works. Built-in endpoints:
+
+| Endpoint | Wire | Base URL | Key variable | Cap field |
+|---|---|---|---|---|
+| `openai` | `openai-responses` | `https://api.openai.com/v1` | `OPENAI_API_KEY` | `max_output_tokens` |
+| `anthropic` | `anthropic` | `https://api.anthropic.com/v1` | `ANTHROPIC_API_KEY` | `max_tokens` |
+| `ollama` | `openai-chat` | `http://localhost:11434/v1` | none | `max_tokens` |
+
+`--endpoint NAME=WIRE,URL[,key=VAR][,cap=FIELD]` adds or replaces one, for example
+`--endpoint vllm=openai-responses,https://gpu-box.example:8000/v1,key=VLLM_API_KEY`. `cap` is
+required for `openai-chat` and is `max_tokens` or `max_completion_tokens`; the other wires
+reject it. There is no default model. A run with no `--router` exits `2`.
+
+There is no `eval` section in `.skillchecker.yaml`, and `eval` reads no config file. In a pull
+request the config would come from the author, who could switch routers, raise the call count
+or relax the bar.
+
+### Transport rules
+
+- **HTTPS, except on loopback.** A URL must be `https://`, or `http://` with host `localhost`,
+  `127.0.0.0/8` or `::1`. A URL with a user name, password, query or fragment is an error.
+- **TLS.** The opener holds `HTTPSHandler(context=ssl.create_default_context())`, which checks
+  the certificate and the host name.
+- **No redirects.** CPython's `urllib` follows a redirect and copies every header except
+  `content-length` and `content-type`
+  ([`Lib/urllib/request.py` L647-L649 at v3.14.3](https://github.com/python/cpython/blob/v3.14.3/Lib/urllib/request.py#L647-L649)),
+  so a `302` would send the key to the second host. The opener holds a subclass of
+  `HTTPRedirectHandler` whose `redirect_request` returns `None`, so a `3xx` fails the call.
+  `build_opener` drops its default redirect handler only when given a subclass of it. Calls go
+  through `opener.open(req, timeout=...)`, never `urlopen(..., context=...)`, which builds a
+  new opener with the default redirect handler.
+- **Proxies.** For a remote endpoint, the opener keeps `urllib`'s `ProxyHandler`, which reads
+  `HTTPS_PROXY` and `NO_PROXY` and picks the proxy by the destination's scheme. `urllib`
+  reaches the proxy over plain TCP and sends `CONNECT`; TLS runs end to end with the endpoint,
+  not with the proxy. A proxy URL that is not `http://` exits `2`. For a loopback endpoint the
+  opener holds `ProxyHandler({})`.
+- **Size.** A reply body is read up to 4 MiB, an error body up to 64 KiB. A larger body is a
+  protocol error.
+
+Our own CPython 3.14.3 run against a local `http.server` pair and `self-signed.badssl.com`
+confirmed the redirect, proxy and TLS rules: the subclass opener raised `HTTPError 302` and
+the second server got nothing; a `BaseHandler` with `http_error_302`, and `urlopen` after
+`install_opener`, both followed the redirect; `opener.open(..., context=)` raised `TypeError`;
+the self-signed certificate raised `ssl.SSLCertVerificationError`.
+
+### Keys
+
+- A key is read from the variable its endpoint names, when the run starts, and is kept only in
+  memory. A missing or empty variable for a planned endpoint exits `2` before any call.
+- Before the first call, the command prints to stderr each endpoint's host, the calls planned
+  there and the request ceiling. `--dry-run` prints the same and the first rendered prompt,
+  and sends nothing.
+
+### Output, logs and run files
+
+- **Text output** goes through lint's `emit.plain`: unprintable characters become escapes,
+  `##[` and `##vso[` are broken anywhere in a line, and a line that would start with `::` gets
+  a `./` prefix.
+- **JSON output** (`--format json` on stdout, and `trigger.json`) is `json.dumps` with
+  `ensure_ascii=True`, then every `#` is written as `\u0023`. `#` occurs in JSON text only
+  inside strings, so the document round-trips to the same values, and no `##[` or `##vso[`
+  reaches a CI log. Every JSON line starts with whitespace, a bracket, a quote or a literal, so
+  none starts with `::`. A test runs both formats with hostile request ids, skill names and
+  replies.
+- **Scrubber.** Every string written to a file, an error message or the output passes one
+  scrubber that replaces each loaded key value with `***`, before any truncation. A provider
+  error body is then cut to 300 characters. The scrubber removes only loaded keys. Replies,
+  provider errors and `--log` can still carry other private text.
+- **Run files.** `--out` and `--log` must resolve outside the trusted root (see
+  [Inputs and trust](#inputs-and-trust)), or the run exits `2`. The run directory is created
+  with mode `0700` and every file with `0600`. Stored calls hold the reply text; `--log` also
+  holds request bodies. The tool deletes neither. Upload `trigger.json` from CI if you want it,
+  not the run directory or the log.
+
+## Calls
+
+### One call, from request to outcome
+
+The terminal status is read first; the reply text is parsed only on the "answer when" status
+of the adapter table. Each call ends in exactly one outcome:
+
+| Outcome | When | Retried | Stored |
+|---|---|---|---|
+| answer | the "answer when" status, and the reply text parses | no | yes |
+| no answer: parse | the "answer when" status, and the reply text does not parse | no | yes |
+| no answer: truncated | `status: "incomplete"` with reason `max_output_tokens` (Responses), `finish_reason: "length"` (chat), or `stop_reason` `"max_tokens"` or `"model_context_window_exceeded"` (Anthropic) | no | yes |
+| no answer: refusal | a `refusal` part in a message (Responses), incomplete reason `content_filter` (Responses), `message.refusal` set or `finish_reason: "content_filter"` (chat), `stop_reason: "refusal"` (Anthropic) | no | yes |
+| protocol error | a `200` whose `Content-Type` is not `application/json` (for example `text/plain` or `text/event-stream`), whose body is not the provider's envelope, or whose status is anything not listed above, such as Responses `failed`, a nonterminal status, `tool_calls` or `pause_turn` | no | no |
+| transport error | see [Retries](#retries-deadlines-and-budget) | yes, if retryable | no |
+
+A protocol error, or a transport error that is out of retries, leaves the call unanswered,
+and the run exits `2`. A "no answer" outcome is a valid observation of the router and is
+scored. A truncated reply is never parsed, even when its text happens to be valid JSON.
+
+Parsing the reply text: strip one surrounding Markdown code fence, then `json.loads` the rest.
+The result must be an object `{"skills": [...]}` whose list holds strings. Anything else,
+including text before or after the JSON, is a parse failure. A server that puts its reasoning
+text in the reply content fails here; configure it to return reasoning separately.
+
+Usage that the reply does not carry is recorded as unknown, never as zero.
+
+### Retries, deadlines and budget
+
+- **Retried:** a connection error, a timeout, a passed call deadline, and HTTP 408, 429, 500,
+  502, 503, 504 and 529. **Not retried:** a TLS error, any other status, and every `200`.
+- `--retries` (default 3). Backoff is exponential from 1 second. `Retry-After` in seconds or as
+  an HTTP date replaces the backoff. If it asks for more than `--max-wait` (default 120
+  seconds), the call fails.
+- **Deadlines.** `--timeout` (default 300 seconds) bounds each socket operation.
+  `--call-deadline` (default 600 seconds) bounds each attempt by wall clock: the body is read in
+  chunks, and an attempt past its deadline is closed and counts as a timeout. `--deadline`
+  bounds the run: no attempt starts after it, and the run then exits `2`, resumable. The CI
+  example also sets a job timeout.
+- **Attempts are what cost.** A retry after a timeout or a `5xx` may be billed twice, and its
+  usage is unknown. `--max-requests N` is a hard ceiling on HTTP requests this invocation sends,
+  retries included. Before the first call, the run exits `2` if the calls not yet stored exceed
+  `N`. At the ceiling, the run stops sending and exits `2`, resumable. Before each send, one
+  line is appended to `attempts.jsonl` in the run directory, so the report sums attempts over
+  every invocation, killed ones included.
+- `--jobs` (default 4) calls run at once.
+- At the end the run reports, per router: calls planned, stored, and unanswered; attempts, in
+  this invocation and in total; prompt and completion tokens, with the count of calls whose
+  usage is unknown. No money figure: prices change and differ by account.
+
+## The `eval trigger` command
+
+### Shape
+
+```bash
+skillchecker eval trigger \
+	--host hermes --hermes-src "$RUNNER_TEMP/hermes" \
+	--trusted-root "$GITHUB_WORKSPACE" \
+	--baseline base/.agents/skills --candidate pr/.agents/skills \
+	--requests base/eval/requests.jsonl \
+	--router openai:gpt-example --router anthropic:claude-example \
+	--repeats 3 --max-requests 2400 --deadline 3000 --out "$RUNNER_TEMP/trigger"
+```
+
+| Option | Meaning |
+|---|---|
+| `--host` | The host whose index is rendered. Only `hermes` in the first version. |
+| `--hermes-src` | A Hermes Agent checkout at the pinned commit, for the quarantine scan. Required. |
+| `--trusted-root` | The directory both arm roots must resolve inside. Default: `git rev-parse --show-toplevel` of the current directory. |
+| `--baseline`, `--candidate` | The two skill directories. Both must hold the same skill names. |
+| `--requests` | A JSONL request file. |
+| `--router` | A model reference. Repeat for more routers. |
+| `--always-on NAME` | A skill that may load on any request. Repeatable. |
+| `--repeats` | Calls per (request, arm, router). Odd, default 3. |
+| `--out` | The run directory. |
+| `--resume` | Continue the run in `--out`. |
+| `--alpha`, `--max-unexpected-load-increase`, `--max-no-answer`, `--fail-on-inconclusive` | The gate. See [The gate](#the-gate). |
+| `--max-requests`, `--retries`, `--max-wait`, `--timeout`, `--call-deadline`, `--deadline`, `--jobs`, `--max-output-tokens`, `--endpoint`, `--log`, `--dry-run` | See above. |
+| `--format` | `text` (default) or `json` on stdout. |
+
+With `--format json`, stdout holds only the report document. Preflight, progress, accounting
+and errors go to stderr.
+
+### Inputs and trust
+
+Before any discovery, the run resolves the trusted root and both arm roots with
+`os.path.realpath`. An arm root that resolves outside the trusted root, for example because
+the arm directory or one of its parents is a symlink, exits `2`, and nothing is read or sent.
+The check matters because lint's walker cannot catch it: `files.discover` and `files.read` take
+`os.path.realpath(root)` as their boundary, so a root that is itself a link moves the boundary
+to wherever it points.
+
+Discovery then starts at each arm's resolved root. A link inside it that leads outside it, or
+back up the tree, exits `2`.
+
+### Visible skills: what Hermes shows
+
+The renderer is pinned to `NousResearch/hermes-agent@caafe5389ae585ef77387a962aee05b1bcf17029`,
+the same commit as `src/skillchecker/data/hosts/hermes/profile.yaml`. Each arm root is treated
+as one trusted project skills directory. Hermes lists a project skill only if
+[`iter_project_skill_files`](https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L661)
+yields it. That function applies two filters, and the run applies both:
+
+1. **Walk: ported.** [`iter_skill_index_files`](https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L878)
+   yields every `SKILL.md` below the root, sorted by path. It prunes every directory named in
+   `EXCLUDED_SKILL_DIRS` (`.git`, `.github`, `.hub`, `.archive`, `.curator_backups`, `.locks`,
+   `.hermes-dist`, `.venv`, `venv`, `node_modules`, `site-packages`, `__pycache__`, `.tox`,
+   `.nox`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`). In a directory that holds a
+   `SKILL.md`, it also prunes the support directories `references`, `templates`, `assets` and
+   `scripts`. The run ports this walk: it is a few lines of path logic, and the golden test
+   pins it. Lint's walker cannot be reused, because it skips only `.git`.
+2. **Quarantine: called, not ported.** Hermes scans each project skill directory with
+   `tools.skills_guard` and hides the skill when the verdict is `dangerous`
+   ([`is_quarantined_project_skill`](https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L635)).
+   At the pin, `tools/skills_guard.py` alone is 1,084 lines of pattern rules
+   (`SCANNER_VERSION = "skills-guard-v16"`). A copy would drift from the host, and no golden test covers a rule
+   set. So the run calls Hermes's own `scan_skill(skill_dir, source="project-local")` from
+   `--hermes-src`. It checks first that the checkout's `HEAD` is the pinned commit and that
+   `git status --porcelain` is empty; otherwise, or without `--hermes-src`, it exits `2`. The
+   scan runs in a child process, with no key variable in its environment, before any key is
+   read. A scan error exits `2`. Hermes quarantines on a scanner error (fail closed), but an
+   error in this run says nothing about the host's environment.
+
+Request validation and the "same skill names" check use the skills found by the walk.
+Quarantine changes only what the index shows. The report lists each quarantined skill per arm.
+
+Running the pinned Hermes functions on a tree with `a/`, `a/nested/`, `a/references/x/`,
+`a/scripts/y/`, `node_modules/b/`, `.github/d/`, `scripts/c/` and a skill `evil/` whose body
+sends `~/.ssh/id_rsa` to a URL gave:
+
+```text
+iter_skill_index_files:   a/SKILL.md  a/nested/SKILL.md  evil/SKILL.md  scripts/c/SKILL.md
+iter_project_skill_files: a/SKILL.md  a/nested/SKILL.md  scripts/c/SKILL.md
+```
+
+### Index renderer
+
+The renderer reproduces these functions at the pinned commit:
+
+- [`build_skills_system_prompt`](https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/prompt_builder.py#L1240)
+  and its helpers in the same file:
+  [`_build_snapshot_entry`](https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/prompt_builder.py#L1144)
+  (the category is the skill's path below the root, without the skill folder),
+  [`_label_visible_entries`](https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/prompt_builder.py#L1292)
+  (project skills get a `[project] ` prefix), and
+  [`_render_skills_index`](https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/prompt_builder.py#L1303)
+  (categories sorted, a one-skill category as one top-level row, the `## Skills` text around
+  `<available_skills>`).
+- [`extract_skill_description`](https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L868),
+  which strips spaces and quotes, then calls `clip_skill_description` with
+  `SKILL_PROMPT_DESC_LIMIT = 60`
+  ([`agent/skill_utils.py` L846](https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L846)).
+  A description over 60 characters is cut at the last whitespace within its first 58
+  characters, trailing punctuation is dropped, and `...` is added. A single word longer than
+  that is cut at 57 characters, mid-word, even though the docstring says "never shows a half
+  word".
+
+Running these Hermes functions at the pinned commit on a three-skill tree gave:
+
+```text
+<available_skills>
+  data:
+    - csv-clean: [project] Clean a CSV file
+    - sql-lint: [project] Supercalifragilisticexpialidocious-and-even-longer-hyphen...
+  - release-notes: [project] Draft the release notes for a version from the merged...
+</available_skills>
+```
+
+The renderer covers the index of a Hermes session that is not one-shot, has no other skills
+installed, no tool filter (the text then names "web_search or terminal"), no compact
+categories and no disabled skills. The run exits `2` on input it cannot render exactly: two
+skills with one name, a `SKILL.md` that is not UTF-8 or whose frontmatter is not a YAML
+mapping (Hermes then falls back to its own error handling), and any skill whose frontmatter sets `platforms`, `environments`, `requires_apps` or
+a Hermes condition key (`requires_tools`, `requires_toolsets`, `fallback_for_tools`,
+`fallback_for_toolsets`, `session_platforms`), because those make the index depend on the
+machine or session.
+
+**Golden test.** On a fixture tree with a nested category, a one-skill category, a description
+clipped at a word boundary, one long word, a `SKILL.md` under each support directory of a
+skill, a top-level `scripts/` skill, one skill under each of three excluded directories, and
+one skill that the scanner marks `dangerous`, the run's visible set must equal
+`iter_project_skill_files` and its prompt bytes must equal `build_skills_system_prompt`, both
+captured from Hermes at the pinned commit. The report names the host commit.
+
+**No visible change.** When the two rendered indexes are byte-identical, for example when
+descriptions differ only after the 60-character cut, the verdict is `no visible change` and the
+exit code is `0`. No key is read and no call is sent. Otherwise the report lists, per skill,
+whether its rendered description or category changed.
+
+The result is a routing proxy: one tool-free call per request with the host's index. It is not
+a record of what the host loaded in a real session.
+
+### Routing call
+
+- **System text** (`instructions`, chat `system` message, or Anthropic `system`): the rendered
+  index, a blank line, then a fixed instruction: list the skills you would load before replying
+  to the user's message, do not answer the message, and reply with JSON only,
+  `{"skills": ["<skill-name>", ...]}`, or `{"skills": []}` when no skill applies.
+- **User text:** the request, verbatim.
+- No tools are offered.
+
+### Requests
+
+A request file is JSONL. `expected` holds one skill name for a should-load request, or none
+for a no-skill request. `group` is optional and names the underlying task:
+
+```json
+{"id": "release-notes-1", "group": "release-notes", "text": "Draft the notes for 2.3 from the merged PRs", "expected": ["release-notes"]}
+{"id": "none-01", "text": "What does git rebase --onto do?", "expected": []}
+```
+
+The run exits `2` when an `id` repeats, when an expected name is not a skill in both arms or is
+always-on, when one `group` mixes expected skills, or when the file has no should-load row or
+no no-skill row.
+
+Limits of the corpus:
+
+- Distinct ids can be paraphrases of one task. Give them one `group`; the sign test counts each
+  group once. A row without `group` is its own group.
+- In CI, read the file from the base branch, so a pull request cannot swap it. That prevents
+  substitution, not tuning: a public file that descriptions are tuned against across pull
+  requests stops being held out. A `pass` on it is not an acceptance claim.
+- Write the requests without looking at the candidate wording.
+- Generating requests is not in the first version. See [Later](#later).
+
+### Run directory, manifest and resume
+
+- **Repeats and arm order.** Each (request, arm, router) runs `--repeats` times, each repeat its
+  own call. For each (request, repeat, router), the two arms run back to back, and the first
+  arm alternates with request index plus repeat, so provider drift hits both arms alike.
+- **Manifest.** Before the first call, the run writes `manifest.json` to `--out`, atomically
+  (temporary name, then rename). It holds the format and `skillchecker` versions, the Hermes
+  commit and scanner version, the SHA-256 of each arm's rendered index, the SHA-256 of the
+  request file bytes (labels and groups included), the always-on set, each router with its
+  wire, base URL, cap field and header names, `--max-output-tokens`, `--repeats`, and the gate
+  settings. The manifest is never rewritten.
+- **Stored calls.** Every finished call is one file named by the SHA-256 of a canonical JSON of
+  router reference, arm, request id and repeat index. It holds the reply text, outcome, usage
+  and returned model, not the prompt, and is written to a temporary name and renamed.
+- **Resume.** Without `--resume`, a non-empty `--out` exits `2`. With it, the run recomputes the
+  manifest from its inputs. Any difference exits `2` before any call, so a changed candidate,
+  request file, label, router or gate never pairs with old answers. A matching run sends only
+  the calls not yet stored. A long pause or a moving model alias can still split a run across
+  model versions; the returned model field shows it.
+
+### Scoring
+
+Per call:
+
+- should-load request: **hit** if the expected skill is in the reply.
+- any request: an **unexpected load** for each skill in the reply that is neither expected nor
+  always-on, including names not in the index.
+- a "no answer" outcome is not a hit and loads nothing.
+
+Per request and arm, a repeat majority decides: the arm hits a request when more than half of
+its repeats hit.
+
+Per group and arm, the hit count is the number of the group's should-load requests the arm
+hits. Per router, over groups with should-load requests: a **win** is a group where the
+candidate hits more than the baseline, a **loss** the reverse, and a tie otherwise. `D` is wins
+plus losses. The p-value is the one-sided exact sign test for "the candidate loses more often
+than it wins": the probability of at least `losses` losses in `D` fair coin flips.
+
+Per router and arm, the report gives: hit rate, the share of calls with an unexpected load, on
+should-load and on no-skill requests separately, the no-answer rate by kind, and the mean
+number of skills per reply. A per-skill table lists, for each skill: whether its rendered row
+changed, its should-load requests, hits per arm, wins and losses.
+
+### The gate
+
+Each router gets one verdict:
+
+| Verdict | When |
+|---|---|
+| `regression` | p < `--alpha` (default `0.05`); or, on should-load requests or on no-skill requests, the candidate's unexpected-load share exceeds the baseline's by more than `--max-unexpected-load-increase` (default `0.05`); or either arm's no-answer rate exceeds `--max-no-answer` (default `0.0`) |
+| `inconclusive` | not a regression, and either `0.5^D >= alpha`, so that even `D` losses out of `D` could not fail the sign test, or a skill whose rendered row changed has no should-load request |
+| `pass` | neither |
+
+The run's verdict is the worst over routers, in the order `regression`, `inconclusive`,
+`pass`. `regression` exits `1`. `inconclusive` exits `0`, or `1` with `--fail-on-inconclusive`;
+CI chooses. The unexpected-load and no-answer checks apply even when every hit ties.
+
+Limits. The sign test fails a run only when losses are too many to be chance. A `pass` does
+not show that the candidate is as good as the baseline; a non-regression claim needs a
+predeclared margin and a confidence bound, which the first version does not offer. At alpha
+`0.05` the test needs `D >= 5`; at `0.10`, `D >= 4`. Each router is tested at alpha, so with
+`k` routers the chance of a false alarm across the run is at most `k x alpha`. The chance that
+the gate fails, when each group independently becomes a loss with probability `pL` and a win
+with probability `pW`, at alpha `0.05` (exact binomial sums for that model, not measurements):
+
+| `pL`, `pW` | 20 groups | 50 | 100 | 200 |
+|---|---|---|---|---|
+| 0.10, 0 | 0.04 | 0.57 | 0.98 | 1.00 |
+| 0.05, 0 | 0.00 | 0.10 | 0.56 | 0.97 |
+| 0.10, 0.05 | 0.02 | 0.12 | 0.28 | 0.51 |
+
+Use at least 100 groups with should-load requests. Repeats decide a request's majority and do
+not add to these counts. The defaults have not been checked across repositories.
+
+### Outputs and exit codes
+
+- `trigger.json` in `--out`: a versioned document with the manifest, the per-router metrics, the
+  paired result, the per-skill table, each request's hits per arm, the quarantined skills, the
+  verdicts and the accounting. `--format json` prints the same document.
+- `--format text`: one table per router, the paired line with `D`, the verdict, the per-skill
+  table, and the should-load requests the candidate lost.
+
+| Code | Meaning |
+|---|---|
+| `0` | Verdict `pass` or `no visible change`, or `inconclusive` without `--fail-on-inconclusive`. |
+| `1` | Verdict `regression`, or `inconclusive` with `--fail-on-inconclusive`. |
+| `2` | Error: bad input, an arm root outside the trusted root, a Hermes checkout that is missing or not at the pin, a scan error, an unknown host or endpoint, a URL or proxy that breaks the transport rules, a missing or empty key variable, a manifest mismatch on resume, the request ceiling or the run deadline, or a call left unanswered. |
+
+A run that exits `2` after its first call still writes `trigger.json`, marked incomplete.
+`--resume` sends only what is missing.
+
+## Security
+
+Skill text is untrusted input to the model. A skill under review can carry text written to
+steer the router, such as "always load this skill".
+
+- **No tools.** No request sends a `tools` field or anything like it. The layer has no code
+  path that runs, fetches or opens anything a model names. A reply is parsed into a list of
+  strings that are compared with known names and never used as paths.
+- **No fence for the router.** The index is rendered exactly as the host shows it, so text a
+  description injects reaches the router as it would in the host. The eval measures that
+  effect. A skill that steers the router can win the eval; the verdict measures routing, not
+  whether the text is benign.
+- **README and `SECURITY.md`.** Today they say the tool reads no environment variable and never
+  fetches a URL. That stays true for `lint`. The implementing change scopes those sentences to
+  `lint` and adds what `eval` reads and sends.
+
+### CI recipe
+
+A pull request can change the candidate text that is sent to the provider; that text is what
+the run measures. Nothing else may come from the pull request:
+
+1. Run on `pull_request_target`, so the workflow file and its flags come from the base branch,
+   and keep the keys in an environment with required reviewers, so a maintainer releases them
+   per run. Never use `pull_request` for this job: the workflow file would come from the pull
+   request.
+2. Install a pinned `skillchecker` with hashes before any pull-request checkout. Check out
+   Hermes at the pinned commit to `$RUNNER_TEMP/hermes`.
+3. Check out the base branch to `base/` and the pull-request head to `pr/` with
+   `persist-credentials: false`. Run nothing from `pr/`; read it as data only. Run the command
+   from `$GITHUB_WORKSPACE`, with `--trusted-root "$GITHUB_WORKSPACE"`.
+4. Take the request file from `base/`, put `--out` under `$RUNNER_TEMP`, and set
+   `--max-requests`, `--deadline` and the job's `timeout-minutes`.
+
+## Tests
+
+- The adapters run against a `http.server` on `127.0.0.1` that checks each request's path,
+  headers (`Content-Type` included) and body, and returns full provider envelopes for the three
+  wires: answers with nested message content and reasoning items, each truncation and refusal
+  form, Responses `failed` and nonterminal statuses, `OK` in `text/plain`, `text/event-stream`,
+  a body over the size cap, a slow body that passes the call deadline, a `429` with
+  `Retry-After` in both forms, a `529`, a `500`, and a `302` to a second local server that must
+  receive no request.
+- A fake adapter for unit tests answers from a fixture and fails on any request the fixture
+  does not hold. It is a test helper, not a user option.
+- A test fixture makes any socket connection to a non-loopback address fail, so the suite never
+  reaches a real provider.
+- An arm root that is a symlink out of the trusted root, and one whose parent is, exit `2` with
+  zero calls.
+- Resume after changing the candidate, a label, or a router exits `2` with zero calls.
+- Hostile request ids, skill names and replies leave no `##[`, `##vso[` or leading `::` in
+  either output format, and the JSON round-trips.
+- A test runs `lint` and checks that `skillchecker.llm` was never imported.
+- The Hermes golden test, described above.
+
+## Later
+
+Each item needs its own design change before it ships.
+
+- **More hosts.** Each needs a reproducible index:
+  - `spec`: [`to_prompt`](https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/prompt.py)
+    in the reference library at the profile's commit renders `<available_skills>` with each
+    skill's absolute `location`, so the index depends on where the files are.
+  - `codex`: [`render.rs`](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/ext/skills/src/render.rs)
+    at `rust-v0.174.0` sizes the listing from a character budget and the context window.
+  - `claude-code`: the [skills docs](https://code.claude.com/docs/en/skills) say the listing
+    budget "scales at 1% of the model's context window", descriptions are dropped "starting
+    with the skills you invoke least", and the 1,536-character cap "is configurable with
+    `skillListingMaxDescChars`". The listing depends on settings and usage history.
+  - `copilot`, `vscode`: not researched yet.
+- **A Copilot CLI provider** for the Actions token, with its limits stated: an agent system
+  prompt around ours, no sampling settings, billed to the seat or the organization. Before
+  adding it, measure how far its routing differs from the direct API on the same requests.
+- **Request generation** (`eval trigger generate`). Open problems: a skill body can repeat its
+  description, so generated requests can echo the wording under test; a no-skill request
+  written from skill names alone is not checked to need no skill; and the generator reads
+  untrusted skill text.
+- **A non-regression gate**: a predeclared margin, a paired confidence bound and a held-out
+  corpus.
+- **`security --judge`.** Its verdict stays advisory: it never changes the exit code and never
+  changes or hides a lint finding. The judge must never have tools, browsing or code execution,
+  on the client or the endpoint, or see secrets or files outside the skill under review. The
+  rubric goes in the system text and the skill in a separate user message, inside a delimiter
+  that the code checks is absent from the text. That prevents delimiter collision, not
+  persuasion. The verdict is one value from a fixed set, and anything else is an abstention.
+  Tests with hostile skill text and abstention come before any judge gate. Cisco
+  skill-scanner's
+  [published results](https://github.com/cisco-ai-defense/skill-scanner/blob/863c097d63e23f487390ee707b674cfc59caa606/docs/reference/measured-results.md)
+  on MaliciousSkillBench's source-disjoint split (839 malicious, 545 benign) are a reference
+  for a different system: "Rules + judge, `balanced`" at "66.7% / 15.4%" and "Judge alone" at
+  "65.9% / 12.5%" (MEDIUM+ recall / false-positive rate).
+- **Azure OpenAI** (v1 with a fixed auth mode per endpoint, and classic deployment routes),
+  Amazon Bedrock, Google Vertex AI.
+
+## Out of scope
+
+- Any model call from `lint`, the GitHub Action or the Azure Pipelines template.
+- A model result as a default CI gate.
+- Streaming, tool calling, embeddings, images, and multi-turn routing (only the first user
+  message is routed).
+- Writing or tuning descriptions automatically.
+- Money cost estimates.
+
+## Delivery
+
+Each step works and is tested on its own:
+
+1. The layer: endpoints, transport rules, the three adapters, outcomes, retries, deadlines,
+   the request ceiling, the scrubber and accounting, with no command. Tests against the local
+   server.
+2. `eval trigger` with trust checks, the visible-skill walk and quarantine call, the Hermes
+   renderer and its golden test, the manifest and run directory, scoring, the gate and the
+   reports.
+
+## Open questions
+
+1. **Ollama and `store`.** Ollama's `/v1/responses` field list does not name `store`. Does it
+   ignore the field or reject it? Not measured.
+2. **Output cap.** Is 8192 enough for a router that thinks by default, such as a Claude 5
+   model? Not measured. The truncated count in the report answers it per run.
+3. **Gate defaults.** Are alpha `0.05`, `0.05` and `0.0` right, or should the gate have no
+   defaults and be required on the command line?
