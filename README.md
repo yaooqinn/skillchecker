@@ -98,8 +98,8 @@ With a format other than `github`, the action stops workflow commands while the 
 (`::stop-commands::` with a random token), so no line of a JSON or SARIF report runs as a
 command.
 
-The step output `exit-code` holds the command line's exit code (`0`, `1` or `2`), so a later
-step can tell findings from bad input.
+The step output `exit-code` holds the command line's exit code (`0`, `1` or `2`), or `2` if
+installation fails, so a later step can tell findings from errors.
 
 The action installs itself into a fresh private virtual environment, so it does not change the
 job's Python packages. It runs Python in isolated mode, so modules in your checkout cannot
@@ -330,9 +330,7 @@ entry without a reason is an error (`repo.baseline-reason`) and hides nothing.
 - The `spec` name checks do not apply the NFKC normalization and surrounding-space stripping
   the reference validator applies before its length check and its directory comparison.
 - A rule's `source` must not be empty, but is not checked to be a link.
-- Windows is not supported. CI runs on Linux only; macOS is not tested.
-- If the action's install step fails, for example with no Python 3.10 or later and
-  `setup-python: false`, the step fails and `exit-code` is empty, not `2`.
+- Windows is not supported. CI runs on Linux and macOS.
 - Not covered yet: Claude Code subagents, Copilot in VS Code and in the cloud agent, host
   rules for `AGENTS.md`, Copilot rules for `SKILL.md` fields, and skills in user home
   directories.

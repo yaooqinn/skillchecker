@@ -29,8 +29,8 @@ inputs:
 
 outputs:
   exit-code:
-    description: The skillchecker exit code. 0 no finding at fail-on, 1 findings, 2 bad input.
-    value: ${{ steps.run.outputs.exit-code }}
+    description: The skillchecker exit code. 0 no finding at fail-on, 1 findings, 2 bad input or install failure.
+    value: ${{ steps.run.outputs.exit-code || steps.install.outputs.exit-code }}
 
 runs:
   using: composite
@@ -41,8 +41,10 @@ runs:
         python-version: ${{ inputs.python-version }}
 
     - name: Install skillchecker
+      id: install
       shell: bash
       run: |
+        trap 'status=$?; if [ "$status" -ne 0 ]; then echo "exit-code=2" >> "$GITHUB_OUTPUT"; fi' EXIT
         # Not tested on Windows, where Python and Git Bash differ in line endings and drives.
         if [ "$RUNNER_OS" = Windows ]; then
           echo "::error::skillchecker does not support Windows runners yet"

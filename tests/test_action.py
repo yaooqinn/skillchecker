@@ -119,6 +119,17 @@ def test_install_without_a_usable_python_reports_exit_code_2(tmp_path):
     assert (tmp_path / "github_output").read_text() == "exit-code=2\n"
 
 
+def test_install_failure_after_python_selection_reports_exit_code_2(tmp_path):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    python = bindir / "python"
+    python.write_text('#!/bin/sh\n[ "$2" = "-c" ] && exit 0\nexit 1\n')
+    python.chmod(0o755)
+    proc = _step("Install skillchecker", tmp_path, {"PATH": f"{bindir}:/usr/bin:/bin"}, tmp_path)
+    assert proc.returncode != 0
+    assert (tmp_path / "github_output").read_text() == "exit-code=2\n"
+
+
 def _run(tmp_path: Path, paths: str, cwd: Path = REPO, fmt: str = "text",
          fail_on: str = "error") -> subprocess.CompletedProcess:
     env = {"PATH": os.environ["PATH"], "SKILLCHECKER_PYTHON": sys.executable,
