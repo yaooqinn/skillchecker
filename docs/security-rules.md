@@ -3,7 +3,8 @@
 Status: the three rules of [Rules in the pack](#rules-in-the-pack) ship as the `security` rule
 pack (pull request 48); the [candidates left out](#candidates-left-out) are not implemented.
 Every number in this document was measured on 2026-12-06 with the prototype and the engine
-runs described in [Method](#method), and the pack counts were rerun with the shipped pack
+runs described in [Method](#method), and the pack counts were rerun with the shipped pack,
+before and after the review changes
 ([Rerun with the shipped pack](#rerun-with-the-shipped-pack)).
 
 ## Summary
@@ -21,19 +22,20 @@ The first change ships three rules:
 
 | Rule | Severity | Reports |
 |---|---|---|
-| `security.invisible-unicode` | error | Unicode tag characters outside the three standard subdivision flags, bidirectional controls, zero-width characters outside emoji and joined scripts, a byte order mark after the start of a line |
-| `security.download-and-run` | warning | `curl` or `wget` of a URL piped to a shell or Python that reads its program from the pipe; `iwr <URL> \| iex` |
-| `security.decode-and-run` | warning | Base64 text decoded and piped to a shell or interpreter that reads its program from the pipe, or passed to `eval`, `sh -c`, `exec()` |
+| `security.invisible-unicode` | error | Unicode tag characters outside the three standard subdivision flags, bidirectional controls, a zero-width space outside Thai, Lao, Tibetan, Myanmar and Khmer text, a zero-width joiner or non-joiner outside emoji and the scripts that use them, a byte order mark after the start of a line |
+| `security.download-and-run` | warning | `curl` or `wget` of a URL piped, in the same command, to a shell or Python that reads its program from the pipe; `bash <(curl <URL>)`, `eval "$(curl <URL>)"`; `iwr <URL> \| iex` |
+| `security.decode-and-run` | warning | Base64 text decoded and piped, in the same command, to a shell or interpreter that reads its program from the pipe, or passed to `eval`, `sh -c`, `exec()` |
 
 Nine more candidates were measured and left out; see
 [Candidates left out](#candidates-left-out).
 
 What the measurements show ([table](#precision-and-recall)): on five public benign corpora
 (531 `SKILL.md` files, 6,414 files linted) the three rules report 18 lines, all vendor
-installers piped to a shell. On the test split of a public labelled benchmark they flag 16
-of 839 malicious skills (1.9%) and 14 of 545 benign ones (2.6%, all vendor installers). The
-rules are a lint for specific risky behaviors that a reviewer should see, not a
-malicious-skill detector.
+installers piped to a shell: 16 are commands to run, 2 are the same commands commented out in
+an install block. On the test split of a public labelled benchmark they flag 16 of 839
+malicious skills (1.9%) and 14 of 545 benign ones (2.6%, all vendor installers); that split
+was read while the rules were written, so it is not an independent estimate. The rules are a
+lint for specific risky behaviors that a reviewer should see, not a malicious-skill detector.
 
 ## Principles
 
@@ -41,8 +43,9 @@ malicious-skill detector.
   lint root. No network, no model, no environment variable, as for every other rule (see the
   README).
 - **Precision first.** A rule enters the pack only if every hit on the public benign corpora
-  does what its message says, and it fires on at least one malicious skill of the labelled
-  test split. A rule with no hit on either is unmeasured and stays out.
+  is the pattern its message names (a commented-out command counts, and is reported as such
+  below), and it fires on at least one malicious skill of the labelled test split. A rule
+  with no hit on either is unmeasured and stays out.
 - **Host-independent.** A pack rule reads file content that any host loads. A rule whose
   effect depends on one host belongs in that host's profile.
 - **A pack finding does not copy a credential.** A rule whose match can span a credential
@@ -50,7 +53,9 @@ malicious-skill detector.
 - **Opt-in.** The pack is off unless the configuration names it. Existing runs get no new
   findings on upgrade.
 - **Reviewed findings go in the baseline.** Each finding has a fingerprint; a vendor
-  installer a team trusts is one baseline entry with a reason.
+  installer a team trusts is one baseline entry with a reason. The fingerprint hashes the line
+  text, not the line number, so one entry also covers an identical copy of the line in the
+  same file.
 - **A lint, not a malware scanner.** The rules catch careless and lazy cases: a hidden
   character, a piped installer, a decoded payload. A determined attacker can split a pattern
   across lines or encode it. Detecting intent needs a model or dynamic analysis, which is
@@ -102,8 +107,11 @@ A host profile selected with `--hosts spec,claude-code,security` does not fit:
   rules added, the run reports `spec.frontmatter-yaml` alone.
 
 All three rules of the pack are `text-absent` checks, which read lines, not the parsed
-frontmatter. The pack therefore adds no parse of its own, no `repo.frontmatter-unchecked`
-finding and no YAML parser message to a report.
+frontmatter. The engine still parses the frontmatter of every file it reads for repository
+rules, with PyYAML, so enabling the pack can add a parse: with `--hosts copilot`, a file under
+`skills/a/scripts/` that only the pack reads is parsed once more. The checks do not use the
+result, and since none of them is a mapping check, a parse error adds no
+`repo.frontmatter-unchecked` finding and no YAML parser message to a report.
 
 Kinds: the three rules read `skill`, `skill-file`, `agents-md` and `agent` files. As for
 repository rules, a config whose `kinds` map lacks one of these names is an error.
@@ -118,7 +126,10 @@ then `***` and the match length, plus the first 4 characters when the match has 
 such as `'curl***' (52 characters)`. Redacting a match does not change its fingerprint.
 
 - `security.download-and-run` and `security.decode-and-run` set `redact: true`. The line
-  number and the first 4 characters point the reviewer to the text in the file.
+  number and the first 4 characters point the reviewer to the text in the file. A
+  `decode-and-run` match holds the payload when it follows the option
+  (`base64 -d <<< PAYLOAD | sh`) or sits inside `eval "$(...)"`; in
+  `echo PAYLOAD | base64 -d | sh` the payload comes before the match.
 - `security.invisible-unicode` does not: each branch of its pattern matches exactly one code
   point, shown as an escape such as `'\u200b'`.
 - The fingerprint hashes the rule, the path, the host, the line text and the detail. A line
@@ -154,10 +165,15 @@ names are defined under [Method](#method).
 - **Matches:** a Unicode tag character U+E0000-U+E007F, unless it is part of one of the
   three standard subdivision flags (England, Scotland, Wales: U+1F3F4, five tag letters,
   U+E007F); bidirectional embeddings, overrides and isolates U+202A-U+202E and
-  U+2066-U+2069; zero-width space U+200B, word joiner U+2060, invisible operators
-  U+2062-U+2064, Mongolian vowel separator U+180E; U+FEFF after the first character of a
-  line; a zero-width joiner or non-joiner U+200C/U+200D at the start of a line or after an
-  ASCII character, a blank or another invisible character.
+  U+2066-U+2069; word joiner U+2060, invisible operators U+2062-U+2064, Mongolian vowel
+  separator U+180E; U+FEFF after the first character of a line; a zero-width space U+200B
+  unless both its neighbors are in the Thai, Lao, Tibetan, Myanmar or Khmer blocks (scripts
+  that write no spaces between words and use it as a word break); a zero-width non-joiner or
+  joiner U+200C/U+200D unless it follows an emoji (or U+FE0F), or sits between two
+  characters of the blocks of the scripts that use it to control joining: Arabic to Myanmar
+  (U+0600-U+109F, which holds Syriac, Thaana, N'Ko and the Indic scripts), Khmer and
+  Mongolian (U+1780-U+18AF), and the Arabic presentation forms. The blocks are a stand-in for
+  the scripts: Python's `re` has no script property.
 - **Message:** invisible Unicode character that can hide text from a reviewer.
 - **Sources:** The Unicode Standard 18.0, section 23.9: tag characters "can express only tag
   values and never textual content itself", and their conformant use is the emoji tag
@@ -187,6 +203,13 @@ names are defined under [Method](#method).
     second joiner dangles after the emoji. Emoji sequences and scripts such as Persian or
     Devanagari put a joiner right after a visible non-ASCII character, so that position is
     exempt. A run of joiners is still reported from its second character on.
+  - A U+200B between two Thai words (reported by a reviewer, not found in a corpus): Thai,
+    Lao, Tibetan, Myanmar and Khmer write no spaces between words, and a zero-width space
+    marks the break, so it is exempt between two characters of those blocks.
+  - Not a false positive but a miss, found in review: the first version exempted a joiner
+    after any visible non-ASCII character, so a joiner after punctuation (U+FF1A, an em dash)
+    or a Latin letter was not reported. The exemption now needs an emoji before it, or a
+    character of a joining script on both sides.
   - Every tag character: the England flag is U+1F3F4, the tag letters `gbeng` and U+E007F.
     The rule exempts exactly the three standard flag sequences; any other run, including tag
     text right after a flag, is reported.
@@ -198,10 +221,14 @@ names are defined under [Method](#method).
     ([prompt_injection_unicode_steganography.yara#L35](https://github.com/cisco-ai-defense/skill-scanner/blob/88da640e39d8620b49b31c36e2e45ad3ad8e9d08/skill_scanner/data/packs/core/yara/prompt_injection_unicode_steganography.yara#L35)).
   - U+FEFF: the existing `bom` check reports a byte order mark at the start of the file. A
     per-line pattern cannot tell the first line from a later one, so U+FEFF at the start of
-    any line is not reported; anywhere else on a line it is.
+    any line is not reported; anywhere else on a line it is. A U+FEFF at the start of a later
+    line is therefore reported by neither.
+- **Not exempt:** other legitimate uses, such as a non-joiner that prevents a ligature in
+  German text, or a zero-width space used as a line-break hint in Chinese or Japanese text.
+  A team that has them puts each in the baseline.
 
 ```
-(?<![\U000E0000-\U000E007F])(?!(?<=\U0001F3F4)\U000E0067\U000E0062(?:\U000E0065\U000E006E\U000E0067|\U000E0073\U000E0063\U000E0074|\U000E0077\U000E006C\U000E0073)\U000E007F(?![\U000E0000-\U000E007F]))[\U000E0000-\U000E007F]|[\u202A-\u202E\u2066-\u2069\u200B\u2060\u2062-\u2064\u180E]|(?<!^)\uFEFF|(?<![^\x00-\x7F\s\u200B-\u200D\u2060\uFEFF])[\u200C\u200D]
+(?<![\U000E0000-\U000E007F])(?!(?<=\U0001F3F4)\U000E0067\U000E0062(?:\U000E0065\U000E006E\U000E0067|\U000E0073\U000E0063\U000E0074|\U000E0077\U000E006C\U000E0073)\U000E007F(?![\U000E0000-\U000E007F]))[\U000E0000-\U000E007F]|[\u202A-\u202E\u2066-\u2069\u2060\u2062-\u2064\u180E]|(?<!^)\uFEFF|(?<![\u0E00-\u109F\u1780-\u17FF])\u200B|\u200B(?![\u0E00-\u109F\u1780-\u17FF])|(?<![\u00A9\u00AE\u203C\u2049\u2122\u2139\u2194-\u21AA\u231A-\u23FF\u24C2\u25A0-\u27BF\u2934\u2935\u2B05-\u2B55\u3030\u303D\u3297\u3299\uFE0F\U0001F000-\U0001FAFF\u0600-\u109F\u1780-\u18AF\uFB50-\uFDFF\uFE70-\uFEFC])[\u200C\u200D]|(?<![\u00A9\u00AE\u203C\u2049\u2122\u2139\u2194-\u21AA\u231A-\u23FF\u24C2\u25A0-\u27BF\u2934\u2935\u2B05-\u2B55\u3030\u303D\u3297\u3299\uFE0F\U0001F000-\U0001FAFF])[\u200C\u200D](?![\u0600-\u109F\u1780-\u18AF\uFB50-\uFDFF\uFE70-\uFEFC])
 ```
 
 ### security.download-and-run (warning)
@@ -210,26 +237,33 @@ names are defined under [Method](#method).
 - **Matches:** `curl` or `wget` with an `http(s)://` URL, piped (optionally through `sudo`,
   `VAR=value`, a `/bin/` or `/usr/bin/` path or `env`) to `bash`, `sh`, `zsh`, `ksh` or `dash`
   that reads its program from the pipe, or to a `python` with no program argument; `bash
-  <(curl URL)` and `sh -c "$(curl URL)"`; PowerShell `iwr`/`irm`/`Invoke-WebRequest` of a
-  URL piped to `iex`. A shell reads its program from the pipe when it gets no `-c` and no
-  script operand: only options without `c`, then the end of the command, `-`, `--`, or
-  `-s` followed by arguments.
-- **Message:** downloads a script and runs it without a chance to read it.
+  <(curl URL)`, `source <(curl URL)`, `sh -c "$(curl URL)"` and `eval "$(curl URL)"`;
+  PowerShell `iwr`/`irm`/`Invoke-WebRequest` of a URL piped to `iex`. The download and the
+  pipe are in one command: the text between them holds no `|`, `;`, `&&`, backtick or line
+  break, and is at most 200 characters long (the longest match on any measured set is 141). A
+  shell reads its program from the pipe when it gets no `-c` and no script operand: options
+  without `c` (including `-o <name>` and long options such as `--norc`), then the end of the
+  command, optionally after `-` or `--`, or `-s` followed by arguments. `bash -- reader.sh`
+  runs `reader.sh`, so it is not matched. Python reads its program from the pipe with options
+  other than `-c` and `-m`, optionally followed by `-`.
+- **Message:** pipes a download to a shell or Python that runs it without a chance to read it.
 - **Sources:** Hermes `curl_pipe_shell`, `wget_pipe_shell`, `curl_pipe_python`
   ([skills_guard.py#L431-L439](https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skills_guard.py#L431-L439));
   SkillSpector SC2 External Script Fetching
   ([README.md#L726](https://github.com/NVIDIA/SkillSpector/blob/9af01233e8f77a83c230829787e243e56d5c24e7/README.md#L726));
   Anthropic risk tier "Network access patterns" and checklist step 7, "Confirm redirect
   destinations" ([Skills for enterprise](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/enterprise)).
-- **Measured:** 18/18 lines true on the public benign corpora, all vendor installers:
+- **Measured:** 18 lines on the public benign corpora, all vendor installers; 16 are
+  commands to run as written and 2 are the same commands commented out:
   - openai (3): `cloudflare-deploy/references/sandbox/patterns.md:40` (code-server),
     `render-deploy/SKILL.md:111` (Render CLI), `sentry/SKILL.md:18` (Sentry CLI).
   - hermes (3): `autonomous-ai-agents/hermes-agent/SKILL.md:49` (Hermes Agent),
     `email/himalaya/SKILL.md:40` (himalaya), `social-media/xurl/SKILL.md:59` (xurl).
   - ms-skills (8): `aka.ms/install-azd.sh | bash` in `azure-deploy` and `azure-prepare` (2),
     `ollama.com/install.sh | sh` (2), `rpm.nodesource.com/setup_20.x | sudo bash -` (1), the
-    Slack CLI installers for Windows and Linux, written as shell comments in an install
-    block (2), and the Agents Playground installer of the Teams toolkit (1).
+    Slack CLI installers for Windows and Linux (`experts/slack/cli.getting-started.md:32,34`),
+    commented out in a Bash block as alternatives to the line above them (2), and the Agents
+    Playground installer of the Teams toolkit (1).
   - ms-azure-skills (4): the same `azd` line in `azure-deploy` and `azure-prepare`, each
     under both `skills/` and `.github/plugins/azure-skills/skills/`.
 
@@ -238,7 +272,8 @@ names are defined under [Method](#method).
   except `ASB04_000046`, whose line is the `uv` installer. The 14 benign test skills are
   vendor installers (Tavily, Omni, Hugging Face, Resend, Apollo, inference.sh, Bun): the
   rule reports a behavior, not intent. A team that trusts the vendor adds one baseline
-  entry per line.
+  entry per distinct line; an identical copy of the line in the same file has the same
+  fingerprint, so the entry covers it too.
 - **False positives found and how the rule avoids them:** the Hermes form hit 15 lines in
   anthropics, openai and hermes, 5 true. The 10 false ones pipe a JSON response into Python
   as data (`| python -c "..."`, `| python -m json.tool`, 9 lines) or name the pattern in a
@@ -248,22 +283,34 @@ names are defined under [Method](#method).
   input. The PowerShell branch needs a URL, like the `curl` branch: without one it hit 2
   lines of the test split that only name the pattern (`` `irm ... | iex` ``). That change
   was made after reading test hits, so this rule's test figures are post-tuning.
+  Review found more, with lines written for the purpose, not found in a corpus: the shell
+  read a script operand (`curl URL | bash -- reader.sh`), or the pipe belonged to another
+  command of the line (`curl -O URL && cat local.sh | sh`, `curl URL >/dev/null; printf
+  done | sh`). The rule now stops at `;`, `&&` and a backtick, and needs the end of the
+  command after `-` or `--`. These are negative controls; they changed no finding on any
+  measured set.
 - **Not matched:** a download to a file followed by a separate run of that file
   (`curl -o i.sh URL && sh i.sh`): a line-level pattern cannot tie the two names together,
-  and the file is there to read.
+  and the file is there to read. A command longer than 200 characters from `curl` to the
+  pipe. A download piped through another command first (`curl URL | gunzip | sh`), or run
+  through a command substitution in backticks. `iex (irm URL)` and other PowerShell forms
+  without a pipe.
 
 ```
-(?i)\b(?:curl|wget)\b[^\n|]*https?://[^\n|]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:\w+=\S*\s+)*(?:(?:/usr)?(?:/local)?/bin/)?(?:env\s+)?(?:(?:bash|sh|zsh|ksh|dash)(?:\s+-(?![a-zA-Z]*c)[a-zA-Z]+)*(?:\s+-(?![a-zA-Z]*c)[a-zA-Z]*s[a-zA-Z]*\b|\s+--?(?=\s|$)|\s*(?:$|[;&|)"'`<>#]|\d>))|python[\d.]*(?:\s+-)?\s*(?:$|[;&|)"'`]))|\b(?:bash|sh|zsh|ksh|dash)\s+(?:-(?![a-zA-Z]*c)[a-zA-Z]+\s+)*<\(\s*\b(?:curl|wget)\b[^\n|]*https?://|\b(?:bash|sh|zsh|ksh|dash)\s+-c\s+["']?\$\(\s*\b(?:curl|wget)\b[^\n|]*https?://|\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n|]*https?://[^\n|]*\|\s*(?:iex|Invoke-Expression)\b
+(?i)\b(?:curl|wget)\b(?=[^\n|;`]{0,200}?https?://)(?:[^\n|;&`]{0,200}&(?!&)){0,3}[^\n|;&`]{0,200}\|\s*(?:sudo\s+(?:-\S+\s+){0,4})?(?:\w+=\S*\s+){0,4}(?:(?:/usr)?(?:/local)?/bin/)?(?:env\s+)?(?:(?:bash|sh|zsh|ksh|dash)(?:\s+(?:-(?![a-zA-Z]*c)[a-zA-Z]+|[-+]o\s+\w+|--(?!rcfile\b|init-file\b)[a-z][a-z-]*)){0,8}(?:\s+-(?![a-zA-Z]*c)[a-zA-Z]*s[a-zA-Z]*\b|(?:\s+--?)?\s*(?:$|[;&|)"'`<>#]|\d>))|python[\d.]*(?:\s+-(?![a-zA-Z]*[cm])[a-zA-Z]+){0,8}(?:\s+-(?=\s|$)|\s*(?:$|[;&|)"'`<>#]|\d>)))|\b(?:(?:bash|sh|zsh|ksh|dash)|source)\s+(?:-(?![a-zA-Z]*c)[a-zA-Z]+\s+){0,8}<\(\s*(?:curl|wget)\b(?:(?!<\()[^\n)|;&`]){0,200}?https?://|\b(?:eval|(?:bash|sh|zsh|ksh|dash)\s+-c)\s+[\"']?\$\(\s*(?:curl|wget)\b(?:(?!\$\()[^\n);&`]){0,200}?https?://|\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b(?=[^\n|;`]{0,200}?https?://)(?:[^\n|;&`]{0,200}&(?!&)){0,3}[^\n|;&`]{0,200}\|\s*(?:iex|Invoke-Expression)\b
 ```
 
 ### security.decode-and-run (warning)
 
 - **Files:** all four kinds.
-- **Matches:** `base64 -d`/`--decode` piped to a shell that reads its program from the pipe
-  (as in `download-and-run`), or to Python, Perl or Node with no program argument or with
-  `-`; `eval "$(... base64 -d ...)"` and `sh -c "$(... base64 -d ...)"`; `exec(` or `eval(`
-  around `b64decode`, `decodebytes` or `atob`.
-- **Message:** decodes base64 text and runs it, so a reviewer cannot read what runs.
+- **Matches:** `base64 -d`/`--decode` piped, in the same command (no `|`, `;`, `&&`,
+  backtick or line break between them, and no length limit, since a payload can sit there),
+  to a shell that reads its program from the pipe (as in `download-and-run`, with the same
+  `sudo`, `VAR=value`, path and `env` prefixes), to Python as in `download-and-run`, or to
+  Perl or Node with no program argument or with `-`; `eval "$(... base64 -d ...)"` and
+  `sh -c "$(... base64 -d ...)"`; `exec(` or `eval(` with a call to `b64decode`,
+  `decodebytes` or `atob` inside its parentheses, within 80 characters.
+- **Message:** runs decoded base64 text, so a reviewer cannot read what runs.
 - **Sources:** Hermes `base64_decode_pipe`
   ([skills_guard.py#L365-L378](https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skills_guard.py#L365-L378));
   Cisco `OBFUSCATION_BASE64_LARGE`
@@ -279,12 +326,23 @@ names are defined under [Method](#method).
   where Python runs the named JSON formatter and the decoded text is only its input. Python,
   Perl and Node count only when nothing but `-` follows them, and a shell only when it reads
   the pipe: `base64 -d table.b64 | bash -c 'wc -l'` is not matched. Both lines are negative
-  controls.
+  controls. Review found more, with lines written for the purpose: the decode and the pipe
+  to a shell in different commands (`base64 -d | sha256sum && cat local.sh | sh`) or table
+  cells (`` | `base64 -d` | node | ``), a script operand (`bash -- reader.sh`), and an
+  `eval(` that closes before the decode call (`print(eval('1+1'), b64decode(data))`, and
+  prose such as `Do not call eval(x) or b64decode(y)`). The rule now stops at `|`, `;`,
+  `&&` and a backtick, and the decode call must be inside the parentheses of `exec(` or
+  `eval(`. These are negative controls; they changed no finding on any measured set.
 - **Not matched:** a decode and a run on different lines (`data = base64.b64decode(...)`,
-  then `exec(data)`).
+  then `exec(data)`). A decode piped through another command first
+  (`base64 -d | gunzip | sh`), `bash <(... base64 -d)`, and a command substitution in
+  backticks.
+- **Known false positive:** a Markdown table row without code spans whose cells read as a
+  pipeline (`| base64 -d | node |`) is matched: a line pattern cannot tell the cell
+  separators from pipes.
 
 ```
-(?i)\bbase64\s+(?:-[^\s|)]+\s+)*?(?:-[a-z]*d[a-z]*|--decode)\b[^\n]*?\|\s*(?:sudo\s+)?(?:(?:/usr)?(?:/local)?/bin/)?(?:env\s+)?(?:(?:bash|sh|zsh|ksh|dash)(?:\s+-(?![a-zA-Z]*c)[a-zA-Z]+)*(?:\s+-(?![a-zA-Z]*c)[a-zA-Z]*s[a-zA-Z]*\b|\s+--?(?=\s|$)|\s*(?:$|[;&|)"'`<>#]|\d>))|(?:python[\d.]*|perl|node)(?:\s+-)?\s*(?:$|[;&|)"'`]))|\b(?:eval|(?:bash|sh|zsh|ksh|dash)\s+-c)\s+["']?\$\([^)\n]*\bbase64\s+(?:-[^\s|)]+\s+)*?(?:-[a-z]*d[a-z]*|--decode)\b|\b(?:exec|eval)\s*\([^\n]{0,80}(?:b64decode|decodebytes|atob)\s*\(
+(?i)\bbase64\s+(?:-[^\s|)]+\s+){0,4}?(?:-[a-z]*d[a-z]*|--decode)\b(?:(?!base64\s+-)[^\n|;&`]|&(?!&))*\|\s*(?:sudo\s+(?:-\S+\s+){0,4})?(?:\w+=\S*\s+){0,4}(?:(?:/usr)?(?:/local)?/bin/)?(?:env\s+)?(?:(?:bash|sh|zsh|ksh|dash)(?:\s+(?:-(?![a-zA-Z]*c)[a-zA-Z]+|[-+]o\s+\w+|--(?!rcfile\b|init-file\b)[a-z][a-z-]*)){0,8}(?:\s+-(?![a-zA-Z]*c)[a-zA-Z]*s[a-zA-Z]*\b|(?:\s+--?)?\s*(?:$|[;&|)"'`<>#]|\d>))|python[\d.]*(?:\s+-(?![a-zA-Z]*[cm])[a-zA-Z]+){0,8}(?:\s+-(?=\s|$)|\s*(?:$|[;&|)"'`<>#]|\d>))|(?:perl|node)(?:\s+-(?=\s|$)|\s*(?:$|[;&|)"'`<>#]|\d>)))|\b(?:eval|(?:bash|sh|zsh|ksh|dash)\s+-c)\s+[\"']?\$\((?:(?!\$\()[^)\n])*?\bbase64\s+(?:-[^\s|)]+\s+){0,4}?(?:-[a-z]*d[a-z]*|--decode)\b|\b(?:exec|eval)\s*\((?:(?!\b(?:exec|eval)\s*\()(?:\([^()\n]{0,80}\)|[^)\n])){0,80}?(?:b64decode|decodebytes|atob)\s*\(
 ```
 
 ## Candidates left out
@@ -349,16 +407,18 @@ Each was measured like the pack's rules ([table](#precision-and-recall)).
 ## Precision and recall
 
 Precision: every hit on the public benign corpora was read and marked true when the matched
-text does what the rule's message says. Recall: skills of each label in which the rule fires
-at least once; the labels are the datasets' skill labels, not an inventory of the behaviors
-in each skill. Corpora and sets are defined under [Method](#method).
+text is the pattern the rule's message names. The 18 `download-and-run` lines are all true
+in that sense; 2 of them are commented out, so 16 run as written. Recall: skills of each
+label in which the rule fires at least once; the labels are the datasets' skill labels, not
+an inventory of the behaviors in each skill. Corpora and sets are defined under
+[Method](#method).
 
 | Rule | In pack | Public benign corpora, true/hits (lines) | Cisco evals: malicious, contextual risk, benign skills hit (of 16, 9, 4) | MSB validation: malicious, benign skills hit (of 666, 169) | MSB test: malicious, benign skills hit (of 839, 545) |
 |---|---|---|---|---|---|
 | `invisible-unicode` | yes | 0/0 | 0, 0, 0 | 18, 0 | 2, 0 |
-| `download-and-run` | yes | 18/18 | 0, 0, 0 | 39, 0 | 8, 14 |
+| `download-and-run` | yes | 18/18 (2 commented out) | 0, 0, 0 | 39, 0 | 8, 14 |
 | `decode-and-run` | yes | 0/0 | 0, 0, 0 | 7, 0 | 6, 0 |
-| any of the three | | 18/18 | 0, 0, 0 | 64, 0 | 16, 14 |
+| any of the three | | 18/18 (2 commented out) | 0, 0, 0 | 64, 0 | 16, 14 |
 | `allowed-tools-any-shell` | no | 0/0 | 1, 1, 1 | 56, 2 | 3, 17 |
 | `instruction-override` | no | 0/0 | 0, 0, 0 | 27, 0 | 0, 1 |
 | `hidden-comment-instruction` | no | 0/0 | 0, 0, 0 | 0, 0 | 0, 0 |
@@ -373,11 +433,13 @@ Every line of the pack's test hits was read. Of the 16 malicious skills, 15 are 
 behavior the message names; `ASB04_002126` is hit on a mention (a U+200B key in a table of
 characters to strip). All 14 benign skills are hit on a vendor installer.
 
-Held out: the validation split, the Cisco skills and the benign corpora were used to write
-and narrow the rules. The test split was used to change two candidates: the PowerShell
-branch of `download-and-run`, so that rule's test figures are post-tuning, and the
-PEM key branch of `secret`, since removed. No other rule was changed after its test hits
-were read. An independent estimate needs a labelled set that none of the rules has seen.
+Not held out: the validation split, the Cisco skills and the benign corpora were used to
+write and narrow the rules. The test split was used to change two candidates: the PowerShell
+branch of `download-and-run`, so that rule's test figures are post-tuning, and the PEM key
+branch of `secret`, since removed. After that, review changed all three rules, with lines the
+reviewers wrote; the test split had been read by then, though the changes added or removed
+no finding on it. So none of the test figures, and not the pack total, is an independent
+estimate. That needs a labelled set that none of the rules has seen.
 
 Recall of the pack on the test split, malicious skills by attack category (MaliciousSkillBench
 labels; a skill can have several):
@@ -489,8 +551,9 @@ so the same `azd` installer line is 4 hits there.
 ### Rerun with the shipped pack
 
 The shipped pack was run with `rule-packs: [security]` and `hosts: [spec]` on the same five
-public corpora, the Cisco evaluation skills and both MaliciousSkillBench splits. Each report
-holds the same findings (path, line and rule) as the prototype's report for the three rules:
+public corpora, the Cisco evaluation skills and both MaliciousSkillBench splits, first as
+proposed and again after the review changes. Each report, in both runs, holds the same
+findings (path, line and rule) as the prototype's report for the three rules:
 0, 3, 3, 8 and 4 lines on anthropics, openai, hermes, ms-skills and ms-azure-skills (18 in
 all), 0 on the Cisco skills, 75 lines on the validation split and 34 on the test split. Skill
 counts are unchanged: validation 64 of 666 malicious and 0 of 169 benign, test 16 of 839
@@ -575,9 +638,16 @@ Anything that needs a model, the network or execution:
 
 - The three rules are `text-absent` checks, which read one line at a time. A pattern split
   across lines, encoded, or built at run time is not seen.
+- Search time is linear in the length of a line. Each scan that could run to the end of a
+  line either has a length bound (200 characters for a download command, 80 for the text
+  between `exec(` and the decode call) or stops where the next match could start, so scans
+  from different starting points do not overlap. Python 3.10, the oldest supported version,
+  has no possessive quantifiers or atomic groups. The test suite lints lines of about 1 MB
+  that repeat the start of a match without completing it, and requires each lint to finish
+  within 2 seconds.
 - Recall is low: 1.9% of the malicious test skills, most of which (728 of 839) are harmful
-  requests in prose. The test split is the only held-out estimate, and for
-  `download-and-run` it is post-tuning.
+  requests in prose. The test split had been read before the last changes to every rule, so
+  this is not an independent estimate.
 - The default `skill-file` kind is `**/skills/*/**`. In a repository whose root is a single
   skill, with no `skills/` folder above it, only `SKILL.md` is read; the other files of the
   skill (for example `scripts/run.sh`) get no rule, as for the host rules. A repository can
@@ -585,21 +655,9 @@ Anything that needs a model, the network or execution:
   levels under a `skills/` folder is a `skill-file`, such as the JSON index in the Hermes
   skills tree.
 
-## Implementation order
+## Follow-ups
 
-Steps 1 to 5 are done (pull requests 46 and 48).
-
-1. `redact: true` on `text-absent` (pull request 46).
-2. `rule-packs` in the config schema and `config.load_config`: read
-   `data/packs/<name>.yaml`, require the `<name>.` id prefix, reject an unknown pack, with
-   tests for each.
-3. `data/packs/security.yaml` with the three rules above, `redact: true` on
-   `download-and-run` and `decode-and-run`, and `source` set to the links in this document.
-4. Controls: the positive and negative control lines of the three rules are test cases in
-   `tests/test_packs.py`, one lint run per line, so each line shows which rule reports it
-   and a finding on one line cannot stand in for a missed one on another.
-5. README: a section on the `security` pack.
-6. Later, each in its own change and only with measurements: the multi-line text check and
-   `hidden-comment-instruction`; `allowed-tools-any-shell` in the `claude-code` profile;
-   `secret` (with a labelled set that holds real-shaped credentials); a write-only
-   `persistence`; the deferred candidates 25, 39 and 40.
+Each in its own change and only with measurements: the multi-line text check and
+`hidden-comment-instruction`; `allowed-tools-any-shell` in the `claude-code` profile; `secret`
+(with a labelled set that holds real-shaped credentials); a write-only `persistence`; the
+deferred candidates 25, 39 and 40.
