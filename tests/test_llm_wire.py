@@ -1,0 +1,267 @@
+"""The three wire formats against a local server: request shape, and every call outcome."""
+import json
+
+import pytest
+
+from llm_fake import FakeClient
+from llm_server import Reply, Server, recorded
+from skillchecker.llm.client import Client, Endpoint
+from skillchecker.llm.transport import (Attempts, BaseURL, Keyring, Policy, ProtocolError,
+                                        SetupError)
+from skillchecker.llm.wire import Kind, Usage, Wire, parse_skills
+
+pytestmark = pytest.mark.usefixtures("no_network")
+
+KEY = "sk-test-key-0123456789abcdef"
+SYSTEM = "## Skills\n<available_skills>\n  - release-notes: Draft notes\n</available_skills>"
+USER = "Draft the notes for 2.3 from the merged PRs, résumé ✓"
+CAP = {Wire.OPENAI_RESPONSES: None, Wire.OPENAI_CHAT: "max_tokens", Wire.ANTHROPIC: None}
+
+
+def make_client(server: Server, wire: Wire, monkeypatch, *, cap=None, key_var="TEST_LLM_KEY",
+                attempts=None, max_output_tokens=8192, retries=3, waits=None) -> Client:
+    monkeypatch.setenv("TEST_LLM_KEY", KEY)
+    endpoint = Endpoint("local", wire, BaseURL.parse(server.url + "/v1"), key_var,
+                        cap or CAP[wire])
+    return Client(endpoint, "test-model", Keyring(), attempts or Attempts(),
+                  policy=Policy(retries=retries), max_output_tokens=max_output_tokens,
+                  sleep=(waits if waits is not None else []).append)
+
+
+def call_with(wire: Wire, reply: Reply, monkeypatch, **kwargs):
+    with Server([reply]) as server:
+        outcome = make_client(server, wire, monkeypatch, **kwargs).call(SYSTEM, USER)
+    return outcome, server.requests
+
+
+# Request shape
+
+@pytest.mark.parametrize("wire, cap, path, body", [
+    (Wire.OPENAI_RESPONSES, None, "/v1/responses",
+     {"model": "test-model", "instructions": SYSTEM, "input": USER, "store": False,
+      "max_output_tokens": 8192}),
+    (Wire.OPENAI_CHAT, "max_tokens", "/v1/chat/completions",
+     {"model": "test-model", "messages": [{"role": "system", "content": SYSTEM},
+                                          {"role": "user", "content": USER}],
+      "max_tokens": 8192}),
+    (Wire.OPENAI_CHAT, "max_completion_tokens", "/v1/chat/completions",
+     {"model": "test-model", "messages": [{"role": "system", "content": SYSTEM},
+                                          {"role": "user", "content": USER}],
+      "max_completion_tokens": 8192}),
+    (Wire.ANTHROPIC, None, "/v1/messages",
+     {"model": "test-model", "system": SYSTEM, "messages": [{"role": "user", "content": USER}],
+      "max_tokens": 8192}),
+])
+def test_each_wire_posts_utf8_json_with_the_cap_and_no_sampling_fields(monkeypatch, wire, cap,
+                                                                        path, body):
+    name = {Wire.OPENAI_RESPONSES: "openai-responses", Wire.OPENAI_CHAT: "openai-chat",
+            Wire.ANTHROPIC: "anthropic"}[wire]
+    monkeypatch.delenv("ANTHROPIC_WORKSPACE_ID", raising=False)
+    _, requests = call_with(wire, Reply(body=recorded(f"{name}/answer")), monkeypatch, cap=cap)
+    (request,) = requests
+    assert (request.method, request.path) == ("POST", path)
+    assert request.headers["content-type"] == "application/json"
+    assert request.headers["authorization"] == f"Bearer {KEY}"
+    # The whole body: any sampling, seed, thinking or tools field would make it differ.
+    assert json.loads(request.body.decode("utf-8")) == body
+    if wire is Wire.ANTHROPIC:
+        assert request.headers["anthropic-version"] == "2026-10-21"
+    assert "anthropic-workspace-id" not in request.headers
+    assert "x-api-key" not in request.headers
+
+
+def test_the_output_cap_is_the_callers_value(monkeypatch):
+    _, (request,) = call_with(Wire.ANTHROPIC, Reply(body=recorded("anthropic/answer")),
+                              monkeypatch, max_output_tokens=512)
+    assert request.json()["max_tokens"] == 512
+
+
+def test_anthropic_sends_the_workspace_header_when_its_variable_is_set(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_WORKSPACE_ID", "wrkspc_01")
+    _, (request,) = call_with(Wire.ANTHROPIC, Reply(body=recorded("anthropic/answer")),
+                              monkeypatch)
+    assert request.headers["anthropic-workspace-id"] == "wrkspc_01"
+
+
+def test_an_empty_workspace_variable_is_an_error_before_any_call(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_WORKSPACE_ID", "")
+    with Server([]) as server, pytest.raises(SetupError, match="ANTHROPIC_WORKSPACE_ID"):
+        make_client(server, Wire.ANTHROPIC, monkeypatch)
+    assert server.requests == []
+
+
+def test_an_endpoint_without_a_key_variable_sends_no_authorization(monkeypatch):
+    _, (request,) = call_with(Wire.OPENAI_CHAT, Reply(body=recorded("openai-chat/answer")),
+                              monkeypatch, key_var=None)
+    assert "authorization" not in request.headers
+
+
+def test_openai_chat_without_a_cap_field_is_an_error(monkeypatch):
+    with pytest.raises(SetupError, match="cap"):
+        Endpoint("local", Wire.OPENAI_CHAT, BaseURL.parse("http://127.0.0.1:1/v1"), None, None)
+
+
+@pytest.mark.parametrize("wire, cap", [
+    (Wire.OPENAI_RESPONSES, "max_tokens"), (Wire.ANTHROPIC, "max_tokens"),
+    (Wire.OPENAI_CHAT, "max_output_tokens")])
+def test_a_cap_field_the_wire_does_not_take_is_an_error(wire, cap):
+    with pytest.raises(SetupError, match="cap"):
+        Endpoint("local", wire, BaseURL.parse("http://127.0.0.1:1/v1"), None, cap)
+
+
+# Outcomes: answer, and the "no answer" kinds
+
+@pytest.mark.parametrize("fixture, model, usage", [
+    # Reasoning items and thinking blocks are skipped; text parts are joined.
+    ("openai-responses/answer", "gpt-6.2-astra-2026-11-20", Usage(1204, 236)),
+    ("openai-chat/answer", "llama3:8b", Usage(19, 10)),
+    ("anthropic/answer", "claude-opus-5-5-20261101", Usage(2095, 503)),
+])
+def test_an_answer_is_parsed_with_usage_and_the_returned_model(monkeypatch, fixture, model,
+                                                                 usage):
+    wire = Wire(fixture.split("/")[0])
+    outcome, requests = call_with(wire, Reply(body=recorded(fixture)), monkeypatch)
+    assert outcome.kind is Kind.ANSWER
+    assert outcome.skills == ("release-notes",)
+    assert outcome.text == '{"skills": ["release-notes"]}'
+    assert (outcome.model, outcome.usage) == (model, usage)
+    assert len(requests) == 1
+
+
+def test_usage_the_reply_does_not_carry_is_unknown_not_zero(monkeypatch):
+    outcome, _ = call_with(Wire.OPENAI_CHAT, Reply(body=recorded("openai-chat/no-usage")),
+                           monkeypatch)
+    assert outcome.kind is Kind.ANSWER
+    assert outcome.usage == Usage(None, None)
+
+
+@pytest.mark.parametrize("fixture", [
+    "openai-responses/incomplete-max-output-tokens",
+    "openai-chat/length",
+    "anthropic/max-tokens",
+    "anthropic/model-context-window-exceeded",
+])
+def test_a_truncated_reply_is_never_parsed_even_when_it_is_valid_json(monkeypatch, fixture):
+    outcome, requests = call_with(Wire(fixture.split("/")[0]), Reply(body=recorded(fixture)),
+                                  monkeypatch)
+    assert outcome.kind is Kind.TRUNCATED
+    assert outcome.skills is None
+    assert len(requests) == 1  # not retried
+
+
+@pytest.mark.parametrize("fixture", [
+    "openai-responses/refusal",
+    "openai-responses/incomplete-content-filter",
+    "openai-chat/refusal",
+    "openai-chat/content-filter",
+    "anthropic/refusal",
+])
+def test_a_refusal_is_its_own_outcome(monkeypatch, fixture):
+    outcome, requests = call_with(Wire(fixture.split("/")[0]), Reply(body=recorded(fixture)),
+                                  monkeypatch)
+    assert outcome.kind is Kind.REFUSAL
+    assert outcome.skills is None
+    assert len(requests) == 1
+
+
+def test_a_reply_text_that_does_not_parse_is_a_no_answer(monkeypatch):
+    envelope = recorded("openai-chat/answer")
+    envelope["choices"][0]["message"]["content"] = 'Sure! {"skills": ["release-notes"]}'
+    outcome, _ = call_with(Wire.OPENAI_CHAT, Reply(body=envelope), monkeypatch)
+    assert outcome.kind is Kind.PARSE
+    assert outcome.skills is None
+    assert outcome.text == 'Sure! {"skills": ["release-notes"]}'
+
+
+@pytest.mark.parametrize("text, skills", [
+    ('{"skills": ["a", "b"]}', ("a", "b")),
+    ('{"skills": []}', ()),
+    ('  \n{"skills": ["a"]}\n', ("a",)),
+    ('```json\n{"skills": ["a"]}\n```', ("a",)),
+    ('```\n{"skills": ["a"]}\n```\n', ("a",)),
+    # Everything else is a parse failure.
+    ('Sure: {"skills": ["a"]}', None),
+    ('{"skills": ["a"]} Done.', None),
+    ('```json\n{"skills": ["a"]}\n```\nDone.', None),
+    ('```json\n```json\n{"skills": ["a"]}\n```\n```', None),
+    ('{"skills": ["a"]', None),
+    ('["a"]', None),
+    ('{"skills": "a"}', None),
+    ('{"skills": ["a", 1]}', None),
+    ('{"skills": [null]}', None),
+    ('{"skill": ["a"]}', None),
+    ('{"skills": ["a"], "reason": "fits"}', None),
+    ("", None),
+])
+def test_reply_text_parsing(text, skills):
+    assert parse_skills(text) == skills
+
+
+# Protocol errors: never retried, never an outcome
+
+@pytest.mark.parametrize("fixture", [
+    "openai-responses/failed",
+    "openai-responses/in-progress",
+    "openai-responses/queued",
+    "openai-responses/incomplete-max-messages",
+    "openai-chat/tool-calls",
+    "anthropic/pause-turn",
+    "anthropic/tool-use",
+])
+def test_a_status_outside_the_outcome_table_is_a_protocol_error(monkeypatch, fixture):
+    with Server([Reply(body=recorded(fixture))] * 4) as server:
+        client = make_client(server, Wire(fixture.split("/")[0]), monkeypatch)
+        with pytest.raises(ProtocolError):
+            client.call(SYSTEM, USER)
+    assert len(server.requests) == 1
+
+
+@pytest.mark.parametrize("reply", [
+    # GitHub Models' retired endpoint answers any POST like this.
+    Reply(body=b"OK\r\n", headers={"Content-Type": "text/plain"}),
+    Reply(body=b'data: {"type": "response.created"}\n\n',
+          headers={"Content-Type": "text/event-stream"}),
+    Reply(body=b'{"skills": []}', headers={}),
+    Reply(body=b"<html>gateway</html>", headers={"Content-Type": "application/json"}),
+    Reply(body=b"\xff\xfe{}", headers={"Content-Type": "application/json"}),
+], ids=["text-plain-ok", "sse", "no-content-type", "not-json", "not-utf8"])
+def test_a_200_that_is_not_json_is_a_protocol_error(monkeypatch, reply):
+    with Server([reply] * 4) as server:
+        client = make_client(server, Wire.OPENAI_RESPONSES, monkeypatch)
+        with pytest.raises(ProtocolError):
+            client.call(SYSTEM, USER)
+    assert len(server.requests) == 1
+
+
+@pytest.mark.parametrize("wire, body", [
+    (Wire.OPENAI_RESPONSES, []),
+    (Wire.OPENAI_RESPONSES, {"status": "completed"}),
+    (Wire.OPENAI_RESPONSES, {"status": "completed", "output": [{"type": "message"}]}),
+    (Wire.OPENAI_RESPONSES, {"status": "completed", "output": [
+        {"type": "message", "content": [{"type": "output_text", "text": 7}]}]}),
+    (Wire.OPENAI_CHAT, {"choices": []}),
+    (Wire.OPENAI_CHAT, {"choices": [{"finish_reason": "stop"}]}),
+    (Wire.OPENAI_CHAT, {"choices": [{"finish_reason": "stop", "message": {"content": 7}}]}),
+    (Wire.ANTHROPIC, {"type": "message", "stop_reason": "end_turn"}),
+    (Wire.ANTHROPIC, {"type": "message", "stop_reason": "end_turn",
+                      "content": [{"type": "text"}]}),
+    (Wire.ANTHROPIC, recorded("anthropic/overloaded-error")),
+])
+def test_json_that_is_not_the_providers_envelope_is_a_protocol_error(monkeypatch, wire, body):
+    with Server([Reply(body=body)]) as server:
+        with pytest.raises(ProtocolError):
+            make_client(server, wire, monkeypatch).call(SYSTEM, USER)
+
+
+# The fake provider
+
+def test_the_fake_provider_answers_from_its_fixture_through_the_wire_parser():
+    fake = FakeClient(Wire.ANTHROPIC, {(SYSTEM, USER): recorded("anthropic/answer")})
+    outcome = fake.call(SYSTEM, USER)
+    assert (outcome.kind, outcome.skills) == (Kind.ANSWER, ("release-notes",))
+
+
+def test_the_fake_provider_fails_on_a_request_its_fixture_does_not_hold():
+    fake = FakeClient(Wire.ANTHROPIC, {(SYSTEM, USER): recorded("anthropic/answer")})
+    with pytest.raises(pytest.fail.Exception, match="no reply"):
+        fake.call(SYSTEM, "another request")
