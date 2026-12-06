@@ -200,6 +200,7 @@ Check types:
 | `duplicate-keys` | A frontmatter key that appears twice in one mapping. |
 | `links-exist` | Relative Markdown links in the body, outside fenced code and inline code, whose target does not exist. |
 | `bom` | A file that starts with a UTF-8 byte order mark. |
+| `symlink` | A file that is itself a symbolic link (a linked folder on its path does not count). |
 
 The `name-matches-dir` and `field-*` checks take an optional `coerce`, which reads the field the
 way a host's Python code does: `none` (default; a non-string value is skipped), `str`

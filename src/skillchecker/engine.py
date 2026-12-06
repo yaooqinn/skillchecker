@@ -155,6 +155,12 @@ def check_in_root(check: dict, ctx: Context) -> Iterator[Hit]:
     yield None, f"roots {', '.join(roots)}"
 
 
+def check_symlink(check: dict, ctx: Context) -> Iterator[Hit]:
+    # The file itself, not a linked folder on its way: hosts treat the two differently.
+    if os.path.islink(ctx.root / ctx.path):
+        yield None, "a symbolic link"
+
+
 def check_max_lines(check: dict, ctx: Context) -> Iterator[Hit]:
     count = len(ctx.doc.lines)
     if count > check["max"]:
@@ -315,6 +321,7 @@ CHECKS: dict[str, Callable[[dict, Context], Iterator[Hit]]] = {
     "frontmatter-closed": check_frontmatter_closed,
     "frontmatter-present": check_frontmatter_present,
     "bom": check_bom,
+    "symlink": check_symlink,
     "field-pattern": check_field_pattern,
     "field-max-length": check_field_max_length,
     "field-true": check_field_true,
