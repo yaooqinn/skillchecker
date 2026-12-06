@@ -36,3 +36,31 @@ def test_fingerprint_survives_a_line_shift(tree):
     root = tree({".agents/skills/a/SKILL.md": skill("a", "license: MIT", "platforms: [linux]")})
     [finding] = run(root, ["spec"])
     assert finding.line == 5 and finding.fingerprint == fp
+
+
+def test_an_entry_for_one_missing_field_does_not_hide_another(tree):
+    no_description = tree({".agents/skills/a/SKILL.md": "---\nname: a\n---\n# A\n"})
+    [finding] = run(no_description, ["spec"])
+    root = tree({".agents/skills/a/SKILL.md": "---\ndescription: Use when x.\n---\n# A\n",
+                 ".skillchecker.yaml": {"version": 1, "baseline": "baseline.yaml"},
+                 "baseline.yaml": f"entries:\n  - fingerprint: {finding.fingerprint}\n"
+                                  "    reason: reviewed\n"})
+    assert [f.message for f in run(root, ["spec"])] == [
+        "required field missing: 'name' is a required property"]
+
+
+def test_findings_on_one_line_have_distinct_fingerprints(tree):
+    root = tree({".agents/skills/a/SKILL.md":
+                 "---\n{name: a, description: Use when x., foo: 1, bar: 2}\n---\n# A\n"})
+    findings = run(root, ["spec"])
+    assert [f.id for f in findings] == ["spec.unknown-key", "spec.unknown-key"]
+    assert findings[0].fingerprint != findings[1].fingerprint
+
+
+def test_a_line_limit_fingerprint_survives_edits_to_the_text(tree):
+    prints = []
+    for body in ("x\n" * 497, "intro\n" + "y\n" * 520):
+        root = tree({".agents/skills/a/SKILL.md": skill("a", body=body)})
+        [finding] = run(root, ["spec"])
+        prints.append(finding.fingerprint)
+    assert prints[0] == prints[1]

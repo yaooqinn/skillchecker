@@ -52,7 +52,7 @@ A JSON finding looks like this (source shortened):
  "severity": "error",
  "source": "https://github.com/agentskills/agentskills/blob/83021e2.../docs/specification.mdx#L25-L32 (field table); ...",
  "message": "key not in the specification field table: 'platforms'",
- "fingerprint": "cea9becfa2099591"
+ "fingerprint": "c2c6b2fea0204d5c"
 }
 ```
 
@@ -243,13 +243,15 @@ A baseline hides findings you have reviewed. Each entry needs a reason.
 ```yaml
 # lint/baseline.yaml
 entries:
-  - fingerprint: cea9becfa2099591
+  - fingerprint: c2c6b2fea0204d5c
     reason: the legacy skill keeps this key until the next release
 ```
 
-Take the fingerprint from the JSON or SARIF output. It hashes the rule id, the path, the host
-and the text of the line, not the line number, so an entry still matches after edits above
-it. An entry without a reason is an error (`repo.baseline-reason`) and hides nothing.
+Take the fingerprint from the JSON or SARIF output. It hashes the rule id, the path, the host,
+the text of the line and the finding's detail, such as the missing key, but not the line
+number. So an entry still matches after edits above it, and does not hide a different finding
+on the same line. A line-limit finding hashes neither, so it survives edits to the file. An
+entry without a reason is an error (`repo.baseline-reason`) and hides nothing.
 
 ## Limitations
 

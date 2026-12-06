@@ -54,11 +54,15 @@ class Finding:
     fingerprint: str
 
     @staticmethod
-    def make(rule: Rule, path: str, line: int | None, lines: list[str], detail: str = "") -> "Finding":
-        # The fingerprint uses the text of the line, not its number, so a baseline entry
-        # survives edits above the finding.
-        text = lines[line - 1].strip() if line is not None and line <= len(lines) else ""
-        digest = hashlib.sha256("\0".join((rule.id, path, rule.host, text)).encode()).hexdigest()
+    def make(rule: Rule, path: str, line: int | None, lines: list[str], detail: str = "",
+             anchor: str | None = None) -> "Finding":
+        """`anchor` is what the fingerprint hashes besides the rule, path and host; by default
+        the text of the line and the detail. Not the line number, so a baseline entry survives
+        edits above the finding; the detail, so two findings on one line stay apart."""
+        if anchor is None:
+            text = lines[line - 1].strip() if line is not None and line <= len(lines) else ""
+            anchor = f"{text}\0{detail}"
+        digest = hashlib.sha256("\0".join((rule.id, path, rule.host, anchor)).encode()).hexdigest()
         message = f"{rule.message}: {detail}" if detail else rule.message
         return Finding(rule.id, path, line, rule.host, rule.severity, rule.source, message,
                        digest[:16])

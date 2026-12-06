@@ -65,7 +65,9 @@ class Context:
     root: Path
 
 
-Hit = tuple[int | None, str]  # (line or None, detail)
+# (line or None, detail), or (line, detail, fingerprint anchor) when the line text and the
+# detail would change with edits that do not change the finding (see Finding.make).
+Hit = tuple[int | None, str] | tuple[int | None, str, str]
 
 
 def _schema_errors(validator: Draft202012Validator, doc: Document,
@@ -119,7 +121,8 @@ def check_in_root(check: dict, ctx: Context) -> Iterator[Hit]:
 def check_max_lines(check: dict, ctx: Context) -> Iterator[Hit]:
     count = len(ctx.doc.lines)
     if count > check["max"]:
-        yield check["max"] + 1, f"{count} lines, limit {check['max']}"
+        # One per file: the anchor is empty, since the count and the text at the limit move.
+        yield check["max"] + 1, f"{count} lines, limit {check['max']}", ""
 
 
 def check_text_absent(check: dict, ctx: Context) -> Iterator[Hit]:
@@ -197,8 +200,8 @@ CHECKS: dict[str, Callable[[dict, Context], Iterator[Hit]]] = {
 def _run_checks(rules: tuple[Rule, ...], ctx: Context) -> Iterator[Finding]:
     for rule in rules:
         if rule.check is not None:
-            for line, detail in CHECKS[rule.check["type"]](rule.check, ctx):
-                yield Finding.make(rule, ctx.path, line, ctx.doc.lines, detail)
+            for hit in CHECKS[rule.check["type"]](rule.check, ctx):
+                yield Finding.make(rule, ctx.path, hit[0], ctx.doc.lines, *hit[1:])
 
 
 def _needs_mapping(rules: tuple[Rule, ...], schema: dict | None = None) -> bool:
