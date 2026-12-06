@@ -17,13 +17,17 @@ kinds:
       - id: host.copilot.agent-not-in-root
         severity: warning
         message: Copilot CLI does not load an agent outside .github/agents or .claude/agents
-        source: "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#custom-agent-locations (project agents: .github/agents and .claude/agents)"
-        check: {type: in-root, roots: [".github/agents/**", ".claude/agents/**"]}
+        source: "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#custom-agent-locations (project agents: .github/agents and .claude/agents, from the working directory up to the Git root)"
+        check: {type: in-root, roots: ["**/.github/agents/**", "**/.claude/agents/**"]}
       - id: host.copilot.agent-required-field
         severity: error
         message: description is required
         source: "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#custom-agent-frontmatter-fields (description is required)"
+      - id: host.copilot.agent-description-type
+        severity: error
+        message: description must be a string
+        source: "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#custom-agent-frontmatter-fields (description: string, required)"
       - id: host.copilot.agent-unknown-key
         severity: warning
         message: key not in the Copilot CLI agent fields; ignored with a warning
-        source: "Copilot CLI 1.0.121 'copilot help agents' (any other field is ignored with a warning); field table https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#custom-agent-frontmatter-fields"
+        source: "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#custom-agent-frontmatter-fields (field table); Copilot CLI 1.0.121 'copilot help agents' (the kebab-case spellings, and any other field is ignored with a warning)"

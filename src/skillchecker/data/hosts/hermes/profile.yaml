@@ -8,13 +8,13 @@ kinds:
       - id: host.hermes.not-in-root
         severity: warning
         message: Hermes does not load a project skill outside .hermes/skills or .agents/skills
-        source: "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L511-L517 (project roots .hermes/skills and .agents/skills); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/hermes.yaml#L12 (HM-ROOT)"
-        check: {type: in-root, roots: [".hermes/skills/*/SKILL.md", ".agents/skills/*/SKILL.md"]}
+        source: "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L511-L517 (project roots .hermes/skills and .agents/skills); https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L878-L887 (every depth below a root is walked); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/hermes.yaml#L12 (HM-ROOT)"
+        check: {type: in-root, roots: [".hermes/skills/*/**/SKILL.md", ".agents/skills/*/**/SKILL.md"]}
       - id: host.hermes.name-matches-dir
         severity: warning
         message: str(name) differs from the skill directory
-        source: "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_linter.py#L84-L90 (name-dir-mismatch on str(name); advisory)"
-        check: {type: name-matches-dir, coerce: str}
+        source: "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_linter.py#L84-L90 (name-dir-mismatch on str(name).strip(), skipped when empty; advisory)"
+        check: {type: name-matches-dir, coerce: str-strip}
       - id: host.hermes.missing-frontmatter
         severity: error
         message: SKILL.md must start with YAML frontmatter; rejected on write
@@ -33,7 +33,8 @@ kinds:
       - id: host.hermes.name-format
         severity: warning
         message: name must be lowercase letters, digits, hyphens and underscores
-        source: "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_linter.py#L84-L86 (name-format; advisory)"
+        source: "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_linter.py#L84-L87 (name-format on str(name).strip(), skipped when empty; advisory)"
+        check: {type: field-pattern, field: name, coerce: str-strip, pattern: "\\A(?:[a-z0-9][a-z0-9_-]*)?\\Z"}
       - id: host.hermes.required-field
         severity: error
         message: required field missing
@@ -41,12 +42,15 @@ kinds:
       - id: host.hermes.description-max-length
         severity: error
         message: description over 1,024 characters; rejected on write
-        source: "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_manager_tool.py#L162-L164 (description over 1,024 characters is rejected on write)"
+        source: "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_manager_tool.py#L162-L164 (str(description) over 1,024 characters is rejected on write)"
+        check: {type: field-max-length, field: description, coerce: str, max: 1024}
       - id: host.hermes.description-over-60
         severity: warning
         message: description over 60 characters; the skill index clips it
-        source: "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_linter.py#L93-L98 and https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L846 (limit 60; enforced on a new or changed description, tools/skill_manager_tool.py#L170-L182)"
+        source: "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_linter.py#L93-L98 and https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L846 (limit 60, measured on str(description) without surrounding spaces and quotes; enforced on a new or changed description, tools/skill_manager_tool.py#L170-L182)"
+        check: {type: field-max-length, field: description, coerce: str-strip-quotes, max: 60}
       - id: host.hermes.dmi-ignored
         severity: info
         message: Hermes ignores disable-model-invocation; the model can still pick this skill
-        source: "https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/hermes.yaml#L28 (HM-DMI-IGNORED, effect degraded); hermes-agent reads no disable-model-invocation key"
+        source: "https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/hermes.yaml#L28 (HM-DMI-IGNORED, effect degraded); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/overlay.py#L412-L413 (true or 'true'); hermes-agent reads no disable-model-invocation key"
+        check: {type: field-true, field: disable-model-invocation}

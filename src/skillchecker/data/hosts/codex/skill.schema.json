@@ -1,7 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "required": ["description"],
-  "x-rule": {"required": "host.codex.description-required"},
+  "required": [
+    "description"
+  ],
+  "x-rule": {
+    "required": "host.codex.description-required"
+  },
   "properties": {
     "description": {
       "type": "string",
@@ -13,13 +17,33 @@
         "maxLength": "host.codex.description-cut"
       }
     },
-    "allowed-tools": {"not": {}, "x-rule": "host.codex.allowed-tools-ignored"},
-    "disable-model-invocation": {"not": {"const": true}, "x-rule": "host.codex.dmi-ignored"},
-    "argument-hint": {"not": {}, "x-rule": "host.codex.claude-only-field"},
-    "when_to_use": {"not": {}, "x-rule": "host.codex.claude-only-field"},
-    "context": {"not": {}, "x-rule": "host.codex.claude-only-field"},
-    "agent": {"not": {}, "x-rule": "host.codex.claude-only-field"},
-    "model": {"not": {}, "x-rule": "host.codex.claude-only-field"},
-    "hooks": {"not": {}, "x-rule": "host.codex.claude-only-field"}
+    "allowed-tools": {
+      "not": {},
+      "x-rule": "host.codex.allowed-tools-ignored"
+    },
+    "argument-hint": {
+      "not": {},
+      "x-rule": "host.codex.claude-only-field"
+    },
+    "when_to_use": {
+      "not": {},
+      "x-rule": "host.codex.claude-only-field"
+    },
+    "context": {
+      "not": {},
+      "x-rule": "host.codex.claude-only-field"
+    },
+    "agent": {
+      "not": {},
+      "x-rule": "host.codex.claude-only-field"
+    },
+    "model": {
+      "not": {},
+      "x-rule": "host.codex.claude-only-field"
+    },
+    "hooks": {
+      "not": {},
+      "x-rule": "host.codex.claude-only-field"
+    }
   }
 }

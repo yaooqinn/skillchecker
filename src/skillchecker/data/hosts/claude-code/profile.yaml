@@ -9,8 +9,8 @@ kinds:
       - id: host.claude-code.not-in-root
         severity: warning
         message: Claude Code does not load a skill outside .claude/skills
-        source: "https://code.claude.com/docs/en/skills#where-skills-live (project skills: .claude/skills/<skill-name>/SKILL.md); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/claude-code.yaml#L10 (CC-ROOT)"
-        check: {type: in-root, roots: [".claude/skills/*/SKILL.md"]}
+        source: "https://code.claude.com/docs/en/skills#where-skills-live (project: .claude/skills/<skill-name>/SKILL.md; nested: <subdir>/.claude/skills/<skill-name>/SKILL.md); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/claude-code.yaml#L10-L11 (CC-ROOT; CC-GROUPING: grouping folders are not searched)"
+        check: {type: in-root, roots: ["**/.claude/skills/*/SKILL.md"]}
       - id: host.claude-code.unknown-key
         severity: info
         message: key not in the Claude Code frontmatter reference; ignored

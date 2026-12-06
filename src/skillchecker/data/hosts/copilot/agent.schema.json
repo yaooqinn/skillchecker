@@ -23,8 +23,17 @@
       "strict-tools-list",
       "deferred-tool-loading",
       "github",
-      "infer"
+      "infer",
+      "models",
+      "modelPolicy",
+      "reasoningEffort"
     ],
     "x-rule": "host.copilot.agent-unknown-key"
+  },
+  "properties": {
+    "description": {
+      "type": "string",
+      "x-rule": "host.copilot.agent-description-type"
+    }
   }
 }

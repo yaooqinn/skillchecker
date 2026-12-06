@@ -78,7 +78,7 @@ def key_lines(node: yaml.Node | None, offset: int,
     return out
 
 
-class _Loader(yaml.SafeLoader):
+class _MarkedErrors:
     def construct_object(self, node, deep=False):
         # Valid YAML can still fail to build (2024-02-31 as a date): report it with its mark.
         try:
@@ -89,10 +89,21 @@ class _Loader(yaml.SafeLoader):
             raise yaml.constructor.ConstructorError(None, None, str(exc), node.start_mark) from exc
 
 
-def _load(block: str) -> tuple[object, dict[KeyPath, int], list[tuple[KeyPath, int]]]:
+class _TypedLoader(_MarkedErrors, yaml.SafeLoader):
+    """YAML 1.1 types, as PyYAML's safe_load builds them."""
+
+
+class _StringLoader(_MarkedErrors, yaml.BaseLoader):
+    """Every scalar a string, as a schema-less strictyaml load gives them."""
+
+
+SCALARS = {"typed": _TypedLoader, "strings": _StringLoader}
+
+
+def _load(block: str, scalars: str) -> tuple[object, dict[KeyPath, int], list[tuple[KeyPath, int]]]:
     """(value, key lines, repeated keys). Lines come from the nodes before construction:
     building a value expands '<<' merge keys in place, which would read as repeats."""
-    loader = _Loader(block)
+    loader = SCALARS[scalars](block)
     try:
         node = loader.get_single_node()
         repeats: list[tuple[KeyPath, int]] = []
@@ -116,7 +127,7 @@ def _error_line(exc: Exception, block: str) -> int:
     return 1
 
 
-def parse_bytes(data: bytes) -> Document:
+def parse_bytes(data: bytes, scalars: str = "typed") -> Document:
     """A file's bytes as a Document. Bytes that are not UTF-8 text (a NUL byte, an invalid
     sequence) give no lines, so text rules skip the file, and an error at the bad byte's line,
     so a manifest that needs its frontmatter cannot pass."""
@@ -125,14 +136,15 @@ def parse_bytes(data: bytes) -> Document:
         offset, problem = data.index(b"\0"), "not text: NUL byte"
     else:
         try:
-            return parse(data.decode("utf-8"))
+            return parse(data.decode("utf-8"), scalars)
         except UnicodeDecodeError as exc:
             offset, problem = exc.start, f"not UTF-8: byte 0x{data[exc.start]:02x}"
     return Document([], {}, error=(problem, data.count(b"\n", 0, offset) + 1),
                     present=first == b"---")
 
 
-def parse(text: str) -> Document:
+def parse(text: str, scalars: str = "typed") -> Document:
+    """`scalars`: "typed" builds YAML 1.1 values (PyYAML), "strings" keeps every scalar a string."""
     lines = text.splitlines()
     # A BOM is part of the text (rules may look for it) but does not hide the frontmatter.
     if not lines or lines[0].lstrip("\ufeff").rstrip() != "---":
@@ -143,7 +155,7 @@ def parse(text: str) -> Document:
                         unclosed=True)
     block, body_line = "\n".join(lines[1:end]), end + 2
     try:
-        data, lines_of_keys, repeats = _load(block)
+        data, lines_of_keys, repeats = _load(block, scalars)
     except (yaml.YAMLError, Unwalkable) as exc:
         problem = getattr(exc, "problem", None) or str(exc)
         return Document(lines, {}, error=(problem, _error_line(exc, block)), present=True,

@@ -31,13 +31,14 @@ def test_in_root_check_has_no_line(tree):
 
 
 def test_max_lines_anchors_at_the_first_line_past_the_limit(tree):
-    root = tree({".agents/skills/a/SKILL.md": skill("a", body="x\n" * 497)})  # 501 lines
-    assert found(run(root, ["spec"])) == [("spec.skill-md-max-lines", ".agents/skills/a/SKILL.md", 501)]
+    root = tree({".agents/skills/a/SKILL.md": skill("a", body="x\n" * 497)})  # 501 lines, limit 499
+    assert found(run(root, ["spec"])) == [("spec.skill-md-max-lines", ".agents/skills/a/SKILL.md", 500)]
 
 
 def test_name_matches_dir_spec_skips_non_strings_hermes_compares_str(tree):
-    root = tree({".agents/skills/a/SKILL.md": skill("7")})
+    root = tree({".agents/skills/a/SKILL.md": skill("[a]")})
     assert found(run(root, ["spec", "hermes"])) == [
+        ("host.hermes.name-format", ".agents/skills/a/SKILL.md", 2),
         ("host.hermes.name-matches-dir", ".agents/skills/a/SKILL.md", 2),
         ("spec.name-type", ".agents/skills/a/SKILL.md", 2)]
 

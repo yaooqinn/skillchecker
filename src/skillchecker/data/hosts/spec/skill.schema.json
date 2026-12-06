@@ -23,20 +23,20 @@
     "name": {
       "type": "string",
       "maxLength": 64,
-      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "format": "agentskills-name",
       "x-rule": {
         "type": "spec.name-type",
         "maxLength": "spec.name-max-length",
-        "pattern": "spec.name-format"
+        "format": "spec.name-format"
       }
     },
     "description": {
       "type": "string",
-      "minLength": 1,
+      "pattern": "\\S",
       "maxLength": 1024,
       "x-rule": {
         "type": "spec.description-type",
-        "minLength": "spec.description-empty",
+        "pattern": "spec.description-empty",
         "maxLength": "spec.description-max-length"
       }
     },
@@ -46,7 +46,10 @@
       "maxLength": 500,
       "x-rule": "spec.compatibility-max-length"
     },
-    "allowed-tools": {"type": "string", "x-rule": "spec.allowed-tools-type"},
+    "allowed-tools": {
+      "type": "string",
+      "x-rule": "spec.allowed-tools-type"
+    },
     "metadata": {
       "type": "object",
       "additionalProperties": {

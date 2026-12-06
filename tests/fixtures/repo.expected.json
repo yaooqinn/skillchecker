@@ -86,7 +86,7 @@
  {
   "id": "spec.skill-md-max-lines",
   "path": ".agents/skills/long-body/SKILL.md",
-  "line": 501,
+  "line": 500,
   "host": "spec",
   "severity": "warning"
  },
@@ -179,6 +179,13 @@
   "path": ".agents/skills/type-error/SKILL.md",
   "line": null,
   "host": "claude-code",
+  "severity": "warning"
+ },
+ {
+  "id": "host.hermes.name-format",
+  "path": ".agents/skills/type-error/SKILL.md",
+  "line": 2,
+  "host": "hermes",
   "severity": "warning"
  },
  {

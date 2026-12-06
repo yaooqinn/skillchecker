@@ -1,20 +1,23 @@
 """Walk the tree, classify files by kind and run the data-defined rules on each file."""
 import os
 import re
+import unicodedata
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote
 
-from jsonschema import Draft202012Validator, ValidationError
+import yaml
+from jsonschema import Draft202012Validator, FormatChecker, ValidationError
 
 from .files import discover, read
 from .frontmatter import Document, parse_bytes
-from .model import Finding, HostProfile, KindProfile, RepoConfig, Rule, Severity
+from .model import Finding, HostProfile, RepoConfig, Rule, Severity
 
 # Check types that read the parsed frontmatter mapping; they cannot run when it does not parse.
-MAPPING_CHECKS = frozenset({"schema", "name-matches-dir", "duplicate-keys"})
+MAPPING_CHECKS = frozenset({"schema", "name-matches-dir", "duplicate-keys", "field-pattern",
+                            "field-max-length", "field-true"})
 
 FRONTMATTER_UNCHECKED = Rule(
     id="repo.frontmatter-unchecked", host="repo", severity=Severity.ERROR,
@@ -27,6 +30,21 @@ NOT_CHECKED = Rule(
     source="https://github.com/yaooqinn/skillchecker#files-it-checks (only regular files inside "
            "the lint root are read)",
     message="not checked", check=None)
+
+FORMATS = FormatChecker()
+
+
+@FORMATS.checks("agentskills-name")
+def _agentskills_name(value: object) -> bool:
+    """A name the Agent Skills reference validator accepts: after NFKC normalization, lowercase
+    letters and digits of any script and single inner hyphens.
+    https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/validator.py#L25-L58"""
+    if not isinstance(value, str):
+        return True  # a type rule reports it
+    name = unicodedata.normalize("NFKC", value.strip())
+    return (bool(name) and name == name.lower() and not name.startswith("-")
+            and not name.endswith("-") and "--" not in name
+            and all(c.isalnum() or c == "-" for c in name))
 
 
 @lru_cache(maxsize=None)
@@ -133,18 +151,76 @@ def check_bom(check: dict, ctx: Context) -> Iterator[Hit]:
         yield 1, "U+FEFF"
 
 
+# How a check reads a field: as is, or as the host's own Python code turns it into a string.
+COERCE: dict[str, Callable[[object], object]] = {
+    "none": lambda v: v,
+    "str": str,
+    "str-strip": lambda v: str(v).strip(),
+    "str-strip-quotes": lambda v: str(v).strip().strip("'\""),
+}
+
+
+def _field(check: dict, ctx: Context, default: str | None = None) -> tuple[bool, object]:
+    """(present, value after `coerce`) of the check's field."""
+    field = check.get("field", default)
+    if field not in ctx.doc.frontmatter:
+        return False, None
+    return True, COERCE[check.get("coerce", "none")](ctx.doc.frontmatter[field])
+
+
 def check_name_matches_dir(check: dict, ctx: Context) -> Iterator[Hit]:
-    field = check.get("field", "name")
-    value = ctx.doc.frontmatter.get(field)
-    if value is None:
+    present, value = _field(check, ctx, "name")
+    # An empty name is a format error; a non-string one a type error. Both hosts with a
+    # directory check skip it then, and so does this check.
+    if not present or not isinstance(value, str) or not value:
         return
-    if check.get("coerce", "none") == "str":
-        value = str(value).strip()
-    elif not isinstance(value, str):
-        return  # a type rule reports it; comparing a non-string would double-report
     directory = Path(os.path.abspath(ctx.root / ctx.path)).parent.name
     if value != directory:
-        yield ctx.doc.line_of((field,)), f"'{value}' vs directory '{directory}'"
+        yield ctx.doc.line_of((check.get("field", "name"),)), f"'{value}' vs directory '{directory}'"
+
+
+def check_field_pattern(check: dict, ctx: Context) -> Iterator[Hit]:
+    present, value = _field(check, ctx)
+    if present and isinstance(value, str) and not re.search(check["pattern"], value):
+        yield ctx.doc.line_of((check["field"],)), repr(value)
+
+
+def check_field_max_length(check: dict, ctx: Context) -> Iterator[Hit]:
+    present, value = _field(check, ctx)
+    if present and isinstance(value, str) and len(value) > check["max"]:
+        yield ctx.doc.line_of((check["field"],)), f"{len(value):,} characters, limit {check['max']:,}"
+
+
+def _is_true(value: object) -> bool:
+    return value is True or (isinstance(value, str) and value.strip().lower() == "true")
+
+
+def _companion_value(check: dict, ctx: Context) -> object:
+    """The value at `unless.path` in the YAML file `unless.file` next to this file, or None."""
+    unless = check["unless"]
+    data = read((ctx.root / ctx.path).parent / unless["file"], ctx.root)
+    if isinstance(data, str):
+        return None
+    try:
+        value = yaml.safe_load(data.decode("utf-8"))
+    except (UnicodeDecodeError, yaml.YAMLError, ValueError, RecursionError):
+        return None
+    for key in unless["path"]:
+        value = value.get(key) if isinstance(value, dict) else None
+    return value
+
+
+def check_field_true(check: dict, ctx: Context) -> Iterator[Hit]:
+    """The field is true (true, or the string 'true' in any case), unless a companion file
+    holds `unless.equals` at `unless.path`."""
+    present, value = _field(check, ctx)
+    if not present or not _is_true(value):
+        return
+    if "unless" in check:
+        expected, actual = check["unless"]["equals"], _companion_value(check, ctx)
+        if type(actual) is type(expected) and actual == expected:
+            return
+    yield ctx.doc.line_of((check["field"],)), check["field"]
 
 
 def check_duplicate_keys(check: dict, ctx: Context) -> Iterator[Hit]:
@@ -197,7 +273,7 @@ def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
 def check_schema(check: dict, ctx: Context) -> Iterator[Hit]:
     if ctx.doc.error:
         return  # nothing to validate; the parse error is reported once per file
-    validator = Draft202012Validator(check["schema"])
+    validator = Draft202012Validator(check["schema"], format_checker=FORMATS)
     for _, line, detail in _schema_errors(validator, ctx.doc, frozenset()):
         yield line, detail
 
@@ -214,6 +290,9 @@ CHECKS: dict[str, Callable[[dict, Context], Iterator[Hit]]] = {
     "frontmatter-closed": check_frontmatter_closed,
     "frontmatter-present": check_frontmatter_present,
     "bom": check_bom,
+    "field-pattern": check_field_pattern,
+    "field-max-length": check_field_max_length,
+    "field-true": check_field_true,
 }
 
 
@@ -224,62 +303,66 @@ def _run_checks(rules: tuple[Rule, ...], ctx: Context) -> Iterator[Finding]:
                 yield Finding.make(rule, ctx.path, hit[0], ctx.doc.lines, *hit[1:])
 
 
-def _needs_mapping(rules: tuple[Rule, ...], schema: dict | None = None) -> bool:
+Owner = tuple[str, tuple[Rule, ...], dict | None, str]  # (host or "repo", rules, schema, scalars)
+
+
+def _needs_mapping(owner: Owner) -> bool:
+    _, rules, schema, _ = owner
     return schema is not None or any(r.check and r.check["type"] in MAPPING_CHECKS for r in rules)
 
 
-def _reports_error(rules: tuple[Rule, ...], doc: Document) -> bool:
-    """Some rule reports `doc.error` (unclosed frontmatter, or another parse error)."""
+def _reports(owner: Owner, doc: Document) -> bool:
+    """The owner has a rule that reports `doc.error` (unclosed, or another parse error)."""
     wanted = "frontmatter-closed" if doc.unclosed else "frontmatter-parses"
-    return any(r.check and r.check["type"] == wanted for r in rules)
+    return any(r.check and r.check["type"] == wanted for r in owner[1])
 
 
-def _unchecked(doc: Document, kinds: list[tuple[str, KindProfile]],
-               repo_rules: tuple[Rule, ...]) -> list[str]:
-    """Owners (hosts, 'repo') whose checks need the mapping, when no selected rule reports
-    why it is missing; empty when nothing is lost or the error is already reported."""
-    if doc.error is None:
-        return []
-    owners = [(host, kp.rules, kp.schema) for host, kp in kinds] + [("repo", repo_rules, None)]
-    if any(_reports_error(rules, doc) for _, rules, _ in owners):
-        return []
-    return [owner for owner, rules, schema in owners if _needs_mapping(rules, schema)]
+def _unchecked(docs: dict[str, Document], owners: list[Owner]) -> Iterator[tuple[Document, list[str]]]:
+    """(document, owners whose checks need its mapping) for each parse error no selected rule
+    reports. One error seen under two scalar modes is reported once."""
+    by_error: dict[tuple[str, int], list[Owner]] = {}
+    for owner in owners:
+        doc = docs[owner[3]]
+        if doc.error is not None:
+            by_error.setdefault(doc.error, []).append(owner)
+    for group in by_error.values():
+        doc = docs[group[0][3]]
+        lost = [owner[0] for owner in group if _needs_mapping(owner)]
+        if lost and not any(_reports(owner, doc) for owner in group):
+            yield doc, lost
 
 
 def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> list[Finding]:
     selected = [profiles[h] for h in config.hosts]
-    validators = {(p.host, kind): (Draft202012Validator(kp.schema), {r.id: r for r in kp.rules})
+    validators = {(p.host, kind): (Draft202012Validator(kp.schema, format_checker=FORMATS),
+                                   {r.id: r for r in kp.rules})
                   for p in selected for kind, kp in p.kinds.items() if kp.schema}
     files, problems = discover(root, lambda rel: kind_of(rel, config.kinds))
     findings = [Finding.make(NOT_CHECKED, rel, None, [], reason) for rel, reason in problems]
     for rel, kind, path in files:
-        kinds = [(p.host, p.kinds[kind]) for p in selected if kind in p.kinds]
-        repo_rules = config.rules.get(kind, ())
-        if not kinds and not repo_rules:
+        owners: list[Owner] = [(p.host, p.kinds[kind].rules, p.kinds[kind].schema, p.scalars)
+                               for p in selected if kind in p.kinds]
+        if config.rules.get(kind):
+            owners.append(("repo", config.rules[kind], None, "typed"))
+        if not owners:
             continue  # no selected rule reads this file, so it is never opened
         data = read(path, root)
         if isinstance(data, str):
             findings.append(Finding.make(NOT_CHECKED, rel, None, [], data))
             continue
-        doc = parse_bytes(data)
-        ctx = Context(rel, doc, root)
-        unchecked = _unchecked(doc, kinds, repo_rules)
-        if unchecked:
+        docs = {scalars: parse_bytes(data, scalars) for *_, scalars in owners}
+        for doc, lost in _unchecked(docs, owners):
             findings.append(Finding.make(FRONTMATTER_UNCHECKED, rel, doc.error[1], doc.lines,
-                                         f"{doc.error[0]} ({', '.join(unchecked)})"))
-        for profile in selected:
-            kind_profile = profile.kinds.get(kind)
-            if kind_profile is None:
-                continue  # the host does not define this file kind
+                                         f"{doc.error[0]} ({', '.join(lost)})"))
+        for host, rules, _, scalars in owners:
+            doc = docs[scalars]
             # A profile that reports a missing frontmatter does not also report each missing key.
-            reports_absent = any(r.check and r.check["type"] == "frontmatter-present"
-                                 for r in kind_profile.rules)
-            if ((profile.host, kind) in validators and doc.error is None
+            reports_absent = any(r.check and r.check["type"] == "frontmatter-present" for r in rules)
+            if ((host, kind) in validators and doc.error is None
                     and (doc.present or not reports_absent)):
-                validator, by_id = validators[(profile.host, kind)]
+                validator, by_id = validators[(host, kind)]
                 allowed = config.allowed_keys.get(kind, frozenset())
                 for err, line, detail in _schema_errors(validator, doc, allowed):
                     findings.append(Finding.make(by_id[_x_rule(err)], rel, line, doc.lines, detail))
-            findings.extend(_run_checks(kind_profile.rules, ctx))
-        findings.extend(_run_checks(repo_rules, ctx))
+            findings.extend(_run_checks(rules, Context(rel, doc, root)))
     return sorted(findings, key=Finding.sort_key)

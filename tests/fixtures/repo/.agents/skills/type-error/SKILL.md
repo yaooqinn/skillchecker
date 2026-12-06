@@ -1,6 +1,6 @@
 ---
-name: 42
-description: Use when testing types. The name is a number.
+name: [type-error]
+description: Use when testing types. The name is a list.
 ---
 
 # Skill

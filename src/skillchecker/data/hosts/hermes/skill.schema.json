@@ -1,30 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$comment": "Hermes measures str(description); a non-string description is not checked here.",
   "required": [
     "name",
     "description"
   ],
   "x-rule": {
     "required": "host.hermes.required-field"
-  },
-  "properties": {
-    "name": {"pattern": "^\\s*[a-z0-9][a-z0-9_-]*\\s*$", "x-rule": {"pattern": "host.hermes.name-format"}},
-    "description": {
-      "allOf": [
-        {
-          "maxLength": 1024,
-          "x-rule": "host.hermes.description-max-length"
-        },
-        {
-          "maxLength": 60,
-          "x-rule": "host.hermes.description-over-60"
-        }
-      ]
-    },
-    "disable-model-invocation": {
-      "not": {},
-      "x-rule": "host.hermes.dmi-ignored"
-    }
   }
 }

@@ -3,6 +3,7 @@
   "$comment": "Shapes of the skillchecker data files: host profiles, the repository config and the baseline. Validated at load time so a bad data file fails before any lint runs.",
   "$defs": {
     "severity": {"enum": ["error", "warning", "info"]},
+    "coerce": {"enum": ["none", "str", "str-strip", "str-strip-quotes"]},
     "globs": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1},
     "check": {
       "type": "object",
@@ -16,8 +17,23 @@
         {"properties": {"type": {"const": "text-absent"}, "pattern": {"type": "string", "format": "regex"}},
          "required": ["pattern"], "additionalProperties": false},
         {"properties": {"type": {"const": "name-matches-dir"}, "field": {"type": "string"},
-                        "coerce": {"enum": ["none", "str"]}},
+                        "coerce": {"$ref": "#/$defs/coerce"}},
          "additionalProperties": false},
+        {"properties": {"type": {"const": "field-pattern"}, "field": {"type": "string"},
+                        "pattern": {"type": "string", "format": "regex"},
+                        "coerce": {"$ref": "#/$defs/coerce"}},
+         "required": ["field", "pattern"], "additionalProperties": false},
+        {"properties": {"type": {"const": "field-max-length"}, "field": {"type": "string"},
+                        "max": {"type": "integer", "minimum": 0},
+                        "coerce": {"$ref": "#/$defs/coerce"}},
+         "required": ["field", "max"], "additionalProperties": false},
+        {"properties": {"type": {"const": "field-true"}, "field": {"type": "string"},
+                        "unless": {"type": "object", "required": ["file", "path", "equals"],
+                                   "properties": {"file": {"type": "string", "minLength": 1},
+                                                  "path": {"type": "array", "items": {"type": "string"}},
+                                                  "equals": true},
+                                   "additionalProperties": false}},
+         "required": ["field"], "additionalProperties": false},
         {"properties": {"type": {"const": "schema"}, "schema": {"type": "object"}},
          "required": ["schema"], "additionalProperties": false},
         {"properties": {"type": {"const": "duplicate-keys"}}, "additionalProperties": false},
@@ -54,6 +70,7 @@
       "properties": {
         "host": {"type": "string", "pattern": "^[a-z0-9-]+$"},
         "title": {"type": "string"},
+        "yaml-scalars": {"enum": ["typed", "strings"]},
         "kinds": {
           "type": "object",
           "additionalProperties": {

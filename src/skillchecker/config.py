@@ -158,7 +158,7 @@ def load_profile(directory: Path) -> HostProfile:
             raise ConfigError(f"{directory}/{kind}: x-rule ids {sorted(named)} != rules "
                               f"without a check {sorted(declared)}")
         kinds[kind] = KindProfile(schema, rules)
-    return HostProfile(host, kinds)
+    return HostProfile(host, kinds, raw.get("yaml-scalars", "typed"))
 
 
 def load_profiles(extra_dirs: list[Path]) -> dict[str, HostProfile]:

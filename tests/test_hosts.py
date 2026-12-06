@@ -1,0 +1,115 @@
+"""Host rule data checked against its cited sources, one test per behaviour."""
+from helpers import skill
+from skillchecker.cli import run
+
+
+def found(findings):
+    return sorted((f.id, f.path, f.line) for f in findings)
+
+
+SKILL_A = ".agents/skills/a/SKILL.md"
+
+
+# --- spec: the reference parser and validator (agentskills/agentskills skills-ref) ----------
+
+def test_spec_accepts_a_lowercase_unicode_name_and_rejects_an_uppercase_one(tree):
+    lower, upper = "caf\u00e9", "Caf\u00e9"
+    root = tree({f".agents/skills/{lower}/SKILL.md": skill(lower),
+                 f".agents/skills/{upper}/SKILL.md": skill(upper)})
+    assert found(run(root, ["spec"])) == [("spec.name-format", f".agents/skills/{upper}/SKILL.md", 2)]
+
+
+def test_spec_rejects_a_blank_description(tree):
+    root = tree({SKILL_A: "---\nname: a\ndescription: \"  \"\n---\n# A\n"})
+    assert found(run(root, ["spec"])) == [("spec.description-empty", SKILL_A, 3)]
+
+
+def test_spec_reads_scalars_as_strings_like_the_reference_parser(tree):
+    root = tree({".agents/skills/on/SKILL.md": skill("on", "metadata:", "  version: 1.0", "  1: one")})
+    assert run(root, ["spec"]) == []
+
+
+def test_spec_name_type_still_rejects_a_list(tree):
+    root = tree({SKILL_A: skill("[a]")})
+    assert found(run(root, ["spec"])) == [("spec.name-type", SKILL_A, 2)]
+
+
+def test_spec_warns_at_500_lines(tree):
+    root = tree({SKILL_A: skill("a", body="x\n" * 495)})  # 4 + 495 = 499 lines
+    assert run(root, ["spec"]) == []
+    root = tree({SKILL_A: skill("a", body="x\n" * 496)})  # 500 lines
+    assert found(run(root, ["spec"])) == [("spec.skill-md-max-lines", SKILL_A, 500)]
+
+
+# --- skill locations -------------------------------------------------------------------------
+
+def test_codex_and_hermes_check_a_skill_in_a_grouping_folder(tree):
+    rel = ".agents/skills/group/a/SKILL.md"
+    root = tree({rel: "---\nname: a\n---\n# A\n"})
+    assert found(run(root, ["codex", "hermes"])) == [
+        ("host.codex.description-required", rel, 1), ("host.hermes.required-field", rel, 1)]
+
+
+def test_codex_does_not_load_a_skill_below_its_scan_depth(tree):
+    rel = ".agents/skills/1/2/3/4/5/6/a/SKILL.md"
+    root = tree({rel: skill("a")})
+    assert found(run(root, ["codex"])) == [("host.codex.not-in-root", rel, None)]
+
+
+def test_claude_code_loads_nested_project_skills_but_not_grouped_ones(tree):
+    root = tree({"pkg/.claude/skills/a/SKILL.md": skill("a"),
+                 ".claude/skills/group/b/SKILL.md": skill("b")})
+    assert found(run(root, ["claude-code"])) == [
+        ("host.claude-code.not-in-root", ".claude/skills/group/b/SKILL.md", None)]
+
+
+def test_copilot_loads_agents_from_a_package_directory(tree):
+    root = tree({"pkg/.github/agents/a.agent.md": "---\ndescription: Reviews.\n---\nBody\n",
+                 "pkg/.claude/agents/b.agent.md": "---\ndescription: Reviews.\n---\nBody\n"})
+    assert run(root, ["copilot"]) == []
+
+
+# --- copilot agent fields --------------------------------------------------------------------
+
+def test_copilot_agent_fields_follow_the_cli_reference_table(tree):
+    rel = ".github/agents/a.agent.md"
+    root = tree({rel: "---\ndescription: []\nmodels: [a, b]\nmodelPolicy: required\n"
+                      "reasoningEffort: high\n---\nBody\n"})
+    assert found(run(root, ["copilot"])) == [("host.copilot.agent-description-type", rel, 2)]
+
+
+# --- hermes: the write validator and the advisory linter -------------------------------------
+
+def test_hermes_measures_str_of_the_description_for_the_write_limit(tree):
+    long_list = "[" + ", ".join(["word"] * 300) + "]"
+    root = tree({SKILL_A: skill("a").replace("Use when testing. Short.", long_list)})
+    assert ("host.hermes.description-max-length", SKILL_A, 3) in found(run(root, ["hermes"]))
+
+
+def test_hermes_strips_spaces_and_quotes_before_the_60_character_check(tree):
+    root = tree({SKILL_A: "---\nname: a\ndescription: \"" + "a" * 60 + " \"\n---\n# A\n"})
+    assert run(root, ["hermes"]) == []
+
+
+def test_hermes_checks_the_format_of_str_of_a_non_string_name(tree):
+    root = tree({SKILL_A: skill("[a]")})
+    assert ("host.hermes.name-format", SKILL_A, 2) in found(run(root, ["hermes"]))
+
+
+def test_hermes_skips_the_directory_check_for_an_empty_name(tree):
+    root = tree({SKILL_A: "---\nname: \"\"\ndescription: Use when x.\n---\n# A\n"})
+    assert run(root, ["hermes"]) == []
+
+
+def test_dmi_warnings_need_disable_model_invocation_to_be_true(tree):
+    root = tree({SKILL_A: skill("a", "disable-model-invocation: false"),
+                 ".agents/skills/b/SKILL.md": skill("b", "disable-model-invocation: 'true'")})
+    assert found(run(root, ["hermes", "codex"])) == [
+        ("host.codex.dmi-ignored", ".agents/skills/b/SKILL.md", 4),
+        ("host.hermes.dmi-ignored", ".agents/skills/b/SKILL.md", 4)]
+
+
+def test_codex_dmi_warning_respects_the_openai_yaml_policy(tree):
+    root = tree({SKILL_A: skill("a", "disable-model-invocation: true"),
+                 ".agents/skills/a/agents/openai.yaml": "policy:\n  allow_implicit_invocation: false\n"})
+    assert run(root, ["codex"]) == []

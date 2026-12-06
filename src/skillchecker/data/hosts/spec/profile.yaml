@@ -2,6 +2,9 @@
 # agentskills/agentskills@83021e2. Rules without 'check' are raised by skill.schema.json (x-rule).
 host: spec
 title: Agent Skills specification, agentskills/agentskills@83021e2
+# The reference parser loads frontmatter with schema-less strictyaml, so every scalar is a
+# string: skills-ref/src/skills_ref/parser.py#L49-L62.
+yaml-scalars: strings
 kinds:
   skill:
     schema: skill.schema.json
@@ -32,8 +35,8 @@ kinds:
         source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L61 (1-64 characters)"
       - id: spec.description-empty
         severity: error
-        message: description is empty
-        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L28 (non-empty)"
+        message: description is empty or blank
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L28 (non-empty); https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/validator.py#L74-L76 (a blank description is rejected)"
       - id: spec.allowed-tools-type
         severity: error
         message: allowed-tools must be a space-separated string
@@ -52,8 +55,8 @@ kinds:
         source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L58-L65 (1-64 lowercase alphanumeric characters and hyphens)"
       - id: spec.name-format
         severity: error
-        message: name must be 1-64 lowercase letters, digits and single inner hyphens
-        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L62-L64 (lowercase alphanumerics and hyphens; no leading, trailing or double hyphen)"
+        message: name must be lowercase letters and digits with single inner hyphens
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L62-L64 (unicode lowercase alphanumerics and hyphens; no leading, trailing or double hyphen); https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/validator.py#L25-L58 (letters of any script, after NFKC)"
       - id: spec.name-matches-dir
         severity: error
         message: name differs from the parent directory
@@ -77,6 +80,6 @@ kinds:
         source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L147-L151 (a map from string keys to string values)"
       - id: spec.skill-md-max-lines
         severity: warning
-        message: SKILL.md over 500 lines
+        message: SKILL.md is not under 500 lines
         source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L224 (keep your main SKILL.md under 500 lines)"
-        check: {type: max-lines, max: 500}
+        check: {type: max-lines, max: 499}
