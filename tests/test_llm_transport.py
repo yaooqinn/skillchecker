@@ -1,19 +1,20 @@
 """Transport rules: URLs, TLS, redirects, proxies, retries, deadlines, size caps, the request
 ceiling, keys, and secrets kept out of every error."""
 import email.utils
+import json
+import pickle
 import socket
 import time
 import traceback
 
 import pytest
 
-from llm_server import Certs, RefusingProxy, Reply, Server, make_certs, needs_openssl, recorded
+from llm_server import (Certs, RawServer, RefusingProxy, Reply, Server, drip, make_certs,
+                        needs_openssl, recorded)
 from skillchecker.llm.client import Client, Endpoint
 from skillchecker.llm.transport import (Attempts, BaseURL, Keyring, Policy, ProtocolError,
                                         RequestCeiling, Secret, SetupError, TransportError)
 from skillchecker.llm.wire import Kind, Wire
-
-pytestmark = pytest.mark.usefixtures("no_network")
 
 KEY = "sk-test-key-0123456789abcdef"
 ANSWER = Reply(body=recorded("openai-responses/answer"))
@@ -27,9 +28,11 @@ def no_proxy_settings(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
-def make_client(url: str, monkeypatch, *, attempts=None, waits=None, **policy) -> Client:
+def make_client(url: str, monkeypatch, *, attempts=None, waits=None, wire=Wire.OPENAI_RESPONSES,
+                **policy) -> Client:
     monkeypatch.setenv("TEST_LLM_KEY", KEY)
-    endpoint = Endpoint("local", Wire.OPENAI_RESPONSES, BaseURL.parse(url), "TEST_LLM_KEY", None)
+    cap = "max_tokens" if wire is Wire.OPENAI_CHAT else None
+    endpoint = Endpoint("local", wire, BaseURL.parse(url), "TEST_LLM_KEY", cap)
     return Client(endpoint, "test-model", Keyring(), attempts or Attempts(),
                   policy=Policy(**policy), sleep=(waits if waits is not None else []).append)
 
@@ -59,12 +62,17 @@ def test_other_urls_are_an_error(url):
         BaseURL.parse(url)
 
 
-def test_a_url_with_a_password_is_an_error_that_does_not_quote_it():
+@pytest.mark.parametrize("url", [
+    "https://user@api.example/v1", "https://user:hunter2@api.example/v1",
+    "https://user:hunter2@api.example/v1?x=1", "https://user:hunter2@api.example/v1#x",
+    "user:hunter2@api.example/v1", "http://user:hunter2@localhost:99999/v1",
+    "http://[hunter2]/v1", "https://[hunter2/v1", " https://user:hunter2@api.example/v1",
+    "https://api.example/hunter2 /v1", "https://api.example/hunter2\n/v1"])
+def test_a_bad_url_is_an_error_that_does_not_quote_it(url):
     with pytest.raises(SetupError) as err:
-        BaseURL.parse("https://user:hunter2-password@api.example/v1")
-    assert "hunter2" not in str(err.value)
-    with pytest.raises(SetupError):
-        BaseURL.parse("https://user@api.example/v1")
+        BaseURL.parse(url)
+    # Without locals: the caller passed the URL in, so its own frames hold it anyway.
+    assert "hunter2" not in _everything_about(err.value, with_locals=False)
 
 
 # TLS
@@ -141,12 +149,25 @@ def test_no_proxy_is_honoured_for_a_remote_endpoint(monkeypatch):
     assert proxy.requests == []
 
 
-@pytest.mark.parametrize("proxy", ["https://127.0.0.1:3128", "socks5://127.0.0.1:1080",
-                                   "127.0.0.1:3128"])
-def test_a_proxy_url_that_is_not_http_is_an_error_before_any_call(monkeypatch, proxy):
+@pytest.mark.parametrize("proxy", [
+    "https://127.0.0.1:3128", "socks5://127.0.0.1:1080", "127.0.0.1:3128",
+    "socks5://user:hunter2@127.0.0.1:1080", "http://user:pw@127.0.0.1:3128?token=hunter2",
+    "http://127.0.0.1:3128#hunter2", "http://[hunter2]:3128", "http://user:hunter2@[::1",
+    "http://127.0.0.1:hunter2", "http://", "http://:3128"])
+def test_a_proxy_url_that_is_not_an_http_host_is_an_error_that_does_not_quote_it(monkeypatch,
+                                                                                    proxy):
     monkeypatch.setenv("HTTPS_PROXY", proxy)
-    with pytest.raises(SetupError, match="proxy"):
+    with pytest.raises(SetupError, match="proxy") as err:
         make_client("https://api.example.test/v1", monkeypatch)
+    assert "hunter2" not in _everything_about(err.value)
+
+
+@pytest.mark.parametrize("no_proxy", ["api.example.test", "*", ".example.test"])
+def test_a_proxy_that_no_proxy_bypasses_is_not_checked(monkeypatch, no_proxy):
+    monkeypatch.setenv("HTTPS_PROXY", "socks5://127.0.0.1:1080")
+    monkeypatch.setenv("NO_PROXY", no_proxy)
+    with pytest.raises(TransportError, match="test guard"):  # direct, so the guard stops it
+        call("https://api.example.test/v1", monkeypatch, retries=0)
 
 
 def test_a_loopback_endpoint_ignores_proxy_settings(monkeypatch):
@@ -198,6 +219,33 @@ def test_retry_after_as_an_http_date_replaces_the_backoff(monkeypatch):
     assert 27 <= wait <= 30  # the date has whole seconds
 
 
+def test_retry_after_as_an_asctime_date_is_read_as_gmt(monkeypatch):
+    waits = []
+    when = time.asctime(time.gmtime(time.time() + 30))  # such as 'Sun Nov  6 08:49:37 1994'
+    busy = Reply(429, b"{}", headers={"Content-Type": "application/json", "Retry-After": when})
+    with Server([busy, ANSWER]) as server:
+        assert call(server.url + "/v1", monkeypatch, waits=waits).kind is Kind.ANSWER
+    (wait,) = waits
+    assert 27 <= wait <= 30
+
+
+@pytest.mark.parametrize("value", ["\u00b2", "\u0663", "1.5", "-1", "soon", ""])
+def test_a_retry_after_that_is_not_ascii_seconds_or_a_date_falls_back_to_the_backoff(
+        monkeypatch, value):
+    waits = []
+    busy = Reply(503, b"{}", headers={"Content-Type": "application/json", "Retry-After": value})
+    with Server([busy, ANSWER]) as server:
+        assert call(server.url + "/v1", monkeypatch, waits=waits).kind is Kind.ANSWER
+    assert waits == [1]
+
+
+def test_the_backoff_is_capped_by_max_wait(monkeypatch):
+    waits = []
+    with Server([Reply(500, b"{}")] * 8 + [ANSWER]) as server:
+        call(server.url + "/v1", monkeypatch, waits=waits, retries=8, max_wait=5)
+    assert waits == [1, 2, 4, 5, 5, 5, 5, 5]
+
+
 def test_retry_after_in_the_past_waits_nothing(monkeypatch):
     waits = []
     when = email.utils.formatdate(time.time() - 60, usegmt=True)
@@ -240,6 +288,8 @@ def test_a_connection_error_is_retried(monkeypatch):
 def test_the_network_guard_stops_any_remote_connection(monkeypatch):
     with pytest.raises(OSError, match="test guard"):
         socket.create_connection(("api.openai.com", 443), timeout=1)
+    with socket.socket() as s, pytest.raises(OSError, match="test guard"):
+        s.connect_ex(("192.0.2.1", 443))
     with pytest.raises(TransportError):
         call("https://api.openai.com/v1", monkeypatch, retries=0)
 
@@ -267,11 +317,99 @@ def test_a_reply_body_over_4_mib_is_a_protocol_error(monkeypatch):
 
 
 def test_an_error_body_over_64_kib_is_a_protocol_error(monkeypatch):
-    big = Reply(500, b"x" * (64 * 1024 + 1))
+    big = Reply(400, b"x" * (64 * 1024 + 1))
     with Server([big, big]) as server:
         with pytest.raises(ProtocolError, match="64 KiB"):
             call(server.url + "/v1", monkeypatch)
     assert len(server.requests) == 1
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_a_retryable_status_with_an_error_body_over_64_kib_is_still_retried(monkeypatch, status):
+    big = Reply(status, b"<html>" + b"x" * (1024 * 1024))
+    waits = []
+    with Server([big, ANSWER]) as server:
+        assert call(server.url + "/v1", monkeypatch, waits=waits).kind is Kind.ANSWER
+    assert len(server.requests) == 2
+    assert waits == [1]
+
+
+def test_a_redirect_is_refused_without_reading_its_body(monkeypatch):
+    big = Reply(302, b"x" * (1024 * 1024), headers={"Location": "http://127.0.0.1:1/"})
+    with Server([big]) as server:
+        with pytest.raises(TransportError, match="redirect"):
+            call(server.url + "/v1", monkeypatch)
+
+
+@pytest.mark.parametrize("status", [201, 202, 204])
+def test_a_2xx_other_than_200_is_a_protocol_error(monkeypatch, status):
+    reply = Reply(status, b"" if status == 204 else recorded("openai-responses/answer"))
+    with Server([reply] * 4) as server:
+        with pytest.raises(ProtocolError, match=str(status)):
+            call(server.url + "/v1", monkeypatch)
+    assert len(server.requests) == 1
+
+
+def test_a_reply_cut_short_of_its_content_length_is_a_connection_error(monkeypatch):
+    body = json.dumps(recorded("openai-responses/answer")).encode()
+
+    def serve(connection):
+        connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                           b"Content-Length: %d\r\n\r\n" % (len(body) + 10) + body)
+
+    with RawServer(serve) as server:
+        with pytest.raises(TransportError, match="connection"):
+            call(server.url + "/v1", monkeypatch, retries=0)
+
+
+def _answer_head() -> bytes:
+    return b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n"
+
+
+def _drip_headers(connection):
+    connection.sendall(_answer_head())
+    drip(connection, b"X-Pad: " + b"p" * 300 + b"\r\n", 0.02)  # 6 seconds of headers
+
+
+def _drip_error_body(connection):
+    connection.sendall(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 300\r\n\r\n")
+    drip(connection, b"e" * 300, 0.02)
+
+
+def _stall_before_eof(connection):
+    # No Content-Length: the body ends when the connection closes, after the deadline.
+    connection.sendall(_answer_head() + b"\r\n")
+    time.sleep(0.6)
+    connection.sendall(json.dumps(recorded("openai-responses/answer")).encode())
+    time.sleep(0.8)
+
+
+@pytest.mark.parametrize("serve", [_drip_headers, _drip_error_body, _stall_before_eof],
+                         ids=["slow-headers", "slow-error-body", "eof-after-deadline"])
+def test_the_call_deadline_bounds_the_whole_attempt_by_wall_clock(monkeypatch, serve):
+    attempts, waits = Attempts(), []
+    started = time.monotonic()
+    with RawServer(serve) as server:
+        with pytest.raises(TransportError, match="deadline"):
+            call(server.url + "/v1", monkeypatch, attempts=attempts, waits=waits, retries=1,
+                 call_deadline=1.0, timeout=5)
+    assert time.monotonic() - started < 3.5
+    assert (attempts.sent, waits) == (2, [1])
+
+
+def test_the_call_deadline_bounds_a_slow_proxy_tunnel(monkeypatch):
+    def serve(connection):
+        drip(connection, b"HTTP/1.1 200 Connection established\r\nX-Pad: " + b"p" * 300,
+             0.02)
+
+    with RawServer(serve) as proxy:
+        monkeypatch.setenv("HTTPS_PROXY", proxy.url)
+        started = time.monotonic()
+        with pytest.raises(TransportError, match="deadline"):
+            call("https://api.example.test/v1", monkeypatch, retries=0, call_deadline=0.5,
+                 timeout=5)
+    assert time.monotonic() - started < 2.5
+    assert proxy.connections == 1
 
 
 # Attempts: counted, logged before the send, and capped
@@ -329,14 +467,28 @@ def test_a_key_that_cannot_be_a_header_value_is_an_error_that_does_not_quote_it(
     assert "SECRETPART" not in _everything_about(err.value)
 
 
-def _everything_about(exc: BaseException) -> str:
-    return str(exc) + repr(exc) + "".join(traceback.format_exception(exc))
+def _everything_about(exc: BaseException, with_locals: bool = True) -> str:
+    """Every rendering of an exception a tool might show: str and repr of it and of every
+    exception it chains to (suppressed or not), and its traceback, also with the local
+    variables of each frame below the test's own (pytest --showlocals, rich tracebacks)."""
+    texts, pending = [], [exc]
+    while pending:
+        each = pending.pop()
+        texts += [str(each), repr(each)]
+        pending += [e for e in (each.__cause__, each.__context__) if e is not None]
+    texts += traceback.format_exception(type(exc), exc, exc.__traceback__)
+    if with_locals:
+        texts += traceback.TracebackException(type(exc), exc, exc.__traceback__.tb_next,
+                                              capture_locals=True).format()
+    return "".join(texts)
 
 
-@pytest.mark.parametrize("status", [401, 500])
+@pytest.mark.parametrize("status", [302, 400, 401, 429, 500])
 def test_a_key_echoed_by_the_server_never_reaches_an_error(monkeypatch, capsys, caplog, status):
     caplog.set_level("DEBUG")
-    echo = Reply(status, f'{{"error": "bad key {KEY}"}}'.encode(), reason=f"Bad {KEY}")
+    headers = {"Content-Type": "application/json", "Location": f"http://127.0.0.1:1/{KEY}",
+               "Retry-After": "999"}
+    echo = Reply(status, f'{{"error": "bad key {KEY}"}}'.encode(), headers, reason=f"Bad {KEY}")
     logged = []
     with Server([echo] * 3) as server:
         client = make_client(server.url + "/v1", monkeypatch,
@@ -346,7 +498,8 @@ def test_a_key_echoed_by_the_server_never_reaches_an_error(monkeypatch, capsys, 
     assert server.requests[0].headers["authorization"] == f"Bearer {KEY}"
     text = _everything_about(err.value)
     assert KEY not in text
-    assert "bad key ***" in text
+    if status != 302:
+        assert "bad key ***" in text
     captured = capsys.readouterr()
     for place in (captured.out, captured.err, caplog.text, repr(logged), repr(client)):
         assert KEY not in place
@@ -361,6 +514,70 @@ def test_a_provider_error_body_is_cut_to_300_characters_after_scrubbing(monkeypa
     assert KEY not in message
     assert "***" + "e" * 297 in message
     assert "e" * 298 not in message
+
+
+@pytest.mark.parametrize("wire, envelope", [
+    (Wire.OPENAI_RESPONSES, {"status": "odd " + KEY + "x" * 5000, "output": []}),
+    (Wire.OPENAI_RESPONSES, {"status": "incomplete", "output": [],
+                             "incomplete_details": {"reason": "odd " + KEY + "x" * 5000}}),
+    (Wire.OPENAI_CHAT, {"choices": [{"finish_reason": "odd " + KEY + "x" * 5000,
+                                     "message": {"content": "{}"}}]}),
+    (Wire.ANTHROPIC, {"stop_reason": "odd " + KEY + "x" * 5000, "content": []}),
+], ids=["responses-status", "responses-reason", "chat-finish-reason", "anthropic-stop-reason"])
+def test_a_key_echoed_in_a_reply_status_never_reaches_an_error(monkeypatch, wire, envelope):
+    with Server([Reply(body=envelope)]) as server:
+        with pytest.raises(ProtocolError) as err:
+            call(server.url + "/v1", monkeypatch, wire=wire)
+    assert KEY not in _everything_about(err.value)
+    assert "odd ***" in str(err.value)
+    assert len(str(err.value)) <= 300
+
+
+def test_the_key_is_not_in_the_clients_attributes_or_a_traceback_with_locals(monkeypatch):
+    with socket.socket() as s:  # a port that nothing listens on
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    client = make_client(f"http://127.0.0.1:{port}/v1", monkeypatch, retries=0)
+    assert KEY not in repr(vars(client))
+    with pytest.raises(TransportError) as err:
+        client.call("system", "user")
+    assert KEY not in _everything_about(err.value)
+
+
+def test_keys_that_overlap_in_a_text_are_both_scrubbed(monkeypatch):
+    monkeypatch.setenv("KEY_A", "sk-AAAA-SHARED-9999")
+    monkeypatch.setenv("KEY_B", "SHARED-9999-omega")
+    monkeypatch.setenv("KEY_C", "AAAA")
+    keyring = Keyring()
+    for name in ("KEY_A", "KEY_B", "KEY_C"):
+        keyring.load(name)
+    assert keyring.scrub("x sk-AAAA-SHARED-9999-omega y") == "x *** y"
+    assert keyring.scrub("x SHARED-9999-omega-AAAA y") == "x ***-*** y"
+    assert keyring.scrub("x sk-AAAA-SHARED-9999 y AAAA") == "x *** y ***"
+
+
+def test_a_secret_cannot_be_pickled(monkeypatch):
+    monkeypatch.setenv("TEST_LLM_KEY", KEY)
+    secret = Keyring().load("TEST_LLM_KEY")
+    with pytest.raises(TypeError):
+        pickle.dumps(secret)
+
+
+@pytest.mark.parametrize("policy", [
+    {"timeout": 0}, {"timeout": -1}, {"call_deadline": 0}, {"max_wait": -1}, {"retries": -1}])
+def test_a_policy_out_of_range_is_an_error(policy):
+    with pytest.raises(SetupError):
+        Policy(**policy)
+
+
+def test_limits_out_of_range_are_an_error(monkeypatch):
+    with pytest.raises(SetupError):
+        Attempts(limit=-1)
+    monkeypatch.setenv("TEST_LLM_KEY", KEY)
+    endpoint = Endpoint("local", Wire.OPENAI_RESPONSES, BaseURL.parse("http://127.0.0.1:1/v1"),
+                        "TEST_LLM_KEY", None)
+    with pytest.raises(SetupError, match="output cap"):
+        Client(endpoint, "m", Keyring(), Attempts(), max_output_tokens=0)
 
 
 def test_secrets_have_no_readable_repr(monkeypatch):

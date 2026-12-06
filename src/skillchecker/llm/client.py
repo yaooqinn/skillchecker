@@ -4,7 +4,8 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
-from .transport import Attempts, BaseURL, Keyring, Policy, SetupError, Transport
+from .transport import (Attempts, BaseURL, Keyring, Policy, ProtocolError, SetupError, Transport,
+                        header_variable)
 from .wire import ANTHROPIC_VERSION, CAP_FIELDS, PATHS, Outcome, Wire, read_reply, request_body
 
 DEFAULT_MAX_OUTPUT_TOKENS = 8192
@@ -43,17 +44,14 @@ class Client:
         self.endpoint = endpoint
         self.model = model
         self.max_output_tokens = max_output_tokens
+        self._keyring = keyring
+        self._key = None if endpoint.key_variable is None else keyring.load(endpoint.key_variable)
         self._headers = {}
-        if endpoint.key_variable is not None:
-            self._headers["Authorization"] = "Bearer " + keyring.load(
-                endpoint.key_variable).reveal()
         if endpoint.wire is Wire.ANTHROPIC:
             self._headers["anthropic-version"] = ANTHROPIC_VERSION
-            workspace = os.environ.get("ANTHROPIC_WORKSPACE_ID")
-            if workspace is not None:
-                if not workspace:
-                    raise SetupError("environment variable ANTHROPIC_WORKSPACE_ID is empty")
-                self._headers["anthropic-workspace-id"] = workspace
+            if "ANTHROPIC_WORKSPACE_ID" in os.environ:
+                self._headers["anthropic-workspace-id"] = header_variable(
+                    "ANTHROPIC_WORKSPACE_ID")
         self._transport = Transport(endpoint.base_url, keyring, attempts, policy, sleep)
 
     def __repr__(self) -> str:
@@ -61,9 +59,23 @@ class Client:
                 f"{self.endpoint.base_url.url}, model={self.model!r})")
 
     def call(self, system: str, user: str) -> Outcome:
-        """One call: an Outcome, or ProtocolError, TransportError or RequestCeiling."""
+        """One call: an Outcome, or ProtocolError, TransportError or RequestCeiling. The
+        Outcome holds the reply as received; see the transport module on scrubbing."""
         body = request_body(self.endpoint.wire, self.model, system, user, self.endpoint.cap,
                             self.max_output_tokens)
-        envelope = self._transport.post(PATHS[self.endpoint.wire], self._headers, body,
-                                        self.endpoint.name, self.model)
-        return read_reply(self.endpoint.wire, envelope)
+        result = self._read(self._transport.post(PATHS[self.endpoint.wire], self._headers,
+                                                 body, self.endpoint.name, self.model,
+                                                 self._key))
+        if isinstance(result, ProtocolError):
+            raise result
+        return result
+
+    def _read(self, envelope: object) -> Outcome | ProtocolError:
+        """The outcome, or the error to raise. The error is raised by the caller, outside the
+        except block and away from this frame, so neither its chain nor a traceback's local
+        variables hold the unscrubbed reply."""
+        try:
+            return read_reply(self.endpoint.wire, envelope)
+        except ProtocolError as exc:
+            # The message quotes reply fields, which the server chooses.
+            return ProtocolError(self._keyring.clean(exc))
