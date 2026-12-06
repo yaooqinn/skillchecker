@@ -9,11 +9,14 @@ permissions:
   contents: read
 
 jobs:
+  # Ubuntu jobs keep their plain names: branch protection requires them by name.
   test:
-    runs-on: ubuntu-latest
+    name: test (${{ matrix.python-version }}${{ matrix.os != 'ubuntu-latest' && format(', {0}', matrix.os) || '' }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest, macos-latest]
         python-version: ["3.10", "3.13"]
     steps:
       - uses: actions/checkout@v7
@@ -24,7 +27,12 @@ jobs:
       - run: python -m pytest -q
 
   action:
-    runs-on: ubuntu-latest
+    name: action${{ matrix.os != 'ubuntu-latest' && format(' ({0})', matrix.os) || '' }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v7
 
@@ -41,17 +49,35 @@ jobs:
         with:
           paths: tests/fixtures/repo
 
+      - name: A failed Python setup reports 2
+        id: bad-python
+        continue-on-error: true
+        uses: ./
+        with:
+          paths: tests/fixtures/clean
+          python-version: "0.0.0"
+
       - name: Check the exit codes
         shell: bash
         env:
           CLEAN: ${{ steps.clean.outputs.exit-code }}
           ERRORS: ${{ steps.errors.outputs.exit-code }}
-        run: test "$CLEAN" = 0 && test "$ERRORS" = 1
+          BAD_PYTHON: ${{ steps.bad-python.outputs.exit-code }}
+        # One test per line: bash -e does not stop at a failure before the last && of a list.
+        run: |
+          test "$CLEAN" = 0
+          test "$ERRORS" = 1
+          test "$BAD_PYTHON" = 2
 
   # A fresh runner where only the image's own Python exists, so a broken setup-python: false
   # path (no interpreter, failed install) shows as a missing exit code, not as findings.
   action-without-setup-python:
-    runs-on: ubuntu-latest
+    name: action-without-setup-python${{ matrix.os != 'ubuntu-latest' && format(' ({0})', matrix.os) || '' }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v7
 
@@ -70,9 +96,36 @@ jobs:
           paths: tests/fixtures/repo
           setup-python: "false"
 
+      # Last in the job: every later step finds these stubs before any real Python.
+      - name: Hide Python
+        shell: bash
+        run: |
+          stubs="$RUNNER_TEMP/no-python"
+          mkdir -p "$stubs"
+          for name in python python3; do
+            printf '#!/bin/sh\nexit 1\n' > "$stubs/$name"
+            chmod +x "$stubs/$name"
+          done
+          echo "$stubs" >> "$GITHUB_PATH"
+
+      - name: A failed install reports 2
+        id: no-python
+        continue-on-error: true
+        uses: ./
+        with:
+          paths: tests/fixtures/clean
+          setup-python: "false"
+
       - name: Check the exit codes
         shell: bash
         env:
           CLEAN: ${{ steps.clean.outputs.exit-code }}
           ERRORS: ${{ steps.errors.outputs.exit-code }}
-        run: test "$CLEAN" = 0 && test "$ERRORS" = 1
+          NO_PYTHON: ${{ steps.no-python.outputs.exit-code }}
+          NO_PYTHON_OUTCOME: ${{ steps.no-python.outcome }}
+        # One test per line: bash -e does not stop at a failure before the last && of a list.
+        run: |
+          test "$CLEAN" = 0
+          test "$ERRORS" = 1
+          test "$NO_PYTHON_OUTCOME" = failure
+          test "$NO_PYTHON" = 2
