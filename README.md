@@ -203,6 +203,7 @@ allowed-keys:            # extra keys the hosts' unknown-key rules accept
   skill: [owner]
 host-dirs: [lint/hosts]  # more host profiles, see "Add a host"
 baseline: lint/baseline.yaml
+rule-packs: [security]   # shipped rule packs, see "Security rule pack"
 rules: []                # repository rules, see below
 ```
 
@@ -279,6 +280,40 @@ A new check type is code: one function in `CHECKS` in
 [`engine.py`](src/skillchecker/engine.py) and its shape in
 [`meta.schema.json`](src/skillchecker/data/meta.schema.json). A new file kind is data: a
 glob in `kinds` and rules that name the kind.
+
+## Security rule pack
+
+`rule-packs: [security]` in the config adds three shipped rules to the repository rules. They
+are off unless the config names the pack, read every `skill`, `skill-file`, `agents-md` and
+`agent` file whatever hosts are selected, and report with the host `repo`.
+
+| Rule | Severity | Reports |
+|---|---|---|
+| `security.invisible-unicode` | error | Unicode tag characters outside the three standard subdivision flags, bidirectional controls, a zero-width space outside Thai, Lao, Tibetan, Myanmar and Khmer text, a zero-width joiner or non-joiner outside emoji and the scripts that use them, a byte order mark after the start of a line |
+| `security.download-and-run` | warning | `curl` or `wget` of a URL piped, in the same command, to a shell or Python that reads its program from the pipe; `bash <(curl <URL>)`, `eval "$(curl <URL>)"`; `iwr <URL> \| iex` |
+| `security.decode-and-run` | warning | Base64 text decoded and piped, in the same command, to a shell or interpreter that reads its program from the pipe, or passed to `eval`, `sh -c`, `exec()` |
+
+`download-and-run` and `decode-and-run` set `redact: true`, so their findings never print the
+matched text, such as a header on the same line. Other selected rules can still quote file
+content, so a report is not safe to publish because the pack is on.
+
+On five public skill collections (531 `SKILL.md` files), the pack reports 18 lines, each a
+vendor installer piped to a shell: 16 are commands to run and 2 are commented out. On the test
+split of the labelled MaliciousSkillBench, the pack flags 16 of 839 malicious skills (1.9%) and
+14 of 545 benign ones (2.6%, all vendor installers). That split was read while the rules were
+written, so it is not an independent estimate. Corpora, method and every rule's pattern are in
+[docs/security-rules.md](docs/security-rules.md).
+
+The pack is a lint for risky patterns that a reviewer should see, not a malware detector: a
+pattern split across lines or encoded is not seen, and most malicious skills of that test split
+(728 of 839) are harmful requests in prose. To detect malicious skills, use a scanner built for
+it, such as
+[Cisco skill-scanner](https://github.com/cisco-ai-defense/skill-scanner) with its LLM judge
+(`--use-llm`). Put a vendor installer you trust in the baseline, with a reason; the entry also
+covers an identical copy of the line in the same file.
+
+A pack's rule ids start with the pack name (`security.`), and a repository rule's id starts
+with `repo.`, so a repository rule cannot take a pack rule's id.
 
 ## Add a host
 
