@@ -4,7 +4,7 @@ from pathlib import Path
 import yaml
 
 from .config import ConfigError, parse_yaml, read_text, validate
-from .frontmatter import key_lines
+from .frontmatter import key_lines, line_number, split_lines
 from .model import Finding, Rule, Severity
 
 MISSING_REASON = Rule(
@@ -22,8 +22,9 @@ def apply(findings: list[Finding], root: Path, rel: str) -> list[Finding]:
     text = read_text(path)  # one read: the values and their lines come from the same text
     raw = parse_yaml(text, rel)
     validate(raw, "baseline", rel)
-    entry_lines = key_lines(yaml.compose(text, Loader=yaml.SafeLoader), offset=0)
-    lines = text.splitlines()
+    entry_lines = key_lines(yaml.compose(text, Loader=yaml.SafeLoader),
+                            lambda mark: line_number(text, mark.index))
+    lines = split_lines(text)
     reviewed, errors = set(), []
     for i, entry in enumerate(raw["entries"]):
         if (entry.get("reason") or "").strip():

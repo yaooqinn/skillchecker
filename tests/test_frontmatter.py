@@ -1,4 +1,4 @@
-from skillchecker.frontmatter import parse
+from skillchecker.frontmatter import parse, parse_bytes
 
 TEXT = """---
 name: demo
@@ -83,3 +83,20 @@ def test_a_merge_key_override_is_not_a_repeat():
     assert doc.error is None and doc.duplicate_keys == ()
     assert doc.frontmatter["metadata"] == {"author": "bob"}
     assert doc.line_of(("metadata", "author")) == 6
+
+
+def test_only_cr_and_lf_break_lines():
+    # U+2028, NEL and form feed are text, not line breaks, for editors and CI annotations.
+    doc = parse("---\nname: a\ndescription: \"x\u2028y\x85z\"\nlicense: MIT\n---\nbody\x0cmore\u2029\n")
+    assert doc.error is None
+    assert doc.frontmatter["license"] == "MIT"
+    assert doc.line_of(("license",)) == 4
+    assert doc.lines[-1] == "body\x0cmore\u2029" and len(doc.lines) == 6
+
+
+def test_a_bare_cr_ends_a_line():
+    doc = parse("---\rname: a\rlicense: MIT\r---\rbody\r")
+    assert doc.error is None and doc.frontmatter == {"name": "a", "license": "MIT"}
+    assert doc.line_of(("license",)) == 3 and doc.body_line == 5
+    assert parse_bytes(b"---\rname: a\x00\r---\r").error == ("not text: NUL byte", 2)
+    assert parse_bytes(b"---\rname: a\x00\r---\r").present

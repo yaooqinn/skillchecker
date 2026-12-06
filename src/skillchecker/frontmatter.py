@@ -1,4 +1,6 @@
 """Parse a file into its lines and its YAML frontmatter, with the file line of every key."""
+import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import yaml
@@ -7,6 +9,22 @@ KeyPath = tuple[str, ...]
 
 # Aliases let a few lines expand into a huge or endless tree; real frontmatter is far smaller.
 MAX_NODES = 10_000
+
+# CR, LF and CRLF end a line, as in YAML 1.2, editors and CI annotations. str.splitlines()
+# also splits on U+2028, NEL, form feed and others, which would move every later line.
+_LINE_BREAK = re.compile(r"\r\n|\r|\n")
+
+
+def split_lines(text: str) -> list[str]:
+    lines = _LINE_BREAK.split(text)
+    if lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def line_number(text: str, index: int) -> int:
+    """1-based line of the character at `index` in `text`."""
+    return len(_LINE_BREAK.findall(text, 0, index)) + 1
 
 
 @dataclass(frozen=True)
@@ -32,23 +50,23 @@ class Document:
 
 
 class Unwalkable(ValueError):
-    """The node graph has a cycle or expands past MAX_NODES; `line` is 0-based in the YAML."""
+    """The node graph has a cycle or expands past MAX_NODES; `line` is the file line."""
 
     def __init__(self, message: str, line: int):
         super().__init__(message)
         self.line = line
 
 
-def key_lines(node: yaml.Node | None, offset: int,
+def key_lines(node: yaml.Node | None, line_of: Callable[[yaml.Mark], int],
               repeats: list[tuple[KeyPath, int]] | None = None) -> dict[KeyPath, int]:
-    """Map each mapping key and sequence item under `node` to its 1-based line plus `offset`.
+    """Map each mapping key and sequence item under `node` to its file line, `line_of(mark)`.
     A key seen twice in one mapping maps to its last line, the value YAML keeps; `repeats`
     collects every occurrence after the first. Raises Unwalkable on a cycle or an alias bomb."""
     out: dict[KeyPath, int] = {}
     count = 0
 
     def walk(n: yaml.Node, path: KeyPath, ancestors: frozenset[int], at: int) -> None:
-        # `at`: 0-based line of the key or item that leads to `n`.
+        # `at`: file line of the key or item that leads to `n`.
         nonlocal count
         count += 1
         if count > MAX_NODES:
@@ -61,20 +79,21 @@ def key_lines(node: yaml.Node | None, offset: int,
             seen: set[str] = set()
             for k, v in n.value:
                 name = str(k.value)
-                key, line = path + (name,), k.start_mark.line + 1 + offset
+                key, line = path + (name,), line_of(k.start_mark)
                 if name in seen and repeats is not None:
                     repeats.append((key, line))
                 seen.add(name)
                 if kept[name] is v:
                     out[key] = line
-                    walk(v, key, inside, k.start_mark.line)
+                    walk(v, key, inside, line)
         elif isinstance(n, yaml.SequenceNode):
             for i, item in enumerate(n.value):
-                out[path + (str(i),)] = item.start_mark.line + 1 + offset
-                walk(item, path + (str(i),), inside, item.start_mark.line)
+                line = line_of(item.start_mark)
+                out[path + (str(i),)] = line
+                walk(item, path + (str(i),), inside, line)
 
     if node is not None:
-        walk(node, (), frozenset(), node.start_mark.line)
+        walk(node, (), frozenset(), line_of(node.start_mark))
     return out
 
 
@@ -107,23 +126,27 @@ def _load(block: str, scalars: str) -> tuple[object, dict[KeyPath, int], list[tu
     try:
         node = loader.get_single_node()
         repeats: list[tuple[KeyPath, int]] = []
-        # Block line 0 is file line 2 (after the opening '---'). Raises before any value is
-        # built if the graph has a cycle or an alias bomb.
-        lines = key_lines(node, offset=1, repeats=repeats)
+        # Raises before any value is built if the graph has a cycle or an alias bomb.
+        lines = key_lines(node, lambda mark: _file_line(block, mark.index), repeats)
         return (loader.construct_document(node) if node is not None else None), lines, repeats
     finally:
         loader.dispose()
 
 
+def _file_line(block: str, index: int) -> int:
+    """File line of a character in the YAML block, which starts on file line 2. From the
+    index, not the mark's line: PyYAML also counts U+2028, U+2029 and NEL as line breaks."""
+    return block.count("\n", 0, index) + 2
+
+
 def _error_line(exc: Exception, block: str) -> int:
-    """File line of an error in the YAML block, which starts on file line 2."""
     if isinstance(exc, Unwalkable):
-        return exc.line + 2
+        return exc.line
     mark = getattr(exc, "problem_mark", None) or getattr(exc, "context_mark", None)
     if mark is not None:
-        return mark.line + 2
+        return _file_line(block, mark.index)
     if isinstance(exc, yaml.reader.ReaderError):
-        return block.count("\n", 0, exc.position) + 2
+        return _file_line(block, exc.position)
     return 1
 
 
@@ -131,7 +154,7 @@ def parse_bytes(data: bytes, scalars: str = "typed") -> Document:
     """A file's bytes as a Document. Bytes that are not UTF-8 text (a NUL byte, an invalid
     sequence) give no lines, so text rules skip the file, and an error at the bad byte's line,
     so a manifest that needs its frontmatter cannot pass."""
-    first = data.split(b"\n", 1)[0].removeprefix(b"\xef\xbb\xbf").rstrip()
+    first = re.split(rb"\r\n|\r|\n", data, maxsplit=1)[0].removeprefix(b"\xef\xbb\xbf").rstrip()
     if b"\0" in data:
         offset, problem = data.index(b"\0"), "not text: NUL byte"
     else:
@@ -139,13 +162,13 @@ def parse_bytes(data: bytes, scalars: str = "typed") -> Document:
             return parse(data.decode("utf-8"), scalars)
         except UnicodeDecodeError as exc:
             offset, problem = exc.start, f"not UTF-8: byte 0x{data[exc.start]:02x}"
-    return Document([], {}, error=(problem, data.count(b"\n", 0, offset) + 1),
-                    present=first == b"---")
+    line = len(re.findall(rb"\r\n|\r|\n", data[:offset])) + 1
+    return Document([], {}, error=(problem, line), present=first == b"---")
 
 
 def parse(text: str, scalars: str = "typed") -> Document:
     """`scalars`: "typed" builds YAML 1.1 values (PyYAML), "strings" keeps every scalar a string."""
-    lines = text.splitlines()
+    lines = split_lines(text)
     # A BOM is part of the text (rules may look for it) but does not hide the frontmatter.
     if not lines or lines[0].lstrip("\ufeff").rstrip() != "---":
         return Document(lines, {})
