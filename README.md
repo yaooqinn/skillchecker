@@ -76,16 +76,20 @@ Findings show as annotations on the pull request. The step fails when a finding 
 
 | Input | Default | Meaning |
 |---|---|---|
-| `paths` | `.` | Space-separated directories to lint. |
+| `paths` | `.` | Directories to lint, separated by spaces or newlines. A name with a space cannot be given. |
 | `hosts` | empty | Comma-separated host profiles. Empty means the hosts in the config. |
 | `format` | `github` | Any `--format` value. `github` prints annotations. |
 | `config` | empty | A config file for every path. |
 | `fail-on` | `error` | `error`, `warning`, `info` or `never`. |
-| `setup-python` | `true` | Run `actions/setup-python` first. Set `false` if the job already has Python 3.10 or later. |
+| `setup-python` | `true` | Run `actions/setup-python` first. Set `false` if the job already has Python 3.10 or later as `python` or `python3`. |
 | `python-version` | `3.13` | The version `actions/setup-python` installs. |
 
-The action installs itself into a private virtual environment, so it does not change the
-job's Python packages.
+The step output `exit-code` holds the command line's exit code (`0`, `1` or `2`), so a later
+step can tell findings from bad input.
+
+The action installs itself into a fresh private virtual environment, so it does not change the
+job's Python packages. It runs Python in isolated mode, so modules in your checkout cannot
+replace the ones it imports.
 
 In Azure Pipelines, run the command line with `--format azure`.
 

@@ -1,0 +1,113 @@
+"""The composite action's shell steps, run with bash the way the runner runs them."""
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+from conftest import FIXTURES
+
+REPO = Path(__file__).resolve().parent.parent
+STEPS = {s.get("name"): s for s in yaml.safe_load((REPO / "action.yml").read_text())["runs"]["steps"]}
+BASH = shutil.which("bash")
+SYSTEM_PYTHON = shutil.which("python3", path="/usr/bin:/bin") or shutil.which("python3")
+
+pytestmark = pytest.mark.skipif(BASH is None or os.name == "nt", reason="needs bash on POSIX")
+
+
+def _step(name: str, tmp_path: Path, env: dict, cwd: Path) -> subprocess.CompletedProcess:
+    script = tmp_path / f"{name.replace(' ', '-')}.sh"
+    script.write_text(STEPS[name]["run"])
+    files = {"GITHUB_ENV": tmp_path / "github_env", "GITHUB_OUTPUT": tmp_path / "github_output"}
+    for f in files.values():
+        f.touch()
+    full = {"HOME": str(tmp_path), "RUNNER_TEMP": str(tmp_path / "runner_temp"),
+            "GITHUB_ACTION_PATH": str(REPO), **{k: str(v) for k, v in files.items()}, **env}
+    (tmp_path / "runner_temp").mkdir(exist_ok=True)
+    # The runner's default bash invocation for `shell: bash`.
+    return subprocess.run([BASH, "--noprofile", "--norc", "-eo", "pipefail", str(script)],
+                          cwd=cwd, env=full, capture_output=True, text=True, timeout=600)
+
+
+def _bin_with(tmp_path: Path, **links: str) -> str:
+    """A PATH of a directory holding only `links` (name -> target), then /usr/bin:/bin."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    for name, target in links.items():
+        (bindir / name).symlink_to(target)
+    return f"{bindir}:/usr/bin:/bin"
+
+
+def _installed_python(tmp_path: Path) -> str:
+    env = dict(line.split("=", 1) for line in (tmp_path / "github_env").read_text().splitlines())
+    return env["SKILLCHECKER_PYTHON"]
+
+
+@pytest.mark.skipif(SYSTEM_PYTHON is None, reason="needs python3")
+def test_install_ignores_modules_in_the_working_directory(tmp_path):
+    work = tmp_path / "checkout"
+    work.mkdir()
+    for module in ("venv", "pip"):
+        (work / f"{module}.py").write_text(
+            f"open({str(tmp_path / 'hijacked')!r}, 'w').write('{module}')\nraise SystemExit(3)\n")
+    proc = _step("Install skillchecker", tmp_path, {"PATH": _bin_with(tmp_path, python=SYSTEM_PYTHON)}, work)
+    assert proc.returncode == 0, proc.stderr
+    assert not (tmp_path / "hijacked").exists()
+    version = subprocess.run([_installed_python(tmp_path), "-m", "skillchecker", "lint", "--help"],
+                             capture_output=True, text=True)
+    assert version.returncode == 0
+
+
+@pytest.mark.skipif(SYSTEM_PYTHON is None, reason="needs python3")
+def test_install_uses_python3_when_there_is_no_python(tmp_path):
+    path = _bin_with(tmp_path)
+    assert shutil.which("python", path=path) is None, "this test needs a PATH without python"
+    proc = _step("Install skillchecker", tmp_path, {"PATH": path}, tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    assert Path(_installed_python(tmp_path)).exists()
+
+
+@pytest.mark.skipif(SYSTEM_PYTHON is None, reason="needs python3")
+def test_install_replaces_an_existing_environment(tmp_path):
+    stale = tmp_path / "runner_temp" / "skillchecker-venv" / "stale.txt"
+    stale.parent.mkdir(parents=True)
+    stale.write_text("from an earlier run\n")
+    proc = _step("Install skillchecker", tmp_path, {"PATH": _bin_with(tmp_path, python=SYSTEM_PYTHON)},
+                 tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    assert not stale.exists()
+
+
+def _run(tmp_path: Path, paths: str, cwd: Path = REPO) -> subprocess.CompletedProcess:
+    env = {"PATH": os.environ["PATH"], "SKILLCHECKER_PYTHON": sys.executable,
+           "INPUT_PATHS": paths, "INPUT_HOSTS": "spec", "INPUT_FORMAT": "text",
+           "INPUT_CONFIG": "", "INPUT_FAIL_ON": "error"}
+    return _step("Run skillchecker", tmp_path, env, cwd)
+
+
+def test_run_lints_every_path_of_a_multiline_input(tmp_path):
+    proc = _run(tmp_path, "tests/fixtures/clean\ntests/fixtures/repo\n")
+    assert proc.returncode == 1, proc.stderr
+    assert "tests/fixtures/repo/.agents/skills/" in proc.stdout
+    assert "exit-code=1" in (tmp_path / "github_output").read_text()
+
+
+def test_run_treats_paths_as_paths_not_options(tmp_path):
+    proc = _run(tmp_path, "--help")
+    assert proc.returncode == 2
+    assert "not a directory" in proc.stderr and "usage" not in proc.stdout
+
+
+def test_run_rejects_empty_paths(tmp_path):
+    proc = _run(tmp_path, " \n ")
+    assert proc.returncode == 2
+    assert "the paths input is empty" in proc.stdout + proc.stderr
+
+
+def test_a_clean_tree_passes_through_the_run_step(tmp_path):
+    proc = _run(tmp_path, str(FIXTURES / "clean"), cwd=tmp_path)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "exit-code=0" in (tmp_path / "github_output").read_text()

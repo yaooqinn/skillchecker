@@ -6,7 +6,7 @@ branding:
 
 inputs:
   paths:
-    description: Space-separated directories to lint. Each one is a root with its own .skillchecker.yaml.
+    description: Directories to lint, separated by spaces or newlines. Each one is a root with its own .skillchecker.yaml.
     default: "."
   hosts:
     description: Comma-separated host profiles, e.g. spec,claude-code. Empty means the hosts in the config.
@@ -21,11 +21,16 @@ inputs:
     description: Fail the step when a finding has this severity or a higher one (error, warning, info, never).
     default: error
   setup-python:
-    description: Run actions/setup-python first. Set to false if the job already has Python 3.10 or later.
+    description: Run actions/setup-python first. Set to false if the job already has Python 3.10 or later as python or python3.
     default: "true"
   python-version:
     description: Python version for actions/setup-python.
     default: "3.13"
+
+outputs:
+  exit-code:
+    description: The skillchecker exit code. 0 no finding at fail-on, 1 findings, 2 bad input.
+    value: ${{ steps.run.outputs.exit-code }}
 
 runs:
   using: composite
@@ -38,14 +43,19 @@ runs:
     - name: Install skillchecker
       shell: bash
       run: |
-        # A private venv: the job's Python may be externally managed (PEP 668).
-        python -m venv "$RUNNER_TEMP/skillchecker-venv"
-        bin="$RUNNER_TEMP/skillchecker-venv/bin"
-        [ -d "$bin" ] || bin="$RUNNER_TEMP/skillchecker-venv/Scripts"
-        "$bin/python" -m pip install --disable-pip-version-check --quiet "$GITHUB_ACTION_PATH"
-        echo "SKILLCHECKER_BIN=$bin" >> "$GITHUB_ENV"
+        # A private venv: the job's Python may be externally managed (PEP 668). -I keeps the
+        # caller's checkout (the working directory) and PYTHON* variables off the import path.
+        py=python
+        command -v python > /dev/null 2>&1 || py=python3
+        venv="$RUNNER_TEMP/skillchecker-venv"
+        "$py" -I -m venv --clear "$venv"
+        bin="$venv/bin"
+        [ -d "$bin" ] || bin="$venv/Scripts"
+        "$bin/python" -I -m pip install --disable-pip-version-check --quiet "$GITHUB_ACTION_PATH"
+        echo "SKILLCHECKER_PYTHON=$bin/python" >> "$GITHUB_ENV"
 
     - name: Run skillchecker
+      id: run
       shell: bash
       env:
         INPUT_PATHS: ${{ inputs.paths }}
@@ -54,8 +64,17 @@ runs:
         INPUT_CONFIG: ${{ inputs.config }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
       run: |
-        read -r -a paths <<< "$INPUT_PATHS"
-        args=(lint "${paths[@]}" --format "$INPUT_FORMAT" --fail-on "$INPUT_FAIL_ON")
+        # Every whitespace-separated word on every line; read stops at the missing NUL.
+        read -r -d '' -a paths <<< "$INPUT_PATHS" || true
+        if [ "${#paths[@]}" -eq 0 ]; then
+          echo "::error::skillchecker: the paths input is empty"
+          echo "exit-code=2" >> "$GITHUB_OUTPUT"
+          exit 2
+        fi
+        args=(lint --format "$INPUT_FORMAT" --fail-on "$INPUT_FAIL_ON")
         [ -z "$INPUT_HOSTS" ] || args+=(--hosts "$INPUT_HOSTS")
         [ -z "$INPUT_CONFIG" ] || args+=(--config "$INPUT_CONFIG")
-        "$SKILLCHECKER_BIN/skillchecker" "${args[@]}"
+        status=0
+        "$SKILLCHECKER_PYTHON" -I -m skillchecker "${args[@]}" -- "${paths[@]}" || status=$?
+        echo "exit-code=$status" >> "$GITHUB_OUTPUT"
+        exit "$status"

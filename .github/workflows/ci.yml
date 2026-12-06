@@ -29,6 +29,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Clean tree passes
+        id: clean
         uses: ./
         with:
           paths: tests/fixtures/clean
@@ -39,10 +40,39 @@ jobs:
         uses: ./
         with:
           paths: tests/fixtures/repo
-          setup-python: "false"
 
-      - name: Check that the step above failed
+      - name: Check the exit codes
         shell: bash
         env:
-          OUTCOME: ${{ steps.errors.outcome }}
-        run: test "$OUTCOME" = failure
+          CLEAN: ${{ steps.clean.outputs.exit-code }}
+          ERRORS: ${{ steps.errors.outputs.exit-code }}
+        run: test "$CLEAN" = 0 && test "$ERRORS" = 1
+
+  # A fresh runner where only the image's own Python exists, so a broken setup-python: false
+  # path (no interpreter, failed install) shows as a missing exit code, not as findings.
+  action-without-setup-python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Clean tree passes
+        id: clean
+        uses: ./
+        with:
+          paths: tests/fixtures/clean
+          setup-python: "false"
+
+      - name: Fixture tree with errors fails
+        id: errors
+        continue-on-error: true
+        uses: ./
+        with:
+          paths: tests/fixtures/repo
+          setup-python: "false"
+
+      - name: Check the exit codes
+        shell: bash
+        env:
+          CLEAN: ${{ steps.clean.outputs.exit-code }}
+          ERRORS: ${{ steps.errors.outputs.exit-code }}
+        run: test "$CLEAN" = 0 && test "$ERRORS" = 1
