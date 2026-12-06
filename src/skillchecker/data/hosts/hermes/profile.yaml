@@ -45,10 +45,15 @@ kinds:
         source: "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_manager_tool.py#L162-L164 (str(description) over 1,024 characters is rejected on write)"
         check: {type: field-max-length, field: description, coerce: str, max: 1024}
       - id: host.hermes.description-over-60
-        severity: warning
-        message: description over 60 characters; the skill index clips it
-        source: "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_linter.py#L93-L98 and https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L846 (limit 60, measured on str(description) without surrounding spaces and quotes; enforced on a new or changed description, tools/skill_manager_tool.py#L170-L182)"
+        severity: error
+        message: description over 60 characters; rejected on write when new or changed, and the skill index clips it
+        source: "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_manager_tool.py#L170-L182 (a new or changed description over SKILL_PROMPT_DESC_LIMIT is rejected; an unchanged one is kept); https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L846 (limit 60) and https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_linter.py#L93-L98 (measured on str(description) without surrounding spaces and quotes)"
         check: {type: field-max-length, field: description, coerce: str-strip-quotes, max: 60}
+      - id: host.hermes.empty-body
+        severity: error
+        message: SKILL.md has no body after the frontmatter; rejected on write
+        source: "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_manager_tool.py#L165-L166 (content after the frontmatter must not be blank)"
+        check: {type: body-present}
       - id: host.hermes.dmi-ignored
         severity: info
         message: Hermes ignores disable-model-invocation; the model can still pick this skill

@@ -46,7 +46,8 @@
         {"properties": {"type": {"const": "frontmatter-present"}, "allow-bom": {"type": "boolean"}},
          "additionalProperties": false},
         {"properties": {"type": {"const": "bom"}}, "additionalProperties": false},
-        {"properties": {"type": {"const": "symlink"}}, "additionalProperties": false}
+        {"properties": {"type": {"const": "symlink"}}, "additionalProperties": false},
+        {"properties": {"type": {"const": "body-present"}}, "additionalProperties": false}
       ]
     },
     "rule-base": {

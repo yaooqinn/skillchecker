@@ -138,6 +138,15 @@ def test_copilot_reports_a_typed_key_at_its_line(tree):
 
 # --- hermes: the write validator and the advisory linter -------------------------------------
 
+def test_hermes_rejects_on_write_a_description_over_60_and_an_empty_body(tree):
+    root = tree({SKILL_A: "---\nname: a\ndescription: " + "x" * 61 + "\n---\n",
+                 ".agents/skills/b/SKILL.md": "---\nname: b\ndescription: Use when x.\n---\n \n\n"})
+    got = sorted((f.id, f.path, f.line, f.severity.value) for f in run(root, ["hermes"]))
+    assert got == [("host.hermes.description-over-60", SKILL_A, 3, "error"),
+                   ("host.hermes.empty-body", SKILL_A, 4, "error"),
+                   ("host.hermes.empty-body", ".agents/skills/b/SKILL.md", 4, "error")]
+
+
 def test_hermes_measures_str_of_the_description_for_the_write_limit(tree):
     long_list = "[" + ", ".join(["word"] * 300) + "]"
     root = tree({SKILL_A: skill("a").replace("Use when testing. Short.", long_list)})

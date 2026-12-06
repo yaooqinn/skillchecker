@@ -177,6 +177,14 @@ def check_text_absent(check: dict, ctx: Context) -> Iterator[Hit]:
             yield number, repr(match.group(0))
 
 
+def check_body_present(check: dict, ctx: Context) -> Iterator[Hit]:
+    """Closed frontmatter with only whitespace after it; reported at the closing '---'."""
+    doc = ctx.doc
+    if doc.present and not doc.unclosed and doc.lines \
+            and not "\n".join(doc.lines[doc.body_line - 1:]).strip():
+        yield doc.body_line - 1, "nothing after the frontmatter"
+
+
 def check_bom(check: dict, ctx: Context) -> Iterator[Hit]:
     if ctx.doc.lines and ctx.doc.lines[0].startswith("\ufeff"):
         yield 1, "U+FEFF"
@@ -322,6 +330,7 @@ CHECKS: dict[str, Callable[[dict, Context], Iterator[Hit]]] = {
     "frontmatter-present": check_frontmatter_present,
     "bom": check_bom,
     "symlink": check_symlink,
+    "body-present": check_body_present,
     "field-pattern": check_field_pattern,
     "field-max-length": check_field_max_length,
     "field-true": check_field_true,

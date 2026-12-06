@@ -109,7 +109,7 @@
   "path": ".agents/skills/long-description/SKILL.md",
   "line": 3,
   "host": "hermes",
-  "severity": "warning"
+  "severity": "error"
  },
  {
   "id": "spec.description-max-length",

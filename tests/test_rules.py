@@ -36,7 +36,7 @@ def test_max_lines_anchors_at_the_first_line_past_the_limit(tree):
 
 
 def test_name_matches_dir_spec_skips_non_strings_hermes_compares_str(tree):
-    root = tree({".agents/skills/a/SKILL.md": "---\nname:\n  - a\ndescription: Use when x.\n---\n"})
+    root = tree({".agents/skills/a/SKILL.md": "---\nname:\n  - a\ndescription: Use when x.\n---\n# A\n"})
     assert found(run(root, ["spec", "hermes"])) == [
         ("host.hermes.name-format", ".agents/skills/a/SKILL.md", 2),
         ("host.hermes.name-matches-dir", ".agents/skills/a/SKILL.md", 2),
