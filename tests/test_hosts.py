@@ -144,6 +144,13 @@ def test_claude_code_loads_the_skills_of_a_plugin(tree):
         ("host.claude-code.not-in-root", "plugins/p/SKILL.md", None)]
 
 
+def test_claude_code_finds_a_plugin_by_a_manifest_it_does_not_read(tree):
+    big = '{"name": "p", "description": "' + "x" * (1 << 20) + '"}\n'  # valid, over 1 MiB
+    root = tree({"plugins/p/.claude-plugin/plugin.json": big,
+                 "plugins/p/skills/a/SKILL.md": skill("a")})
+    assert run(root, ["claude-code"]) == []
+
+
 def test_claude_code_reads_a_plugin_manifest_only_inside_the_root(tree):
     base = tree({"outside/plugin.json": '{"name": "p"}\n',
                  "root/plugins/p/skills/a/SKILL.md": skill("a")})

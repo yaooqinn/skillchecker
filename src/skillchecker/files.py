@@ -51,6 +51,12 @@ def discover(root: Path, kind_of: Callable[[str], str | None]
     return files, problems
 
 
+def is_file_inside(path: Path, root: Path) -> bool:
+    """`path` is a regular file inside `root`, as read() requires; the file is not opened."""
+    real = os.path.realpath(path)
+    return inside(real, os.path.realpath(root)) and os.path.isfile(real)
+
+
 def read(path: Path, root: Path) -> bytes | str:
     """The bytes of a regular file inside `root`, or why it was not read."""
     try:

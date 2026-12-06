@@ -11,7 +11,7 @@ from urllib.parse import unquote
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker, ValidationError
 
-from .files import discover, read
+from .files import discover, is_file_inside, read
 from .frontmatter import Document, parse_bytes
 from .model import Finding, HostProfile, RepoConfig, Rule, Severity
 
@@ -157,10 +157,11 @@ PLUGIN_MANIFEST = ".claude-plugin/plugin.json"
 
 def _in_plugin(roots: tuple[str, ...], ctx: Context) -> bool:
     """The file sits where a plugin loads it: at a path that matches `roots` below a directory
-    of the lint root that holds PLUGIN_MANIFEST, a regular file inside the root."""
+    of the lint root that holds PLUGIN_MANIFEST, a regular file inside the root. Only its
+    presence counts, so it is not read."""
     parts = ctx.path.split("/")
     return any(matches("/".join(parts[i:]), roots)
-               and isinstance(read(ctx.root.joinpath(*parts[:i], PLUGIN_MANIFEST), ctx.root), bytes)
+               and is_file_inside(ctx.root.joinpath(*parts[:i], PLUGIN_MANIFEST), ctx.root)
                for i in range(len(parts)))
 
 
