@@ -1,0 +1,162 @@
+"""One test per check kind, run through the public entry point on a temporary tree."""
+import pytest
+
+from helpers import skill
+from skillchecker.cli import run
+from skillchecker.config import ConfigError
+
+KINDS = {"skill": ["**/skills/*/SKILL.md"], "skill-file": ["**/skills/*/**"],
+         "agents-md": ["**/AGENTS.md"], "agent": ["**/*.agent.md"]}
+
+
+def found(findings):
+    return sorted((f.id, f.path, f.line) for f in findings)
+
+
+def test_schema_rule_reports_unknown_key_at_its_line_unless_allowed(tree):
+    root = tree({".agents/skills/a/SKILL.md": skill("a", "platforms: [linux]", "governance: platform-team"),
+                 ".skillchecker.yaml": {"version": 1, "allowed-keys": {"skill": ["governance"]}}})
+    assert found(run(root, ["spec"])) == [("spec.unknown-key", ".agents/skills/a/SKILL.md", 4)]
+
+
+def test_schema_rule_reports_nested_type_error_at_the_nested_key(tree):
+    root = tree({".agents/skills/a/SKILL.md": skill("a", "metadata:", "  ok: x", "  bad: [1]")})
+    assert found(run(root, ["spec"])) == [
+        ("spec.metadata-string-map", ".agents/skills/a/SKILL.md", 6)]
+
+
+def test_in_root_check_has_no_line(tree):
+    root = tree({".github/skills/a/SKILL.md": skill("a")})
+    assert found(run(root, ["hermes"])) == [("host.hermes.not-in-root", ".github/skills/a/SKILL.md", None)]
+
+
+def test_max_lines_anchors_at_the_first_line_past_the_limit(tree):
+    root = tree({".agents/skills/a/SKILL.md": skill("a", body="x\n" * 497)})  # 501 lines
+    assert found(run(root, ["spec"])) == [("spec.skill-md-max-lines", ".agents/skills/a/SKILL.md", 501)]
+
+
+def test_name_matches_dir_spec_skips_non_strings_hermes_compares_str(tree):
+    root = tree({".agents/skills/a/SKILL.md": skill("7")})
+    assert found(run(root, ["spec", "hermes"])) == [
+        ("host.hermes.name-matches-dir", ".agents/skills/a/SKILL.md", 2),
+        ("spec.name-type", ".agents/skills/a/SKILL.md", 2)]
+
+
+def test_frontmatter_parse_error_is_a_spec_finding(tree):
+    root = tree({".agents/skills/a/SKILL.md": "---\nname: a\ndescription: [x\n---\n"})
+    assert found(run(root, ["spec"])) == [("spec.frontmatter-yaml", ".agents/skills/a/SKILL.md", 3)]
+
+
+def test_repo_rules_are_data_text_and_schema_checks(tree):
+    rules = [
+        {"id": "repo.no-tabs", "kinds": ["agents-md"], "severity": "warning", "message": "tab",
+         "source": "test", "check": {"type": "text-absent", "pattern": "\t"}},
+        {"id": "repo.owner", "kinds": ["skill"], "severity": "error", "message": "owner",
+         "source": "test", "check": {"type": "schema", "schema": {"required": ["owner"]}}},
+    ]
+    root = tree({"AGENTS.md": "ok\n\tbad\n", ".agents/skills/a/SKILL.md": skill("a"),
+                 ".skillchecker.yaml": {"version": 1, "kinds": KINDS, "rules": rules}})
+    assert found(run(root, ["spec"])) == [
+        ("repo.no-tabs", "AGENTS.md", 2), ("repo.owner", ".agents/skills/a/SKILL.md", 1)]
+
+
+def test_a_new_host_is_data_only(tree):
+    profile = """host: acme
+title: Acme agent
+kinds:
+  skill:
+    schema: skill.schema.json
+    rules:
+      - id: host.acme.no-license
+        severity: error
+        message: license is not supported
+        source: test
+"""
+    schema = '{"properties": {"license": {"not": {}, "x-rule": "host.acme.no-license"}}}'
+    root = tree({"hosts/acme/profile.yaml": profile, "hosts/acme/skill.schema.json": schema,
+                 ".agents/skills/a/SKILL.md": skill("a", "license: MIT"),
+                 ".skillchecker.yaml": {"version": 1, "host-dirs": ["hosts"]}})
+    assert found(run(root, ["acme"])) == [("host.acme.no-license", ".agents/skills/a/SKILL.md", 4)]
+
+
+def test_unknown_host_and_bad_rule_data_fail_fast(tree):
+    root = tree({".agents/skills/a/SKILL.md": skill("a")})
+    with pytest.raises(ConfigError, match="unknown hosts"):
+        run(root, ["nope"])
+    no_source = [{"id": "repo.x", "kinds": ["skill"], "severity": "error", "message": "m",
+                  "check": {"type": "max-lines", "max": 1}}]
+    tree({".skillchecker.yaml": {"version": 1, "rules": no_source}})
+    with pytest.raises(ConfigError, match="source"):
+        run(root, ["spec"])
+
+
+def test_schema_rule_ids_must_match_declared_rules(tree):
+    profile = """host: acme
+title: Acme
+kinds:
+  skill:
+    schema: s.json
+    rules: []
+"""
+    root = tree({"h/acme/profile.yaml": profile, "h/acme/s.json": '{"required": ["x"], "x-rule": "host.acme.r"}',
+                 ".skillchecker.yaml": {"version": 1, "host-dirs": ["h"]}})
+    with pytest.raises(ConfigError, match="x-rule ids"):
+        run(root, ["acme"])
+
+
+def test_missing_frontmatter_is_one_finding_per_host_not_one_per_required_key(tree):
+    root = tree({".agents/skills/a/SKILL.md": "# No frontmatter\n"})
+    assert found(run(root, ["spec", "hermes"])) == [
+        ("host.hermes.missing-frontmatter", ".agents/skills/a/SKILL.md", 1),
+        ("spec.missing-frontmatter", ".agents/skills/a/SKILL.md", 1)]
+
+
+def test_unclosed_frontmatter_is_reported_as_unclosed_not_as_a_yaml_error(tree):
+    root = tree({".agents/skills/a/SKILL.md": "---\nname: a\ndescription: Use when x.\n"})
+    assert found(run(root, ["spec", "hermes"])) == [
+        ("host.hermes.unclosed-frontmatter", ".agents/skills/a/SKILL.md", 1),
+        ("spec.unclosed-frontmatter", ".agents/skills/a/SKILL.md", 1)]
+
+
+def test_a_bom_does_not_hide_the_frontmatter_but_codex_reports_it(tree):
+    root = tree({".agents/skills/a/SKILL.md": "\ufeff" + skill("a")})
+    assert found(run(root, ["spec", "hermes"])) == []
+    assert found(run(root, ["codex"])) == [("host.codex.bom", ".agents/skills/a/SKILL.md", 1)]
+
+
+def test_a_repeated_key_is_reported_at_the_repeat(tree):
+    root = tree({".agents/skills/a/SKILL.md": skill("a", "description: Use when twice.")})
+    assert found(run(root, ["spec", "codex"])) == [
+        ("host.codex.duplicate-key", ".agents/skills/a/SKILL.md", 4),
+        ("spec.duplicate-key", ".agents/skills/a/SKILL.md", 4)]
+
+
+def test_spec_field_constraints_have_their_own_rule_ids(tree):
+    long_name = "a" * 65
+    root = tree({
+        f".agents/skills/{long_name}/SKILL.md": skill(long_name),
+        ".agents/skills/b/SKILL.md": "---\nname: b\ndescription: ''\n---\n",
+        ".agents/skills/c/SKILL.md": skill("c", "allowed-tools: [read, write]"),
+    })
+    assert found(run(root, ["spec"])) == [
+        ("spec.allowed-tools-type", ".agents/skills/c/SKILL.md", 4),
+        ("spec.description-empty", ".agents/skills/b/SKILL.md", 3),
+        ("spec.name-max-length", f".agents/skills/{long_name}/SKILL.md", 2)]
+
+
+def test_hermes_name_format_allows_underscores_but_not_uppercase(tree):
+    root = tree({".agents/skills/my_skill/SKILL.md": skill("my_skill"),
+                 ".agents/skills/MySkill/SKILL.md": skill("MySkill")})
+    assert found(run(root, ["hermes"])) == [
+        ("host.hermes.name-format", ".agents/skills/MySkill/SKILL.md", 2)]
+
+
+def test_links_exist_check_ignores_urls_anchors_and_code_fences(tree):
+    rules = [{"id": "repo.links", "kinds": ["skill"], "severity": "error", "message": "broken link",
+              "source": "test", "check": {"type": "links-exist"}}]
+    body = ("[ok](references/a.md) [web](https://example.test) [top](#top)\n"
+            "```\n[in fence](missing.md)\n```\n[broken](references/missing.md)\n")
+    root = tree({".agents/skills/a/SKILL.md": skill("a", body=body),
+                 ".agents/skills/a/references/a.md": "# A\n",
+                 ".skillchecker.yaml": {"version": 1, "rules": rules}})
+    assert found(run(root, ["spec"])) == [("repo.links", ".agents/skills/a/SKILL.md", 9)]

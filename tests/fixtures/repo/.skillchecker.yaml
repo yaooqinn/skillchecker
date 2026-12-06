@@ -1,0 +1,33 @@
+# Example repository config: the four hosts this fixture tree targets plus three repo rules.
+version: 1
+hosts: [spec, claude-code, copilot, hermes]
+kinds:  # first matching kind wins
+  skill: ["**/skills/*/SKILL.md"]
+  skill-file: ["**/skills/*/**"]
+  agents-md: ["**/AGENTS.md"]
+  agent: ["**/*.agent.md"]
+allowed-keys:
+  skill: [governance]
+rules:
+  - id: repo.description-trigger
+    kinds: [skill]
+    severity: warning
+    message: description has no 'Use when' or 'Apply when' trigger
+    source: https://github.com/yaooqinn/skillchecker#add-a-repository-rule
+    check:
+      type: schema
+      schema: {properties: {description: {type: string, pattern: "Use when|Apply when"}}}
+  - id: repo.no-home-path
+    kinds: [skill, skill-file, agents-md, agent]
+    severity: warning
+    message: home directory path in the text
+    source: https://github.com/yaooqinn/skillchecker#add-a-repository-rule
+    check: {type: text-absent, pattern: "/(home|Users)/[^/\\s]+/"}
+  - id: repo.governance-value
+    kinds: [skill]
+    severity: error
+    message: governance must be 'platform-team'
+    source: https://github.com/yaooqinn/skillchecker#add-a-repository-rule
+    check:
+      type: schema
+      schema: {properties: {governance: {const: platform-team}}}

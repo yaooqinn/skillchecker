@@ -1,0 +1,240 @@
+[
+ {
+  "id": "host.claude-code.not-in-root",
+  "path": ".agents/skills/clean-skill/SKILL.md",
+  "line": null,
+  "host": "claude-code",
+  "severity": "warning"
+ },
+ {
+  "id": "host.claude-code.not-in-root",
+  "path": ".agents/skills/dmi-skill/SKILL.md",
+  "line": null,
+  "host": "claude-code",
+  "severity": "warning"
+ },
+ {
+  "id": "host.hermes.dmi-ignored",
+  "path": ".agents/skills/dmi-skill/SKILL.md",
+  "line": 4,
+  "host": "hermes",
+  "severity": "info"
+ },
+ {
+  "id": "spec.unknown-key",
+  "path": ".agents/skills/dmi-skill/SKILL.md",
+  "line": 4,
+  "host": "spec",
+  "severity": "error"
+ },
+ {
+  "id": "host.claude-code.not-in-root",
+  "path": ".agents/skills/governed-bad/SKILL.md",
+  "line": null,
+  "host": "claude-code",
+  "severity": "warning"
+ },
+ {
+  "id": "repo.governance-value",
+  "path": ".agents/skills/governed-bad/SKILL.md",
+  "line": 4,
+  "host": "repo",
+  "severity": "error"
+ },
+ {
+  "id": "host.claude-code.not-in-root",
+  "path": ".agents/skills/governed/SKILL.md",
+  "line": null,
+  "host": "claude-code",
+  "severity": "warning"
+ },
+ {
+  "id": "host.claude-code.not-in-root",
+  "path": ".agents/skills/hermes-meta/SKILL.md",
+  "line": null,
+  "host": "claude-code",
+  "severity": "warning"
+ },
+ {
+  "id": "spec.metadata-string-map",
+  "path": ".agents/skills/hermes-meta/SKILL.md",
+  "line": 5,
+  "host": "spec",
+  "severity": "error"
+ },
+ {
+  "id": "host.claude-code.not-in-root",
+  "path": ".agents/skills/home-path-ref/SKILL.md",
+  "line": null,
+  "host": "claude-code",
+  "severity": "warning"
+ },
+ {
+  "id": "repo.no-home-path",
+  "path": ".agents/skills/home-path-ref/references/setup.md",
+  "line": 3,
+  "host": "repo",
+  "severity": "warning"
+ },
+ {
+  "id": "host.claude-code.not-in-root",
+  "path": ".agents/skills/long-body/SKILL.md",
+  "line": null,
+  "host": "claude-code",
+  "severity": "warning"
+ },
+ {
+  "id": "spec.skill-md-max-lines",
+  "path": ".agents/skills/long-body/SKILL.md",
+  "line": 501,
+  "host": "spec",
+  "severity": "warning"
+ },
+ {
+  "id": "host.claude-code.not-in-root",
+  "path": ".agents/skills/long-description/SKILL.md",
+  "line": null,
+  "host": "claude-code",
+  "severity": "warning"
+ },
+ {
+  "id": "host.hermes.description-max-length",
+  "path": ".agents/skills/long-description/SKILL.md",
+  "line": 3,
+  "host": "hermes",
+  "severity": "error"
+ },
+ {
+  "id": "host.hermes.description-over-60",
+  "path": ".agents/skills/long-description/SKILL.md",
+  "line": 3,
+  "host": "hermes",
+  "severity": "warning"
+ },
+ {
+  "id": "spec.description-max-length",
+  "path": ".agents/skills/long-description/SKILL.md",
+  "line": 3,
+  "host": "spec",
+  "severity": "error"
+ },
+ {
+  "id": "host.claude-code.not-in-root",
+  "path": ".agents/skills/name-mismatch/SKILL.md",
+  "line": null,
+  "host": "claude-code",
+  "severity": "warning"
+ },
+ {
+  "id": "host.hermes.name-matches-dir",
+  "path": ".agents/skills/name-mismatch/SKILL.md",
+  "line": 2,
+  "host": "hermes",
+  "severity": "warning"
+ },
+ {
+  "id": "spec.name-matches-dir",
+  "path": ".agents/skills/name-mismatch/SKILL.md",
+  "line": 2,
+  "host": "spec",
+  "severity": "error"
+ },
+ {
+  "id": "host.claude-code.not-in-root",
+  "path": ".agents/skills/no-trigger/SKILL.md",
+  "line": null,
+  "host": "claude-code",
+  "severity": "warning"
+ },
+ {
+  "id": "repo.description-trigger",
+  "path": ".agents/skills/no-trigger/SKILL.md",
+  "line": 3,
+  "host": "repo",
+  "severity": "warning"
+ },
+ {
+  "id": "host.claude-code.not-in-root",
+  "path": ".agents/skills/platforms-flow/SKILL.md",
+  "line": null,
+  "host": "claude-code",
+  "severity": "warning"
+ },
+ {
+  "id": "host.claude-code.unknown-key",
+  "path": ".agents/skills/platforms-flow/SKILL.md",
+  "line": 4,
+  "host": "claude-code",
+  "severity": "info"
+ },
+ {
+  "id": "spec.unknown-key",
+  "path": ".agents/skills/platforms-flow/SKILL.md",
+  "line": 4,
+  "host": "spec",
+  "severity": "error"
+ },
+ {
+  "id": "host.claude-code.not-in-root",
+  "path": ".agents/skills/type-error/SKILL.md",
+  "line": null,
+  "host": "claude-code",
+  "severity": "warning"
+ },
+ {
+  "id": "host.hermes.name-matches-dir",
+  "path": ".agents/skills/type-error/SKILL.md",
+  "line": 2,
+  "host": "hermes",
+  "severity": "warning"
+ },
+ {
+  "id": "spec.name-type",
+  "path": ".agents/skills/type-error/SKILL.md",
+  "line": 2,
+  "host": "spec",
+  "severity": "error"
+ },
+ {
+  "id": "host.hermes.not-in-root",
+  "path": ".claude/skills/cc-root-skill/SKILL.md",
+  "line": null,
+  "host": "hermes",
+  "severity": "warning"
+ },
+ {
+  "id": "host.copilot.agent-unknown-key",
+  "path": ".github/agents/bar.agent.md",
+  "line": 6,
+  "host": "copilot",
+  "severity": "warning"
+ },
+ {
+  "id": "host.claude-code.not-in-root",
+  "path": ".github/skills/gh-skill/SKILL.md",
+  "line": null,
+  "host": "claude-code",
+  "severity": "warning"
+ },
+ {
+  "id": "host.hermes.not-in-root",
+  "path": ".github/skills/gh-skill/SKILL.md",
+  "line": null,
+  "host": "hermes",
+  "severity": "warning"
+ },
+ {
+  "id": "repo.no-home-path",
+  "path": "docs/team/AGENTS.md",
+  "line": 3,
+  "host": "repo",
+  "severity": "warning"
+ },
+ {
+  "id": "host.copilot.agent-not-in-root",
+  "path": "misc/agents/foo.agent.md",
+  "line": null,
+  "host": "copilot",
+  "severity": "warning"
+ }
+]

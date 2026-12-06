@@ -1,0 +1,3 @@
+# A tree with no findings for these hosts (Claude Code would report the .agents/skills root).
+version: 1
+hosts: [spec, codex, copilot, hermes]
