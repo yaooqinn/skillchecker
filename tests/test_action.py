@@ -13,7 +13,16 @@ from conftest import FIXTURES
 REPO = Path(__file__).resolve().parent.parent
 STEPS = {s.get("name"): s for s in yaml.safe_load((REPO / "action.yml").read_text())["runs"]["steps"]}
 BASH = shutil.which("bash")
-SYSTEM_PYTHON = shutil.which("python3", path="/usr/bin:/bin") or shutil.which("python3")
+
+
+def _runs_the_package(python: str | None) -> bool:
+    return python is not None and subprocess.run(
+        [python, "-I", "-c", "import sys; sys.exit(sys.version_info < (3, 10))"]).returncode == 0
+
+
+# The OS's own Python when it can run the package; macOS ships 3.9, so it falls back to this one.
+SYSTEM_PYTHON = next(p for p in (shutil.which("python3", path="/usr/bin:/bin"), sys.executable)
+                     if _runs_the_package(p))
 
 pytestmark = pytest.mark.skipif(BASH is None or os.name == "nt", reason="needs bash on POSIX")
 
@@ -46,7 +55,6 @@ def _installed_python(tmp_path: Path) -> str:
     return env["SKILLCHECKER_PYTHON"]
 
 
-@pytest.mark.skipif(SYSTEM_PYTHON is None, reason="needs python3")
 def test_install_ignores_modules_in_the_working_directory(tmp_path):
     work = tmp_path / "checkout"
     work.mkdir()
@@ -61,7 +69,6 @@ def test_install_ignores_modules_in_the_working_directory(tmp_path):
     assert version.returncode == 0
 
 
-@pytest.mark.skipif(SYSTEM_PYTHON is None, reason="needs python3")
 def test_install_uses_python3_when_there_is_no_python(tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()
@@ -73,7 +80,6 @@ def test_install_uses_python3_when_there_is_no_python(tmp_path):
     assert Path(_installed_python(tmp_path)).exists()
 
 
-@pytest.mark.skipif(SYSTEM_PYTHON is None, reason="needs python3")
 def test_install_skips_a_python_older_than_3_10(tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()
@@ -86,7 +92,6 @@ def test_install_skips_a_python_older_than_3_10(tmp_path):
     assert Path(_installed_python(tmp_path)).exists()
 
 
-@pytest.mark.skipif(SYSTEM_PYTHON is None, reason="needs python3")
 def test_install_replaces_an_existing_environment(tmp_path):
     stale = tmp_path / "runner_temp" / "skillchecker-venv" / "stale.txt"
     stale.parent.mkdir(parents=True)

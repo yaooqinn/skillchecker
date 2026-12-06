@@ -15,7 +15,8 @@ SKILL_A = ".agents/skills/a/SKILL.md"
 # --- spec: the reference parser and validator (agentskills/agentskills skills-ref) ----------
 
 def test_spec_accepts_a_lowercase_unicode_name_and_rejects_an_uppercase_one(tree):
-    lower, upper = "caf\u00e9", "Caf\u00e9"
+    # Two names that differ in more than case: macOS file systems would make them one directory.
+    lower, upper = "caf\u00e9", "\u00c9clair"
     root = tree({f".agents/skills/{lower}/SKILL.md": skill(lower),
                  f".agents/skills/{upper}/SKILL.md": skill(upper)})
     assert found(run(root, ["spec"])) == [("spec.name-format", f".agents/skills/{upper}/SKILL.md", 2)]
