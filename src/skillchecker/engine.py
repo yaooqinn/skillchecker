@@ -364,8 +364,10 @@ def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
             if target.startswith(("#", "/")) or _SCHEME.match(target):
                 continue  # an anchor, an absolute path or a URL: not a relative file link
             path = unquote(target.split("#", 1)[0].split("?", 1)[0])
-            if os.path.isabs(path):
-                continue  # '%2F...' decodes to an absolute path, which is not checked either
+            if Path(path).anchor:
+                # '%2F...' decodes to a rooted path, not checked either. Not os.path.isabs:
+                # on Windows, Python 3.13 and later count '/x' as relative (no drive).
+                continue
             if path and not (base / path).exists():
                 yield number, f"'{target}'"
 

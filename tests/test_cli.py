@@ -3,10 +3,11 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
-from helpers import skill
+from helpers import needs_symlinks, skill
 from skillchecker.cli import main
 
 
@@ -39,11 +40,13 @@ def test_a_path_that_is_not_a_directory_exits_2(tree, capsys):
     assert "not a directory" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("paths", [[".", "pkg"], ["pkg", "."], [".", "."], ["pkg", "link"]])
+@pytest.mark.parametrize("paths", [[".", "pkg"], ["pkg", "."], [".", "."],
+                                   pytest.param(["pkg", "link"], marks=needs_symlinks)])
 def test_roots_that_overlap_exit_2(tree, capsys, monkeypatch, paths):
     # Each root applies its own config, so a file under two roots would get two verdicts.
     root = tree({"pkg/.agents/skills/a/SKILL.md": skill("a", "platforms: linux")})
-    (root / "link").symlink_to(root / "pkg")
+    if "link" in paths:
+        (root / "link").symlink_to(root / "pkg")
     monkeypatch.chdir(root)
     assert main(["lint", *paths, "--hosts", "spec"]) == 2
     captured = capsys.readouterr()
@@ -115,6 +118,43 @@ def test_a_shared_config_resolves_its_paths_from_its_own_directory(tree, capsys,
                  "--format", "json"]) == 1
     got = [(f["id"], f["path"], f["line"]) for f in json.loads(capsys.readouterr().out)["findings"]]
     assert got == [("repo.baseline-reason", "ci/baseline.yaml", 2)]
+
+
+def test_finding_paths_and_sarif_uris_are_slash_separated(tree, capsys, monkeypatch):
+    # A root given with the OS separator, 'x\\one' on Windows.
+    root = tree({"x/one/.agents/skills/a/SKILL.md": skill("a", "platforms: linux")})
+    monkeypatch.chdir(root)
+    lint = ["lint", os.path.join("x", "one"), "--hosts", "spec", "--fail-on", "never", "--format"]
+    assert main([*lint, "json"]) == 0
+    paths = [f["path"] for f in json.loads(capsys.readouterr().out)["findings"]]
+    assert main([*lint, "sarif"]) == 0
+    results = json.loads(capsys.readouterr().out)["runs"][0]["results"]
+    uris = [r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] for r in results]
+    assert paths == uris == ["x/one/.agents/skills/a/SKILL.md"]
+
+
+def test_a_baseline_with_no_path_from_the_root_is_reported_by_its_absolute_path(tree, capsys,
+                                                                                 monkeypatch):
+    # On Windows a baseline on another drive than the root has no relative path from it.
+    base = tree({"ci/.skillchecker.yaml": "version: 1\nbaseline: baseline.yaml\n",
+                 "ci/baseline.yaml": "entries:\n  - fingerprint: 0123456789abcdef\n",
+                 "one/.agents/skills/a/SKILL.md": skill("a")})
+    monkeypatch.chdir(base)
+
+    def relpath(path, start=None):
+        raise ValueError("path is on mount 'D:', start on mount 'C:'")
+
+    monkeypatch.setattr(os.path, "relpath", relpath)
+    lint = ["lint", "one", "--config", "ci/.skillchecker.yaml", "--hosts", "spec", "--format"]
+    assert main([*lint, "json"]) == 1
+    got = [(f["id"], f["path"], f["line"]) for f in json.loads(capsys.readouterr().out)["findings"]]
+    baseline = Path.cwd() / "ci/baseline.yaml"
+    assert got == [("repo.baseline-reason", baseline.as_posix(), 2)]
+    # In SARIF an absolute URI, not one relative to the source root.
+    assert main([*lint, "sarif"]) == 1
+    result, = json.loads(capsys.readouterr().out)["runs"][0]["results"]
+    assert result["locations"][0]["physicalLocation"]["artifactLocation"] == {
+        "uri": baseline.as_uri()}
 
 
 @pytest.mark.parametrize("fmt, start", [("text", "skillchecker: "), ("json", "skillchecker: "),

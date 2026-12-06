@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from helpers import skill
+from helpers import needs_fifo, needs_symlinks, skill
 from skillchecker.cli import main, run
 
 HOME_RULE = [{"id": "repo.no-home-path", "kinds": ["skill", "skill-file"], "severity": "warning",
@@ -17,6 +17,7 @@ def found(findings):
     return sorted((f.id, f.path, f.line, f.message) for f in findings)
 
 
+@needs_symlinks
 def test_a_symlink_to_a_file_outside_the_root_is_not_read(tree, capsys):
     base = tree({"outside/secret.md": "token at /home/alice/.netrc\n",
                  "root/.skillchecker.yaml": {"version": 1, "rules": HOME_RULE},
@@ -30,6 +31,7 @@ def test_a_symlink_to_a_file_outside_the_root_is_not_read(tree, capsys):
          "not checked: symlink to a file outside the lint root")]
 
 
+@needs_symlinks
 def test_a_dangling_symlink_is_reported_not_a_crash(tree):
     root = tree({".agents/skills/b/SKILL.md": skill("b")})
     (root / ".agents/skills/a").mkdir()
@@ -38,6 +40,7 @@ def test_a_dangling_symlink_is_reported_not_a_crash(tree):
         ("repo.not-checked", ".agents/skills/a/SKILL.md", None, "not checked: broken symlink")]
 
 
+@needs_symlinks
 def test_a_symlink_inside_the_root_is_read(tree):
     root = tree({"shared/a.md": skill("a", "platforms: linux")})
     (root / ".agents/skills/a").mkdir(parents=True)
@@ -51,7 +54,7 @@ def _lint_in_subprocess(root, hosts="spec"):
                            "--format", "json"], capture_output=True, text=True, timeout=30)
 
 
-@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs a FIFO")
+@needs_fifo
 def test_a_special_file_is_reported_and_not_opened(tree):
     root = tree({".skillchecker.yaml": {"version": 1, "rules": HOME_RULE}})
     (root / ".agents/skills/a").mkdir(parents=True)
@@ -61,7 +64,7 @@ def test_a_special_file_is_reported_and_not_opened(tree):
     assert "not checked: not a regular file" in proc.stdout
 
 
-@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs a FIFO")
+@needs_fifo
 def test_a_file_no_selected_rule_applies_to_is_not_opened(tree):
     root = tree({".agents/skills/a/SKILL.md": skill("a")})
     os.mkfifo(root / ".agents/skills/a/model.bin")  # a skill-file: no spec rule reads it
@@ -93,6 +96,7 @@ def test_a_manifest_that_is_not_utf8_fails(tree):
     assert [(f.id, f.line) for f in run(root, ["codex"])] == [("repo.frontmatter-unchecked", 3)]
 
 
+@needs_symlinks
 def test_a_directory_symlink_inside_the_root_is_followed_once(tree):
     root = tree({"shared/a/SKILL.md": skill("a", "platforms: linux")})
     (root / ".claude/skills").mkdir(parents=True)
@@ -102,6 +106,7 @@ def test_a_directory_symlink_inside_the_root_is_followed_once(tree):
         ("spec.unknown-key", ".claude/skills/a/SKILL.md"), ("spec.unknown-key", "shared/a/SKILL.md")]
 
 
+@needs_symlinks
 def test_a_directory_symlink_outside_the_root_is_reported(tree):
     base = tree({"outside/a/SKILL.md": skill("a"), "root/.agents/skills/b/SKILL.md": skill("b")})
     os.symlink(base / "outside/a", base / "root/.agents/skills/a")
@@ -164,8 +169,16 @@ def _data_file_cases():
             "profile link": (link_profile, "outside the lint root")}
 
 
-@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs a FIFO")
-@pytest.mark.parametrize("case", list(_data_file_cases()))
+# What each case needs that some systems lack.
+_CASE_NEEDS = {"config link": needs_symlinks, "host-dirs link": needs_symlinks,
+               "host-dirs not readable": pytest.mark.skipif(
+                   os.name == "nt", reason="Windows does not apply POSIX permission bits"),
+               "config FIFO": needs_fifo, "baseline link": needs_symlinks,
+               "profile link": needs_symlinks}
+
+
+@pytest.mark.parametrize("case", [pytest.param(c, marks=_CASE_NEEDS.get(c, ()))
+                                  for c in _data_file_cases()])
 def test_repository_data_files_are_read_only_inside_the_root(tree, case):
     make, reason = _data_file_cases()[case]
     base = tree({"outside/config.yaml": "version: 1\n", "outside/baseline.yaml": "entries: []\n",
