@@ -145,7 +145,19 @@ def _data_file_cases():
         (root / "hosts/acme").mkdir(parents=True)
         os.symlink(base / "outside/profile.yaml", root / "hosts/acme/profile.yaml")
 
+    def link_host_dirs(root, base):
+        # An empty folder: no profile in it would be read, but listing it reads outside.
+        (root / ".skillchecker.yaml").write_text("version: 1\nhost-dirs: [hosts]\n")
+        (base / "outside/hosts").mkdir()
+        os.symlink(base / "outside/hosts", root / "hosts")
+
+    def unreadable_host_dirs(root, base):
+        (root / ".skillchecker.yaml").write_text("version: 1\nhost-dirs: [hosts]\n")
+        (root / "hosts").mkdir(mode=0)
+
     return {"config link": (link_config, "outside the lint root"),
+            "host-dirs link": (link_host_dirs, "outside the lint root"),
+            "host-dirs not readable": (unreadable_host_dirs, "Permission denied"),
             "config FIFO": (fifo_config, "not a regular file"),
             "baseline above the root": (baseline_above, "outside the lint root"),
             "baseline link": (link_baseline, "outside the lint root"),
@@ -159,6 +171,8 @@ def test_repository_data_files_are_read_only_inside_the_root(tree, case):
     base = tree({"outside/config.yaml": "version: 1\n", "outside/baseline.yaml": "entries: []\n",
                  "outside/profile.yaml": "host: acme\ntitle: t\nkinds: {}\n",
                  "root/.agents/skills/a/SKILL.md": skill("a")})
+    if case == "host-dirs not readable" and os.geteuid() == 0:
+        pytest.skip("root reads any directory")
     make(base / "root", base)
     proc = _lint_in_subprocess(base / "root")
     assert proc.returncode == 2, proc.stdout + proc.stderr

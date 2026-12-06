@@ -195,11 +195,16 @@ def load_profiles(extra_dirs: list[Path], within: Path | None = None) -> dict[st
     """The shipped profiles and those in `extra_dirs`, read as read_text reads with `within`."""
     dirs = [(p, None) for p in sorted((DATA / "hosts").iterdir()) if p.is_dir()]
     for extra in extra_dirs:
-        if within is not None and not files.inside(os.path.abspath(extra), os.path.abspath(within)):
+        # Where a link leads, before listing it: a listing reads the directory.
+        real = os.path.realpath(extra)
+        if within is not None and not files.inside(real, os.path.realpath(within)):
             raise ConfigError(f"host-dirs: {extra} is outside the lint root")
         if not extra.is_dir():
             raise ConfigError(f"host-dirs: {extra} is not a directory")
-        dirs += [(p, within) for p in sorted(extra.iterdir()) if p.is_dir()]
+        try:
+            dirs += [(p, within) for p in sorted(extra.iterdir()) if p.is_dir()]
+        except OSError as exc:
+            raise ConfigError(f"host-dirs: {extra}: {exc.strerror or exc}") from exc
     profiles: dict[str, HostProfile] = {}
     for directory, data_root in dirs:
         profile = load_profile(directory, data_root)
