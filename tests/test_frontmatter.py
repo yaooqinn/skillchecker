@@ -1,3 +1,5 @@
+import pytest
+
 from skillchecker.frontmatter import parse, parse_bytes
 
 TEXT = """---
@@ -84,6 +86,14 @@ def test_an_alias_bomb_is_an_error():
     doc = parse("---\n" + "\n".join(rows) + "\n---\n")
     assert doc.frontmatter == {}
     assert doc.error is not None and "alias" in doc.error[0]
+
+
+@pytest.mark.parametrize("key", ["x", "description"])
+def test_a_key_merged_from_a_sequence_is_on_the_line_of_the_value_kept(key):
+    # PyYAML 6.0.3 keeps the earlier mapping's value; 6.0.4 keeps the later one unless the
+    # key is a single character.
+    doc = parse(f"---\n<<:\n  - {{{key}: first}}\n  - {{{key}: second}}\n---\n")
+    assert doc.line_of((key,)) == {"first": 3, "second": 4}[doc.frontmatter[key]]
 
 
 def test_a_merge_key_override_is_not_a_repeat():

@@ -68,8 +68,10 @@ def key_lines(node: yaml.Node | None, line_of: Callable[[yaml.Mark], int],
     match the built value. A key seen twice in one mapping maps to its last line, the value
     YAML keeps; `repeats` collects every occurrence after the first. The keys of a mapping
     merged with a '<<' merge key (tag:yaml.org,2002:merge) are keys of the mapping it is merged
-    into, where that mapping's own keys win; a quoted '<<' is an ordinary key. Raises
-    Unwalkable on a cycle, an alias bomb or too deep a nesting."""
+    into; a quoted '<<' is an ordinary key. Which merged value wins differs between PyYAML
+    versions, so the lines of merged keys are only right on nodes PyYAML has built: building
+    replaces each '<<' with the pairs it keeps. Raises Unwalkable on a cycle, an alias bomb or
+    too deep a nesting."""
     out: dict[KeyPath, int] = {}
     count = 0
 
@@ -176,16 +178,23 @@ PARSERS = {"pyyaml": _PyYAMLLoader, "strictyaml": _StrictYAMLLoader}
 
 
 def _load(block: str, parser: str) -> tuple[object, dict[KeyPath, int], list[tuple[KeyPath, int]]]:
-    """(value, key lines, repeated keys). Lines come from the nodes before construction, which
-    replaces '<<' merge keys in them with the merged pairs."""
+    """(value, key lines, repeated keys). Repeats come from the nodes as written, lines from
+    the nodes as built, where each '<<' merge key is replaced with the pairs PyYAML keeps."""
     loader = PARSERS[parser](block)
+
+    def line_of(mark: yaml.Mark) -> int:
+        return _file_line(block, mark.index)
+
+    def key_of(key: yaml.Node) -> Hashable:
+        return _built_key(loader, key)
+
     try:
         node = loader.get_single_node()
         repeats: list[tuple[KeyPath, int]] = []
         # Raises before any value is built if the graph has a cycle or an alias bomb.
-        lines = key_lines(node, lambda mark: _file_line(block, mark.index), repeats,
-                          lambda k: _built_key(loader, k))
-        return (loader.construct_document(node) if node is not None else None), lines, repeats
+        key_lines(node, line_of, repeats, key_of)
+        value = loader.construct_document(node) if node is not None else None
+        return value, key_lines(node, line_of, key_of=key_of), repeats
     finally:
         loader.dispose()
 
