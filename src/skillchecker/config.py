@@ -35,12 +35,13 @@ def validate(doc: Any, definition: str, where: str) -> None:
 
 
 def _json_path(doc: Any, keys: Iterable) -> str:
-    """'$' and the keys to a value: [i] for a list index, ['a.b'] for a key whose text has a
-    dot, .key for any other key. jsonschema's json_path reads a YAML int key as an index and
-    fails on a key like 1.5."""
+    """'$' and the keys to a value: [i] for a list index, ['a.b'] for a key whose text has path
+    syntax (a dot, a bracket or a quote), .key for any other key. jsonschema's json_path reads a
+    YAML int key as an index and fails on a key like 1.5."""
     at = "$"
     for key in keys:
-        at += f"[{key}]" if isinstance(doc, list) else f"[{key!r}]" if "." in str(key) else f".{key}"
+        quote = any(c in str(key) for c in ".[]'\"")
+        at += f"[{key}]" if isinstance(doc, list) else f"[{key!r}]" if quote else f".{key}"
         doc = doc[key]
     return at
 

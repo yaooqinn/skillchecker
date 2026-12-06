@@ -249,17 +249,21 @@ Check types:
 | `frontmatter-closed` | Frontmatter with no closing `---`. |
 | `frontmatter-parses` | Frontmatter that is not a valid YAML mapping. |
 | `duplicate-keys` | A frontmatter key that appears twice in one mapping. |
-| `links-exist` | Relative Markdown links in the body, outside fenced code and inline code, whose target does not exist. |
+| `links-exist` | Relative Markdown links in the body, outside fenced code and inline code, whose target does not exist. A target that is rooted on Linux, macOS or Windows (`/x`, `\x`, `c:x`), even once decoded, is skipped on every OS. |
 | `bom` | A file that starts with a UTF-8 byte order mark. |
 | `symlink` | A file that is itself a symbolic link (a linked folder on its path does not count). |
 | `body-present` | Closed frontmatter with nothing but whitespace after it. |
 | `text-present` | A file that is empty or holds only whitespace: Unicode White_Space, as Rust's `str::trim()` strips it (not a BOM). |
 | `max-bytes` | A file larger than `max` bytes. |
-| `sibling-absent` | A file with a regular file named `file` next to it, inside the root (it is not read). `file` is a file name, not a path. |
+| `sibling-absent` | A file with a regular file named `file` next to it (it is not read). `file` is a file name, not a path. |
 
 `text-present` and `max-bytes` take an optional `unless-sibling`, a file name: a file with a
-regular file of that name next to it, inside the root, is not reported, as when the host reads
-that file instead.
+regular file of that name next to it is not reported, as when the host reads that file instead.
+
+The sibling is followed if it is a link, as hosts follow it; a directory counts as no file. A
+link to a file outside the root, or a sibling the OS cannot look up for a reason other than a
+missing target (such as too many links), is reported as `repo.not-checked`, and the checks that
+depend on it do not report the file.
 
 The `name-matches-dir` and `field-*` checks take an optional `coerce`, which reads the field the
 way a host's Python code does: `none` (default; a non-string value is skipped), `str`

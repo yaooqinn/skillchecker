@@ -51,10 +51,22 @@ def discover(root: Path, kind_of: Callable[[str], str | None]
     return files, problems
 
 
-def is_file_inside(path: Path, root: Path) -> bool:
-    """`path` is a regular file inside `root`, as read() requires; the file is not opened."""
-    real = os.path.realpath(path)
-    return inside(real, os.path.realpath(root)) and os.path.isfile(real)
+def file_state(path: Path, root: Path) -> bool | str:
+    """Whether `path` is a regular file, as a host that follows links sees it: False when it
+    does not exist (a dangling link included) or is not a file, or why it cannot be told inside
+    `root`. The file is not opened."""
+    try:
+        # The OS's own lookup: Python's realpath follows more links than the kernel does.
+        mode = os.stat(path).st_mode
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        return f"not resolvable ({exc.strerror})"
+    if not stat.S_ISREG(mode):
+        return False
+    if not inside(os.path.realpath(path), os.path.realpath(root)):
+        return "symlink to a path outside the lint root"
+    return True
 
 
 def read(path: Path, root: Path) -> bytes | str:
