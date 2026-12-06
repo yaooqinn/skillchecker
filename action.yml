@@ -85,6 +85,17 @@ runs:
           echo "exit-code=2" >> "$GITHUB_OUTPUT"
           exit 2
         fi
+        # The command line would echo an unknown choice before any escaping: fixed text here.
+        case "$INPUT_FORMAT" in text|json|sarif|github|azure) ;; *)
+          echo "::error::skillchecker: unknown format input; use text, json, sarif, github or azure"
+          echo "exit-code=2" >> "$GITHUB_OUTPUT"
+          exit 2 ;;
+        esac
+        case "$INPUT_FAIL_ON" in error|warning|info|never) ;; *)
+          echo "::error::skillchecker: unknown fail-on input; use error, warning, info or never"
+          echo "exit-code=2" >> "$GITHUB_OUTPUT"
+          exit 2 ;;
+        esac
         args=(lint --format "$INPUT_FORMAT" --fail-on "$INPUT_FAIL_ON")
         [ -z "$INPUT_HOSTS" ] || args+=(--hosts "$INPUT_HOSTS")
         [ -z "$INPUT_CONFIG" ] || args+=(--config "$INPUT_CONFIG")

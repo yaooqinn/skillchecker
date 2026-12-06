@@ -105,10 +105,11 @@ def test_install_stops_on_a_windows_runner(tmp_path):
     assert (tmp_path / "github_env").read_text() == ""
 
 
-def _run(tmp_path: Path, paths: str, cwd: Path = REPO, fmt: str = "text") -> subprocess.CompletedProcess:
+def _run(tmp_path: Path, paths: str, cwd: Path = REPO, fmt: str = "text",
+         fail_on: str = "error") -> subprocess.CompletedProcess:
     env = {"PATH": os.environ["PATH"], "SKILLCHECKER_PYTHON": sys.executable,
            "INPUT_PATHS": paths, "INPUT_HOSTS": "spec", "INPUT_FORMAT": fmt,
-           "INPUT_CONFIG": "", "INPUT_FAIL_ON": "error"}
+           "INPUT_CONFIG": "", "INPUT_FAIL_ON": fail_on}
     return _step("Run skillchecker", tmp_path, env, cwd)
 
 
@@ -150,3 +151,13 @@ def test_run_prints_annotations_as_workflow_commands(tmp_path):
     proc = _run(tmp_path, "tests/fixtures/repo", fmt="github")
     assert proc.returncode == 1
     assert all(line.startswith(("::error ", "::warning ", "::notice ")) for line in proc.stdout.splitlines())
+
+
+@pytest.mark.parametrize("fmt, fail_on, name", [("::warning::injected", "error", "format"),
+                                                ("github", "::warning::injected", "fail-on")])
+def test_run_rejects_an_unknown_choice_without_echoing_it(tmp_path, fmt, fail_on, name):
+    proc = _run(tmp_path, "tests/fixtures/clean", fmt=fmt, fail_on=fail_on)
+    assert proc.returncode == 2
+    assert f"::error::skillchecker: unknown {name} input" in proc.stdout
+    assert "injected" not in proc.stdout + proc.stderr
+    assert "exit-code=2" in (tmp_path / "github_output").read_text()
