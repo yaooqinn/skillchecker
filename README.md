@@ -21,8 +21,7 @@ Status: preview. Install with `pip install skillchecker` or use the GitHub Actio
 pip install git+https://github.com/yaooqinn/skillchecker
 ```
 
-It needs Python 3.10 or later on Linux or macOS. Windows is not supported yet. It depends on
-PyYAML and jsonschema.
+It needs Python 3.10 or later on Linux, macOS or Windows. It depends on PyYAML and jsonschema.
 
 ## Command line
 
@@ -83,8 +82,7 @@ escaped.
 Pin a release tag or, for a stronger guarantee, the commit SHA of one.
 
 Findings show as annotations on the pull request. The step fails when a finding reaches
-`fail-on`. The action runs on Linux and macOS runners; on a Windows runner it stops with an
-error.
+`fail-on`. The action runs on Linux, macOS and Windows runners.
 
 | Input | Default | Meaning |
 |---|---|---|
@@ -331,7 +329,9 @@ entry without a reason is an error (`repo.baseline-reason`) and hides nothing.
   linter cannot tell a legacy description from a new one, so it reports both; put a legacy
   one in the baseline.
 - A rule's `source` must not be empty, but is not checked to be a link.
-- Windows is not supported. CI runs on Linux and macOS.
+- On Windows, a baseline on another drive than the lint root has no path relative to the root,
+  so its findings carry its absolute path. The tests of symlinks, FIFOs and unreadable
+  directories are skipped on Windows.
 - Not covered yet: Claude Code subagents, Copilot in VS Code and in the cloud agent, host
   rules for `AGENTS.md`, Copilot rules for `SKILL.md` fields, and skills in user home
   directories.

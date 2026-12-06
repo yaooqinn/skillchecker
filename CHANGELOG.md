@@ -6,6 +6,14 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Windows support: the command line and the action run on Windows, and CI runs the tests and
+  the action on `windows-latest` (#9). Finding paths and SARIF URIs are `/`-separated there
+  too. A baseline on another drive than the lint root is reported by its absolute path, and
+  `links-exist` skips a target that decodes to a rooted path such as `/x` with Python 3.13 or
+  later on Windows.
+
 ## [0.2.0] - 2026-12-06
 
 ### Added
