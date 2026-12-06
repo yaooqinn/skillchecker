@@ -11,6 +11,26 @@ All notable changes to this project are listed here. The format follows
 - Contributing guide, security policy and this changelog.
 - Issue and pull request templates, and Dependabot updates for GitHub Actions and pip.
 
+### Changed
+
+- The fingerprints of `spec.name-max-length` findings changed, so baseline entries for them
+  must be regenerated.
+
+### Fixed
+
+- The `spec` name length and directory checks strip the name and apply NFKC normalization
+  first, as the reference validator does (#4).
+- Copilot finds plain Markdown agents when the lint root is an agents folder (#10).
+- Location matching stops at the nearest directory that holds `.git` (#11).
+- A `<<` merge key is no longer a repeat of a quoted `"<<"` key, and its keys join the
+  mapping it is merged into (#15).
+- A key merged from a `<<` sequence points at the value PyYAML keeps, and a repeated key in
+  an aliased mapping is reported once.
+- Overlapping lint roots are detected on case-insensitive file systems (#18).
+- The Claude plugin manifest is found without being read, so a manifest over 1 MiB counts
+  (#19).
+- Config error paths quote keys that contain dots and write list indexes as `[i]` (#20).
+
 ## [0.1.0] - 2026-12-06
 
 First preview release.
