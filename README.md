@@ -20,7 +20,8 @@ Status: in development. No release yet, and the package is not on PyPI.
 pip install git+https://github.com/yaooqinn/skillchecker
 ```
 
-It needs Python 3.10 or later. It depends on PyYAML and jsonschema.
+It needs Python 3.10 or later on Linux or macOS. Windows is not supported yet. It depends on
+PyYAML and jsonschema.
 
 ## Command line
 
@@ -80,7 +81,8 @@ escaped.
 `@v0` is a placeholder: no version is tagged yet. Until then, pin a commit SHA.
 
 Findings show as annotations on the pull request. The step fails when a finding reaches
-`fail-on`.
+`fail-on`. The action runs on Linux and macOS runners; on a Windows runner it stops with an
+error.
 
 | Input | Default | Meaning |
 |---|---|---|
@@ -319,7 +321,7 @@ entry without a reason is an error (`repo.baseline-reason`) and hides nothing.
 - The `spec` name checks do not apply the NFKC normalization and surrounding-space stripping
   the reference validator applies before its length check and its directory comparison.
 - A rule's `source` must not be empty, but is not checked to be a link.
-- CI runs on Linux only; the action is not tested on macOS or Windows runners.
+- Windows is not supported. CI runs on Linux only; macOS is not tested.
 - If the action's install step fails, for example with no Python 3.10 or later and
   `setup-python: false`, the step fails and `exit-code` is empty, not `2`.
 - Not covered yet: Claude Code subagents, Copilot in VS Code and in the cloud agent, host

@@ -97,6 +97,14 @@ def test_install_replaces_an_existing_environment(tmp_path):
     assert not stale.exists()
 
 
+def test_install_stops_on_a_windows_runner(tmp_path):
+    proc = _step("Install skillchecker", tmp_path, {"PATH": os.environ["PATH"], "RUNNER_OS": "Windows"},
+                 tmp_path)
+    assert proc.returncode == 1
+    assert proc.stdout == "::error::skillchecker does not support Windows runners yet\n"
+    assert (tmp_path / "github_env").read_text() == ""
+
+
 def _run(tmp_path: Path, paths: str, cwd: Path = REPO, fmt: str = "text") -> subprocess.CompletedProcess:
     env = {"PATH": os.environ["PATH"], "SKILLCHECKER_PYTHON": sys.executable,
            "INPUT_PATHS": paths, "INPUT_HOSTS": "spec", "INPUT_FORMAT": fmt,
