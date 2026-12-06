@@ -127,8 +127,8 @@ def test_install_failure_after_python_selection_reports_exit_code_2(tmp_path):
 
 
 def _run(tmp_path: Path, paths: str, cwd: Path = REPO, fmt: str = "text",
-         fail_on: str = "error") -> subprocess.CompletedProcess:
-    env = {"PATH": os.environ["PATH"], "SKILLCHECKER_PYTHON": sys.executable,
+         fail_on: str = "error", python: str = sys.executable) -> subprocess.CompletedProcess:
+    env = {"PATH": os.environ["PATH"], "SKILLCHECKER_PYTHON": python,
            "INPUT_PATHS": paths, "INPUT_HOSTS": "spec", "INPUT_FORMAT": fmt,
            "INPUT_CONFIG": "", "INPUT_FAIL_ON": fail_on}
     return _step("Run skillchecker", tmp_path, env, cwd)
@@ -159,8 +159,23 @@ def test_a_clean_tree_passes_through_the_run_step(tmp_path):
     assert "exit-code=0" in (tmp_path / "github_output").read_text()
 
 
-def test_run_stops_workflow_commands_around_output_that_is_not_annotations(tmp_path):
-    proc = _run(tmp_path, "tests/fixtures/repo")
+def _crlf_python(tmp_path: Path) -> str:
+    """An interpreter that ends lines with CRLF, as Python on Windows does on a pipe."""
+    if os.name == "nt":
+        return sys.executable
+    wrapper = tmp_path / "crlf-python"
+    wrapper.write_text(f"#!{sys.executable}\nimport subprocess, sys\n"
+                       "proc = subprocess.run([sys.executable, *sys.argv[1:]], stdout=subprocess.PIPE)\n"
+                       "sys.stdout.buffer.write(proc.stdout.replace(b'\\n', b'\\r\\n'))\n"
+                       "sys.exit(proc.returncode)\n")
+    wrapper.chmod(0o755)
+    return str(wrapper)
+
+
+@pytest.mark.parametrize("line_end", ["LF", "CRLF"])
+def test_run_stops_workflow_commands_around_output_that_is_not_annotations(tmp_path, line_end):
+    python = _crlf_python(tmp_path) if line_end == "CRLF" else sys.executable
+    proc = _run(tmp_path, "tests/fixtures/repo", python=python)
     first, *body, last = proc.stdout.splitlines()
     token = first.removeprefix("::stop-commands::")
     assert first.startswith("::stop-commands::") and len(token) >= 32

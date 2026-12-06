@@ -104,7 +104,8 @@ runs:
         else
           # Other formats print file names and frontmatter text as they are: no line of them
           # may run as a workflow command. stderr joins stdout, so it all comes before resume.
-          token=$("$SKILLCHECKER_PYTHON" -I -c 'import secrets; print(secrets.token_hex(16))')
+          # No newline: Python on Windows ends a line with CRLF, and $(...) keeps the CR.
+          token=$("$SKILLCHECKER_PYTHON" -I -c 'import secrets; print(secrets.token_hex(16), end="")')
           echo "::stop-commands::$token"
           "$SKILLCHECKER_PYTHON" -I -m skillchecker "${args[@]}" -- "${paths[@]}" 2>&1 || status=$?
           echo "::$token::"
