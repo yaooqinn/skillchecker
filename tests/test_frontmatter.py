@@ -119,4 +119,4 @@ def test_keys_are_the_values_the_parser_builds():
     assert doc.duplicate_keys == (((True,), 6),)
     assert (doc.line_of((2,)), doc.line_of(("2",)), doc.line_of((True,))) == (3, 4, 6)
     # Every scalar is a string to strictyaml, so there 1 and "1" are the same key.
-    assert parse("---\n1: x\n\"1\": y\n---\n", "strings").duplicate_keys == ((("1",), 3),)
+    assert parse("---\n1: x\n\"1\": y\n---\n", "strictyaml").duplicate_keys == ((("1",), 3),)

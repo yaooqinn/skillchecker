@@ -14,13 +14,13 @@ def found(findings):
 
 
 def test_schema_rule_reports_unknown_key_at_its_line_unless_allowed(tree):
-    root = tree({".agents/skills/a/SKILL.md": skill("a", "platforms: [linux]", "governance: platform-team"),
+    root = tree({".agents/skills/a/SKILL.md": skill("a", "platforms: linux", "governance: platform-team"),
                  ".skillchecker.yaml": {"version": 1, "allowed-keys": {"skill": ["governance"]}}})
     assert found(run(root, ["spec"])) == [("spec.unknown-key", ".agents/skills/a/SKILL.md", 4)]
 
 
 def test_schema_rule_reports_nested_type_error_at_the_nested_key(tree):
-    root = tree({".agents/skills/a/SKILL.md": skill("a", "metadata:", "  ok: x", "  bad: [1]")})
+    root = tree({".agents/skills/a/SKILL.md": skill("a", "metadata:", "  ok: x", "  bad:", "    - 1")})
     assert found(run(root, ["spec"])) == [
         ("spec.metadata-string-map", ".agents/skills/a/SKILL.md", 6)]
 
@@ -36,7 +36,7 @@ def test_max_lines_anchors_at_the_first_line_past_the_limit(tree):
 
 
 def test_name_matches_dir_spec_skips_non_strings_hermes_compares_str(tree):
-    root = tree({".agents/skills/a/SKILL.md": skill("[a]")})
+    root = tree({".agents/skills/a/SKILL.md": "---\nname:\n  - a\ndescription: Use when x.\n---\n"})
     assert found(run(root, ["spec", "hermes"])) == [
         ("host.hermes.name-format", ".agents/skills/a/SKILL.md", 2),
         ("host.hermes.name-matches-dir", ".agents/skills/a/SKILL.md", 2),
@@ -121,7 +121,7 @@ def test_unclosed_frontmatter_is_reported_as_unclosed_not_as_a_yaml_error(tree):
 
 def test_a_bom_does_not_hide_the_frontmatter_but_codex_reports_it(tree):
     root = tree({".agents/skills/a/SKILL.md": "\ufeff" + skill("a")})
-    assert found(run(root, ["spec", "hermes"])) == []
+    assert found(run(root, ["hermes"])) == []
     assert found(run(root, ["codex"])) == [("host.codex.bom", ".agents/skills/a/SKILL.md", 1)]
 
 
@@ -137,7 +137,7 @@ def test_spec_field_constraints_have_their_own_rule_ids(tree):
     root = tree({
         f".agents/skills/{long_name}/SKILL.md": skill(long_name),
         ".agents/skills/b/SKILL.md": "---\nname: b\ndescription: ''\n---\n",
-        ".agents/skills/c/SKILL.md": skill("c", "allowed-tools: [read, write]"),
+        ".agents/skills/c/SKILL.md": skill("c", "allowed-tools:", "  - read"),
     })
     assert found(run(root, ["spec"])) == [
         ("spec.allowed-tools-type", ".agents/skills/c/SKILL.md", 4),
@@ -163,7 +163,7 @@ def test_links_exist_check_ignores_urls_anchors_and_code_fences(tree):
     assert found(run(root, ["spec"])) == [("repo.links", ".agents/skills/a/SKILL.md", 9)]
 
 
-MALFORMED = "---\nname: a\ndescription: [unclosed\n---\n# A\n"
+MALFORMED = "---\nname: a\ndescription: a: b\n---\n# A\n"
 UNCLOSED = "---\nname: a\ndescription: Use when x.\n# A\n"
 
 

@@ -87,7 +87,7 @@ def test_schemas_may_only_refer_to_themselves(tree, ref):
 
 
 def test_an_empty_kinds_map_is_a_config_error(tree):
-    root = tree({".agents/skills/a/SKILL.md": skill("a", "platforms: [linux]"),
+    root = tree({".agents/skills/a/SKILL.md": skill("a", "platforms: linux"),
                  ".skillchecker.yaml": {"version": 1, "kinds": {}}})
     with pytest.raises(ConfigError, match="kinds"):
         run(root, ["spec"])

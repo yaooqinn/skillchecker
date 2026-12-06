@@ -97,7 +97,7 @@ In Azure Pipelines, run the command line with `--format azure`.
 
 | Host id | Checks against |
 |---|---|
-| `spec` | The [Agent Skills specification](https://agentskills.io/specification) at agentskills/agentskills@83021e2: required fields, field types and lengths, name format, name equal to the directory, known fields only, under 500 lines. Like the reference parser, it reads every YAML scalar as a string. |
+| `spec` | The [Agent Skills specification](https://agentskills.io/specification) at agentskills/agentskills@83021e2: required fields, field types and lengths, name format, name equal to the directory, known fields only, under 500 lines. Like the reference parser (strictyaml), it reads every YAML scalar as a string and rejects flow style, anchors, aliases, tags and a BOM before the frontmatter. |
 | `claude-code` | The [Claude Code skills docs](https://code.claude.com/docs/en/skills): the `.claude/skills` root and the frontmatter reference. |
 | `copilot` | [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills) 1.0.121: skill roots, and `.agent.md` custom agent roots and fields. |
 | `codex` | OpenAI Codex CLI 0.166.0, as recorded in the [NVIDIA SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator) v1.3.1 Codex profile: roots, BOM, repeated keys, description rules, ignored fields. |
@@ -194,16 +194,16 @@ Check types:
 | `field-pattern` | A `field` that does not match `pattern` (a Python regular expression, searched). |
 | `field-max-length` | A `field` longer than `max` characters. |
 | `field-true` | A `field` that is `true` or the string `true`, unless the YAML file `unless.file` next to the file holds `unless.equals` at `unless.path`. |
-
-The `name-matches-dir` and `field-*` checks take an optional `coerce`, which reads the field the
-way a host's Python code does: `none` (default; a non-string value is skipped), `str`
-(`str(value)`), `str-strip` (`str(value).strip()`) or `str-strip-quotes` (also strips quotes).
-| `frontmatter-present` | A file whose first line is not `---`. |
+| `frontmatter-present` | A file whose first line is not `---`. With `allow-bom: false`, also a UTF-8 BOM before the `---`. |
 | `frontmatter-closed` | Frontmatter with no closing `---`. |
 | `frontmatter-parses` | Frontmatter that is not a valid YAML mapping. |
 | `duplicate-keys` | A frontmatter key that appears twice in one mapping. |
 | `links-exist` | Relative Markdown links in the body, outside fenced code and inline code, whose target does not exist. |
 | `bom` | A file that starts with a UTF-8 byte order mark. |
+
+The `name-matches-dir` and `field-*` checks take an optional `coerce`, which reads the field the
+way a host's Python code does: `none` (default; a non-string value is skipped), `str`
+(`str(value)`), `str-strip` (`str(value).strip()`) or `str-strip-quotes` (also strips quotes).
 
 The config is checked before any file is read. A rule without a source, or with an unknown
 kind or check type, stops the run with exit code 2.
@@ -242,8 +242,9 @@ kinds:
 {"properties": {"license": {"not": {}, "x-rule": "host.acme.no-license"}}}
 ```
 
-A profile may set `yaml-scalars: strings` when the host's YAML parser keeps every scalar a
-string; the default, `typed`, builds YAML 1.1 values as PyYAML does.
+A profile's `yaml` names the YAML parser the host uses. The default, `pyyaml`, builds YAML 1.1
+values as PyYAML's `safe_load` does. `strictyaml` keeps every scalar a string and rejects flow
+style, anchors, aliases and tags, as a schema-less strictyaml load does.
 
 Rule ids start with `host.<host>.`. A rule with a `check` runs that check. A rule without one
 is raised by the schema: the `x-rule` next to a schema keyword names the rule it raises. Use

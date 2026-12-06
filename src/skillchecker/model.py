@@ -30,7 +30,7 @@ class KindProfile:
 class HostProfile:
     host: str
     kinds: dict[str, KindProfile]
-    scalars: str = "typed"  # frontmatter.SCALARS: how this host's YAML parser types scalars
+    parser: str = "pyyaml"  # a key of frontmatter.PARSERS: the YAML parser the host uses
 
 
 @dataclass(frozen=True)

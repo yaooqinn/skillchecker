@@ -139,21 +139,36 @@ class _Bounded:
             raise yaml.constructor.ConstructorError(None, None, str(exc), node.start_mark) from exc
 
 
-class _TypedLoader(_Bounded, yaml.SafeLoader):
+class _PyYAMLLoader(_Bounded, yaml.SafeLoader):
     """YAML 1.1 types, as PyYAML's safe_load builds them."""
 
 
-class _StringLoader(_Bounded, yaml.BaseLoader):
-    """Every scalar a string, as a schema-less strictyaml load gives them."""
+class _StrictYAMLLoader(_Bounded, yaml.BaseLoader):
+    """A schema-less strictyaml load: every scalar a string, and flow style, anchors, aliases
+    and tags are errors (strictyaml 1.7 FlowMappingDisallowed, AnchorTokenDisallowed,
+    TagTokenDisallowed)."""
+
+    def compose_node(self, parent, index):
+        event = self.peek_event()
+        problem = ("an alias" if isinstance(event, yaml.AliasEvent)
+                   else "an anchor" if event.anchor is not None
+                   else "a tag" if getattr(event, "tag", None) is not None
+                   else "flow style ({...} or [...])" if getattr(event, "flow_style", False)
+                   else None)
+        if problem:
+            raise yaml.composer.ComposerError(None, None, f"strictyaml does not allow {problem}",
+                                              event.start_mark)
+        return super().compose_node(parent, index)
 
 
-SCALARS = {"typed": _TypedLoader, "strings": _StringLoader}
+# A host profile's `yaml`: the parser whose behaviour its rules follow.
+PARSERS = {"pyyaml": _PyYAMLLoader, "strictyaml": _StrictYAMLLoader}
 
 
-def _load(block: str, scalars: str) -> tuple[object, dict[KeyPath, int], list[tuple[KeyPath, int]]]:
+def _load(block: str, parser: str) -> tuple[object, dict[KeyPath, int], list[tuple[KeyPath, int]]]:
     """(value, key lines, repeated keys). Lines come from the nodes before construction:
     building a value expands '<<' merge keys in place, which would read as repeats."""
-    loader = SCALARS[scalars](block)
+    loader = PARSERS[parser](block)
     try:
         node = loader.get_single_node()
         repeats: list[tuple[KeyPath, int]] = []
@@ -182,7 +197,7 @@ def _error_line(exc: Exception, block: str) -> int:
     return 1
 
 
-def parse_bytes(data: bytes, scalars: str = "typed") -> Document:
+def parse_bytes(data: bytes, parser: str = "pyyaml") -> Document:
     """A file's bytes as a Document. Bytes that are not UTF-8 text (a NUL byte, an invalid
     sequence) give no lines, so text rules skip the file, and an error at the bad byte's line,
     so a manifest that needs its frontmatter cannot pass."""
@@ -191,15 +206,15 @@ def parse_bytes(data: bytes, scalars: str = "typed") -> Document:
         offset, problem = data.index(b"\0"), "not text: NUL byte"
     else:
         try:
-            return parse(data.decode("utf-8"), scalars)
+            return parse(data.decode("utf-8"), parser)
         except UnicodeDecodeError as exc:
             offset, problem = exc.start, f"not UTF-8: byte 0x{data[exc.start]:02x}"
     line = len(re.findall(rb"\r\n|\r|\n", data[:offset])) + 1
     return Document([], {}, error=(problem, line), present=first == b"---")
 
 
-def parse(text: str, scalars: str = "typed") -> Document:
-    """`scalars`: "typed" builds YAML 1.1 values (PyYAML), "strings" keeps every scalar a string."""
+def parse(text: str, parser: str = "pyyaml") -> Document:
+    """`parser`: a key of PARSERS, the YAML parser to follow."""
     lines = split_lines(text)
     # A BOM is part of the text (rules may look for it) but does not hide the frontmatter.
     if not lines or lines[0].lstrip("\ufeff").rstrip() != "---":
@@ -210,7 +225,7 @@ def parse(text: str, scalars: str = "typed") -> Document:
                         unclosed=True)
     block, body_line = "\n".join(lines[1:end]), end + 2
     try:
-        data, lines_of_keys, repeats = _load(block, scalars)
+        data, lines_of_keys, repeats = _load(block, parser)
     except (yaml.YAMLError, Unwalkable) as exc:
         problem = getattr(exc, "problem", None) or str(exc)
         return Document(lines, {}, error=(problem, _error_line(exc, block)), present=True,

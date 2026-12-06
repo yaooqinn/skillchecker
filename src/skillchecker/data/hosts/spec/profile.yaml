@@ -2,9 +2,9 @@
 # agentskills/agentskills@83021e2. Rules without 'check' are raised by skill.schema.json (x-rule).
 host: spec
 title: Agent Skills specification, agentskills/agentskills@83021e2
-# The reference parser loads frontmatter with schema-less strictyaml, so every scalar is a
-# string: skills-ref/src/skills_ref/parser.py#L49-L62.
-yaml-scalars: strings
+# The reference parser loads frontmatter with schema-less strictyaml: every scalar is a string,
+# and flow style, anchors, aliases and tags are errors. skills-ref/src/skills_ref/parser.py#L52-L56
+yaml: strictyaml
 kinds:
   skill:
     schema: skill.schema.json
@@ -12,13 +12,13 @@ kinds:
       - id: spec.frontmatter-yaml
         severity: error
         message: frontmatter is not a closed YAML mapping
-        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L20 (SKILL.md must contain YAML frontmatter)"
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L20 (SKILL.md must contain YAML frontmatter); https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/parser.py#L52-L59 (strictyaml.load, which rejects flow style, anchors, aliases and tags; the result must be a mapping)"
         check: {type: frontmatter-parses}
       - id: spec.missing-frontmatter
         severity: error
         message: SKILL.md does not start with YAML frontmatter
-        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L20 (SKILL.md must contain YAML frontmatter)"
-        check: {type: frontmatter-present}
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L20 (SKILL.md must contain YAML frontmatter); https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/parser.py#L42-L43 (the text must start with '---', so a UTF-8 BOM before it fails)"
+        check: {type: frontmatter-present, allow-bom: false}
       - id: spec.unclosed-frontmatter
         severity: error
         message: frontmatter has no closing '---'

@@ -29,8 +29,26 @@ def test_spec_reads_scalars_as_strings_like_the_reference_parser(tree):
     assert run(root, ["spec"]) == []
 
 
+def test_spec_rejects_the_yaml_strictyaml_rejects(tree):
+    cases = {"flow-map": ("{name: a, description: Use when x.}", 2),
+             "flow-list": ("name: a\ndescription: Use when x.\nmetadata:\n  tags: [x]", 5),
+             "anchor": ("name: &n a\ndescription: Use when x.", 2),
+             "tag": ("name: a\ndescription: !!str Use when x.", 3)}
+    root = tree({f".agents/skills/{label}/SKILL.md": f"---\n{fm}\n---\n# A\n"
+                 for label, (fm, _) in cases.items()})
+    assert found(run(root, ["spec"])) == sorted(
+        ("spec.frontmatter-yaml", f".agents/skills/{label}/SKILL.md", line)
+        for label, (_, line) in cases.items())
+    assert [f.id for f in run(root, ["hermes"])] == ["host.hermes.name-matches-dir"] * 4
+
+
+def test_spec_needs_the_file_to_start_with_the_fence_hermes_allows_a_bom(tree):
+    root = tree({SKILL_A: "\ufeff" + skill("a")})
+    assert found(run(root, ["spec", "hermes"])) == [("spec.missing-frontmatter", SKILL_A, 1)]
+
+
 def test_spec_name_type_still_rejects_a_list(tree):
-    root = tree({SKILL_A: skill("[a]")})
+    root = tree({SKILL_A: "---\nname:\n  - a\ndescription: Use when x.\n---\n# A\n"})
     assert found(run(root, ["spec"])) == [("spec.name-type", SKILL_A, 2)]
 
 

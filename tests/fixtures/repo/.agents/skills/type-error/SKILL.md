@@ -1,5 +1,6 @@
 ---
-name: [type-error]
+name:
+  - type-error
 description: Use when testing types. The name is a list.
 ---
 

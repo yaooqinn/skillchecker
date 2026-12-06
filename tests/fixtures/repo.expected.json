@@ -168,7 +168,7 @@
   "severity": "info"
  },
  {
-  "id": "spec.unknown-key",
+  "id": "spec.frontmatter-yaml",
   "path": ".agents/skills/platforms-flow/SKILL.md",
   "line": 4,
   "host": "spec",

@@ -3,13 +3,13 @@ from skillchecker.cli import main, run
 
 
 def _tree_with_baseline(tree, entries_yaml: str):
-    return tree({".agents/skills/a/SKILL.md": skill("a", "platforms: [linux]"),
+    return tree({".agents/skills/a/SKILL.md": skill("a", "platforms: linux"),
                  ".skillchecker.yaml": {"version": 1, "baseline": "baseline.yaml"},
                  "baseline.yaml": "entries:\n" + entries_yaml})
 
 
 def _fingerprint(tree) -> str:
-    root = tree({".agents/skills/a/SKILL.md": skill("a", "platforms: [linux]")})
+    root = tree({".agents/skills/a/SKILL.md": skill("a", "platforms: linux")})
     [finding] = run(root, ["spec"])
     return finding.fingerprint
 
@@ -33,7 +33,7 @@ def test_entry_without_reason_is_an_error_and_suppresses_nothing(tree, capsys):
 
 def test_fingerprint_survives_a_line_shift(tree):
     fp = _fingerprint(tree)
-    root = tree({".agents/skills/a/SKILL.md": skill("a", "license: MIT", "platforms: [linux]")})
+    root = tree({".agents/skills/a/SKILL.md": skill("a", "license: MIT", "platforms: linux")})
     [finding] = run(root, ["spec"])
     assert finding.line == 5 and finding.fingerprint == fp
 
@@ -50,10 +50,10 @@ def test_an_entry_for_one_missing_field_does_not_hide_another(tree):
 
 
 def test_findings_on_one_line_have_distinct_fingerprints(tree):
-    root = tree({".agents/skills/a/SKILL.md":
+    root = tree({".claude/skills/a/SKILL.md":
                  "---\n{name: a, description: Use when x., foo: 1, bar: 2}\n---\n# A\n"})
-    findings = run(root, ["spec"])
-    assert [f.id for f in findings] == ["spec.unknown-key", "spec.unknown-key"]
+    findings = run(root, ["claude-code"])
+    assert [f.id for f in findings] == ["host.claude-code.unknown-key"] * 2
     assert findings[0].fingerprint != findings[1].fingerprint
 
 

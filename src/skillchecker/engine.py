@@ -123,6 +123,8 @@ def check_frontmatter_closed(check: dict, ctx: Context) -> Iterator[Hit]:
 def check_frontmatter_present(check: dict, ctx: Context) -> Iterator[Hit]:
     if not ctx.doc.present:
         yield 1, "line 1 is not '---'"
+    elif not check.get("allow-bom", True) and ctx.doc.lines and ctx.doc.lines[0].startswith("\ufeff"):
+        yield 1, "a UTF-8 BOM comes before the '---'"
 
 
 def check_in_root(check: dict, ctx: Context) -> Iterator[Hit]:
@@ -303,7 +305,7 @@ def _run_checks(rules: tuple[Rule, ...], ctx: Context) -> Iterator[Finding]:
                 yield Finding.make(rule, ctx.path, hit[0], ctx.doc.lines, *hit[1:])
 
 
-Owner = tuple[str, tuple[Rule, ...], dict | None, str]  # (host or "repo", rules, schema, scalars)
+Owner = tuple[str, tuple[Rule, ...], dict | None, str]  # (host or "repo", rules, schema, parser)
 
 
 def _needs_mapping(owner: Owner) -> bool:
@@ -340,22 +342,22 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
     files, problems = discover(root, lambda rel: kind_of(rel, config.kinds))
     findings = [Finding.make(NOT_CHECKED, rel, None, [], reason) for rel, reason in problems]
     for rel, kind, path in files:
-        owners: list[Owner] = [(p.host, p.kinds[kind].rules, p.kinds[kind].schema, p.scalars)
+        owners: list[Owner] = [(p.host, p.kinds[kind].rules, p.kinds[kind].schema, p.parser)
                                for p in selected if kind in p.kinds]
         if config.rules.get(kind):
-            owners.append(("repo", config.rules[kind], None, "typed"))
+            owners.append(("repo", config.rules[kind], None, "pyyaml"))
         if not owners:
             continue  # no selected rule reads this file, so it is never opened
         data = read(path, root)
         if isinstance(data, str):
             findings.append(Finding.make(NOT_CHECKED, rel, None, [], data))
             continue
-        docs = {scalars: parse_bytes(data, scalars) for *_, scalars in owners}
+        docs = {parser: parse_bytes(data, parser) for *_, parser in owners}
         for doc, lost in _unchecked(docs, owners):
             findings.append(Finding.make(FRONTMATTER_UNCHECKED, rel, doc.error[1], doc.lines,
                                          f"{doc.error[0]} ({', '.join(lost)})"))
-        for host, rules, _, scalars in owners:
-            doc = docs[scalars]
+        for host, rules, _, parser in owners:
+            doc = docs[parser]
             # A profile that reports a missing frontmatter does not also report each missing key.
             reports_absent = any(r.check and r.check["type"] == "frontmatter-present" for r in rules)
             if ((host, kind) in validators and doc.error is None

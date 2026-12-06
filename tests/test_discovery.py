@@ -39,7 +39,7 @@ def test_a_dangling_symlink_is_reported_not_a_crash(tree):
 
 
 def test_a_symlink_inside_the_root_is_read(tree):
-    root = tree({"shared/a.md": skill("a", "platforms: [linux]")})
+    root = tree({"shared/a.md": skill("a", "platforms: linux")})
     (root / ".agents/skills/a").mkdir(parents=True)
     os.symlink("../../../shared/a.md", root / ".agents/skills/a/SKILL.md")
     assert [f.id for f in run(root, ["spec"])] == ["spec.unknown-key"]
@@ -94,7 +94,7 @@ def test_a_manifest_that_is_not_utf8_fails(tree):
 
 
 def test_a_directory_symlink_inside_the_root_is_followed_once(tree):
-    root = tree({"shared/a/SKILL.md": skill("a", "platforms: [linux]")})
+    root = tree({"shared/a/SKILL.md": skill("a", "platforms: linux")})
     (root / ".claude/skills").mkdir(parents=True)
     os.symlink("../../shared/a", root / ".claude/skills/a")
     os.symlink("..", root / ".claude/skills/loop")  # a cycle must not hang the walk

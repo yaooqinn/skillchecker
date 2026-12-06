@@ -6,7 +6,7 @@ from skillchecker.cli import main
 
 
 def _two_roots(tree):
-    root = tree({"one/.agents/skills/a/SKILL.md": skill("a", "platforms: [linux]"),
+    root = tree({"one/.agents/skills/a/SKILL.md": skill("a", "platforms: linux"),
                  "two/.agents/skills/b/SKILL.md": skill("b", body="x\n" * 497)})
     return root / "one", root / "two"
 
