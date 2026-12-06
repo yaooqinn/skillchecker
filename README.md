@@ -248,7 +248,7 @@ Check types:
 | `frontmatter-closed` | Frontmatter with no closing `---`. |
 | `frontmatter-parses` | Frontmatter that is not a valid YAML mapping. |
 | `duplicate-keys` | A frontmatter key that appears twice in one mapping. |
-| `links-exist` | Relative Markdown links in the body, outside fenced code and inline code, whose target does not exist. |
+| `links-exist` | Relative Markdown links in the body, outside fenced code and inline code, whose target does not exist. A target that is rooted on Linux, macOS or Windows (`/x`, `\x`, `c:x`), even once decoded, is skipped on every OS. |
 | `bom` | A file that starts with a UTF-8 byte order mark. |
 | `symlink` | A file that is itself a symbolic link (a linked folder on its path does not count). |
 | `body-present` | Closed frontmatter with nothing but whitespace after it. |

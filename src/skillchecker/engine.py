@@ -6,7 +6,7 @@ import unicodedata
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from urllib.parse import unquote
 
 import yaml
@@ -380,9 +380,10 @@ def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
             if target.startswith(("#", "/")) or _SCHEME.match(target):
                 continue  # an anchor, an absolute path or a URL: not a relative file link
             path = unquote(target.split("#", 1)[0].split("?", 1)[0])
-            if Path(path).anchor:
-                # '%2F...' decodes to a rooted path, not checked either. Not os.path.isabs:
-                # on Windows, Python 3.13 and later count '/x' as relative (no drive).
+            if PurePosixPath(path).anchor or PureWindowsPath(path).anchor:
+                # '%2F...' decodes to a rooted path, not checked either. Rooted by the rules of
+                # either OS ('\x', 'c:x'), so every machine gives the same findings. Not
+                # os.path.isabs: on Windows, Python 3.13 and later count '/x' as relative.
                 continue
             if path and not (base / path).exists():
                 yield number, f"'{target}'"

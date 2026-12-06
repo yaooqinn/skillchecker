@@ -15,6 +15,8 @@ All notable changes to this project are listed here. The format follows
   a key such as `team[0]` no longer reads like a list index (#27).
 - An `AGENTS.override.md` link (any `sibling-absent` or `unless-sibling` file) that leads
   outside the lint root is reported as `repo.not-checked` instead of counting as absent (#31).
+- `links-exist` skips a target rooted on Windows, such as `\missing.md` or `c:missing.md`, on
+  every OS, so Linux and macOS no longer report links that Windows skips (#34).
 
 ## [0.3.0] - 2026-12-06
 
