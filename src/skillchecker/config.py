@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 from collections.abc import Iterator
 from typing import Any
-from urllib.parse import unquote
 
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
@@ -86,45 +85,23 @@ _SILENT = frozenset({"not", "if", "anyOf", "oneOf", "contains", "unevaluatedItem
 _ONE = frozenset({"not", "if", "then", "else", "items", "contains", "additionalProperties",
                   "propertyNames", "unevaluatedItems", "unevaluatedProperties"})
 _LIST = frozenset({"allOf", "anyOf", "oneOf", "prefixItems"})
-_MAP = frozenset({"properties", "patternProperties", "$defs", "dependentSchemas"})
-
-
-def _resolve(schema: dict, ref: object, where: str) -> Any:
-    """The subschema a $ref names. Only '#' and JSON pointers into the schema itself: no file
-    or network reads at lint time, and every target is checked before any file is linted."""
-    if not isinstance(ref, str) or not (ref == "#" or ref.startswith("#/")):
-        raise ConfigError(f"{where}: $ref '{ref}' must point inside the schema (#/...)")
-    node: Any = schema
-    for token in ref[2:].split("/") if ref != "#" else ():
-        token = unquote(token).replace("~1", "/").replace("~0", "~")
-        if isinstance(node, dict) and token in node:
-            node = node[token]
-        elif isinstance(node, list) and token.isdigit() and int(token) < len(node):
-            node = node[int(token)]
-        else:
-            raise ConfigError(f"{where}: $ref '{ref}' points at nothing")
-    return node
+_MAP = frozenset({"properties", "patternProperties", "dependentSchemas"})
 
 
 def _subschemas(schema: dict, where: str, surfacing: bool = False) -> Iterator[dict]:
-    """Every schema object a validation can reach, following each $ref to its target; with
-    `surfacing`, only those whose own errors reach the result. A `false` subschema is
-    rejected: it cannot name a rule."""
-    seen: set[int] = set()
+    """Every schema object a validation can reach; with `surfacing`, only those whose own
+    errors reach the result. A `false` subschema is rejected: it cannot name a rule."""
 
     def walk(node: Any, at: str) -> Iterator[dict]:
         if node is False:
             raise ConfigError(f"{at}: a 'false' subschema cannot name a rule; use {{\"not\": {{}}}}")
-        if not isinstance(node, dict) or id(node) in seen:
+        if not isinstance(node, dict):
             return
-        seen.add(id(node))
         yield node
         for key, value in node.items():
             if surfacing and key in _SILENT:
                 continue
-            if key == "$ref":
-                yield from walk(_resolve(schema, value, at), f"{where}{value[1:]}")
-            elif key in _MAP and not (surfacing and key == "$defs"):  # a $ref reaches a used one
+            if key in _MAP:
                 for name, sub in value.items():
                     yield from walk(sub, f"{at}/{key}/{name}")
             elif key in _LIST:
@@ -141,12 +118,10 @@ def check_schema(schema: dict, where: str) -> None:
         Draft202012Validator.check_schema(schema)
     except SchemaError as exc:
         raise ConfigError(f"{where}: invalid JSON Schema: {exc.message}") from exc
-    for sub in _subschemas(schema, where):
-        # A nested $id moves the base of the '#/...' references below it, and anchors and
-        # dynamic references are resolved at lint time: none can be checked here.
-        for key in ("$id", "$anchor", "$dynamicAnchor", "$dynamicRef"):
-            if key in sub and not (key == "$id" and sub is schema):
-                raise ConfigError(f"{where}: {key} is not supported; use $ref '#/...'")
+    # A reference could reach a value that is not a schema, or loop, only at lint time; and
+    # a lint run must not fetch a file or a URL.
+    if any("$ref" in sub or "$dynamicRef" in sub for sub in _subschemas(schema, where)):
+        raise ConfigError(f"{where}: $ref and $dynamicRef are not supported")
 
 
 def check_x_rules(schema: dict, where: str) -> None:

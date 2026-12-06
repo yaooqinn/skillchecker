@@ -1,4 +1,5 @@
 """Loading the repository config, the baseline and host profiles: bad input exits 2."""
+import json
 import os
 import subprocess
 import sys
@@ -73,16 +74,20 @@ def test_a_schema_keyword_without_an_x_rule_is_a_config_error(tree):
         run(root, ["acme"])
 
 
-@pytest.mark.parametrize("ref", ["https://example.invalid/s.json", "other.json"])
-def test_schemas_may_only_refer_to_themselves(tree, ref):
-    schema = ('{"properties": {"name": {"$ref": "%s", "type": "string", '
-              '"x-rule": "host.acme.name-type"}}}' % ref)
-    with pytest.raises(ConfigError, match=r"\$ref"):
-        run(_acme(tree, schema, (".agents/skills/a/SKILL.md", skill("a"))), ["acme"])
+@pytest.mark.parametrize("ref", ["#/$defs/name", "#", "#/title", "#/x-lib", "other.json",
+                                 "https://example.invalid/s.json"])
+@pytest.mark.parametrize("keyword", ["$ref", "$dynamicRef"])
+def test_a_schema_reference_is_a_config_error(tree, ref, keyword):
+    # A reference could reach a value that is not a schema, or loop, only at lint time.
+    schema = {"title": "t", "x-lib": {"type": "string"},
+              "$defs": {"name": {"type": "string", "x-rule": "host.acme.name-type"}},
+              "properties": {"name": {keyword: ref}}}
+    with pytest.raises(ConfigError, match=r"\$ref and \$dynamicRef are not supported"):
+        run(_acme(tree, json.dumps(schema), (".agents/skills/a/SKILL.md", skill("a"))), ["acme"])
     rules = [{"id": "repo.x", "kinds": ["skill"], "severity": "error", "message": "m",
-              "source": "test", "check": {"type": "schema", "schema": {"$ref": ref}}}]
+              "source": "test", "check": {"type": "schema", "schema": schema}}]
     root = tree({".skillchecker.yaml": {"version": 1, "rules": rules}})
-    with pytest.raises(ConfigError, match=r"\$ref"):
+    with pytest.raises(ConfigError, match=r"\$ref and \$dynamicRef are not supported"):
         run(root, ["spec"])
 
 
@@ -104,24 +109,9 @@ def test_a_malformed_config_exits_2_not_a_crash(tree, capsys, config):
     assert "skillchecker: " in capsys.readouterr().err
 
 
-def test_a_ref_must_point_at_a_subschema_that_exists(tree):
-    schema = ('{"properties": {"name": {"$ref": "#/$defs/missing", "type": "string", '
-              '"x-rule": "host.acme.name-type"}}}')
-    with pytest.raises(ConfigError, match="missing"):
-        run(_acme(tree, schema), ["acme"])
-    rules = [{"id": "repo.x", "kinds": ["skill"], "severity": "error", "message": "m",
-              "source": "test", "check": {"type": "schema", "schema": {"$ref": "#/$defs/missing"}}}]
-    root = tree({".skillchecker.yaml": {"version": 1, "rules": rules}})
-    with pytest.raises(ConfigError, match="missing"):
-        run(root, ["spec"])
-
-
 @pytest.mark.parametrize("schema", [
     # unevaluatedProperties raises its own error; its subschema's errors never surface.
     '{"unevaluatedProperties": {"type": "string", "x-rule": "host.acme.name-type"}}',
-    # A subschema outside the keywords the loader walks, reached through a $ref.
-    '{"x-lib": {"type": "string"}, "properties": {"name": {"$ref": "#/x-lib"}}, '
-    '"x-rule": "host.acme.name-type"}',
 ])
 def test_every_error_a_schema_can_raise_names_a_rule(tree, schema):
     root = _acme(tree, schema, (".agents/skills/a/SKILL.md", "---\nname: 1\nx: 1\n---\n"))
@@ -130,7 +120,7 @@ def test_every_error_a_schema_can_raise_names_a_rule(tree, schema):
 
 
 def test_a_subschema_used_only_inside_not_needs_no_x_rule(tree):
-    schema = ('{"$defs": {"int": {"type": "integer"}}, "properties": {"name": '
-              '{"not": {"$ref": "#/$defs/int"}, "x-rule": "host.acme.name-type"}}}')
+    schema = ('{"properties": {"name": '
+              '{"not": {"type": "integer"}, "x-rule": "host.acme.name-type"}}}')
     root = _acme(tree, schema, (".agents/skills/a/SKILL.md", "---\nname: 1\n---\n"))
     assert [(f.id, f.line) for f in run(root, ["acme"])] == [("host.acme.name-type", 2)]
