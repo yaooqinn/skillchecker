@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m pip install -e ".[test]"
+      - run: python -m pytest -q
+
+  action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Clean tree passes
+        uses: ./
+        with:
+          paths: tests/fixtures/clean
+
+      - name: Fixture tree with errors fails
+        id: errors
+        continue-on-error: true
+        uses: ./
+        with:
+          paths: tests/fixtures/repo
+          setup-python: "false"
+
+      - name: Check that the step above failed
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.errors.outcome }}
+        run: test "$OUTCOME" = failure

@@ -1,0 +1,61 @@
+name: skillchecker
+description: Lint agent skill files (SKILL.md) and agent context files against host profiles.
+branding:
+  icon: check-square
+  color: blue
+
+inputs:
+  paths:
+    description: Space-separated directories to lint. Each one is a root with its own .skillchecker.yaml.
+    default: "."
+  hosts:
+    description: Comma-separated host profiles, e.g. spec,claude-code. Empty means the hosts in the config.
+    default: ""
+  format:
+    description: Output format (text, json, sarif, github, azure). github prints annotations.
+    default: github
+  config:
+    description: Config file used for every path. Empty means each path's own .skillchecker.yaml.
+    default: ""
+  fail-on:
+    description: Fail the step when a finding has this severity or a higher one (error, warning, info, never).
+    default: error
+  setup-python:
+    description: Run actions/setup-python first. Set to false if the job already has Python 3.10 or later.
+    default: "true"
+  python-version:
+    description: Python version for actions/setup-python.
+    default: "3.13"
+
+runs:
+  using: composite
+  steps:
+    - if: inputs.setup-python == 'true'
+      uses: actions/setup-python@v7
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install skillchecker
+      shell: bash
+      run: |
+        # A private venv: the job's Python may be externally managed (PEP 668).
+        python -m venv "$RUNNER_TEMP/skillchecker-venv"
+        bin="$RUNNER_TEMP/skillchecker-venv/bin"
+        [ -d "$bin" ] || bin="$RUNNER_TEMP/skillchecker-venv/Scripts"
+        "$bin/python" -m pip install --disable-pip-version-check --quiet "$GITHUB_ACTION_PATH"
+        echo "SKILLCHECKER_BIN=$bin" >> "$GITHUB_ENV"
+
+    - name: Run skillchecker
+      shell: bash
+      env:
+        INPUT_PATHS: ${{ inputs.paths }}
+        INPUT_HOSTS: ${{ inputs.hosts }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        read -r -a paths <<< "$INPUT_PATHS"
+        args=(lint "${paths[@]}" --format "$INPUT_FORMAT" --fail-on "$INPUT_FAIL_ON")
+        [ -z "$INPUT_HOSTS" ] || args+=(--hosts "$INPUT_HOSTS")
+        [ -z "$INPUT_CONFIG" ] || args+=(--config "$INPUT_CONFIG")
+        "$SKILLCHECKER_BIN/skillchecker" "${args[@]}"
