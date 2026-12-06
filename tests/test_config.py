@@ -103,3 +103,34 @@ def test_a_malformed_config_exits_2_not_a_crash(tree, capsys, config):
     assert main(["lint", str(root), "--hosts", "spec"]) == 2
     assert "skillchecker: " in capsys.readouterr().err
 
+
+def test_a_ref_must_point_at_a_subschema_that_exists(tree):
+    schema = ('{"properties": {"name": {"$ref": "#/$defs/missing", "type": "string", '
+              '"x-rule": "host.acme.name-type"}}}')
+    with pytest.raises(ConfigError, match="missing"):
+        run(_acme(tree, schema), ["acme"])
+    rules = [{"id": "repo.x", "kinds": ["skill"], "severity": "error", "message": "m",
+              "source": "test", "check": {"type": "schema", "schema": {"$ref": "#/$defs/missing"}}}]
+    root = tree({".skillchecker.yaml": {"version": 1, "rules": rules}})
+    with pytest.raises(ConfigError, match="missing"):
+        run(root, ["spec"])
+
+
+@pytest.mark.parametrize("schema", [
+    # unevaluatedProperties raises its own error; its subschema's errors never surface.
+    '{"unevaluatedProperties": {"type": "string", "x-rule": "host.acme.name-type"}}',
+    # A subschema outside the keywords the loader walks, reached through a $ref.
+    '{"x-lib": {"type": "string"}, "properties": {"name": {"$ref": "#/x-lib"}}, '
+    '"x-rule": "host.acme.name-type"}',
+])
+def test_every_error_a_schema_can_raise_names_a_rule(tree, schema):
+    root = _acme(tree, schema, (".agents/skills/a/SKILL.md", "---\nname: 1\nx: 1\n---\n"))
+    with pytest.raises(ConfigError, match="no x-rule"):
+        run(root, ["acme"])
+
+
+def test_a_subschema_used_only_inside_not_needs_no_x_rule(tree):
+    schema = ('{"$defs": {"int": {"type": "integer"}}, "properties": {"name": '
+              '{"not": {"$ref": "#/$defs/int"}, "x-rule": "host.acme.name-type"}}}')
+    root = _acme(tree, schema, (".agents/skills/a/SKILL.md", "---\nname: 1\n---\n"))
+    assert [(f.id, f.line) for f in run(root, ["acme"])] == [("host.acme.name-type", 2)]

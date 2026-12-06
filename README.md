@@ -254,8 +254,9 @@ a string for one rule, or a map from keyword to rule id, such as
 The profile does not load if the `x-rule` ids in the schema differ from the rules without a
 check, or if a keyword that can fail, such as `type` or `required`, has no `x-rule`. So every
 schema error has an id, a severity and a source, and no rule is dead. A `$ref` in a host
-schema or a repository `schema` rule must point inside the same schema (`#/...`), so a lint
-run never fetches a file or a URL.
+schema or a repository `schema` rule must be a JSON pointer into the same schema (`#/...`)
+that names an existing subschema, so a lint run never fetches a file or a URL. `$id` below
+the root, `$anchor`, `$dynamicAnchor` and `$dynamicRef` are not supported.
 
 Data files (config, baseline, profiles, schemas) are read as UTF-8 on every platform; one that
 is not UTF-8 stops the run with exit code 2.

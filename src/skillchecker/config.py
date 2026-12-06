@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from collections.abc import Iterator
 from typing import Any
+from urllib.parse import unquote
 
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
@@ -62,33 +63,65 @@ _ASSERTIONS = frozenset({
     "type", "enum", "const", "multipleOf", "maximum", "exclusiveMaximum", "minimum",
     "exclusiveMinimum", "maxLength", "minLength", "pattern", "format", "maxItems", "minItems",
     "uniqueItems", "contains", "maxContains", "minContains", "maxProperties", "minProperties",
-    "required", "dependentRequired", "not", "anyOf", "oneOf"})
+    "required", "dependentRequired", "not", "anyOf", "oneOf", "unevaluatedItems",
+    "unevaluatedProperties"})
 
 
 # Subschemas whose errors never reach the result: their keyword reports one error itself.
-_SILENT = frozenset({"not", "if", "anyOf", "oneOf", "contains"})
+_SILENT = frozenset({"not", "if", "anyOf", "oneOf", "contains", "unevaluatedItems",
+                     "unevaluatedProperties"})
+# Keywords whose value is one subschema, a list of them, or a map of names to them.
+_ONE = frozenset({"not", "if", "then", "else", "items", "contains", "additionalProperties",
+                  "propertyNames", "unevaluatedItems", "unevaluatedProperties"})
+_LIST = frozenset({"allOf", "anyOf", "oneOf", "prefixItems"})
+_MAP = frozenset({"properties", "patternProperties", "$defs", "dependentSchemas"})
 
 
-def _subschemas(node: Any, where: str, surfacing: bool = False) -> Iterator[dict]:
-    """Every schema object in a JSON Schema; with `surfacing`, only those whose own errors
-    reach the result. A `false` subschema is rejected: it cannot name a rule."""
-    if node is False:
-        raise ConfigError(f"{where}: a 'false' subschema cannot name a rule; use {{\"not\": {{}}}}")
-    if not isinstance(node, dict):
-        return
-    yield node
-    for key, value in node.items():
-        if surfacing and key in _SILENT:
-            continue
-        if key in ("properties", "patternProperties", "$defs", "dependentSchemas"):
-            for name, sub in value.items():
-                yield from _subschemas(sub, f"{where}/{key}/{name}", surfacing)
-        elif key in ("allOf", "anyOf", "oneOf", "prefixItems"):
-            for i, sub in enumerate(value):
-                yield from _subschemas(sub, f"{where}/{key}/{i}", surfacing)
-        elif key in ("not", "if", "then", "else", "items", "contains", "additionalProperties",
-                     "propertyNames", "unevaluatedItems", "unevaluatedProperties"):
-            yield from _subschemas(value, f"{where}/{key}", surfacing)
+def _resolve(schema: dict, ref: object, where: str) -> Any:
+    """The subschema a $ref names. Only '#' and JSON pointers into the schema itself: no file
+    or network reads at lint time, and every target is checked before any file is linted."""
+    if not isinstance(ref, str) or not (ref == "#" or ref.startswith("#/")):
+        raise ConfigError(f"{where}: $ref '{ref}' must point inside the schema (#/...)")
+    node: Any = schema
+    for token in ref[2:].split("/") if ref != "#" else ():
+        token = unquote(token).replace("~1", "/").replace("~0", "~")
+        if isinstance(node, dict) and token in node:
+            node = node[token]
+        elif isinstance(node, list) and token.isdigit() and int(token) < len(node):
+            node = node[int(token)]
+        else:
+            raise ConfigError(f"{where}: $ref '{ref}' points at nothing")
+    return node
+
+
+def _subschemas(schema: dict, where: str, surfacing: bool = False) -> Iterator[dict]:
+    """Every schema object a validation can reach, following each $ref to its target; with
+    `surfacing`, only those whose own errors reach the result. A `false` subschema is
+    rejected: it cannot name a rule."""
+    seen: set[int] = set()
+
+    def walk(node: Any, at: str) -> Iterator[dict]:
+        if node is False:
+            raise ConfigError(f"{at}: a 'false' subschema cannot name a rule; use {{\"not\": {{}}}}")
+        if not isinstance(node, dict) or id(node) in seen:
+            return
+        seen.add(id(node))
+        yield node
+        for key, value in node.items():
+            if surfacing and key in _SILENT:
+                continue
+            if key == "$ref":
+                yield from walk(_resolve(schema, value, at), f"{where}{value[1:]}")
+            elif key in _MAP and not (surfacing and key == "$defs"):  # a $ref reaches a used one
+                for name, sub in value.items():
+                    yield from walk(sub, f"{at}/{key}/{name}")
+            elif key in _LIST:
+                for i, sub in enumerate(value):
+                    yield from walk(sub, f"{at}/{key}/{i}")
+            elif key in _ONE:
+                yield from walk(value, f"{at}/{key}")
+
+    yield from walk(schema, where)
 
 
 def check_schema(schema: dict, where: str) -> None:
@@ -97,10 +130,11 @@ def check_schema(schema: dict, where: str) -> None:
     except SchemaError as exc:
         raise ConfigError(f"{where}: invalid JSON Schema: {exc.message}") from exc
     for sub in _subschemas(schema, where):
-        for key in ("$ref", "$dynamicRef"):
-            # Only references inside the schema itself: no file or network reads at lint time.
-            if key in sub and not str(sub[key]).startswith("#"):
-                raise ConfigError(f"{where}: {key} '{sub[key]}' must point inside the schema (#...)")
+        # A nested $id moves the base of the '#/...' references below it, and anchors and
+        # dynamic references are resolved at lint time: none can be checked here.
+        for key in ("$id", "$anchor", "$dynamicAnchor", "$dynamicRef"):
+            if key in sub and not (key == "$id" and sub is schema):
+                raise ConfigError(f"{where}: {key} is not supported; use $ref '#/...'")
 
 
 def check_x_rules(schema: dict, where: str) -> None:
