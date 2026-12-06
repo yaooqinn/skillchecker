@@ -203,7 +203,7 @@ Check types:
 | `schema` | Frontmatter that fails an inline JSON Schema (draft 2020-12). |
 | `text-absent` | Lines that match a regular expression. |
 | `max-lines` | Files longer than `max` lines. |
-| `in-root` | Files whose path matches none of the `roots` globs. The globs are matched against the path from the root and from each directory above it, so linting `.agents/skills` or a single skill directory keeps the location. An optional `plugin: {marker, roots}` also accepts a file at one of `roots` below a directory of the lint root that holds `marker`. |
+| `in-root` | Files whose path matches none of the `roots` globs. The globs are matched against the path from the root and from each directory above it, so linting `.agents/skills` or a single skill directory keeps the location. An optional `plugin-roots` also accepts a file at one of those globs below a directory of the lint root that holds a Claude Code plugin manifest, `.claude-plugin/plugin.json`, as a regular file inside the root. |
 | `name-matches-dir` | A `field` (default `name`) not equal to the parent directory (the root's name for a file at the root). An empty value is skipped. |
 | `field-pattern` | A `field` that does not match `pattern` (a Python regular expression, searched). |
 | `field-max-length` | A `field` longer than `max` characters. |
@@ -308,8 +308,9 @@ entry without a reason is an error (`repo.baseline-reason`) and hides nothing.
 - The `in-root` globs do not model that Codex skips hidden folders, or that Hermes skips a
   `SKILL.md` inside another skill's `references/`, `templates/`, `scripts/` or `assets/`.
 - A Claude Code plugin is recognised by its `.claude-plugin/plugin.json`, at or below the lint
-  root. Skills of a plugin without one, or in folders its manifest's `skills` key adds, get a
-  location warning.
+  root. Skills of a plugin without one, in folders its manifest's `skills` key adds, or in a
+  `SKILL.md` at the plugin root (loaded only when the plugin has no `skills/` folder and no
+  `skills` key), get a location warning.
 - `links-exist` skips fenced code and inline code, but still reads indented code blocks and
   HTML. It misses links whose text holds brackets or whose target nests parentheses more than
   one level deep, reads an inline code span that spans lines, and reads fences inside block

@@ -137,12 +137,15 @@ def _from_above(ctx: Context) -> Iterator[str]:
         yield "/".join(above[i:]) + "/" + ctx.path
 
 
-def _in_plugin(plugin: dict, ctx: Context) -> bool:
-    """The file sits where a plugin loads it: in a directory of the lint root that holds the
-    plugin's `marker` file, at a path that matches the plugin's `roots`."""
+PLUGIN_MANIFEST = ".claude-plugin/plugin.json"
+
+
+def _in_plugin(roots: tuple[str, ...], ctx: Context) -> bool:
+    """The file sits where a plugin loads it: at a path that matches `roots` below a directory
+    of the lint root that holds PLUGIN_MANIFEST, a regular file inside the root."""
     parts = ctx.path.split("/")
-    return any((ctx.root.joinpath(*parts[:i]) / plugin["marker"]).is_file()
-               and matches("/".join(parts[i:]), tuple(plugin["roots"]))
+    return any(matches("/".join(parts[i:]), roots)
+               and isinstance(read(ctx.root.joinpath(*parts[:i], PLUGIN_MANIFEST), ctx.root), bytes)
                for i in range(len(parts)))
 
 
@@ -150,7 +153,7 @@ def check_in_root(check: dict, ctx: Context) -> Iterator[Hit]:
     roots = tuple(check["roots"])
     if any(matches(path, roots) for path in _from_above(ctx)):
         return
-    if "plugin" in check and _in_plugin(check["plugin"], ctx):
+    if "plugin-roots" in check and _in_plugin(tuple(check["plugin-roots"]), ctx):
         return
     yield None, f"roots {', '.join(roots)}"
 

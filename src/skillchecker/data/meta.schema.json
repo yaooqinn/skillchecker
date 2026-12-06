@@ -11,10 +11,7 @@
       "oneOf": [
         {"properties": {"type": {"const": "frontmatter-parses"}}, "additionalProperties": false},
         {"properties": {"type": {"const": "in-root"}, "roots": {"$ref": "#/$defs/globs"},
-                        "plugin": {"type": "object", "required": ["marker", "roots"],
-                                   "properties": {"marker": {"type": "string", "minLength": 1},
-                                                  "roots": {"$ref": "#/$defs/globs"}},
-                                   "additionalProperties": false}},
+                        "plugin-roots": {"$ref": "#/$defs/globs"}},
          "required": ["roots"], "additionalProperties": false},
         {"properties": {"type": {"const": "max-lines"}, "max": {"type": "integer", "minimum": 1}},
          "required": ["max"], "additionalProperties": false},

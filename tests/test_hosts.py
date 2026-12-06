@@ -114,13 +114,23 @@ def test_claude_code_loads_nested_project_skills_but_not_grouped_ones(tree):
 
 
 def test_claude_code_loads_the_skills_of_a_plugin(tree):
+    # Claude Code skips the root SKILL.md of a plugin that has a skills/ folder.
     root = tree({"plugins/p/.claude-plugin/plugin.json": '{"name": "p"}\n',
                  "plugins/p/skills/a/SKILL.md": skill("a"),
-                 "plugins/q/.claude-plugin/plugin.json": '{"name": "q"}\n',
-                 "plugins/q/SKILL.md": skill("q"),
+                 "plugins/p/SKILL.md": skill("p"),
                  "not-a-plugin/skills/b/SKILL.md": skill("b")})
     assert found(run(root, ["claude-code"])) == [
-        ("host.claude-code.not-in-root", "not-a-plugin/skills/b/SKILL.md", None)]
+        ("host.claude-code.not-in-root", "not-a-plugin/skills/b/SKILL.md", None),
+        ("host.claude-code.not-in-root", "plugins/p/SKILL.md", None)]
+
+
+def test_claude_code_reads_a_plugin_manifest_only_inside_the_root(tree):
+    base = tree({"outside/plugin.json": '{"name": "p"}\n',
+                 "root/plugins/p/skills/a/SKILL.md": skill("a")})
+    (base / "root/plugins/p/.claude-plugin").mkdir()
+    os.symlink(base / "outside/plugin.json", base / "root/plugins/p/.claude-plugin/plugin.json")
+    assert found(run(base / "root", ["claude-code"])) == [
+        ("host.claude-code.not-in-root", "plugins/p/skills/a/SKILL.md", None)]
 
 
 def test_copilot_loads_agents_from_a_package_directory(tree):

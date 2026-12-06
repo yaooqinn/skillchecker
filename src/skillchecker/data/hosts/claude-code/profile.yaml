@@ -9,11 +9,11 @@ kinds:
       - id: host.claude-code.not-in-root
         severity: warning
         message: Claude Code does not load a skill outside .claude/skills or a plugin's skills
-        source: "https://code.claude.com/docs/en/skills#where-skills-live (project: .claude/skills/<skill-name>/SKILL.md; nested: <subdir>/.claude/skills/<skill-name>/SKILL.md; plugin: <plugin>/skills/<skill-name>/SKILL.md); https://code.claude.com/docs/en/plugins/components#skills (a plugin's manifest is .claude-plugin/plugin.json; a SKILL.md at the plugin root loads as one skill); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/claude-code.yaml#L10-L11 (CC-ROOT; CC-GROUPING: grouping folders are not searched)"
+        source: "https://code.claude.com/docs/en/skills#where-skills-live (project: .claude/skills/<skill-name>/SKILL.md; nested: <subdir>/.claude/skills/<skill-name>/SKILL.md; plugin: <plugin>/skills/<skill-name>/SKILL.md); https://code.claude.com/docs/en/plugins/components#skills (a plugin's manifest is .claude-plugin/plugin.json; each skill in its own directory under skills/); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/claude-code.yaml#L10-L11 (CC-ROOT; CC-GROUPING: grouping folders are not searched)"
         check:
           type: in-root
           roots: ["**/.claude/skills/*/SKILL.md"]
-          plugin: {marker: .claude-plugin/plugin.json, roots: ["skills/*/SKILL.md", "SKILL.md"]}
+          plugin-roots: ["skills/*/SKILL.md"]
       - id: host.claude-code.unknown-key
         severity: info
         message: key not in the Claude Code frontmatter reference; ignored
