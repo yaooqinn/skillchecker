@@ -46,11 +46,6 @@ runs:
       shell: bash
       run: |
         trap 'status=$?; if [ "$status" -ne 0 ]; then echo "exit-code=2" >> "$GITHUB_OUTPUT"; fi' EXIT
-        # Not tested on Windows, where Python and Git Bash differ in line endings and drives.
-        if [ "$RUNNER_OS" = Windows ]; then
-          echo "::error::skillchecker does not support Windows runners yet"
-          exit 1
-        fi
         # A private venv: the job's Python may be externally managed (PEP 668). -I keeps the
         # caller's checkout (the working directory) and PYTHON* variables off the import path.
         # The first of python and python3 that runs Python 3.10 or later: 'python' may be

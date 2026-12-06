@@ -24,7 +24,7 @@ def _runs_the_package(python: str | None) -> bool:
 SYSTEM_PYTHON = next(p for p in (shutil.which("python3", path="/usr/bin:/bin"), sys.executable)
                      if _runs_the_package(p))
 
-pytestmark = pytest.mark.skipif(BASH is None or os.name == "nt", reason="needs bash on POSIX")
+pytestmark = pytest.mark.skipif(BASH is None, reason="needs bash")
 
 
 def _step(name: str, tmp_path: Path, env: dict, cwd: Path) -> subprocess.CompletedProcess:
@@ -100,15 +100,6 @@ def test_install_replaces_an_existing_environment(tmp_path):
                  tmp_path)
     assert proc.returncode == 0, proc.stderr
     assert not stale.exists()
-
-
-def test_install_stops_on_a_windows_runner(tmp_path):
-    proc = _step("Install skillchecker", tmp_path, {"PATH": os.environ["PATH"], "RUNNER_OS": "Windows"},
-                 tmp_path)
-    assert proc.returncode == 1
-    assert proc.stdout == "::error::skillchecker does not support Windows runners yet\n"
-    assert (tmp_path / "github_env").read_text() == ""
-    assert (tmp_path / "github_output").read_text() == "exit-code=2\n"
 
 
 def test_install_without_a_usable_python_reports_exit_code_2(tmp_path):
