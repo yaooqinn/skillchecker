@@ -1,14 +1,11 @@
 name: Release
 
-# On a version tag: build the package, check that the tag matches the version in
-# pyproject.toml, publish to PyPI with trusted publishing (no stored token), and create the
-# GitHub release with the built files attached. On a pull request that changes packaging: only
-# build and smoke-test the wheel, so this workflow is tested before a release needs it.
+# Pull requests run only the build job, so a broken build shows up before a release needs it.
+# Only final versions are released; there is no pre-release path yet.
 on:
   push:
-    tags: ["v*.*.*"]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
   pull_request:
-    paths: [".github/workflows/release.yml", "pyproject.toml"]
 
 permissions:
   contents: read
@@ -57,6 +54,9 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@v1.14.3
+        with:
+          # A rerun after a partial upload must not fail on the file that already went up.
+          skip-existing: true
 
   github-release:
     if: github.event_name == 'push'
@@ -75,4 +75,4 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "$TAG" \
-            --notes "See CHANGELOG.md for what changed." --verify-tag
+            --generate-notes --verify-tag
