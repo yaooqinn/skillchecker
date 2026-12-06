@@ -98,6 +98,20 @@ def test_an_empty_kinds_map_is_a_config_error(tree):
         run(root, ["spec"])
 
 
+@pytest.mark.parametrize("check", [
+    {"type": "sibling-absent", "file": "../override.md"},
+    {"type": "sibling-absent", "file": "sub/override.md"},
+    {"type": "sibling-absent", "file": ".."},
+    {"type": "text-present", "unless-sibling": "../override.md"},
+])
+def test_a_sibling_must_be_a_file_name_not_a_path(tree, check):
+    rule = {"id": "repo.sibling", "kinds": ["agents-md"], "severity": "warning",
+            "message": "m", "source": "test", "check": check}
+    root = tree({"AGENTS.md": "# A\n", ".skillchecker.yaml": {"version": 1, "rules": [rule]}})
+    with pytest.raises(ConfigError, match=r"\$\.rules\[0\]"):
+        run(root, ["spec"])
+
+
 @pytest.mark.parametrize("config", [
     "version: 1\nbaseline: 2024-02-31\n",  # a date PyYAML cannot build
     "version: 1\nallowed-keys: {1: 5, skill: 3}\n",  # errors under an int and a str key

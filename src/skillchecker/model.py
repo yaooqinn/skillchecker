@@ -25,6 +25,7 @@ class Rule:
 class KindProfile:
     schema: dict | None
     rules: tuple[Rule, ...]
+    skip_in_plugin: tuple[str, ...] = ()  # globs from a plugin root of files these rules skip
 
 
 @dataclass(frozen=True)

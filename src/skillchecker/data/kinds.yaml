@@ -3,7 +3,8 @@
 # A repository config 'kinds' map replaces this map.
 # Every SKILL.md is a skill, wherever it is: each host's in-root rule says if it loads from there.
 skill: ["**/SKILL.md"]
-skill-file: ["**/skills/*/**"]
-agents-md: ["**/AGENTS.md"]
-# Copilot CLI also reads a plain <name>.md in an agents folder ('copilot help agents').
+# Copilot CLI also reads a plain <name>.md in an agents folder ('copilot help agents'), and
+# Claude Code reads every .md under .claude/agents, whatever its name or folder.
 agent: ["**/*.agent.md", "**/.github/agents/**/*.md", "**/.claude/agents/**/*.md"]
+agents-md: ["**/AGENTS.md"]
+skill-file: ["**/skills/*/**"]

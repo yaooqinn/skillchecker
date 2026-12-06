@@ -8,11 +8,32 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- Claude Code rules for subagent files in `.claude/agents` and its subfolders, from the
+  subagents docs: location, the files Claude Code skips (no `name` or `description` that is a
+  non-empty string, a `name` that starts with `-`, contains `:` or is over 256 characters,
+  frontmatter without a closing `---`, and YAML that does not parse), fields it ignores and
+  field values outside the reference, `experimental.cacheTtl` included (#16). Subagents in a
+  Claude Code plugin's `agents/` folder are not checked by these rules.
+- Codex rules for `AGENTS.md`, from the Codex source and its AGENTS.md guide: a file over the
+  32 KiB default `project_doc_max_bytes` budget, an empty file (as Rust's `str::trim()` sees
+  it), and an `AGENTS.md` next to an `AGENTS.override.md`. An overridden `AGENTS.md` gets only
+  the override finding.
+- Check types `text-present`, `max-bytes` and `sibling-absent`; the first two take an optional
+  `unless-sibling`. A host kind's `skip-in-plugin` leaves files at those paths in a Claude Code
+  plugin to other hosts.
 - Windows support: the command line and the action run on Windows, and CI runs the tests and
   the action on `windows-latest` (#9). Finding paths and SARIF URIs are `/`-separated there
   too. A baseline on another drive than the lint root is reported by its absolute path, as
   an absolute `file:` URI in SARIF, and `links-exist` skips a target that decodes to a rooted path such as `/x` with Python 3.13 or
   later on Windows. The action splits a multiline `paths` input with CRLF line ends too.
+
+### Changed
+
+- With the `claude-code` host, agent files outside `.claude/agents`, such as
+  `.github/agents/*.agent.md`, now get a location warning.
+- Default kinds: `agent` and `agents-md` now come before `skill-file`, so every `.md` under
+  `.claude/agents` (an `AGENTS.md` or one under a `skills` folder too) is an agent, and an
+  `AGENTS.md` or a `*.agent.md` inside a skill directory is no longer a `skill-file`.
 
 ## [0.2.0] - 2026-12-06
 
