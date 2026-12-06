@@ -6,6 +6,16 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A `vscode` host for GitHub Copilot in VS Code, from the VS Code Agent Skills reference and
+  custom agent file reference: skill roots (`.github/skills`, `.claude/skills`,
+  `.agents/skills`), required `name` and `description`, the name's characters, length and
+  directory, the description's length; agent roots (`.github/agents`, `.claude/agents`), the
+  documented agent field types and values (`advancedOptions` included), `description` unless
+  `target` is `vscode`, the deprecated `infer`, and fields an explicit `target` does not
+  accept (#17).
+
 ## [0.3.0] - 2026-12-06
 
 ### Added

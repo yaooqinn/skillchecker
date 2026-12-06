@@ -1,0 +1,70 @@
+# GitHub Copilot in VS Code: the Agent Skills reference and the custom agent file reference,
+# as published on 2026-12-02 (read on 2026-12-06).
+# Locations are the workspace defaults; settings such as chat.agentSkillsLocations and
+# chat.agentFilesLocations add others, which a lint run cannot see. Any folder of a repository
+# can be a workspace folder, so the roots match at any depth.
+# Neither page says what happens to a field it does not list: a skill gets no key check (the
+# spec host has one), and an agent key outside both of its field tables is info only.
+host: vscode
+title: GitHub Copilot in VS Code
+kinds:
+  skill:
+    schema: skill.schema.json
+    rules:
+      - id: host.vscode.not-in-root
+        severity: warning
+        message: VS Code does not load a skill outside .github/skills, .claude/skills or .agents/skills
+        source: "https://code.visualstudio.com/docs/agents/reference/agent-skills-reference#_skill-locations (project skills: .github/skills/ for Copilot, .claude/skills/ for Claude, .agents/skills/ for Codex; Local also reads .claude/skills/ and .agents/skills/; each skill has its own directory containing SKILL.md); https://code.visualstudio.com/docs/agent-customization/overview#_use-customizations-in-a-monorepo (a subfolder of a repository can be the workspace folder)"
+        check: {type: in-root, roots: ["**/.github/skills/*/SKILL.md", "**/.claude/skills/*/SKILL.md", "**/.agents/skills/*/SKILL.md"]}
+      - id: host.vscode.required-field
+        severity: error
+        message: name and description are required
+        source: "https://code.visualstudio.com/docs/agents/reference/agent-skills-reference#_header-required (name: Required Yes; description: Required Yes)"
+      - id: host.vscode.name-format
+        severity: error
+        message: VS Code does not load a skill whose name holds anything but lowercase letters, digits and hyphens
+        source: "https://code.visualstudio.com/docs/agents/reference/agent-skills-reference#_header-required (name: only lowercase letters, numbers, and hyphens are allowed; names with invalid characters cause the skill to silently fail to load)"
+        check: {type: field-pattern, field: name, pattern: "\\A[a-z0-9-]+\\Z"}
+      - id: host.vscode.name-max-length
+        severity: error
+        message: name is over 64 characters
+        source: "https://code.visualstudio.com/docs/agents/reference/agent-skills-reference#_header-required (name: maximum 64 characters)"
+        check: {type: field-max-length, field: name, max: 64}
+      - id: host.vscode.name-matches-dir
+        severity: error
+        message: name does not match the skill directory
+        source: "https://code.visualstudio.com/docs/agents/reference/agent-skills-reference#_header-required (name: must match the parent directory name); https://code.visualstudio.com/docs/agents/reference/agent-skills-reference#_register-the-skill-in-packagejson (if the name does not match, the skill is not loaded)"
+        check: {type: name-matches-dir}
+      - id: host.vscode.description-max-length
+        severity: error
+        message: description is over 1024 characters
+        source: "https://code.visualstudio.com/docs/agents/reference/agent-skills-reference#_header-required (description: maximum 1024 characters)"
+        check: {type: field-max-length, field: description, max: 1024}
+  agent:
+    schema: agent.schema.json
+    rules:
+      - id: host.vscode.agent-not-in-root
+        severity: warning
+        message: VS Code does not load an agent outside .github/agents or .claude/agents
+        source: "https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_custom-agent-file-locations (workspace: the .github/agents folder, .agent.md or .md files; the .claude/agents folder, .md files in the Claude agent format); https://code.visualstudio.com/docs/agent-customization/overview#_use-customizations-in-a-monorepo (a subfolder of a repository can be the workspace folder)"
+        check: {type: in-root, roots: ["**/.github/agents/**", "**/.claude/agents/**"]}
+      - id: host.vscode.agent-description-required
+        severity: warning
+        message: description is required by the Copilot schema, which applies unless target is vscode
+        source: "https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_header-fields (description: required by the Copilot schema; target: vscode for Local, github-copilot for Copilot); https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_harness-compatibility (target: vscode uses the Local schema); https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_claude-agent-format (description: required)"
+      - id: host.vscode.agent-field-value
+        severity: warning
+        message: value not of the type the VS Code custom agent field table documents
+        source: "https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_header-fields (name, description, argument-hint, reasoning-effort: String; advancedOptions, github, hooks: Object; tools, model: String or array of strings; agents: Array of strings; deferred-tool-loading, strict-tools-list, include-custom-instructions, user-invocable, disable-model-invocation, infer: Boolean; target: vscode or github-copilot; mcp-servers: Object or null; handoffs: Array of objects); https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_model-preferences (model-policy: preferred or required); https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_handoff-fields (label, agent, prompt: String, required; send: Boolean; model: String)"
+      - id: host.vscode.agent-infer-deprecated
+        severity: warning
+        message: infer is deprecated; use user-invocable and disable-model-invocation
+        source: "https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_header-fields (infer: Deprecated. Use user-invocable and disable-model-invocation to control picker visibility and subagent invocation separately)"
+      - id: host.vscode.agent-target-unsupported
+        severity: warning
+        message: the schema this file's target selects does not accept this field
+        source: "https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_harness-compatibility (target: github-copilot interprets the file with the Copilot schema, target: vscode with the Local schema; Local doesn't accept skills or mcp-servers, and Copilot doesn't accept handoffs, agents, argument-hint, or advancedOptions)"
+      - id: host.vscode.agent-unknown-key
+        severity: info
+        message: key in neither the VS Code custom agent field table nor its Claude agent format table
+        source: "https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_header-fields (field table); https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_claude-agent-format (fields of the .md files in .claude/agents)"

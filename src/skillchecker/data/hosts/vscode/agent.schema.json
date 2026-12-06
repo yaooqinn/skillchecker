@@ -1,0 +1,248 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "One schema for both formats VS Code reads: the VS Code format, and the Claude agent format in .claude/agents. A field both share is typed only where the Claude format table agrees, so skills, which it does not type, has no value check.",
+  "propertyNames": {
+    "enum": [
+      "name",
+      "description",
+      "argument-hint",
+      "advancedOptions",
+      "tools",
+      "agents",
+      "model",
+      "model-policy",
+      "reasoning-effort",
+      "skills",
+      "deferred-tool-loading",
+      "strict-tools-list",
+      "include-custom-instructions",
+      "github",
+      "user-invocable",
+      "disable-model-invocation",
+      "infer",
+      "target",
+      "mcp-servers",
+      "handoffs",
+      "hooks",
+      "disallowedTools",
+      "permissionMode",
+      "mcpServers",
+      "memory"
+    ],
+    "x-rule": "host.vscode.agent-unknown-key"
+  },
+  "properties": {
+    "name": {
+      "type": "string",
+      "x-rule": "host.vscode.agent-field-value"
+    },
+    "description": {
+      "type": "string",
+      "x-rule": "host.vscode.agent-field-value"
+    },
+    "argument-hint": {
+      "type": "string",
+      "x-rule": "host.vscode.agent-field-value"
+    },
+    "advancedOptions": {
+      "type": "object",
+      "x-rule": "host.vscode.agent-field-value"
+    },
+    "tools": {
+      "type": [
+        "string",
+        "array"
+      ],
+      "items": {
+        "type": "string",
+        "x-rule": "host.vscode.agent-field-value"
+      },
+      "x-rule": "host.vscode.agent-field-value"
+    },
+    "agents": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "x-rule": "host.vscode.agent-field-value"
+      },
+      "x-rule": "host.vscode.agent-field-value"
+    },
+    "model": {
+      "type": [
+        "string",
+        "array"
+      ],
+      "items": {
+        "type": "string",
+        "x-rule": "host.vscode.agent-field-value"
+      },
+      "x-rule": "host.vscode.agent-field-value"
+    },
+    "model-policy": {
+      "enum": [
+        "preferred",
+        "required"
+      ],
+      "x-rule": "host.vscode.agent-field-value"
+    },
+    "reasoning-effort": {
+      "type": "string",
+      "x-rule": "host.vscode.agent-field-value"
+    },
+    "skills": {},
+    "deferred-tool-loading": {
+      "type": "boolean",
+      "x-rule": "host.vscode.agent-field-value"
+    },
+    "strict-tools-list": {
+      "type": "boolean",
+      "x-rule": "host.vscode.agent-field-value"
+    },
+    "include-custom-instructions": {
+      "type": "boolean",
+      "x-rule": "host.vscode.agent-field-value"
+    },
+    "github": {
+      "type": "object",
+      "x-rule": "host.vscode.agent-field-value"
+    },
+    "user-invocable": {
+      "type": "boolean",
+      "x-rule": "host.vscode.agent-field-value"
+    },
+    "disable-model-invocation": {
+      "type": "boolean",
+      "x-rule": "host.vscode.agent-field-value"
+    },
+    "infer": {
+      "type": "boolean",
+      "not": {},
+      "x-rule": {
+        "type": "host.vscode.agent-field-value",
+        "not": "host.vscode.agent-infer-deprecated"
+      }
+    },
+    "target": {
+      "enum": [
+        "vscode",
+        "github-copilot"
+      ],
+      "x-rule": "host.vscode.agent-field-value"
+    },
+    "mcp-servers": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "x-rule": "host.vscode.agent-field-value"
+    },
+    "handoffs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "label",
+          "agent",
+          "prompt"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "x-rule": "host.vscode.agent-field-value"
+          },
+          "agent": {
+            "type": "string",
+            "x-rule": "host.vscode.agent-field-value"
+          },
+          "prompt": {
+            "type": "string",
+            "x-rule": "host.vscode.agent-field-value"
+          },
+          "send": {
+            "type": "boolean",
+            "x-rule": "host.vscode.agent-field-value"
+          },
+          "model": {
+            "type": "string",
+            "x-rule": "host.vscode.agent-field-value"
+          }
+        },
+        "x-rule": {
+          "type": "host.vscode.agent-field-value",
+          "required": "host.vscode.agent-field-value"
+        }
+      },
+      "x-rule": "host.vscode.agent-field-value"
+    },
+    "hooks": {
+      "type": "object",
+      "x-rule": "host.vscode.agent-field-value"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "target": {
+            "const": "github-copilot"
+          }
+        },
+        "required": [
+          "target"
+        ]
+      },
+      "then": {
+        "properties": {
+          "handoffs": {
+            "not": {},
+            "x-rule": "host.vscode.agent-target-unsupported"
+          },
+          "agents": {
+            "not": {},
+            "x-rule": "host.vscode.agent-target-unsupported"
+          },
+          "argument-hint": {
+            "not": {},
+            "x-rule": "host.vscode.agent-target-unsupported"
+          },
+          "advancedOptions": {
+            "not": {},
+            "x-rule": "host.vscode.agent-target-unsupported"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "target": {
+            "const": "vscode"
+          }
+        },
+        "required": [
+          "target"
+        ]
+      },
+      "then": {
+        "properties": {
+          "skills": {
+            "not": {},
+            "x-rule": "host.vscode.agent-target-unsupported"
+          },
+          "mcp-servers": {
+            "not": {},
+            "x-rule": "host.vscode.agent-target-unsupported"
+          }
+        }
+      },
+      "else": {
+        "required": [
+          "description"
+        ],
+        "x-rule": {
+          "required": "host.vscode.agent-description-required"
+        }
+      }
+    }
+  ]
+}
