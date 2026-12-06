@@ -61,6 +61,18 @@ def test_spec_warns_at_500_lines(tree):
 
 # --- skill locations -------------------------------------------------------------------------
 
+def test_a_skill_md_is_checked_wherever_it_lives(tree):
+    root = tree({"my-skill/SKILL.md": "no frontmatter\n"})
+    assert found(run(root, ["spec"])) == [("spec.missing-frontmatter", "my-skill/SKILL.md", 1)]
+    assert found(run(root / "my-skill", ["spec"])) == [("spec.missing-frontmatter", "SKILL.md", 1)]
+
+
+def test_a_lint_root_inside_a_skills_folder_keeps_the_skills_location(tree):
+    root = tree({".agents/skills/a/SKILL.md": skill("a")})
+    for sub in (".agents/skills", ".agents/skills/a"):
+        assert run(root / sub, ["spec", "codex", "copilot", "hermes"]) == [], sub
+
+
 def test_codex_and_hermes_check_a_skill_in_a_grouping_folder(tree):
     rel = ".agents/skills/group/a/SKILL.md"
     root = tree({rel: "---\nname: a\n---\n# A\n"})

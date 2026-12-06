@@ -1,6 +1,7 @@
 # Default file kinds: kind -> globs relative to the linted root. The first kind whose glob
 # matches a file wins, so order matters. A repository config 'kinds' map replaces this map.
-skill: ["**/skills/*/**/SKILL.md"]  # also in grouping folders, which some hosts load
+# Every SKILL.md is a skill, wherever it is: each host's in-root rule says if it loads from there.
+skill: ["**/SKILL.md"]
 skill-file: ["**/skills/*/**"]
 agents-md: ["**/AGENTS.md"]
 agent: ["**/*.agent.md"]

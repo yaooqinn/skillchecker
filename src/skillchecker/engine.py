@@ -127,9 +127,20 @@ def check_frontmatter_present(check: dict, ctx: Context) -> Iterator[Hit]:
         yield 1, "a UTF-8 BOM comes before the '---'"
 
 
+def _from_above(ctx: Context) -> Iterator[str]:
+    """The file's path from the lint root, then from each directory above it, so a root that
+    is itself inside a host's folder (linting .agents/skills) keeps that location. Only the
+    path's text is used; nothing above the root is read."""
+    yield ctx.path
+    above = Path(os.path.abspath(ctx.root)).parts[1:]
+    for i in range(len(above) - 1, -1, -1):
+        yield "/".join(above[i:]) + "/" + ctx.path
+
+
 def check_in_root(check: dict, ctx: Context) -> Iterator[Hit]:
-    if not matches(ctx.path, tuple(check["roots"])):
-        yield None, f"roots {', '.join(check['roots'])}"
+    roots = tuple(check["roots"])
+    if not any(matches(path, roots) for path in _from_above(ctx)):
+        yield None, f"roots {', '.join(roots)}"
 
 
 def check_max_lines(check: dict, ctx: Context) -> Iterator[Hit]:

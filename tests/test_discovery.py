@@ -99,7 +99,7 @@ def test_a_directory_symlink_inside_the_root_is_followed_once(tree):
     os.symlink("../../shared/a", root / ".claude/skills/a")
     os.symlink("..", root / ".claude/skills/loop")  # a cycle must not hang the walk
     assert [(f.id, f.path) for f in run(root, ["spec"])] == [
-        ("spec.unknown-key", ".claude/skills/a/SKILL.md")]
+        ("spec.unknown-key", ".claude/skills/a/SKILL.md"), ("spec.unknown-key", "shared/a/SKILL.md")]
 
 
 def test_a_directory_symlink_outside_the_root_is_reported(tree):

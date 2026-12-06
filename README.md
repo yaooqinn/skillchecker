@@ -113,7 +113,7 @@ The defaults:
 
 | Kind | Glob |
 |---|---|
-| `skill` | `**/skills/*/**/SKILL.md` (also in grouping folders, which Codex and Hermes load) |
+| `skill` | `**/SKILL.md` (any `SKILL.md`; each host's location rule says whether it loads from there) |
 | `skill-file` | `**/skills/*/**` (other files in a skill directory) |
 | `agents-md` | `**/AGENTS.md` |
 | `agent` | `**/*.agent.md` |
@@ -189,7 +189,7 @@ Check types:
 | `schema` | Frontmatter that fails an inline JSON Schema (draft 2020-12). |
 | `text-absent` | Lines that match a regular expression. |
 | `max-lines` | Files longer than `max` lines. |
-| `in-root` | Files whose path matches none of the `roots` globs. |
+| `in-root` | Files whose path matches none of the `roots` globs. The globs are matched against the path from the root and from each directory above it, so linting `.agents/skills` or a single skill directory keeps the location. |
 | `name-matches-dir` | A `field` (default `name`) not equal to the parent directory (the root's name for a file at the root). An empty value is skipped. |
 | `field-pattern` | A `field` that does not match `pattern` (a Python regular expression, searched). |
 | `field-max-length` | A `field` longer than `max` characters. |
