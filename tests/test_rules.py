@@ -172,6 +172,25 @@ def test_links_exist_skips_a_target_that_decodes_to_an_absolute_path(tree):
     assert [f.message for f in run(root, ["spec"])] == ["broken link: 'no%20such.md'"]
 
 
+def test_links_exist_reports_each_broken_link_on_a_line(tree):
+    rules = [{"id": "repo.links", "kinds": ["skill"], "severity": "error", "message": "broken link",
+              "source": "test", "check": {"type": "links-exist"}}]
+    root = tree({".agents/skills/a/SKILL.md": skill("a", body="[a](missing.md) [b](missing.md)\n"),
+                 ".skillchecker.yaml": {"version": 1, "rules": rules}})
+    assert [f.message for f in run(root, ["spec"])] == ["broken link: 'missing.md'"] * 2
+
+
+def test_links_exist_skips_a_rooted_target_the_same_way_on_every_os(tree):
+    # Rooted on Windows only: a leading backslash, or a drive with no slash after it.
+    rules = [{"id": "repo.links", "kinds": ["skill"], "severity": "error", "message": "broken link",
+              "source": "test", "check": {"type": "links-exist"}}]
+    body = ("[a](\\missing.md) [b](%5Cmissing.md) [c](c:missing.md) [d](C:/missing.md)"
+            " [e](c%3Amissing.md) [f](x.md)\n")
+    root = tree({".agents/skills/a/SKILL.md": skill("a", body=body),
+                 ".skillchecker.yaml": {"version": 1, "rules": rules}})
+    assert [f.message for f in run(root, ["spec"])] == ["broken link: 'x.md'"]
+
+
 MALFORMED = "---\nname: a\ndescription: a: b\n---\n# A\n"
 UNCLOSED = "---\nname: a\ndescription: Use when x.\n# A\n"
 

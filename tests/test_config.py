@@ -127,6 +127,9 @@ def test_a_malformed_config_exits_2_not_a_crash(tree, capsys, config):
 
 @pytest.mark.parametrize("config, at", [
     ('version: 1\nallowed-keys: {"a.b": 5}\n', "$.allowed-keys['a.b']"),  # not a.b nested
+    ('version: 1\nallowed-keys: {"team[0]": 5}\n', "$.allowed-keys['team[0]']"),  # not a list
+    ("version: 1\nallowed-keys: {team: [5]}\n", "$.allowed-keys.team[0]"),
+    ("version: 1\nallowed-keys: {\"a'b\": 5}\n", "$.allowed-keys[\"a'b\"]"),
     ("version: 1\nhosts: [spec, 5]\n", "$.hosts[1]"),
     ("version: 1\nallowed-keys: {1: 5}\n", "$.allowed-keys.1"),  # a key, not an index
 ])

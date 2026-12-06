@@ -1,7 +1,7 @@
 """Host rule data checked against its cited sources, one test per behaviour."""
 import os
 
-from helpers import needs_symlinks, skill
+from helpers import link_chain, needs_symlinks, skill
 from skillchecker.cli import run
 
 
@@ -104,6 +104,13 @@ def test_location_matching_stops_at_the_nearest_directory_holding_git(tree):
         ("host.hermes.not-in-root", "a/SKILL.md", None)]
 
 
+@needs_symlinks
+def test_a_dangling_git_link_does_not_stop_location_matching(tree):
+    root = tree({".github/agents/team/bad.md": "---\nname: x\n---\nBody\n"}) / ".github/agents/team"
+    os.symlink(root / "nowhere", root / ".git")
+    assert found(run(root, ["copilot"])) == [("host.copilot.agent-required-field", "bad.md", 1)]
+
+
 def test_codex_and_hermes_check_a_skill_in_a_grouping_folder(tree):
     rel = ".agents/skills/group/a/SKILL.md"
     root = tree({rel: "---\nname: a\n---\n# A\n"})
@@ -160,6 +167,24 @@ def test_claude_code_reads_a_plugin_manifest_only_inside_the_root(tree):
     (base / "root/plugins/p/.claude-plugin").mkdir()
     os.symlink(base / "outside/plugin.json", base / "root/plugins/p/.claude-plugin/plugin.json")
     assert found(run(base / "root", ["claude-code"])) == [
+        ("host.claude-code.not-in-root", "plugins/p/skills/a/SKILL.md", None)]
+
+
+@needs_symlinks
+def test_claude_code_does_not_count_a_manifest_link_through_a_missing_directory(tree):
+    root = tree({"plugins/p/.claude-plugin/valid.json": '{"name": "p"}\n',
+                 "plugins/p/skills/a/SKILL.md": skill("a")})
+    os.symlink("missing/../valid.json", root / "plugins/p/.claude-plugin/plugin.json")
+    assert found(run(root, ["claude-code"])) == [
+        ("host.claude-code.not-in-root", "plugins/p/skills/a/SKILL.md", None)]
+
+
+@needs_symlinks
+def test_claude_code_does_not_count_a_manifest_link_the_os_cannot_follow(tree):
+    root = tree({"plugins/p/.claude-plugin/valid.json": '{"name": "p"}\n',
+                 "plugins/p/skills/a/SKILL.md": skill("a")})
+    link_chain(root / "plugins/p/.claude-plugin/plugin.json", "valid.json")
+    assert found(run(root, ["claude-code"])) == [
         ("host.claude-code.not-in-root", "plugins/p/skills/a/SKILL.md", None)]
 
 
@@ -387,6 +412,38 @@ def test_codex_reads_agents_override_md_instead_of_agents_md_in_the_same_folder(
                  "a/AGENTS.md": "# A\n", "a/AGENTS.override.md/x": "a folder, not a file\n",
                  "b/AGENTS.md": "# B\n", "AGENTS.override.md.bak": "# Old\n"})
     assert found(run(root, ["codex"])) == [("host.codex.agents-md-overridden", "AGENTS.md", None)]
+
+
+@needs_symlinks
+def test_codex_override_link_outside_the_root_is_not_checked_rather_than_absent(tree):
+    # Codex follows the link and reads the override; the linter must not leave the root, so it
+    # reports the override as not checked and skips the AGENTS.md checks the override decides.
+    # A dangling link is absent to Codex (its metadata is NotFound), so b/AGENTS.md is checked.
+    base = tree({"shared.md": "# Shared\n", "pkg/AGENTS.md": "", "pkg/b/AGENTS.md": ""})
+    os.symlink("../shared.md", base / "pkg/AGENTS.override.md")
+    os.symlink("missing.md", base / "pkg/b/AGENTS.override.md")
+    got = [(f.id, f.path, f.line, f.message) for f in run(base / "pkg", ["codex"])]
+    assert got == [("repo.not-checked", "AGENTS.override.md", None,
+                    "not checked: symlink to a path outside the lint root"),
+                   ("host.codex.agents-md-empty", "b/AGENTS.md", None, "Codex skips an AGENTS.md "
+                    "that is empty or only whitespace: empty or whitespace only")]
+
+
+@needs_symlinks
+def test_codex_override_link_the_os_cannot_follow_is_not_checked(tree):
+    # Codex reports a metadata error other than NotFound, so the override is not absent.
+    root = tree({"AGENTS.md": "", "real.md": "# Override\n"})
+    link_chain(root / "AGENTS.override.md", "real.md")
+    assert found(run(root, ["codex"])) == [("repo.not-checked", "AGENTS.override.md", None)]
+
+
+@needs_symlinks
+def test_codex_skips_an_override_link_to_a_directory_outside_the_root(tree):
+    # Codex skips a candidate that is not a file and reads AGENTS.md; discovery reports the link.
+    base = tree({"pkg/AGENTS.md": ""})
+    os.symlink("..", base / "pkg/AGENTS.override.md")
+    assert found(run(base / "pkg", ["codex"])) == [("host.codex.agents-md-empty", "AGENTS.md", None),
+                                                    ("repo.not-checked", "AGENTS.override.md", None)]
 
 
 def test_codex_does_not_read_an_overridden_agents_md_so_its_size_and_text_do_not_matter(tree):
