@@ -2,6 +2,7 @@
 import hashlib
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 
 
 class Severity(str, Enum):
@@ -36,11 +37,11 @@ class HostProfile:
 @dataclass(frozen=True)
 class RepoConfig:
     hosts: tuple[str, ...]
-    host_dirs: tuple[str, ...]
+    host_dirs: tuple[Path, ...]  # like the baseline, relative to the config file's directory
     kinds: dict[str, tuple[str, ...]]  # ordered: the first matching kind wins
     allowed_keys: dict[str, frozenset[str]]
     rules: dict[str, tuple[Rule, ...]]  # kind -> repository rules
-    baseline: str | None
+    baseline: Path | None
 
 
 @dataclass(frozen=True)

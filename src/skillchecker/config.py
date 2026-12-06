@@ -1,5 +1,6 @@
 """Load and validate the data: host profiles shipped with the tool and the repository config."""
 import json
+import os
 from pathlib import Path
 from collections.abc import Iterator
 from typing import Any
@@ -218,13 +219,14 @@ def load_profiles(extra_dirs: list[Path]) -> dict[str, HostProfile]:
 
 
 def load_config(root: Path, path: Path | None = None) -> RepoConfig:
-    """Read <root>/.skillchecker.yaml (or `path`); a missing default file means defaults."""
-    if path is None and not (root / CONFIG_NAME).exists():
-        raw: Any = {"version": 1}
+    """Read <root>/.skillchecker.yaml, or `path` for every root; a missing default file means
+    the defaults. The config's paths are relative to its own directory."""
+    if path is None:
+        path = root / CONFIG_NAME
+        raw: Any = read_yaml(path) if os.path.lexists(path) else {"version": 1}
     else:
-        path = path or root / CONFIG_NAME
         raw = read_yaml(path)
-    validate(raw, "config", str(path or root / CONFIG_NAME))
+    validate(raw, "config", str(path))
     kinds = raw["kinds"] if "kinds" in raw else read_yaml(DATA / "kinds.yaml")
     rules: dict[str, list[Rule]] = {kind: [] for kind in kinds}
     for item in raw.get("rules", []):
@@ -237,9 +239,9 @@ def load_config(root: Path, path: Path | None = None) -> RepoConfig:
             rules[kind].append(rule)
     return RepoConfig(
         hosts=tuple(raw.get("hosts", ())),
-        host_dirs=tuple(raw.get("host-dirs", ())),
+        host_dirs=tuple(path.parent / d for d in raw.get("host-dirs", ())),
         kinds={k: tuple(v) for k, v in kinds.items()},
         allowed_keys={k: frozenset(v) for k, v in raw.get("allowed-keys", {}).items()},
         rules={k: tuple(v) for k, v in rules.items()},
-        baseline=raw.get("baseline"),
+        baseline=path.parent / raw["baseline"] if "baseline" in raw else None,
     )

@@ -73,3 +73,19 @@ def test_output_is_utf8_whatever_the_stream_encoding(tree):
     proc = _lint_bytes(root, "github", {**os.environ, "PYTHONIOENCODING": "ascii"})
     assert proc.returncode == 1, proc.stderr.decode(errors="replace")
     assert name.encode() in proc.stdout
+
+
+def test_a_shared_config_resolves_its_paths_from_its_own_directory(tree, capsys, monkeypatch):
+    acme = ("host: acme\ntitle: Acme\nkinds:\n  skill:\n    rules:\n      - id: host.acme.lines\n"
+            "        severity: warning\n        message: long\n        source: test\n"
+            "        check: {type: max-lines, max: 100}\n")
+    base = tree({"ci/.skillchecker.yaml": "version: 1\nhost-dirs: [hosts]\nbaseline: baseline.yaml\n",
+                 "ci/hosts/acme/profile.yaml": acme,
+                 "ci/baseline.yaml": "entries:\n  - fingerprint: 0123456789abcdef\n",
+                 "one/.agents/skills/a/SKILL.md": skill("a"),
+                 "two/.agents/skills/b/SKILL.md": skill("b")})
+    monkeypatch.chdir(base)
+    assert main(["lint", "one", "two", "--config", "ci/.skillchecker.yaml", "--hosts", "spec,acme",
+                 "--format", "json"]) == 1
+    got = [(f["id"], f["path"], f["line"]) for f in json.loads(capsys.readouterr().out)["findings"]]
+    assert got == [("repo.baseline-reason", "ci/baseline.yaml", 2)]

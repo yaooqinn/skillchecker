@@ -1,5 +1,6 @@
 """Command line: skillchecker lint PATH... [--hosts h1,h2] [--format FORMAT] [--fail-on LEVEL]."""
 import argparse
+import posixpath
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -29,7 +30,7 @@ def run(root: Path, hosts: list[str] | None = None, config: Path | None = None) 
         cfg = replace(cfg, hosts=tuple(hosts))
     if not cfg.hosts:
         raise ConfigError("no hosts selected: pass --hosts or set 'hosts' in the config")
-    profiles = load_profiles([root / d for d in cfg.host_dirs])
+    profiles = load_profiles(list(cfg.host_dirs))
     unknown = [h for h in cfg.hosts if h not in profiles]
     if unknown:
         raise ConfigError(f"unknown hosts {unknown}; known: {sorted(profiles)}")
@@ -39,11 +40,9 @@ def run(root: Path, hosts: list[str] | None = None, config: Path | None = None) 
 
 def _under(root: Path, finding: Finding) -> Finding:
     """Prefix the root as given, so the path is relative to the working directory, as CI
-    annotations need. The fingerprint stays root-relative, so a baseline does not depend on it."""
-    prefix = root.as_posix()
-    if prefix == ".":
-        return finding
-    return replace(finding, path=f"{prefix.rstrip('/')}/{finding.path}")
+    annotations need. The fingerprint stays root-relative, so a baseline does not depend on it.
+    A baseline next to a shared config is '../' from the root; normpath folds that away."""
+    return replace(finding, path=posixpath.normpath(f"{root.as_posix()}/{finding.path}"))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -73,6 +72,7 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"skillchecker: {exc}", file=sys.stderr)
         return 2
-    findings.sort(key=Finding.sort_key)
+    # A shared config's baseline is read once per root; report each of its findings once.
+    findings = sorted({f.sort_key(): f for f in findings}.values(), key=Finding.sort_key)
     sys.stdout.write(EMITTERS[args.format](findings))
     return 1 if any(f.severity in FAIL_ON[args.fail_on] for f in findings) else 0

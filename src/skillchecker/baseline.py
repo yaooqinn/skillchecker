@@ -1,4 +1,5 @@
 """Baseline: suppress reviewed findings by fingerprint; every entry must say why."""
+import os
 from pathlib import Path
 
 import yaml
@@ -14,11 +15,12 @@ MISSING_REASON = Rule(
     message="baseline entry has no reason, so it suppresses nothing", check=None)
 
 
-def apply(findings: list[Finding], root: Path, rel: str) -> list[Finding]:
-    """Drop findings whose fingerprint has a reasoned entry; report entries without a reason."""
-    path = root / rel
+def apply(findings: list[Finding], root: Path, path: Path) -> list[Finding]:
+    """Drop findings whose fingerprint has a reasoned entry; report entries without a reason.
+    Like the findings, those reports have a path relative to `root`."""
+    rel = Path(os.path.relpath(path, root)).as_posix()
     if not path.is_file():
-        raise ConfigError(f"baseline {rel}: file not found")
+        raise ConfigError(f"baseline {path}: file not found")
     text = read_text(path)  # one read: the values and their lines come from the same text
     raw = parse_yaml(text, rel)
     validate(raw, "baseline", rel)
