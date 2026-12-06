@@ -100,3 +100,13 @@ def test_a_bare_cr_ends_a_line():
     assert doc.line_of(("license",)) == 3 and doc.body_line == 5
     assert parse_bytes(b"---\rname: a\x00\r---\r").error == ("not text: NUL byte", 2)
     assert parse_bytes(b"---\rname: a\x00\r---\r").present
+
+
+def test_deep_nesting_is_an_error_not_a_crash():
+    nested = "---\nname: a\nx: " + "[" * 5000 + "]" * 5000 + "\n---\n"
+    # Each alias adds a level without adding text nesting.
+    chain = ["a0: &a0 [x]"] + [f"a{i}: &a{i} [*a{i - 1}]" for i in range(1, 3000)]
+    for text in (nested, "---\n" + "\n".join(chain) + "\n---\n"):
+        doc = parse(text)
+        assert doc.frontmatter == {}
+        assert doc.error is not None and "levels" in doc.error[0]

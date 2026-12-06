@@ -9,6 +9,8 @@ KeyPath = tuple[str, ...]
 
 # Aliases let a few lines expand into a huge or endless tree; real frontmatter is far smaller.
 MAX_NODES = 10_000
+# Deeper nesting, in the text or through aliases, would exhaust Python's recursion limit.
+MAX_DEPTH = 100
 
 # CR, LF and CRLF end a line, as in YAML 1.2, editors and CI annotations. str.splitlines()
 # also splits on U+2028, NEL, form feed and others, which would move every later line.
@@ -50,7 +52,7 @@ class Document:
 
 
 class Unwalkable(ValueError):
-    """The node graph has a cycle or expands past MAX_NODES; `line` is the file line."""
+    """The node graph has a cycle, or exceeds MAX_NODES or MAX_DEPTH; `line` is the file line."""
 
     def __init__(self, message: str, line: int):
         super().__init__(message)
@@ -73,6 +75,8 @@ def key_lines(node: yaml.Node | None, line_of: Callable[[yaml.Mark], int],
             raise Unwalkable(f"frontmatter expands to over {MAX_NODES:,} nodes through aliases", at)
         if id(n) in ancestors:
             raise Unwalkable("frontmatter has a recursive alias", at)
+        if len(path) > MAX_DEPTH:
+            raise Unwalkable(f"frontmatter nests deeper than {MAX_DEPTH} levels", at)
         inside = ancestors | {id(n)}
         if isinstance(n, yaml.MappingNode):
             kept = {str(k.value): v for k, v in n.value}
@@ -97,7 +101,21 @@ def key_lines(node: yaml.Node | None, line_of: Callable[[yaml.Mark], int],
     return out
 
 
-class _MarkedErrors:
+class _Bounded:
+    _depth = 0
+
+    def compose_node(self, parent, index):
+        # PyYAML composes nested nodes recursively; stop before Python's recursion limit.
+        self._depth += 1
+        try:
+            if self._depth > MAX_DEPTH:
+                raise yaml.composer.ComposerError(
+                    None, None, f"frontmatter nests deeper than {MAX_DEPTH} levels",
+                    self.peek_event().start_mark)
+            return super().compose_node(parent, index)
+        finally:
+            self._depth -= 1
+
     def construct_object(self, node, deep=False):
         # Valid YAML can still fail to build (2024-02-31 as a date): report it with its mark.
         try:
@@ -108,11 +126,11 @@ class _MarkedErrors:
             raise yaml.constructor.ConstructorError(None, None, str(exc), node.start_mark) from exc
 
 
-class _TypedLoader(_MarkedErrors, yaml.SafeLoader):
+class _TypedLoader(_Bounded, yaml.SafeLoader):
     """YAML 1.1 types, as PyYAML's safe_load builds them."""
 
 
-class _StringLoader(_MarkedErrors, yaml.BaseLoader):
+class _StringLoader(_Bounded, yaml.BaseLoader):
     """Every scalar a string, as a schema-less strictyaml load gives them."""
 
 

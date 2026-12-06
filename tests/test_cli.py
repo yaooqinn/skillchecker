@@ -32,3 +32,14 @@ def test_a_path_that_is_not_a_directory_exits_2(tree, capsys):
     assert main(["lint", str(root / "file.txt"), "--hosts", "spec"]) == 2
     assert main(["lint", str(root / "missing"), "--hosts", "spec"]) == 2
     assert "not a directory" in capsys.readouterr().err
+
+
+def test_a_deeply_nested_frontmatter_does_not_stop_the_run(tree, capsys, monkeypatch):
+    root = tree({".agents/skills/a/SKILL.md": "---\nname: a\nx: " + "[" * 5000 + "]" * 5000 + "\n---\n",
+                 ".agents/skills/b/SKILL.md": skill("c")})
+    monkeypatch.chdir(root)
+    assert main(["lint", ".", "--hosts", "codex,hermes", "--fail-on", "never",
+                 "--format", "json"]) == 0
+    got = {(f["id"], f["path"]) for f in json.loads(capsys.readouterr().out)["findings"]}
+    assert ("host.hermes.frontmatter-yaml", ".agents/skills/a/SKILL.md") in got
+    assert ("host.hermes.name-matches-dir", ".agents/skills/b/SKILL.md") in got
