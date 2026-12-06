@@ -1,5 +1,6 @@
 """The composite action's shell steps, run with bash the way the runner runs them."""
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -184,11 +185,14 @@ def _crlf_python(tmp_path: Path) -> str:
     """An interpreter that ends lines with CRLF, as Python on Windows does on a pipe."""
     if os.name == "nt":
         return sys.executable
+    script = tmp_path / "crlf.py"
+    script.write_text("import subprocess, sys\n"
+                      "proc = subprocess.run([sys.executable, *sys.argv[1:]], stdout=subprocess.PIPE)\n"
+                      "sys.stdout.buffer.write(proc.stdout.replace(b'\\n', b'\\r\\n'))\n"
+                      "sys.exit(proc.returncode)\n")
+    # A shell wrapper, not a '#!' line: the kernel splits a '#!' line at a space in the path.
     wrapper = tmp_path / "crlf-python"
-    wrapper.write_text(f"#!{sys.executable}\nimport subprocess, sys\n"
-                       "proc = subprocess.run([sys.executable, *sys.argv[1:]], stdout=subprocess.PIPE)\n"
-                       "sys.stdout.buffer.write(proc.stdout.replace(b'\\n', b'\\r\\n'))\n"
-                       "sys.exit(proc.returncode)\n")
+    wrapper.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(script))} "$@"\n')
     wrapper.chmod(0o755)
     return str(wrapper)
 
