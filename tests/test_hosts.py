@@ -163,6 +163,16 @@ def test_claude_code_reads_a_plugin_manifest_only_inside_the_root(tree):
         ("host.claude-code.not-in-root", "plugins/p/skills/a/SKILL.md", None)]
 
 
+@needs_symlinks
+def test_claude_code_does_not_count_a_manifest_link_through_a_missing_directory(tree):
+    # The OS cannot open plugin.json: the link passes through `missing`, which does not exist.
+    root = tree({"plugins/p/.claude-plugin/valid.json": '{"name": "p"}\n',
+                 "plugins/p/skills/a/SKILL.md": skill("a")})
+    os.symlink("missing/../valid.json", root / "plugins/p/.claude-plugin/plugin.json")
+    assert found(run(root, ["claude-code"])) == [
+        ("host.claude-code.not-in-root", "plugins/p/skills/a/SKILL.md", None)]
+
+
 def test_copilot_loads_agents_from_a_package_directory(tree):
     root = tree({"pkg/.github/agents/a.agent.md": "---\ndescription: Reviews.\n---\nBody\n",
                  "pkg/.claude/agents/b.agent.md": "---\ndescription: Reviews.\n---\nBody\n"})

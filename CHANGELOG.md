@@ -6,6 +6,11 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A plugin manifest link that does not resolve, such as one through a missing directory, no
+  longer counts as a manifest (#25).
+
 ## [0.3.0] - 2026-12-06
 
 ### Added

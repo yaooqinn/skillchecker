@@ -53,7 +53,11 @@ def discover(root: Path, kind_of: Callable[[str], str | None]
 
 def is_file_inside(path: Path, root: Path) -> bool:
     """`path` is a regular file inside `root`, as read() requires; the file is not opened."""
-    real = os.path.realpath(path)
+    try:
+        # Strict: a link through a missing directory ('missing/../x') does not open.
+        real = os.path.realpath(path, strict=True)
+    except OSError:
+        return False
     return inside(real, os.path.realpath(root)) and os.path.isfile(real)
 
 
