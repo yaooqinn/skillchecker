@@ -8,8 +8,8 @@ rules for your own repository.
 All rules are data. Every rule has an id, a severity, a message and a `source` that links to
 the document or code line it comes from. The tool does not read your home directory or any
 environment variable, so the same tree gives the same findings on every machine. (File kinds
-and location rules also look at the names of the directories above the lint root, but read
-nothing there.)
+and location rules also look at the names of the directories above the lint root, up to the
+nearest one that holds `.git`, but read nothing there.)
 
 It runs on your machine, as a GitHub Action, and in Azure Pipelines.
 
@@ -205,7 +205,7 @@ Check types:
 | `schema` | Frontmatter that fails an inline JSON Schema (draft 2020-12). |
 | `text-absent` | Lines that match a regular expression. |
 | `max-lines` | Files longer than `max` lines. |
-| `in-root` | Files whose path matches none of the `roots` globs. The globs are matched against the path from the root and from each directory above it, so linting `.agents/skills` or a single skill directory keeps the location. An optional `plugin-roots` also accepts a file at one of those globs below a directory of the lint root that holds a Claude Code plugin manifest, `.claude-plugin/plugin.json`, as a regular file inside the root. |
+| `in-root` | Files whose path matches none of the `roots` globs. The globs are matched against the path from the root and from each directory above it, up to the nearest directory that holds `.git` (the root included), so linting `.agents/skills` or a single skill directory keeps the location, and a checkout inside another tree's folder does not count as inside it. An optional `plugin-roots` also accepts a file at one of those globs below a directory of the lint root that holds a Claude Code plugin manifest, `.claude-plugin/plugin.json`, as a regular file inside the root. |
 | `name-matches-dir` | A `field` (default `name`) not equal to the parent directory (the root's name for a file at the root). An empty value is skipped. |
 | `field-pattern` | A `field` that does not match `pattern` (a Python regular expression, searched). |
 | `field-max-length` | A `field` longer than `max` characters. |
@@ -312,9 +312,8 @@ entry without a reason is an error (`repo.baseline-reason`) and hides nothing.
 - There is no command to write a baseline, and no report of baseline entries that no longer
   match.
 - Each host profile covers one version of the host.
-- Location rules match the directory names above the lint root up to the file system root,
-  not the repository root, so a checkout inside another tree's `.agents/skills` folder counts
-  as inside that folder.
+- Outside a Git checkout (no `.git` at or above the lint root), kinds and location rules match
+  the directory names above the lint root up to the file system root.
 - The `strictyaml` parser mode rejects what strictyaml rejects for flow style, anchors,
   aliases and tags, but not its other checks, such as sibling mappings indented differently.
 - The `in-root` globs do not model that Codex skips hidden folders, or that Hermes skips a

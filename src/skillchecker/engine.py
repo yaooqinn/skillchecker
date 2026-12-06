@@ -78,18 +78,25 @@ def matches(path: str, globs: tuple[str, ...]) -> bool:
     return any(glob_regex(g).match(path) for g in globs)
 
 
-def from_above(rel: str, root: Path) -> list[str]:
-    """`rel`, a path from the lint root, then the same file's path from each directory above
-    the root, so a root that is itself inside a host's folder (linting .agents/skills or
-    .github/agents) keeps that location. Only the path's text is used; nothing above the root
-    is read."""
-    above = Path(os.path.abspath(root)).parts[1:]
-    return [rel] + ["/".join(above[i:]) + "/" + rel for i in range(len(above) - 1, -1, -1)]
+def prefixes(root: Path) -> tuple[str, ...]:
+    """Prefixes that turn a path from the lint root into the path from the root itself (''),
+    then from each directory above it, so a root that is itself inside a host's folder
+    (linting .agents/skills or .github/agents) keeps that location. The walk stops at the
+    nearest directory, the root included, that holds .git, as the Copilot CLI search stops at
+    the Git root: a checkout inside another tree's folder is not in it. Above the root, only
+    the names and whether .git exists are used."""
+    out, prefix, directory = [""], "", Path(os.path.abspath(root))
+    while not os.path.lexists(directory / ".git") and directory.parent != directory:
+        prefix = f"{directory.name}/{prefix}"
+        out.append(prefix)
+        directory = directory.parent
+    return tuple(out)
 
 
-def kind_of(rel: str, root: Path, kinds: dict[str, tuple[str, ...]]) -> str | None:
-    """The first kind whose globs match the file's path from the root or a directory above it."""
-    paths = from_above(rel, root)
+def kind_of(rel: str, above: tuple[str, ...], kinds: dict[str, tuple[str, ...]]) -> str | None:
+    """The first kind whose globs match the file's path from the root or a directory above it
+    (`above`: the root's prefixes)."""
+    paths = [p + rel for p in above]
     return next((k for k, globs in kinds.items() if any(matches(p, globs) for p in paths)), None)
 
 
@@ -98,6 +105,7 @@ class Context:
     path: str
     doc: Document
     root: Path
+    above: tuple[str, ...]  # prefixes(root)
 
 
 # (line or None, detail), or (line, detail, fingerprint anchor) when the line text and the
@@ -158,7 +166,7 @@ def _in_plugin(roots: tuple[str, ...], ctx: Context) -> bool:
 
 def check_in_root(check: dict, ctx: Context) -> Iterator[Hit]:
     roots = tuple(check["roots"])
-    if any(matches(path, roots) for path in from_above(ctx.path, ctx.root)):
+    if any(matches(prefix + ctx.path, roots) for prefix in ctx.above):
         return
     if "plugin-roots" in check and _in_plugin(tuple(check["plugin-roots"]), ctx):
         return
@@ -393,7 +401,8 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
     validators = {(p.host, kind): (Draft202012Validator(kp.schema, format_checker=FORMATS),
                                    {r.id: r for r in kp.rules})
                   for p in selected for kind, kp in p.kinds.items() if kp.schema}
-    files, problems = discover(root, lambda rel: kind_of(rel, root, config.kinds))
+    above = prefixes(root)
+    files, problems = discover(root, lambda rel: kind_of(rel, above, config.kinds))
     findings = [Finding.make(NOT_CHECKED, rel, None, [], reason) for rel, reason in problems]
     for rel, kind, path in files:
         owners: list[Owner] = [(p.host, p.kinds[kind].rules, p.kinds[kind].schema, p.parser)
@@ -420,5 +429,5 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
                 allowed = config.allowed_keys.get(kind, frozenset())
                 for err, line, detail in _schema_errors(validator, doc, allowed):
                     findings.append(Finding.make(by_id[_x_rule(err)], rel, line, doc.lines, detail))
-            findings.extend(_run_checks(rules, Context(rel, doc, root)))
+            findings.extend(_run_checks(rules, Context(rel, doc, root, above)))
     return sorted(findings, key=Finding.sort_key)

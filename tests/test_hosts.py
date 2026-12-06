@@ -92,6 +92,17 @@ def test_a_lint_root_inside_a_skills_folder_keeps_the_skills_location(tree):
         assert run(root / sub, ["spec", "codex", "copilot", "hermes"]) == [], sub
 
 
+def test_location_matching_stops_at_the_nearest_directory_holding_git(tree):
+    base = tree({"repo/.git/HEAD": "ref: refs/heads/main\n",
+                 "repo/.agents/skills/a/SKILL.md": skill("a"),
+                 # A checkout (a worktree: .git is a file) inside another tree's skills folder.
+                 ".agents/skills/checkout/.git": "gitdir: /elsewhere\n",
+                 ".agents/skills/checkout/a/SKILL.md": skill("a")})
+    assert run(base / "repo/.agents/skills", ["hermes"]) == []
+    assert found(run(base / ".agents/skills/checkout", ["hermes"])) == [
+        ("host.hermes.not-in-root", "a/SKILL.md", None)]
+
+
 def test_codex_and_hermes_check_a_skill_in_a_grouping_folder(tree):
     rel = ".agents/skills/group/a/SKILL.md"
     root = tree({rel: "---\nname: a\n---\n# A\n"})
