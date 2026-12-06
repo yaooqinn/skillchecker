@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "required": [
+    "description"
+  ],
+  "x-rule": {
+    "required": "host.copilot.agent-required-field"
+  },
+  "propertyNames": {
+    "enum": [
+      "name",
+      "description",
+      "tools",
+      "model",
+      "disable-model-invocation",
+      "user-invocable",
+      "reasoning-effort",
+      "model-policy",
+      "mcp-servers",
+      "skills",
+      "hooks",
+      "include-custom-instructions",
+      "strict-tools-list",
+      "deferred-tool-loading",
+      "github",
+      "infer",
+      "models",
+      "modelPolicy",
+      "reasoningEffort",
+      "sidekick"
+    ],
+    "x-rule": "host.copilot.agent-unknown-key"
+  },
+  "properties": {
+    "description": {
+      "type": "string",
+      "x-rule": "host.copilot.agent-description-type"
+    }
+  }
+}

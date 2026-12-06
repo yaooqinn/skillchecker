@@ -1,0 +1,414 @@
+"""Walk the tree, classify files by kind and run the data-defined rules on each file."""
+import os
+import re
+import unicodedata
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from urllib.parse import unquote
+
+import yaml
+from jsonschema import Draft202012Validator, FormatChecker, ValidationError
+
+from .files import discover, read
+from .frontmatter import Document, parse_bytes
+from .model import Finding, HostProfile, RepoConfig, Rule, Severity
+
+# Check types that read the parsed frontmatter mapping; they cannot run when it does not parse.
+MAPPING_CHECKS = frozenset({"schema", "name-matches-dir", "duplicate-keys", "field-pattern",
+                            "field-max-length", "field-true"})
+
+FRONTMATTER_UNCHECKED = Rule(
+    id="repo.frontmatter-unchecked", host="repo", severity=Severity.ERROR,
+    source="https://github.com/yaooqinn/skillchecker#frontmatter-that-does-not-parse (a file "
+           "whose frontmatter checks could not run must not pass)",
+    message="frontmatter does not parse, so these checks did not run", check=None)
+
+NOT_CHECKED = Rule(
+    id="repo.not-checked", host="repo", severity=Severity.ERROR,
+    source="https://github.com/yaooqinn/skillchecker#files-it-checks (only regular files inside "
+           "the lint root are read)",
+    message="not checked", check=None)
+
+FORMATS = FormatChecker()
+
+
+@FORMATS.checks("agentskills-name")
+def _agentskills_name(value: object) -> bool:
+    """A name the Agent Skills reference validator accepts: after NFKC normalization, lowercase
+    letters and digits of any script and single inner hyphens.
+    https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/validator.py#L25-L58"""
+    if not isinstance(value, str):
+        return True  # a type rule reports it
+    name = unicodedata.normalize("NFKC", value.strip())
+    return (bool(name) and name == name.lower() and not name.startswith("-")
+            and not name.endswith("-") and "--" not in name
+            and all(c.isalnum() or c == "-" for c in name))
+
+
+@lru_cache(maxsize=None)
+def glob_regex(pattern: str) -> re.Pattern:
+    """`**/` = any directories (or none), `**` = anything, `*` = within one path segment."""
+    out, i = [], 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+        elif pattern.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif pattern[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        else:
+            out.append(re.escape(pattern[i]))
+            i += 1
+    return re.compile("".join(out) + r"\Z")
+
+
+def matches(path: str, globs: tuple[str, ...]) -> bool:
+    return any(glob_regex(g).match(path) for g in globs)
+
+
+def kind_of(rel: str, kinds: dict[str, tuple[str, ...]]) -> str | None:
+    """The first kind whose globs match `rel`."""
+    return next((k for k, globs in kinds.items() if matches(rel, globs)), None)
+
+
+@dataclass(frozen=True)
+class Context:
+    path: str
+    doc: Document
+    root: Path
+
+
+# (line or None, detail), or (line, detail, fingerprint anchor) when the line text and the
+# detail would change with edits that do not change the finding (see Finding.make).
+Hit = tuple[int | None, str] | tuple[int | None, str, str]
+
+
+def _schema_errors(validator: Draft202012Validator, doc: Document,
+                   allowed: frozenset[str]) -> Iterator[tuple[ValidationError, int, str]]:
+    for err in validator.iter_errors(doc.frontmatter):
+        path = tuple(err.absolute_path)
+        if "propertyNames" in err.absolute_schema_path:
+            # propertyNames does not extend the path; the failing instance is the key itself.
+            if not path and err.instance in allowed:
+                continue
+            path += (err.instance,)
+            detail = f"'{err.instance}'"
+        else:
+            field = ".".join(map(str, path)) or "frontmatter"
+            detail = err.message if err.validator == "required" else f"{field} ({err.validator})"
+        yield err, doc.line_of(path), detail
+
+
+def _x_rule(err: ValidationError) -> str:
+    ref = err.schema["x-rule"]  # config.check_x_rules: every keyword that can fail has one
+    return ref[err.validator] if isinstance(ref, dict) else ref
+
+
+def check_frontmatter_parses(check: dict, ctx: Context) -> Iterator[Hit]:
+    if ctx.doc.error and not ctx.doc.unclosed:  # frontmatter-closed reports the unclosed case
+        message, line = ctx.doc.error
+        yield line, message
+
+
+def check_frontmatter_closed(check: dict, ctx: Context) -> Iterator[Hit]:
+    if ctx.doc.unclosed:
+        yield 1, ctx.doc.error[0]
+
+
+def check_frontmatter_present(check: dict, ctx: Context) -> Iterator[Hit]:
+    if not ctx.doc.present:
+        yield 1, "line 1 is not '---'"
+    elif not check.get("allow-bom", True) and ctx.doc.lines and ctx.doc.lines[0].startswith("\ufeff"):
+        yield 1, "a UTF-8 BOM comes before the '---'"
+
+
+def _from_above(ctx: Context) -> Iterator[str]:
+    """The file's path from the lint root, then from each directory above it, so a root that
+    is itself inside a host's folder (linting .agents/skills) keeps that location. Only the
+    path's text is used; nothing above the root is read."""
+    yield ctx.path
+    above = Path(os.path.abspath(ctx.root)).parts[1:]
+    for i in range(len(above) - 1, -1, -1):
+        yield "/".join(above[i:]) + "/" + ctx.path
+
+
+PLUGIN_MANIFEST = ".claude-plugin/plugin.json"
+
+
+def _in_plugin(roots: tuple[str, ...], ctx: Context) -> bool:
+    """The file sits where a plugin loads it: at a path that matches `roots` below a directory
+    of the lint root that holds PLUGIN_MANIFEST, a regular file inside the root."""
+    parts = ctx.path.split("/")
+    return any(matches("/".join(parts[i:]), roots)
+               and isinstance(read(ctx.root.joinpath(*parts[:i], PLUGIN_MANIFEST), ctx.root), bytes)
+               for i in range(len(parts)))
+
+
+def check_in_root(check: dict, ctx: Context) -> Iterator[Hit]:
+    roots = tuple(check["roots"])
+    if any(matches(path, roots) for path in _from_above(ctx)):
+        return
+    if "plugin-roots" in check and _in_plugin(tuple(check["plugin-roots"]), ctx):
+        return
+    yield None, f"roots {', '.join(roots)}"
+
+
+def check_symlink(check: dict, ctx: Context) -> Iterator[Hit]:
+    # The file itself, not a linked folder on its way: hosts treat the two differently.
+    if os.path.islink(ctx.root / ctx.path):
+        yield None, "a symbolic link"
+
+
+def check_max_lines(check: dict, ctx: Context) -> Iterator[Hit]:
+    count = len(ctx.doc.lines)
+    if count > check["max"]:
+        # One per file: the anchor is empty, since the count and the text at the limit move.
+        yield check["max"] + 1, f"{count} lines, limit {check['max']}", ""
+
+
+def check_text_absent(check: dict, ctx: Context) -> Iterator[Hit]:
+    pattern = re.compile(check["pattern"])
+    for number, text in enumerate(ctx.doc.lines, start=1):
+        match = pattern.search(text)
+        if match:
+            # repr(): an invisible match (a zero-width space, a tab) shows as an escape.
+            yield number, repr(match.group(0))
+
+
+def check_body_present(check: dict, ctx: Context) -> Iterator[Hit]:
+    """Closed frontmatter with only whitespace after it; reported at the closing '---'."""
+    doc = ctx.doc
+    if doc.present and not doc.unclosed and doc.lines \
+            and not "\n".join(doc.lines[doc.body_line - 1:]).strip():
+        yield doc.body_line - 1, "nothing after the frontmatter"
+
+
+def check_bom(check: dict, ctx: Context) -> Iterator[Hit]:
+    if ctx.doc.lines and ctx.doc.lines[0].startswith("\ufeff"):
+        yield 1, "U+FEFF"
+
+
+# How a check reads a field: as is, or as the host's own Python code turns it into a string.
+COERCE: dict[str, Callable[[object], object]] = {
+    "none": lambda v: v,
+    "str": str,
+    "str-strip": lambda v: str(v).strip(),
+    "str-strip-quotes": lambda v: str(v).strip().strip("'\""),
+}
+
+
+def _field(check: dict, ctx: Context, default: str | None = None) -> tuple[bool, object]:
+    """(present, value after `coerce`) of the check's field."""
+    field = check.get("field", default)
+    if field not in ctx.doc.frontmatter:
+        return False, None
+    return True, COERCE[check.get("coerce", "none")](ctx.doc.frontmatter[field])
+
+
+def check_name_matches_dir(check: dict, ctx: Context) -> Iterator[Hit]:
+    present, value = _field(check, ctx, "name")
+    # An empty name is a format error; a non-string one a type error. Both hosts with a
+    # directory check skip it then, and so does this check.
+    if not present or not isinstance(value, str) or not value:
+        return
+    directory = Path(os.path.abspath(ctx.root / ctx.path)).parent.name
+    if value != directory:
+        yield ctx.doc.line_of((check.get("field", "name"),)), f"'{value}' vs directory '{directory}'"
+
+
+def check_field_pattern(check: dict, ctx: Context) -> Iterator[Hit]:
+    present, value = _field(check, ctx)
+    if present and isinstance(value, str) and not re.search(check["pattern"], value):
+        yield ctx.doc.line_of((check["field"],)), repr(value)
+
+
+def check_field_max_length(check: dict, ctx: Context) -> Iterator[Hit]:
+    present, value = _field(check, ctx)
+    if present and isinstance(value, str) and len(value) > check["max"]:
+        yield ctx.doc.line_of((check["field"],)), f"{len(value):,} characters, limit {check['max']:,}"
+
+
+def _is_true(value: object) -> bool:
+    return value is True or (isinstance(value, str) and value.strip().lower() == "true")
+
+
+def _companion_value(check: dict, ctx: Context) -> object:
+    """The value at `unless.path` in the YAML file `unless.file` next to this file, or None."""
+    unless = check["unless"]
+    data = read((ctx.root / ctx.path).parent / unless["file"], ctx.root)
+    if isinstance(data, str):
+        return None
+    try:
+        value = yaml.safe_load(data.decode("utf-8"))
+    except (UnicodeDecodeError, yaml.YAMLError, ValueError, RecursionError):
+        return None
+    for key in unless["path"]:
+        value = value.get(key) if isinstance(value, dict) else None
+    return value
+
+
+def check_field_true(check: dict, ctx: Context) -> Iterator[Hit]:
+    """The field is true (true, or the string 'true' in any case), unless a companion file
+    holds `unless.equals` at `unless.path`."""
+    present, value = _field(check, ctx)
+    if not present or not _is_true(value):
+        return
+    if "unless" in check:
+        expected, actual = check["unless"]["equals"], _companion_value(check, ctx)
+        if type(actual) is type(expected) and actual == expected:
+            return
+    yield ctx.doc.line_of((check["field"],)), check["field"]
+
+
+def check_duplicate_keys(check: dict, ctx: Context) -> Iterator[Hit]:
+    for path, line in ctx.doc.duplicate_keys:
+        yield line, f"'{'.'.join(map(str, path))}' repeated"
+
+
+# [text](target) or ![alt](target): a <...> target may hold spaces, a bare one balanced
+# parentheses; an optional title follows.
+_LINK = re.compile(r"""\[[^\]]*\]\(\s*(?:<([^<>\n]*)>|((?:[^\s()<]|\([^\s()]*\))+))"""
+                   r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)""")
+_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:")
+# A fence opens with 3+ backticks or tildes after at most 3 spaces; a backtick fence's info
+# string has no backtick (CommonMark 0.31.2, 4.5). It closes with a run of the same character
+# at least as long, and nothing else.
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_CODE_SPAN = re.compile(r"(`+)(?!`).*?(?<!`)\1(?!`)")
+
+
+def _prose_lines(doc: Document) -> Iterator[tuple[int, str]]:
+    """(line number, text) of body lines outside fenced code, with inline code removed."""
+    fence = ""
+    for number in range(doc.body_line, len(doc.lines) + 1):
+        text = doc.lines[number - 1]
+        match = _FENCE.match(text)
+        if fence:
+            if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence) \
+                    and not match.group(2).strip():
+                fence = ""
+            continue
+        if match and not (match.group(1)[0] == "`" and "`" in match.group(2)):
+            fence = match.group(1)
+            continue
+        yield number, _CODE_SPAN.sub(" ", text)
+
+
+def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
+    """Relative markdown link targets in the body, outside code, must exist on disk."""
+    base = (ctx.root / ctx.path).parent
+    for number, text in _prose_lines(ctx.doc):
+        for bracketed, bare in _LINK.findall(text):
+            target = bracketed or bare
+            if target.startswith(("#", "/")) or _SCHEME.match(target):
+                continue  # an anchor, an absolute path or a URL: not a relative file link
+            path = unquote(target.split("#", 1)[0].split("?", 1)[0])
+            if os.path.isabs(path):
+                continue  # '%2F...' decodes to an absolute path, which is not checked either
+            if path and not (base / path).exists():
+                yield number, f"'{target}'"
+
+
+def check_schema(check: dict, ctx: Context) -> Iterator[Hit]:
+    if ctx.doc.error:
+        return  # nothing to validate; the parse error is reported once per file
+    validator = Draft202012Validator(check["schema"], format_checker=FORMATS)
+    for _, line, detail in _schema_errors(validator, ctx.doc, frozenset()):
+        yield line, detail
+
+
+CHECKS: dict[str, Callable[[dict, Context], Iterator[Hit]]] = {
+    "frontmatter-parses": check_frontmatter_parses,
+    "in-root": check_in_root,
+    "max-lines": check_max_lines,
+    "text-absent": check_text_absent,
+    "name-matches-dir": check_name_matches_dir,
+    "schema": check_schema,
+    "duplicate-keys": check_duplicate_keys,
+    "links-exist": check_links_exist,
+    "frontmatter-closed": check_frontmatter_closed,
+    "frontmatter-present": check_frontmatter_present,
+    "bom": check_bom,
+    "symlink": check_symlink,
+    "body-present": check_body_present,
+    "field-pattern": check_field_pattern,
+    "field-max-length": check_field_max_length,
+    "field-true": check_field_true,
+}
+
+
+def _run_checks(rules: tuple[Rule, ...], ctx: Context) -> Iterator[Finding]:
+    for rule in rules:
+        if rule.check is not None:
+            for hit in CHECKS[rule.check["type"]](rule.check, ctx):
+                yield Finding.make(rule, ctx.path, hit[0], ctx.doc.lines, *hit[1:])
+
+
+Owner = tuple[str, tuple[Rule, ...], dict | None, str]  # (host or "repo", rules, schema, parser)
+
+
+def _needs_mapping(owner: Owner) -> bool:
+    _, rules, schema, _ = owner
+    return schema is not None or any(r.check and r.check["type"] in MAPPING_CHECKS for r in rules)
+
+
+def _reports(owner: Owner, doc: Document) -> bool:
+    """The owner has a rule that reports `doc.error` (unclosed, or another parse error)."""
+    wanted = "frontmatter-closed" if doc.unclosed else "frontmatter-parses"
+    return any(r.check and r.check["type"] == wanted for r in owner[1])
+
+
+def _unchecked(docs: dict[str, Document], owners: list[Owner]) -> Iterator[tuple[Document, list[str]]]:
+    """(document, owners whose checks need its mapping) for each parse error no selected rule
+    reports. One error seen under two scalar modes is reported once."""
+    by_error: dict[tuple[str, int], list[Owner]] = {}
+    for owner in owners:
+        doc = docs[owner[3]]
+        if doc.error is not None:
+            by_error.setdefault(doc.error, []).append(owner)
+    for group in by_error.values():
+        doc = docs[group[0][3]]
+        lost = [owner[0] for owner in group if _needs_mapping(owner)]
+        if lost and not any(_reports(owner, doc) for owner in group):
+            yield doc, lost
+
+
+def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> list[Finding]:
+    selected = [profiles[h] for h in config.hosts]
+    validators = {(p.host, kind): (Draft202012Validator(kp.schema, format_checker=FORMATS),
+                                   {r.id: r for r in kp.rules})
+                  for p in selected for kind, kp in p.kinds.items() if kp.schema}
+    files, problems = discover(root, lambda rel: kind_of(rel, config.kinds))
+    findings = [Finding.make(NOT_CHECKED, rel, None, [], reason) for rel, reason in problems]
+    for rel, kind, path in files:
+        owners: list[Owner] = [(p.host, p.kinds[kind].rules, p.kinds[kind].schema, p.parser)
+                               for p in selected if kind in p.kinds]
+        if config.rules.get(kind):
+            owners.append(("repo", config.rules[kind], None, "pyyaml"))
+        if not owners:
+            continue  # no selected rule reads this file, so it is never opened
+        data = read(path, root)
+        if isinstance(data, str):
+            findings.append(Finding.make(NOT_CHECKED, rel, None, [], data))
+            continue
+        docs = {parser: parse_bytes(data, parser) for *_, parser in owners}
+        for doc, lost in _unchecked(docs, owners):
+            findings.append(Finding.make(FRONTMATTER_UNCHECKED, rel, doc.error[1], doc.lines,
+                                         f"{doc.error[0]} ({', '.join(lost)})"))
+        for host, rules, _, parser in owners:
+            doc = docs[parser]
+            # A profile that reports a missing frontmatter does not also report each missing key.
+            reports_absent = any(r.check and r.check["type"] == "frontmatter-present" for r in rules)
+            if ((host, kind) in validators and doc.error is None
+                    and (doc.present or not reports_absent)):
+                validator, by_id = validators[(host, kind)]
+                allowed = config.allowed_keys.get(kind, frozenset())
+                for err, line, detail in _schema_errors(validator, doc, allowed):
+                    findings.append(Finding.make(by_id[_x_rule(err)], rel, line, doc.lines, detail))
+            findings.extend(_run_checks(rules, Context(rel, doc, root)))
+    return sorted(findings, key=Finding.sort_key)

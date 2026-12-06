@@ -1,0 +1,112 @@
+"""The command line: several roots, finding paths, --fail-on and exit codes."""
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+from helpers import skill
+from skillchecker.cli import main
+
+
+def _two_roots(tree):
+    root = tree({"one/.agents/skills/a/SKILL.md": skill("a", "platforms: linux"),
+                 "two/.agents/skills/b/SKILL.md": skill("b", body="x\n" * 497)})
+    return root / "one", root / "two"
+
+
+def test_each_path_is_a_root_and_paths_are_prefixed_with_it(tree, capsys, monkeypatch):
+    one, two = _two_roots(tree)
+    monkeypatch.chdir(one.parent)
+    assert main(["lint", "one", "two", "--hosts", "spec", "--format", "json"]) == 1
+    got = [(f["id"], f["path"]) for f in json.loads(capsys.readouterr().out)["findings"]]
+    assert got == [("spec.unknown-key", "one/.agents/skills/a/SKILL.md"),
+                   ("spec.skill-md-max-lines", "two/.agents/skills/b/SKILL.md")]
+
+
+def test_fail_on_sets_the_severity_that_fails(tree, capsys):
+    _, two = _two_roots(tree)  # one warning, no error
+    assert main(["lint", str(two), "--hosts", "spec"]) == 0
+    assert main(["lint", str(two), "--hosts", "spec", "--fail-on", "warning"]) == 1
+    assert main(["lint", str(two), "--hosts", "spec", "--fail-on", "never"]) == 0
+
+
+def test_a_path_that_is_not_a_directory_exits_2(tree, capsys):
+    root = tree({"file.txt": "x\n"})
+    assert main(["lint", str(root / "file.txt"), "--hosts", "spec"]) == 2
+    assert main(["lint", str(root / "missing"), "--hosts", "spec"]) == 2
+    assert "not a directory" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("paths", [[".", "pkg"], ["pkg", "."], [".", "."], ["pkg", "link"]])
+def test_roots_that_overlap_exit_2(tree, capsys, monkeypatch, paths):
+    # Each root applies its own config, so a file under two roots would get two verdicts.
+    root = tree({"pkg/.agents/skills/a/SKILL.md": skill("a", "platforms: linux")})
+    (root / "link").symlink_to(root / "pkg")
+    monkeypatch.chdir(root)
+    assert main(["lint", *paths, "--hosts", "spec"]) == 2
+    captured = capsys.readouterr()
+    assert "overlap" in captured.err and captured.out == ""
+
+
+def test_a_deeply_nested_frontmatter_does_not_stop_the_run(tree, capsys, monkeypatch):
+    root = tree({".agents/skills/a/SKILL.md": "---\nname: a\nx: " + "[" * 5000 + "]" * 5000 + "\n---\n",
+                 ".agents/skills/b/SKILL.md": skill("c")})
+    monkeypatch.chdir(root)
+    assert main(["lint", ".", "--hosts", "codex,hermes", "--fail-on", "never",
+                 "--format", "json"]) == 0
+    got = {(f["id"], f["path"]) for f in json.loads(capsys.readouterr().out)["findings"]}
+    assert ("host.hermes.frontmatter-yaml", ".agents/skills/a/SKILL.md") in got
+    assert ("host.hermes.name-matches-dir", ".agents/skills/b/SKILL.md") in got
+
+
+def _lint_bytes(root, fmt, env=None):
+    return subprocess.run([sys.executable, "-m", "skillchecker", "lint", str(root), "--hosts", "spec",
+                           "--format", fmt], capture_output=True, env=env, timeout=60)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs a file system that takes any bytes in a name")
+@pytest.mark.parametrize("fmt", ["text", "json", "sarif", "github", "azure"])
+def test_a_file_name_that_is_not_utf8_is_reported_not_a_crash(tree, fmt):
+    skill_dir = tree({}) / ".agents/skills" / os.fsdecode(b"a\xff")
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text("no frontmatter\n")
+    proc = _lint_bytes(skill_dir.parent.parent.parent, fmt)
+    assert proc.returncode == 1, proc.stderr.decode(errors="replace")
+    assert b"spec.missing-frontmatter" in proc.stdout
+
+
+def test_output_is_utf8_whatever_the_stream_encoding(tree):
+    # A runner on a non-UTF-8 code page captures stdout through a pipe in that encoding.
+    name = "\u6280\u80fd"
+    root = tree({f".agents/skills/{name}/SKILL.md": "no frontmatter\n"})
+    proc = _lint_bytes(root, "github", {**os.environ, "PYTHONIOENCODING": "ascii"})
+    assert proc.returncode == 1, proc.stderr.decode(errors="replace")
+    assert name.encode() in proc.stdout
+
+
+def test_a_shared_config_resolves_its_paths_from_its_own_directory(tree, capsys, monkeypatch):
+    acme = ("host: acme\ntitle: Acme\nkinds:\n  skill:\n    rules:\n      - id: host.acme.lines\n"
+            "        severity: warning\n        message: long\n        source: test\n"
+            "        check: {type: max-lines, max: 100}\n")
+    base = tree({"ci/.skillchecker.yaml": "version: 1\nhost-dirs: [hosts]\nbaseline: baseline.yaml\n",
+                 "ci/hosts/acme/profile.yaml": acme,
+                 "ci/baseline.yaml": "entries:\n  - fingerprint: 0123456789abcdef\n",
+                 "one/.agents/skills/a/SKILL.md": skill("a"),
+                 "two/.agents/skills/b/SKILL.md": skill("b")})
+    monkeypatch.chdir(base)
+    assert main(["lint", "one", "two", "--config", "ci/.skillchecker.yaml", "--hosts", "spec,acme",
+                 "--format", "json"]) == 1
+    got = [(f["id"], f["path"], f["line"]) for f in json.loads(capsys.readouterr().out)["findings"]]
+    assert got == [("repo.baseline-reason", "ci/baseline.yaml", 2)]
+
+
+@pytest.mark.parametrize("fmt, start", [("text", "skillchecker: "), ("json", "skillchecker: "),
+                                        ("github", "::error title=skillchecker::"),
+                                        ("azure", "##vso[task.logissue type=error]")])
+def test_a_config_error_is_one_line_of_escaped_text(tree, capsys, fmt, start):
+    root = tree({".skillchecker.yaml": "version: 1\nhost-dirs: [\"h\\n::warning::injected\"]\n"})
+    assert main(["lint", str(root), "--hosts", "spec", "--format", fmt]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith(start) and err.count("\n") == 1, err

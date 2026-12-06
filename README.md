@@ -1,13 +1,352 @@
 # skillchecker
 
-A linter for agent skill files (`SKILL.md`). It checks each skill against the open
-[Agent Skills specification](https://agentskills.io/specification) and against the rules of
-the hosts you target, such as Claude Code, GitHub Copilot and Codex, plus rules you add for
-your own repository.
+A linter for agent skill files (`SKILL.md`) and agent context files. It checks each file
+against the open [Agent Skills specification](https://agentskills.io/specification) and against
+the rules of the hosts you target, such as Claude Code, GitHub Copilot and Codex. You can add
+rules for your own repository.
+
+All rules are data. Every rule has an id, a severity, a message and a `source` that links to
+the document or code line it comes from. The tool does not read your home directory or any
+environment variable, so the same tree gives the same findings on every machine. (Location
+rules also look at the names of the directories above the lint root, but read nothing there.)
 
 It runs on your machine, as a GitHub Action, and in Azure Pipelines.
 
-Status: in development. No release yet.
+Status: in development. No release yet, and the package is not on PyPI.
+
+## Install
+
+```bash
+pip install git+https://github.com/yaooqinn/skillchecker
+```
+
+It needs Python 3.10 or later on Linux or macOS. Windows is not supported yet. It depends on
+PyYAML and jsonschema.
+
+## Command line
+
+```bash
+skillchecker lint . --hosts spec,claude-code
+skillchecker lint plugins/a plugins/b --format json
+```
+
+Each `PATH` is a root. Files are found under it, and its own `.skillchecker.yaml` applies.
+Finding paths start with the `PATH` you gave, so they point at the right file in CI. Roots
+must not overlap: the same directory twice, or one root inside another, exits with code `2`.
+
+| Option | Meaning |
+|---|---|
+| `--hosts` | Comma-separated host profiles. Default: `hosts` in the config. |
+| `--format` | `text` (default), `json`, `sarif` (SARIF 2.1.0), `github` (workflow commands), `azure` (Azure Pipelines logging commands). |
+| `--config` | A config file to use for every `PATH`. Default: `PATH/.skillchecker.yaml` if it exists. |
+| `--fail-on` | `error` (default), `warning`, `info` or `never`. |
+
+Exit codes: `0` no finding at or above `--fail-on`; `1` at least one; `2` bad input, such as
+an unknown host, a malformed config or a path that is not a directory.
+
+A JSON finding looks like this (source shortened):
+
+```json
+{
+ "id": "spec.unknown-key",
+ "path": ".agents/skills/a/SKILL.md",
+ "line": 4,
+ "host": "spec",
+ "severity": "error",
+ "source": "https://github.com/agentskills/agentskills/blob/83021e2.../docs/specification.mdx#L25-L32 (field table); ...",
+ "message": "key not in the specification field table: 'platforms'",
+ "fingerprint": "c2c6b2fea0204d5c"
+}
+```
+
+`line` is `null` when the finding is about the file as a whole, such as a skill in a
+directory the host does not load.
+
+File names and frontmatter text come from the checkout, so text output keeps each finding on
+one line: unprintable characters, such as a newline, print as escapes, and so does a
+CI runner command marker (`##[`, `##vso[`, or `::` at the start of a line). With
+`--format github` or `azure`, a config error is printed as an error command with its text
+escaped.
+
+## GitHub Action
+
+```yaml
+- uses: actions/checkout@v7
+- uses: yaooqinn/skillchecker@v0
+  with:
+    paths: .
+    hosts: spec,claude-code,copilot
+```
+
+`@v0` is a placeholder: no version is tagged yet. Until then, pin a commit SHA.
+
+Findings show as annotations on the pull request. The step fails when a finding reaches
+`fail-on`. The action runs on Linux and macOS runners; on a Windows runner it stops with an
+error.
+
+| Input | Default | Meaning |
+|---|---|---|
+| `paths` | `.` | Directories to lint, separated by spaces or newlines. A name with a space cannot be given. |
+| `hosts` | empty | Comma-separated host profiles. Empty means the hosts in the config. |
+| `format` | `github` | Any `--format` value. `github` prints annotations. |
+| `config` | empty | A config file for every path. |
+| `fail-on` | `error` | `error`, `warning`, `info` or `never`. |
+| `setup-python` | `true` | Run `actions/setup-python` first. Set `false` if the job already has Python 3.10 or later as `python` or `python3`. |
+| `python-version` | `3.13` | The version `actions/setup-python` installs. |
+
+With a format other than `github`, the action stops workflow commands while the output prints
+(`::stop-commands::` with a random token), so no line of a JSON or SARIF report runs as a
+command.
+
+The step output `exit-code` holds the command line's exit code (`0`, `1` or `2`), so a later
+step can tell findings from bad input.
+
+The action installs itself into a fresh private virtual environment, so it does not change the
+job's Python packages. It runs Python in isolated mode, so modules in your checkout cannot
+replace the ones it imports.
+
+In Azure Pipelines, run the command line with `--format azure`.
+
+## Hosts
+
+| Host id | Checks against |
+|---|---|
+| `spec` | The [Agent Skills specification](https://agentskills.io/specification) at agentskills/agentskills@83021e2: required fields, field types and lengths, name format, name equal to the directory, known fields only, under 500 lines. Like the reference parser (strictyaml), it reads every YAML scalar as a string and rejects flow style, anchors, aliases, tags and a BOM before the frontmatter. |
+| `claude-code` | The [Claude Code skills docs](https://code.claude.com/docs/en/skills): the `.claude/skills` root, plugin skills and the frontmatter reference. |
+| `copilot` | [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills) 1.0.121: skill roots, and custom agent roots and fields. |
+| `codex` | OpenAI Codex CLI 0.166.0, as recorded in the [NVIDIA SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator) v1.3.1 Codex profile: roots, BOM, repeated keys, description rules, ignored fields. |
+| `hermes` | [Hermes Agent](https://github.com/NousResearch/hermes-agent) at caafe5389a: roots, the write-path validator and the advisory linter. |
+
+Read the `source` of a finding to see where its rule comes from. The rule files are in
+[`src/skillchecker/data/hosts`](src/skillchecker/data/hosts).
+
+## Files it checks
+
+Each file gets one kind: the first kind whose glob matches its path, relative to the root.
+The defaults:
+
+| Kind | Glob |
+|---|---|
+| `skill` | `**/SKILL.md` (any `SKILL.md`; each host's location rule says whether it loads from there) |
+| `skill-file` | `**/skills/*/**` (other files in a skill directory) |
+| `agents-md` | `**/AGENTS.md` |
+| `agent` | `**/*.agent.md`, and any `*.md` under `.github/agents` or `.claude/agents` |
+
+A non-empty `kinds` map in the config replaces this list. `**/` matches any number of directories,
+`**` matches anything, and `*` matches within one path segment.
+
+A file is opened only if a selected host or repository rule applies to its kind. Only regular
+files inside the root are read, up to 1 MiB. Directory links inside the root are followed, as
+hosts follow them. Anything else is reported as `repo.not-checked` (an error) and not read: a
+link to a file or directory outside the root, a broken link, a special file such as a FIFO, a
+file over 1 MiB, or a directory that cannot be listed.
+
+A file that is not UTF-8 text, or holds a NUL byte, is treated as binary: text rules skip it,
+and a file whose frontmatter rules apply gets a parse error.
+
+## Frontmatter that does not parse
+
+When a file's frontmatter is not closed or is not a YAML mapping, the schema checks of every
+host cannot run. A host rule reports this where the host has one, such as
+`spec.frontmatter-yaml` or `host.hermes.unclosed-frontmatter`. If none of the selected hosts
+has such a rule, `repo.frontmatter-unchecked` (an error) reports it once for the file and names
+the hosts whose checks did not run, so the file cannot pass unchecked.
+
+Like the reference parser, the frontmatter ends at the first later line that is `---`, even
+when that line was meant as a thematic break in the body.
+
+## Configure a repository
+
+Put `.skillchecker.yaml` at the root you lint. Every key except `version` is optional.
+
+```yaml
+version: 1
+hosts: [spec, claude-code, copilot]
+allowed-keys:            # extra keys the hosts' unknown-key rules accept
+  skill: [owner]
+host-dirs: [lint/hosts]  # more host profiles, see "Add a host"
+baseline: lint/baseline.yaml
+rules: []                # repository rules, see below
+```
+
+`allowed-keys` only silences unknown-key findings (a host schema's `propertyNames`). It does
+not silence a rule about a known key, such as a host ignoring `allowed-tools`; use the baseline
+for that.
+
+## Add a repository rule
+
+Add an entry to `rules`. The id starts with `repo.`. Each rule names the kinds it applies
+to, a severity (`error`, `warning` or `info`), a message, a source and a check.
+
+```yaml
+rules:
+  - id: repo.description-trigger
+    kinds: [skill]
+    severity: warning
+    message: description has no 'Use when' trigger
+    source: https://example.com/our-skill-guide#descriptions
+    check:
+      type: schema
+      schema: {properties: {description: {type: string, pattern: "Use when"}}}
+  - id: repo.no-home-path
+    kinds: [skill, skill-file, agents-md]
+    severity: warning
+    message: home directory path in the text
+    source: https://example.com/our-skill-guide#paths
+    check: {type: text-absent, pattern: "/(home|Users)/[^/\\s]+/"}
+```
+
+Check types:
+
+| Type | Finds |
+|---|---|
+| `schema` | Frontmatter that fails an inline JSON Schema (draft 2020-12). |
+| `text-absent` | Lines that match a regular expression. |
+| `max-lines` | Files longer than `max` lines. |
+| `in-root` | Files whose path matches none of the `roots` globs. The globs are matched against the path from the root and from each directory above it, so linting `.agents/skills` or a single skill directory keeps the location. An optional `plugin-roots` also accepts a file at one of those globs below a directory of the lint root that holds a Claude Code plugin manifest, `.claude-plugin/plugin.json`, as a regular file inside the root. |
+| `name-matches-dir` | A `field` (default `name`) not equal to the parent directory (the root's name for a file at the root). An empty value is skipped. |
+| `field-pattern` | A `field` that does not match `pattern` (a Python regular expression, searched). |
+| `field-max-length` | A `field` longer than `max` characters. |
+| `field-true` | A `field` that is `true` or the string `true`, unless the YAML file `unless.file` next to the file holds `unless.equals` at `unless.path`. |
+| `frontmatter-present` | A file whose first line is not `---`. With `allow-bom: false`, also a UTF-8 BOM before the `---`. |
+| `frontmatter-closed` | Frontmatter with no closing `---`. |
+| `frontmatter-parses` | Frontmatter that is not a valid YAML mapping. |
+| `duplicate-keys` | A frontmatter key that appears twice in one mapping. |
+| `links-exist` | Relative Markdown links in the body, outside fenced code and inline code, whose target does not exist. |
+| `bom` | A file that starts with a UTF-8 byte order mark. |
+| `symlink` | A file that is itself a symbolic link (a linked folder on its path does not count). |
+| `body-present` | Closed frontmatter with nothing but whitespace after it. |
+
+The `name-matches-dir` and `field-*` checks take an optional `coerce`, which reads the field the
+way a host's Python code does: `none` (default; a non-string value is skipped), `str`
+(`str(value)`), `str-strip` (`str(value).strip()`) or `str-strip-quotes` (also strips quotes).
+
+The config is checked before any file is read. A rule without a source, or with an unknown
+kind or check type, stops the run with exit code 2.
+
+A new check type is code: one function in `CHECKS` in
+[`engine.py`](src/skillchecker/engine.py) and its shape in
+[`meta.schema.json`](src/skillchecker/data/meta.schema.json). A new file kind is data: a
+glob in `kinds` and rules that name the kind.
+
+## Add a host
+
+A host is a directory named after the host id. It holds `profile.yaml` and one JSON Schema
+per file kind it checks. Put it in a directory listed in `host-dirs`, or under
+`src/skillchecker/data/hosts` to ship it with the tool.
+
+```yaml
+# lint/hosts/acme/profile.yaml
+host: acme
+title: Acme agent 2.0
+kinds:
+  skill:
+    schema: skill.schema.json
+    rules:
+      - id: host.acme.no-license
+        severity: error
+        message: license is not supported
+        source: https://acme.example/docs/skills#fields
+      - id: host.acme.not-in-root
+        severity: warning
+        message: Acme does not load a skill outside .acme/skills
+        source: https://acme.example/docs/skills#locations
+        check: {type: in-root, roots: [".acme/skills/*/SKILL.md"]}
+```
+
+```json
+{"properties": {"license": {"not": {}, "x-rule": "host.acme.no-license"}}}
+```
+
+A profile's `yaml` names the YAML parser the host uses. The default, `pyyaml`, builds YAML 1.1
+values as PyYAML's `safe_load` does. `strictyaml` keeps every scalar a string and rejects flow
+style, anchors, aliases and tags, as a schema-less strictyaml load does.
+
+Rule ids start with `host.<host>.`. A rule with a `check` runs that check. A rule without one
+is raised by the schema: the `x-rule` next to a schema keyword names the rule it raises. Use
+a string for one rule, or a map from keyword to rule id, such as
+`{"type": "host.acme.name-type", "maxLength": "host.acme.name-length"}`.
+
+The profile does not load if the `x-rule` ids in the schema differ from the rules without a
+check, or if a keyword that can fail, such as `type` or `required`, has no `x-rule`. So every
+schema error has an id, a severity and a source, and no rule is dead. A host schema or a
+repository `schema` rule, inline or in a file, cannot use `$ref` or `$dynamicRef`: each schema
+is self-contained, so a lint run never fetches a file or a URL. Schemas use JSON Schema draft
+2020-12; a `$schema` anywhere in a schema, `$defs` included, that names another dialect is a
+config error. A `false` subschema is a config error too; write `{"not": {}}` instead.
+
+Data files (config, baseline, profiles, schemas) are read as UTF-8 on every platform; one that
+is not UTF-8 stops the run with exit code 2.
+
+Then select the host with `--hosts acme` or `hosts: [acme]`.
+
+## Baseline
+
+A baseline hides findings you have reviewed. Each entry needs a reason.
+
+```yaml
+# lint/baseline.yaml
+entries:
+  - fingerprint: c2c6b2fea0204d5c
+    reason: the legacy skill keeps this key until the next release
+```
+
+An entry may also hold `id` and `path` as notes for readers; only the fingerprint is matched,
+and it already covers the rule id and the path.
+
+Take the fingerprint from the JSON or SARIF output. It hashes the rule id, the path, the host,
+the text of the line and the finding's detail, such as the missing key, but not the line
+number. So an entry still matches after edits above it, and does not hide a different finding
+on the same line. A line-limit finding hashes neither, so it survives edits to the file. An
+entry without a reason is an error (`repo.baseline-reason`) and hides nothing.
+
+## Limitations
+
+- Azure Pipelines output is tested for format only. Azure has no info issue type, so info
+  findings print as plain log lines.
+- There is no command to write a baseline, and no report of baseline entries that no longer
+  match.
+- Each host profile covers one version of the host.
+- Kinds are matched from the lint root only. Linting `.github/agents` or `.claude/agents`
+  itself finds no plain `*.md` agent; lint a directory above it.
+- Location rules match the directory names above the lint root up to the file system root,
+  not the repository root, so a checkout inside another tree's `.agents/skills` folder counts
+  as inside that folder.
+- The `strictyaml` parser mode rejects what strictyaml rejects for flow style, anchors,
+  aliases and tags, but not its other checks, such as sibling mappings indented differently.
+- The `in-root` globs do not model that Codex skips hidden folders, or that Hermes skips a
+  `SKILL.md` inside another skill's `references/`, `templates/`, `scripts/` or `assets/`.
+- A Claude Code plugin is recognised by its `.claude-plugin/plugin.json`, at or below the lint
+  root. Skills of a plugin without one, in folders its manifest's `skills` key adds, or in a
+  `SKILL.md` at the plugin root (loaded only when the plugin has no `skills/` folder and no
+  `skills` key), get a location warning.
+- `links-exist` skips fenced code and inline code, but still reads indented code blocks and
+  HTML. It misses links whose text holds brackets or whose target nests parentheses more than
+  one level deep, reads an inline code span that spans lines, and reads fences inside block
+  quotes and list items as prose.
+- Hermes keeps a legacy description over 60 characters when an edit leaves it unchanged. The
+  linter cannot tell a legacy description from a new one, so it reports both; put a legacy
+  one in the baseline.
+- The `spec` name checks do not apply the NFKC normalization and surrounding-space stripping
+  the reference validator applies before its length check and its directory comparison.
+- A rule's `source` must not be empty, but is not checked to be a link.
+- Windows is not supported. CI runs on Linux only; macOS is not tested.
+- If the action's install step fails, for example with no Python 3.10 or later and
+  `setup-python: false`, the step fails and `exit-code` is empty, not `2`.
+- Not covered yet: Claude Code subagents, Copilot in VS Code and in the cloud agent, host
+  rules for `AGENTS.md`, Copilot rules for `SKILL.md` fields, and skills in user home
+  directories.
+
+## Development
+
+```bash
+python -m venv .venv
+.venv/bin/pip install -e ".[test]"
+.venv/bin/python -m pytest -q
+```
+
+`tests/fixtures/repo` is a sample tree. `tests/fixtures/repo.expected.json` lists every
+finding it must produce, and nothing else.
 
 ## License
 

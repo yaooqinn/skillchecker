@@ -1,0 +1,89 @@
+# Agent Skills specification (https://agentskills.io/specification), pinned to
+# agentskills/agentskills@83021e2. Rules without 'check' are raised by skill.schema.json (x-rule).
+host: spec
+title: Agent Skills specification, agentskills/agentskills@83021e2
+# The reference parser loads frontmatter with schema-less strictyaml: every scalar is a string,
+# and flow style, anchors, aliases and tags are errors. skills-ref/src/skills_ref/parser.py#L52-L56
+yaml: strictyaml
+kinds:
+  skill:
+    schema: skill.schema.json
+    rules:
+      - id: spec.frontmatter-yaml
+        severity: error
+        message: frontmatter is not a closed YAML mapping
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L20 (SKILL.md must contain YAML frontmatter); https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/parser.py#L52-L59 (strictyaml.load, which rejects flow style, anchors, aliases and tags; the result must be a mapping)"
+        check: {type: frontmatter-parses}
+      - id: spec.missing-frontmatter
+        severity: error
+        message: SKILL.md does not start with YAML frontmatter
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L20 (SKILL.md must contain YAML frontmatter); https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/parser.py#L42-L43 (the text must start with '---', so a UTF-8 BOM before it fails)"
+        check: {type: frontmatter-present, allow-bom: false}
+      - id: spec.unclosed-frontmatter
+        severity: error
+        message: frontmatter has no closing '---'
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L20 (SKILL.md must contain YAML frontmatter)"
+        check: {type: frontmatter-closed}
+      - id: spec.duplicate-key
+        severity: error
+        message: frontmatter repeats a key
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L20 (YAML frontmatter); https://yaml.org/spec/1.2.2/#3211-nodes (mapping keys are unique); https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/parser.py#L49-L62 (the reference parser uses strictyaml, which rejects repeated keys)"
+        check: {type: duplicate-keys}
+      - id: spec.name-max-length
+        severity: error
+        message: name over 64 characters
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L61 (1-64 characters)"
+      - id: spec.description-empty
+        severity: error
+        message: description is empty or blank
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L28 (non-empty); https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/validator.py#L74-L76 (a blank description is rejected)"
+      - id: spec.allowed-tools-type
+        severity: error
+        message: allowed-tools must be a space-separated string
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L32 (space-separated string)"
+      - id: spec.required-field
+        severity: error
+        message: required field missing
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L25-L28 (field table, Required column)"
+      - id: spec.unknown-key
+        severity: error
+        message: key not in the specification field table
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L25-L32 (field table); https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/validator.py#L15-L21 (the reference validator rejects other fields)"
+      - id: spec.name-type
+        severity: error
+        message: name must be a string
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L58-L65 (1-64 lowercase alphanumeric characters and hyphens)"
+      - id: spec.name-format
+        severity: error
+        message: name must be lowercase letters and digits with single inner hyphens
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L62-L64 (unicode lowercase alphanumerics and hyphens; no leading, trailing or double hyphen); https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/validator.py#L25-L58 (letters of any script, after NFKC)"
+      - id: spec.name-matches-dir
+        severity: error
+        message: name differs from the parent directory
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L65 (must match the parent directory name)"
+        check: {type: name-matches-dir, coerce: none}
+      - id: spec.description-type
+        severity: error
+        message: description must be a non-empty string
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L28 (non-empty string)"
+      - id: spec.description-max-length
+        severity: error
+        message: description over 1,024 characters
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L93-L94 (1-1024 characters)"
+      - id: spec.compatibility-type
+        severity: error
+        message: compatibility must be a string
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/validator.py#L87-L93 (Field 'compatibility' must be a string)"
+      - id: spec.compatibility-length
+        severity: error
+        message: compatibility must be 1-500 characters
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L125-L126 (must be 1-500 characters if provided)"
+      - id: spec.metadata-string-map
+        severity: error
+        message: metadata must map string keys to string values
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L147-L151 (a map from string keys to string values)"
+      - id: spec.skill-md-max-lines
+        severity: warning
+        message: SKILL.md is not under 500 lines
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L224 (keep your main SKILL.md under 500 lines)"
+        check: {type: max-lines, max: 499}

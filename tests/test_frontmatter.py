@@ -1,0 +1,127 @@
+from skillchecker.frontmatter import parse, parse_bytes
+
+TEXT = """---
+name: demo
+metadata:
+  hermes:
+    tags: [a, b]
+list:
+  - one
+  - two
+---
+body
+"""
+
+
+def test_every_key_and_item_has_its_file_line():
+    doc = parse(TEXT)
+    assert doc.error is None
+    assert doc.key_lines[("name",)] == 2
+    assert doc.key_lines[("metadata",)] == 3
+    assert doc.key_lines[("metadata", "hermes")] == 4
+    assert doc.key_lines[("metadata", "hermes", "tags")] == 5
+    assert doc.key_lines[("list", 1)] == 8
+    assert doc.frontmatter["metadata"]["hermes"]["tags"] == ["a", "b"]
+
+
+def test_line_of_falls_back_to_the_nearest_parent_then_line_1():
+    doc = parse(TEXT)
+    assert doc.line_of(("metadata", "hermes", "missing")) == 4
+    assert doc.line_of(()) == 1
+
+
+def test_values_keep_yaml_types():
+    assert parse("---\nname: 42\n---\n").frontmatter == {"name": 42}
+
+
+def test_yaml_error_reports_the_file_line():
+    doc = parse("---\nname: ok\ndescription: [unclosed\n---\n")
+    assert doc.frontmatter == {}
+    assert doc.error is not None and doc.error[1] == 3  # the 'description' line
+
+
+def test_unclosed_frontmatter_and_no_frontmatter():
+    assert parse("---\nname: x\n").error == ("frontmatter has no closing '---'", 1)
+    plain = parse("# Title\n")
+    assert plain.error is None and plain.frontmatter == {} and plain.lines == ["# Title"]
+
+
+def test_a_repeated_parent_does_not_make_its_children_repeats():
+    doc = parse("---\nmetadata:\n  author: alice\nmetadata:\n  author: bob\n---\n")
+    assert doc.duplicate_keys == ((("metadata",), 4),)
+
+
+def test_a_key_points_at_the_value_yaml_keeps():
+    # PyYAML keeps the last of two equal keys, so a finding on the value belongs there.
+    doc = parse("---\nname: a\nname: []\n---\n")
+    assert doc.frontmatter == {"name": []}
+    assert doc.line_of(("name",)) == 3
+
+
+def test_yaml_that_pyyaml_cannot_construct_is_an_error_not_a_crash():
+    cases = {
+        "invalid date": ("---\nname: a\ndescription: 2024-02-31\n---\n", 3),
+        "NUL character": ("---\nname: a\x00\n---\n", 2),
+        "recursive alias": ("---\na: &a\n  b: *a\n---\n", 3),
+    }
+    for label, (text, line) in cases.items():
+        doc = parse(text)
+        assert doc.frontmatter == {}, label
+        assert doc.error is not None and doc.error[1] == line, label
+
+
+def test_an_alias_bomb_is_an_error():
+    rows = ["a0: &a0 [x, x, x, x, x, x, x, x, x, x]"]
+    rows += [f"a{i}: &a{i} [" + ", ".join([f"*a{i - 1}"] * 10) + "]" for i in range(1, 5)]
+    doc = parse("---\n" + "\n".join(rows) + "\n---\n")
+    assert doc.frontmatter == {}
+    assert doc.error is not None and "alias" in doc.error[0]
+
+
+def test_a_merge_key_override_is_not_a_repeat():
+    doc = parse("---\nd: &d\n  author: alice\nmetadata:\n  <<: *d\n  author: bob\n---\n")
+    assert doc.error is None and doc.duplicate_keys == ()
+    assert doc.frontmatter["metadata"] == {"author": "bob"}
+    assert doc.line_of(("metadata", "author")) == 6
+
+
+def test_only_cr_and_lf_break_lines():
+    # U+2028, NEL and form feed are text, not line breaks, for editors and CI annotations.
+    doc = parse("---\nname: a\ndescription: \"x\u2028y\x85z\"\nlicense: MIT\n---\nbody\x0cmore\u2029\n")
+    assert doc.error is None
+    assert doc.frontmatter["license"] == "MIT"
+    assert doc.line_of(("license",)) == 4
+    assert doc.lines[-1] == "body\x0cmore\u2029" and len(doc.lines) == 6
+
+
+def test_a_bare_cr_ends_a_line():
+    doc = parse("---\rname: a\rlicense: MIT\r---\rbody\r")
+    assert doc.error is None and doc.frontmatter == {"name": "a", "license": "MIT"}
+    assert doc.line_of(("license",)) == 3 and doc.body_line == 5
+    assert parse_bytes(b"---\rname: a\x00\r---\r").error == ("not text: NUL byte", 2)
+    assert parse_bytes(b"---\rname: a\x00\r---\r").present
+
+
+def test_deep_nesting_is_an_error_not_a_crash():
+    nested = "---\nname: a\nx: " + "[" * 5000 + "]" * 5000 + "\n---\n"
+    # Each alias adds a level without adding text nesting.
+    chain = ["a0: &a0 [x]"] + [f"a{i}: &a{i} [*a{i - 1}]" for i in range(1, 3000)]
+    for text in (nested, "---\n" + "\n".join(chain) + "\n---\n"):
+        doc = parse(text)
+        assert doc.frontmatter == {}
+        assert doc.error is not None and "levels" in doc.error[0]
+
+
+def test_keys_are_the_values_the_parser_builds():
+    doc = parse("---\nname: a\n2: x\n\"2\": y\ntrue: 1\nTrue: 2\n---\n")
+    assert doc.frontmatter == {"name": "a", 2: "x", "2": "y", True: 2}
+    assert doc.duplicate_keys == (((True,), 6),)
+    assert (doc.line_of((2,)), doc.line_of(("2",)), doc.line_of((True,))) == (3, 4, 6)
+    # Every scalar is a string to strictyaml, so there 1 and "1" are the same key.
+    assert parse("---\n1: x\n\"1\": y\n---\n", "strictyaml").duplicate_keys == ((("1",), 3),)
+
+
+def test_a_key_that_builds_into_a_list_map_or_set_is_a_parse_error():
+    for tag in ("!!seq", "!!map", "!!set"):
+        doc = parse(f"---\nname: a\n{tag} abc: value\n---\n")
+        assert (doc.frontmatter, doc.error) == ({}, ("found unhashable key", 3)), tag

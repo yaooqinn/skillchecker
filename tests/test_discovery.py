@@ -1,0 +1,179 @@
+"""Which files are read: confinement to the lint root, special and large files, binaries."""
+import os
+import subprocess
+import sys
+
+import pytest
+
+from helpers import skill
+from skillchecker.cli import main, run
+
+HOME_RULE = [{"id": "repo.no-home-path", "kinds": ["skill", "skill-file"], "severity": "warning",
+              "message": "home path", "source": "test",
+              "check": {"type": "text-absent", "pattern": "/home/"}}]
+
+
+def found(findings):
+    return sorted((f.id, f.path, f.line, f.message) for f in findings)
+
+
+def test_a_symlink_to_a_file_outside_the_root_is_not_read(tree, capsys):
+    base = tree({"outside/secret.md": "token at /home/alice/.netrc\n",
+                 "root/.skillchecker.yaml": {"version": 1, "rules": HOME_RULE},
+                 "root/.agents/skills/a/SKILL.md": skill("a")})
+    os.symlink(base / "outside/secret.md", base / "root/.agents/skills/a/notes.md")
+    assert main(["lint", str(base / "root"), "--hosts", "spec", "--format", "json"]) == 1
+    out = capsys.readouterr().out
+    assert "netrc" not in out and "repo.no-home-path" not in out
+    assert found(run(base / "root", ["spec"])) == [
+        ("repo.not-checked", ".agents/skills/a/notes.md", None,
+         "not checked: symlink to a file outside the lint root")]
+
+
+def test_a_dangling_symlink_is_reported_not_a_crash(tree):
+    root = tree({".agents/skills/b/SKILL.md": skill("b")})
+    (root / ".agents/skills/a").mkdir()
+    os.symlink(root / "missing.md", root / ".agents/skills/a/SKILL.md")
+    assert found(run(root, ["spec"])) == [
+        ("repo.not-checked", ".agents/skills/a/SKILL.md", None, "not checked: broken symlink")]
+
+
+def test_a_symlink_inside_the_root_is_read(tree):
+    root = tree({"shared/a.md": skill("a", "platforms: linux")})
+    (root / ".agents/skills/a").mkdir(parents=True)
+    os.symlink("../../../shared/a.md", root / ".agents/skills/a/SKILL.md")
+    assert [f.id for f in run(root, ["spec"])] == ["spec.unknown-key"]
+
+
+def _lint_in_subprocess(root, hosts="spec"):
+    # A FIFO blocks a reader forever; a subprocess with a timeout turns a hang into a failure.
+    return subprocess.run([sys.executable, "-m", "skillchecker", "lint", str(root), "--hosts", hosts,
+                           "--format", "json"], capture_output=True, text=True, timeout=30)
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs a FIFO")
+def test_a_special_file_is_reported_and_not_opened(tree):
+    root = tree({".skillchecker.yaml": {"version": 1, "rules": HOME_RULE}})
+    (root / ".agents/skills/a").mkdir(parents=True)
+    os.mkfifo(root / ".agents/skills/a/SKILL.md")
+    proc = _lint_in_subprocess(root)
+    assert proc.returncode == 1, proc.stderr
+    assert "not checked: not a regular file" in proc.stdout
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs a FIFO")
+def test_a_file_no_selected_rule_applies_to_is_not_opened(tree):
+    root = tree({".agents/skills/a/SKILL.md": skill("a")})
+    os.mkfifo(root / ".agents/skills/a/model.bin")  # a skill-file: no spec rule reads it
+    proc = _lint_in_subprocess(root)
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_a_large_file_is_not_read_in_full(tree):
+    root = tree({".agents/skills/a/SKILL.md": skill("a"),
+                 ".agents/skills/a/data.txt": "/home/x/\n" * 200_000,
+                 ".skillchecker.yaml": {"version": 1, "rules": HOME_RULE}})
+    assert found(run(root, ["spec"])) == [
+        ("repo.not-checked", ".agents/skills/a/data.txt", None, "not checked: over 1 MiB")]
+
+
+def test_text_rules_skip_binary_files(tree):
+    root = tree({".agents/skills/a/SKILL.md": skill("a"),
+                 ".skillchecker.yaml": {"version": 1, "rules": HOME_RULE}})
+    (root / ".agents/skills/a/image.png").write_bytes(b"\x89PNG\x00/home/\xff\n")
+    assert run(root, ["spec"]) == []
+
+
+def test_a_manifest_that_is_not_utf8_fails(tree):
+    root = tree({})
+    (root / ".agents/skills/a").mkdir(parents=True)
+    (root / ".agents/skills/a/SKILL.md").write_bytes(
+        b"---\nname: a\ndescription: Use when caf\xe9.\n---\n# A\n")
+    assert [(f.id, f.line) for f in run(root, ["spec"])] == [("spec.frontmatter-yaml", 3)]
+    assert [(f.id, f.line) for f in run(root, ["codex"])] == [("repo.frontmatter-unchecked", 3)]
+
+
+def test_a_directory_symlink_inside_the_root_is_followed_once(tree):
+    root = tree({"shared/a/SKILL.md": skill("a", "platforms: linux")})
+    (root / ".claude/skills").mkdir(parents=True)
+    os.symlink("../../shared/a", root / ".claude/skills/a")
+    os.symlink("..", root / ".claude/skills/loop")  # a cycle must not hang the walk
+    assert [(f.id, f.path) for f in run(root, ["spec"])] == [
+        ("spec.unknown-key", ".claude/skills/a/SKILL.md"), ("spec.unknown-key", "shared/a/SKILL.md")]
+
+
+def test_a_directory_symlink_outside_the_root_is_reported(tree):
+    base = tree({"outside/a/SKILL.md": skill("a"), "root/.agents/skills/b/SKILL.md": skill("b")})
+    os.symlink(base / "outside/a", base / "root/.agents/skills/a")
+    assert found(run(base / "root", ["spec"])) == [
+        ("repo.not-checked", ".agents/skills/a", None,
+         "not checked: symlink to a directory outside the lint root")]
+
+
+def test_an_unreadable_directory_is_reported(tree, monkeypatch):
+    root = tree({".agents/skills/a/SKILL.md": skill("a"), ".agents/skills/b/SKILL.md": skill("b")})
+    blocked = str(root / ".agents/skills/b")
+    real_scandir = os.scandir
+
+    def scandir(path="."):
+        if os.fspath(path) == blocked:
+            raise PermissionError(13, "Permission denied", blocked)
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    assert found(run(root, ["spec"])) == [
+        ("repo.not-checked", ".agents/skills/b", None,
+         "not checked: directory not readable (Permission denied)")]
+
+
+def _data_file_cases():
+    def link_config(root, base):
+        os.symlink(base / "outside/config.yaml", root / ".skillchecker.yaml")
+
+    def fifo_config(root, base):
+        os.mkfifo(root / ".skillchecker.yaml")
+
+    def baseline_above(root, base):
+        (root / ".skillchecker.yaml").write_text("version: 1\nbaseline: ../outside/baseline.yaml\n")
+
+    def link_baseline(root, base):
+        (root / ".skillchecker.yaml").write_text("version: 1\nbaseline: baseline.yaml\n")
+        os.symlink(base / "outside/baseline.yaml", root / "baseline.yaml")
+
+    def link_profile(root, base):
+        (root / ".skillchecker.yaml").write_text("version: 1\nhost-dirs: [hosts]\n")
+        (root / "hosts/acme").mkdir(parents=True)
+        os.symlink(base / "outside/profile.yaml", root / "hosts/acme/profile.yaml")
+
+    def link_host_dirs(root, base):
+        # An empty folder: no profile in it would be read, but listing it reads outside.
+        (root / ".skillchecker.yaml").write_text("version: 1\nhost-dirs: [hosts]\n")
+        (base / "outside/hosts").mkdir()
+        os.symlink(base / "outside/hosts", root / "hosts")
+
+    def unreadable_host_dirs(root, base):
+        (root / ".skillchecker.yaml").write_text("version: 1\nhost-dirs: [hosts]\n")
+        (root / "hosts").mkdir(mode=0)
+
+    return {"config link": (link_config, "outside the lint root"),
+            "host-dirs link": (link_host_dirs, "outside the lint root"),
+            "host-dirs not readable": (unreadable_host_dirs, "Permission denied"),
+            "config FIFO": (fifo_config, "not a regular file"),
+            "baseline above the root": (baseline_above, "outside the lint root"),
+            "baseline link": (link_baseline, "outside the lint root"),
+            "profile link": (link_profile, "outside the lint root")}
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs a FIFO")
+@pytest.mark.parametrize("case", list(_data_file_cases()))
+def test_repository_data_files_are_read_only_inside_the_root(tree, case):
+    make, reason = _data_file_cases()[case]
+    base = tree({"outside/config.yaml": "version: 1\n", "outside/baseline.yaml": "entries: []\n",
+                 "outside/profile.yaml": "host: acme\ntitle: t\nkinds: {}\n",
+                 "root/.agents/skills/a/SKILL.md": skill("a")})
+    if case == "host-dirs not readable" and os.geteuid() == 0:
+        pytest.skip("root reads any directory")
+    make(base / "root", base)
+    proc = _lint_in_subprocess(base / "root")
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert reason in proc.stderr

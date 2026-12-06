@@ -1,0 +1,115 @@
+name: skillchecker
+description: Lint agent skill files (SKILL.md) and agent context files against host profiles.
+branding:
+  icon: check-square
+  color: blue
+
+inputs:
+  paths:
+    description: Directories to lint, separated by spaces or newlines. Each one is a root with its own .skillchecker.yaml.
+    default: "."
+  hosts:
+    description: Comma-separated host profiles, e.g. spec,claude-code. Empty means the hosts in the config.
+    default: ""
+  format:
+    description: Output format (text, json, sarif, github, azure). github prints annotations.
+    default: github
+  config:
+    description: Config file used for every path. Empty means each path's own .skillchecker.yaml.
+    default: ""
+  fail-on:
+    description: Fail the step when a finding has this severity or a higher one (error, warning, info, never).
+    default: error
+  setup-python:
+    description: Run actions/setup-python first. Set to false if the job already has Python 3.10 or later as python or python3.
+    default: "true"
+  python-version:
+    description: Python version for actions/setup-python.
+    default: "3.13"
+
+outputs:
+  exit-code:
+    description: The skillchecker exit code. 0 no finding at fail-on, 1 findings, 2 bad input.
+    value: ${{ steps.run.outputs.exit-code }}
+
+runs:
+  using: composite
+  steps:
+    - if: inputs.setup-python == 'true'
+      uses: actions/setup-python@v7
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install skillchecker
+      shell: bash
+      run: |
+        # Not tested on Windows, where Python and Git Bash differ in line endings and drives.
+        if [ "$RUNNER_OS" = Windows ]; then
+          echo "::error::skillchecker does not support Windows runners yet"
+          exit 1
+        fi
+        # A private venv: the job's Python may be externally managed (PEP 668). -I keeps the
+        # caller's checkout (the working directory) and PYTHON* variables off the import path.
+        # The first of python and python3 that runs Python 3.10 or later: 'python' may be
+        # Python 2, an older Python 3 or a stub that only names a package to install.
+        py=
+        for candidate in python python3; do
+          if "$candidate" -I -c 'import sys; sys.exit(sys.version_info < (3, 10))' > /dev/null 2>&1; then
+            py=$candidate
+            break
+          fi
+        done
+        if [ -z "$py" ]; then
+          echo "::error::skillchecker needs Python 3.10 or later as python or python3"
+          exit 1
+        fi
+        venv="$RUNNER_TEMP/skillchecker-venv"
+        "$py" -I -m venv --clear "$venv"
+        "$venv/bin/python" -I -m pip install --disable-pip-version-check --quiet "$GITHUB_ACTION_PATH"
+        echo "SKILLCHECKER_PYTHON=$venv/bin/python" >> "$GITHUB_ENV"
+
+    - name: Run skillchecker
+      id: run
+      shell: bash
+      env:
+        INPUT_PATHS: ${{ inputs.paths }}
+        INPUT_HOSTS: ${{ inputs.hosts }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        # Every whitespace-separated word on every line; read stops at the missing NUL.
+        read -r -d '' -a paths <<< "$INPUT_PATHS" || true
+        if [ "${#paths[@]}" -eq 0 ]; then
+          echo "::error::skillchecker: the paths input is empty"
+          echo "exit-code=2" >> "$GITHUB_OUTPUT"
+          exit 2
+        fi
+        # The command line would echo an unknown choice before any escaping: fixed text here.
+        case "$INPUT_FORMAT" in text|json|sarif|github|azure) ;; *)
+          echo "::error::skillchecker: unknown format input; use text, json, sarif, github or azure"
+          echo "exit-code=2" >> "$GITHUB_OUTPUT"
+          exit 2 ;;
+        esac
+        case "$INPUT_FAIL_ON" in error|warning|info|never) ;; *)
+          echo "::error::skillchecker: unknown fail-on input; use error, warning, info or never"
+          echo "exit-code=2" >> "$GITHUB_OUTPUT"
+          exit 2 ;;
+        esac
+        args=(lint --format "$INPUT_FORMAT" --fail-on "$INPUT_FAIL_ON")
+        [ -z "$INPUT_HOSTS" ] || args+=(--hosts "$INPUT_HOSTS")
+        [ -z "$INPUT_CONFIG" ] || args+=(--config "$INPUT_CONFIG")
+        status=0
+        if [ "$INPUT_FORMAT" = github ]; then
+          # Annotations are workflow commands with escaped data; so is a config error.
+          "$SKILLCHECKER_PYTHON" -I -m skillchecker "${args[@]}" -- "${paths[@]}" || status=$?
+        else
+          # Other formats print file names and frontmatter text as they are: no line of them
+          # may run as a workflow command. stderr joins stdout, so it all comes before resume.
+          token=$("$SKILLCHECKER_PYTHON" -I -c 'import secrets; print(secrets.token_hex(16))')
+          echo "::stop-commands::$token"
+          "$SKILLCHECKER_PYTHON" -I -m skillchecker "${args[@]}" -- "${paths[@]}" 2>&1 || status=$?
+          echo "::$token::"
+        fi
+        echo "exit-code=$status" >> "$GITHUB_OUTPUT"
+        exit "$status"

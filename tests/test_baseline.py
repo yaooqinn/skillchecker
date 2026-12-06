@@ -1,0 +1,90 @@
+import pytest
+
+from helpers import skill
+from skillchecker.cli import main, run
+
+
+def _tree_with_baseline(tree, entries_yaml: str):
+    return tree({".agents/skills/a/SKILL.md": skill("a", "platforms: linux"),
+                 ".skillchecker.yaml": {"version": 1, "baseline": "baseline.yaml"},
+                 "baseline.yaml": "entries:\n" + entries_yaml})
+
+
+def _fingerprint(tree) -> str:
+    root = tree({".agents/skills/a/SKILL.md": skill("a", "platforms: linux")})
+    [finding] = run(root, ["spec"])
+    return finding.fingerprint
+
+
+def test_entry_with_reason_suppresses_the_finding(tree):
+    fp = _fingerprint(tree)
+    root = _tree_with_baseline(tree, f"  - fingerprint: {fp}\n    reason: Hermes key, reviewed\n")
+    assert run(root, ["spec"]) == []
+    assert main(["lint", str(root), "--hosts", "spec"]) == 0
+
+
+def test_entry_without_reason_is_an_error_and_suppresses_nothing(tree, capsys):
+    fp = _fingerprint(tree)
+    root = _tree_with_baseline(tree, f"  - fingerprint: {fp}\n  - fingerprint: {fp}\n    reason: \"  \"\n")
+    got = sorted((f.id, f.path, f.line) for f in run(root, ["spec"]))
+    assert got == [("repo.baseline-reason", "baseline.yaml", 2),
+                   ("repo.baseline-reason", "baseline.yaml", 3),
+                   ("spec.unknown-key", ".agents/skills/a/SKILL.md", 4)]
+    assert main(["lint", str(root), "--hosts", "spec"]) == 1
+
+
+def test_fingerprint_survives_a_line_shift(tree):
+    fp = _fingerprint(tree)
+    root = tree({".agents/skills/a/SKILL.md": skill("a", "license: MIT", "platforms: linux")})
+    [finding] = run(root, ["spec"])
+    assert finding.line == 5 and finding.fingerprint == fp
+
+
+def test_an_entry_for_one_missing_field_does_not_hide_another(tree):
+    no_description = tree({".agents/skills/a/SKILL.md": "---\nname: a\n---\n# A\n"})
+    [finding] = run(no_description, ["spec"])
+    root = tree({".agents/skills/a/SKILL.md": "---\ndescription: Use when x.\n---\n# A\n",
+                 ".skillchecker.yaml": {"version": 1, "baseline": "baseline.yaml"},
+                 "baseline.yaml": f"entries:\n  - fingerprint: {finding.fingerprint}\n"
+                                  "    reason: reviewed\n"})
+    assert [f.message for f in run(root, ["spec"])] == [
+        "required field missing: 'name' is a required property"]
+
+
+def test_findings_on_one_line_have_distinct_fingerprints(tree):
+    root = tree({".claude/skills/a/SKILL.md":
+                 "---\n{name: a, description: Use when x., foo: 1, bar: 2}\n---\n# A\n"})
+    findings = run(root, ["claude-code"])
+    assert [f.id for f in findings] == ["host.claude-code.unknown-key"] * 2
+    assert findings[0].fingerprint != findings[1].fingerprint
+
+
+def test_a_line_limit_fingerprint_survives_edits_to_the_text(tree):
+    prints = []
+    for body in ("x\n" * 497, "intro\n" + "y\n" * 520):
+        root = tree({".agents/skills/a/SKILL.md": skill("a", body=body)})
+        [finding] = run(root, ["spec"])
+        prints.append(finding.fingerprint)
+    assert prints[0] == prints[1]
+
+
+def test_a_large_baseline_applies(tree):
+    fp = _fingerprint(tree)
+    entries = "".join(f"  - fingerprint: '{i:016x}'\n    reason: r\n" for i in range(4000))
+    root = _tree_with_baseline(tree, entries + f"  - fingerprint: {fp}\n    reason: r\n")
+    assert run(root, ["spec"]) == []
+
+
+@pytest.mark.parametrize("text, line", [
+    ("<<: {entries: []}\n", None),
+    ("<<:\n  entries:\n    - fingerprint: 0123456789abcdef\n", 3),
+    # YAML keeps the last of two keys: its entries are the ones that count and get reported.
+    ("entries: []\nentries:\n  - fingerprint: 0123456789abcdef\n", 3),
+    ("entries:\n  - fingerprint: 0123456789abcdef\nentries:\n  - fingerprint: 0123456789abcdef\n", 4),
+])
+def test_entries_are_read_and_reported_as_yaml_builds_them(tree, text, line):
+    root = tree({".agents/skills/a/SKILL.md": skill("a"),
+                 ".skillchecker.yaml": {"version": 1, "baseline": "baseline.yaml"},
+                 "baseline.yaml": text})
+    got = [(f.id, f.line) for f in run(root, ["spec"])]
+    assert got == ([] if line is None else [("repo.baseline-reason", line)])

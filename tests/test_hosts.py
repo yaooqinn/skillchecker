@@ -1,0 +1,209 @@
+"""Host rule data checked against its cited sources, one test per behaviour."""
+import os
+
+from helpers import skill
+from skillchecker.cli import run
+
+
+def found(findings):
+    return sorted((f.id, f.path, f.line) for f in findings)
+
+
+SKILL_A = ".agents/skills/a/SKILL.md"
+
+
+# --- spec: the reference parser and validator (agentskills/agentskills skills-ref) ----------
+
+def test_spec_accepts_a_lowercase_unicode_name_and_rejects_an_uppercase_one(tree):
+    lower, upper = "caf\u00e9", "Caf\u00e9"
+    root = tree({f".agents/skills/{lower}/SKILL.md": skill(lower),
+                 f".agents/skills/{upper}/SKILL.md": skill(upper)})
+    assert found(run(root, ["spec"])) == [("spec.name-format", f".agents/skills/{upper}/SKILL.md", 2)]
+
+
+def test_spec_rejects_a_blank_description(tree):
+    root = tree({SKILL_A: "---\nname: a\ndescription: \"  \"\n---\n# A\n"})
+    assert found(run(root, ["spec"])) == [("spec.description-empty", SKILL_A, 3)]
+
+
+def test_spec_reads_scalars_as_strings_like_the_reference_parser(tree):
+    root = tree({".agents/skills/on/SKILL.md": skill("on", "metadata:", "  version: 1.0", "  1: one")})
+    assert run(root, ["spec"]) == []
+
+
+def test_spec_rejects_the_yaml_strictyaml_rejects(tree):
+    cases = {"flow-map": ("{name: a, description: Use when x.}", 2),
+             "flow-list": ("name: a\ndescription: Use when x.\nmetadata:\n  tags: [x]", 5),
+             "anchor": ("name: &n a\ndescription: Use when x.", 2),
+             "tag": ("name: a\ndescription: !!str Use when x.", 3)}
+    root = tree({f".agents/skills/{label}/SKILL.md": f"---\n{fm}\n---\n# A\n"
+                 for label, (fm, _) in cases.items()})
+    assert found(run(root, ["spec"])) == sorted(
+        ("spec.frontmatter-yaml", f".agents/skills/{label}/SKILL.md", line)
+        for label, (_, line) in cases.items())
+    assert [f.id for f in run(root, ["hermes"])] == ["host.hermes.name-matches-dir"] * 4
+
+
+def test_spec_needs_the_file_to_start_with_the_fence_hermes_allows_a_bom(tree):
+    root = tree({SKILL_A: "\ufeff" + skill("a")})
+    assert found(run(root, ["spec", "hermes"])) == [("spec.missing-frontmatter", SKILL_A, 1)]
+
+
+def test_spec_name_type_still_rejects_a_list(tree):
+    root = tree({SKILL_A: "---\nname:\n  - a\ndescription: Use when x.\n---\n# A\n"})
+    assert found(run(root, ["spec"])) == [("spec.name-type", SKILL_A, 2)]
+
+
+def test_spec_compatibility_type_and_length_are_separate_rules(tree):
+    b = ".agents/skills/b/SKILL.md"
+    root = tree({SKILL_A: skill("a", "compatibility:", "  - linux"),
+                 b: skill("b", "compatibility: " + "x" * 501)})
+    assert found(run(root, ["spec"])) == [("spec.compatibility-length", b, 4),
+                                          ("spec.compatibility-type", SKILL_A, 4)]
+
+
+def test_spec_warns_at_500_lines(tree):
+    root = tree({SKILL_A: skill("a", body="x\n" * 495)})  # 4 + 495 = 499 lines
+    assert run(root, ["spec"]) == []
+    root = tree({SKILL_A: skill("a", body="x\n" * 496)})
+    assert found(run(root, ["spec"])) == [("spec.skill-md-max-lines", SKILL_A, 500)]
+
+
+# --- skill locations -------------------------------------------------------------------------
+
+def test_a_skill_md_is_checked_wherever_it_lives(tree):
+    root = tree({"my-skill/SKILL.md": "no frontmatter\n"})
+    assert found(run(root, ["spec"])) == [("spec.missing-frontmatter", "my-skill/SKILL.md", 1)]
+    assert found(run(root / "my-skill", ["spec"])) == [("spec.missing-frontmatter", "SKILL.md", 1)]
+
+
+def test_a_lint_root_inside_a_skills_folder_keeps_the_skills_location(tree):
+    root = tree({".agents/skills/a/SKILL.md": skill("a")})
+    for sub in (".agents/skills", ".agents/skills/a"):
+        assert run(root / sub, ["spec", "codex", "copilot", "hermes"]) == [], sub
+
+
+def test_codex_and_hermes_check_a_skill_in_a_grouping_folder(tree):
+    rel = ".agents/skills/group/a/SKILL.md"
+    root = tree({rel: "---\nname: a\n---\n# A\n"})
+    assert found(run(root, ["codex", "hermes"])) == [
+        ("host.codex.description-required", rel, 1), ("host.hermes.required-field", rel, 1)]
+
+
+def test_codex_does_not_load_a_skill_below_its_scan_depth(tree):
+    rel = ".agents/skills/1/2/3/4/5/6/a/SKILL.md"
+    root = tree({rel: skill("a")})
+    assert found(run(root, ["codex"])) == [("host.codex.not-in-root", rel, None)]
+
+
+def test_codex_skips_a_linked_skill_md_but_follows_a_linked_folder(tree):
+    root = tree({"shared/a.md": skill("a"), "shared/b/SKILL.md": skill("b")})
+    (root / ".agents/skills/a").mkdir(parents=True)
+    os.symlink("../../../shared/a.md", root / ".agents/skills/a/SKILL.md")
+    os.symlink("../../shared/b", root / ".agents/skills/b")
+    assert found(run(root, ["codex"])) == [
+        ("host.codex.not-in-root", "shared/b/SKILL.md", None),
+        ("host.codex.symlink-file", ".agents/skills/a/SKILL.md", None)]
+
+
+def test_claude_code_loads_nested_project_skills_but_not_grouped_ones(tree):
+    root = tree({"pkg/.claude/skills/a/SKILL.md": skill("a"),
+                 ".claude/skills/group/b/SKILL.md": skill("b")})
+    assert found(run(root, ["claude-code"])) == [
+        ("host.claude-code.not-in-root", ".claude/skills/group/b/SKILL.md", None)]
+
+
+def test_claude_code_loads_the_skills_of_a_plugin(tree):
+    # Claude Code skips the root SKILL.md of a plugin that has a skills/ folder.
+    root = tree({"plugins/p/.claude-plugin/plugin.json": '{"name": "p"}\n',
+                 "plugins/p/skills/a/SKILL.md": skill("a"),
+                 "plugins/p/SKILL.md": skill("p"),
+                 "not-a-plugin/skills/b/SKILL.md": skill("b")})
+    assert found(run(root, ["claude-code"])) == [
+        ("host.claude-code.not-in-root", "not-a-plugin/skills/b/SKILL.md", None),
+        ("host.claude-code.not-in-root", "plugins/p/SKILL.md", None)]
+
+
+def test_claude_code_reads_a_plugin_manifest_only_inside_the_root(tree):
+    base = tree({"outside/plugin.json": '{"name": "p"}\n',
+                 "root/plugins/p/skills/a/SKILL.md": skill("a")})
+    (base / "root/plugins/p/.claude-plugin").mkdir()
+    os.symlink(base / "outside/plugin.json", base / "root/plugins/p/.claude-plugin/plugin.json")
+    assert found(run(base / "root", ["claude-code"])) == [
+        ("host.claude-code.not-in-root", "plugins/p/skills/a/SKILL.md", None)]
+
+
+def test_copilot_loads_agents_from_a_package_directory(tree):
+    root = tree({"pkg/.github/agents/a.agent.md": "---\ndescription: Reviews.\n---\nBody\n",
+                 "pkg/.claude/agents/b.agent.md": "---\ndescription: Reviews.\n---\nBody\n"})
+    assert run(root, ["copilot"]) == []
+
+
+def test_copilot_loads_package_skills_and_plain_md_agents(tree):
+    root = tree({"pkg/.github/skills/a/SKILL.md": skill("a"),
+                 "pkg/.github/agents/team/r.md": "---\ndescription: Reviews.\nsidekick:\n"
+                                                 "  triggers:\n    - session.context_changed\n---\nBody\n",
+                 "pkg/.github/agents/bad.md": "---\nname: bad\n---\nBody\n"})
+    assert found(run(root, ["copilot"])) == [
+        ("host.copilot.agent-required-field", "pkg/.github/agents/bad.md", 1)]
+
+
+# --- copilot agent fields --------------------------------------------------------------------
+
+def test_copilot_agent_fields_follow_the_cli_reference_table(tree):
+    rel = ".github/agents/a.agent.md"
+    root = tree({rel: "---\ndescription: []\nmodels: [a, b]\nmodelPolicy: required\n"
+                      "reasoningEffort: high\n---\nBody\n"})
+    assert found(run(root, ["copilot"])) == [("host.copilot.agent-description-type", rel, 2)]
+
+
+def test_copilot_reports_a_typed_key_at_its_line(tree):
+    rel = ".github/agents/a.agent.md"
+    root = tree({rel: "---\ndescription: Reviews.\non: yes\n---\nBody\n"})  # YAML 1.1: on is true
+    assert found(run(root, ["copilot"])) == [("host.copilot.agent-unknown-key", rel, 3)]
+
+
+# --- hermes: the write validator and the advisory linter -------------------------------------
+
+def test_hermes_rejects_on_write_a_description_over_60_and_an_empty_body(tree):
+    root = tree({SKILL_A: "---\nname: a\ndescription: " + "x" * 61 + "\n---\n",
+                 ".agents/skills/b/SKILL.md": "---\nname: b\ndescription: Use when x.\n---\n \n\n"})
+    got = sorted((f.id, f.path, f.line, f.severity.value) for f in run(root, ["hermes"]))
+    assert got == [("host.hermes.description-over-60", SKILL_A, 3, "error"),
+                   ("host.hermes.empty-body", SKILL_A, 4, "error"),
+                   ("host.hermes.empty-body", ".agents/skills/b/SKILL.md", 4, "error")]
+
+
+def test_hermes_measures_str_of_the_description_for_the_write_limit(tree):
+    long_list = "[" + ", ".join(["word"] * 300) + "]"
+    root = tree({SKILL_A: skill("a").replace("Use when testing. Short.", long_list)})
+    assert ("host.hermes.description-max-length", SKILL_A, 3) in found(run(root, ["hermes"]))
+
+
+def test_hermes_strips_spaces_and_quotes_before_the_60_character_check(tree):
+    root = tree({SKILL_A: "---\nname: a\ndescription: \"" + "a" * 60 + " \"\n---\n# A\n"})
+    assert run(root, ["hermes"]) == []
+
+
+def test_hermes_checks_the_format_of_str_of_a_non_string_name(tree):
+    root = tree({SKILL_A: skill("[a]")})
+    assert ("host.hermes.name-format", SKILL_A, 2) in found(run(root, ["hermes"]))
+
+
+def test_hermes_skips_the_directory_check_for_an_empty_name(tree):
+    root = tree({SKILL_A: "---\nname: \"\"\ndescription: Use when x.\n---\n# A\n"})
+    assert run(root, ["hermes"]) == []
+
+
+def test_dmi_warnings_need_disable_model_invocation_to_be_true(tree):
+    root = tree({SKILL_A: skill("a", "disable-model-invocation: false"),
+                 ".agents/skills/b/SKILL.md": skill("b", "disable-model-invocation: 'true'")})
+    assert found(run(root, ["hermes", "codex"])) == [
+        ("host.codex.dmi-ignored", ".agents/skills/b/SKILL.md", 4),
+        ("host.hermes.dmi-ignored", ".agents/skills/b/SKILL.md", 4)]
+
+
+def test_codex_dmi_warning_respects_the_openai_yaml_policy(tree):
+    root = tree({SKILL_A: skill("a", "disable-model-invocation: true"),
+                 ".agents/skills/a/agents/openai.yaml": "policy:\n  allow_implicit_invocation: false\n"})
+    assert run(root, ["codex"]) == []

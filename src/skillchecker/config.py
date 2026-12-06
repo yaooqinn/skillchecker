@@ -1,0 +1,264 @@
+"""Load and validate the data: host profiles shipped with the tool and the repository config."""
+import json
+import os
+from pathlib import Path
+from collections.abc import Iterator
+from typing import Any
+
+import yaml
+from jsonschema import Draft202012Validator, FormatChecker
+from jsonschema.exceptions import SchemaError
+
+from . import files
+from .frontmatter import PARSERS
+from .model import HostProfile, KindProfile, RepoConfig, Rule, Severity
+
+DATA = Path(__file__).parent / "data"
+CONFIG_NAME = ".skillchecker.yaml"
+_META = json.loads((DATA / "meta.schema.json").read_text(encoding="utf-8"))
+
+
+class ConfigError(ValueError):
+    """A data file (profile, config, baseline) is unreadable or malformed."""
+
+
+def validate(doc: Any, definition: str, where: str) -> None:
+    validator = Draft202012Validator({**_META, "$ref": f"#/$defs/{definition}"},
+                                     format_checker=FormatChecker())
+    try:
+        # By path as text: a YAML mapping may mix int and str keys, which do not compare.
+        error = min(validator.iter_errors(doc), key=lambda e: [str(p) for p in e.path], default=None)
+    except RecursionError as exc:  # aliases can nest a value past Python's recursion limit
+        raise ConfigError(f"{where}: nested too deeply") from exc
+    if error is not None:
+        at = ".".join(["$", *map(str, error.absolute_path)])  # json_path fails on a key like 1.5
+        raise ConfigError(f"{where}: {at}: {error.message}")
+
+
+def read_text(path: Path, within: Path | None = None) -> str:
+    """A data file's text, decoded as UTF-8 whatever the locale. With `within`, the checkout
+    chose the file, so it is read like a linted file: a regular file inside `within`, up to
+    1 MiB. Without, the user named it (--config) or it ships with the tool."""
+    try:
+        if within is None:
+            data = path.read_bytes()
+        elif not files.inside(os.path.abspath(path), os.path.abspath(within)):
+            raise ConfigError(f"{path}: outside the lint root")
+        else:
+            data = files.read(path, within)
+            if isinstance(data, str):
+                raise ConfigError(f"{path}: {data}")
+        return data.decode("utf-8")
+    except OSError as exc:
+        raise ConfigError(f"{path}: {exc.strerror or exc}") from exc
+    except UnicodeDecodeError as exc:
+        raise ConfigError(f"{path}: not UTF-8 (byte {exc.start})") from exc
+
+
+def parse_yaml(text: str, where: object) -> Any:
+    """yaml.safe_load, but a value PyYAML cannot build (2024-02-31) or too deep a nesting is a
+    YAML error at its line, as in frontmatter."""
+    try:
+        return yaml.load(text, Loader=PARSERS["pyyaml"])
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"{where}: {exc}") from exc
+
+
+def read_yaml(path: Path, within: Path | None = None) -> Any:
+    return parse_yaml(read_text(path, within), path)
+
+
+# Keywords that raise a validation error of their own; the others only apply subschemas,
+# whose own keywords raise the error. A keyword that applies a subschema raises one itself
+# when that subschema is `false`, which _subschemas rejects.
+_ASSERTIONS = frozenset({
+    "type", "enum", "const", "multipleOf", "maximum", "exclusiveMaximum", "minimum",
+    "exclusiveMinimum", "maxLength", "minLength", "pattern", "format", "maxItems", "minItems",
+    "uniqueItems", "contains", "maxContains", "minContains", "maxProperties", "minProperties",
+    "required", "dependentRequired", "not", "anyOf", "oneOf", "unevaluatedItems",
+    "unevaluatedProperties"})
+
+
+# Subschemas whose errors never reach the result: their keyword reports one error itself.
+_SILENT = frozenset({"not", "if", "anyOf", "oneOf", "contains", "unevaluatedItems",
+                     "unevaluatedProperties"})
+# Keywords whose value is one subschema, a list of them, or a map of names to them.
+_ONE = frozenset({"not", "if", "then", "else", "items", "contains", "additionalProperties",
+                  "propertyNames", "unevaluatedItems", "unevaluatedProperties"})
+_LIST = frozenset({"allOf", "anyOf", "oneOf", "prefixItems"})
+_MAP = frozenset({"properties", "patternProperties", "dependentSchemas"})
+
+
+def _subschemas(schema: dict, where: str, surfacing: bool = False) -> Iterator[dict]:
+    """Every schema object a validation can reach, and those under `$defs` and
+    `contentSchema`; with `surfacing`, only those whose own errors reach the result. A `false`
+    subschema is rejected: it cannot name a rule, and jsonschema reports it without its path."""
+
+    def walk(node: Any, at: str) -> Iterator[dict]:
+        if node is False:
+            raise ConfigError(f"{at}: a 'false' subschema cannot name a rule; use {{\"not\": {{}}}}")
+        if not isinstance(node, dict):
+            return
+        yield node
+        for key, value in node.items():
+            if surfacing and key in _SILENT:
+                continue
+            if key in _MAP or (key == "$defs" and not surfacing):
+                for name, sub in value.items():
+                    yield from walk(sub, f"{at}/{key}/{name}")
+            elif key in _LIST:
+                for i, sub in enumerate(value):
+                    yield from walk(sub, f"{at}/{key}/{i}")
+            elif key in _ONE or (key == "contentSchema" and not surfacing):
+                yield from walk(value, f"{at}/{key}")
+
+    yield from walk(schema, where)
+
+
+_DIALECT = "https://json-schema.org/draft/2020-12/schema"
+
+
+def check_schema(schema: dict, where: str) -> None:
+    try:
+        json.dumps(schema)  # YAML can build what JSON cannot: a schema that contains itself
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise ConfigError(f"{where}: the schema is not JSON data, contains itself or nests "
+                          "too deeply") from exc
+    try:
+        Draft202012Validator.check_schema(schema)
+    except SchemaError as exc:
+        raise ConfigError(f"{where}: invalid JSON Schema: {exc.message}") from exc
+    subs = list(_subschemas(schema, where))
+    # A reference could reach a value that is not a schema, or loop, only at lint time; and
+    # a lint run must not fetch a file or a URL.
+    if any("$ref" in sub or "$dynamicRef" in sub for sub in subs):
+        raise ConfigError(f"{where}: $ref and $dynamicRef are not supported")
+    # Another dialect brings keywords the walk above does not visit.
+    if any(sub.get("$schema", _DIALECT) not in (_DIALECT, _DIALECT + "#") for sub in subs):
+        raise ConfigError(f"{where}: only JSON Schema draft 2020-12 is supported")
+
+
+def check_x_rules(schema: dict, where: str) -> None:
+    """Every keyword that can fail names its rule, so a schema error always maps to a rule."""
+    for sub in _subschemas(schema, where, surfacing=True):
+        ref = sub.get("x-rule")
+        keywords = sorted(_ASSERTIONS & sub.keys())
+        missing = [k for k in keywords if ref is None or (isinstance(ref, dict) and k not in ref)]
+        if missing:
+            raise ConfigError(f"{where}: no x-rule names the rule for {missing} in {sub}")
+
+
+def _rule(raw: dict, host: str) -> Rule:
+    return Rule(raw["id"], host, Severity(raw["severity"]), raw["source"], raw["message"],
+                raw.get("check"))
+
+
+def schema_rule_ids(node: object) -> set[str]:
+    """Every rule id named by an x-rule annotation anywhere in a JSON Schema."""
+    found: set[str] = set()
+    if isinstance(node, dict):
+        ref = node.get("x-rule")
+        if isinstance(ref, str):
+            found.add(ref)
+        elif isinstance(ref, dict):
+            found.update(ref.values())
+        for value in node.values():
+            found |= schema_rule_ids(value)
+    elif isinstance(node, list):
+        for value in node:
+            found |= schema_rule_ids(value)
+    return found
+
+
+def load_profile(directory: Path, within: Path | None = None) -> HostProfile:
+    """The host profile in `directory`; `within` as for read_text."""
+    raw = read_yaml(directory / "profile.yaml", within)
+    validate(raw, "profile", str(directory / "profile.yaml"))
+    host = raw["host"]
+    if host != directory.name:
+        raise ConfigError(f"{directory}: host '{host}' must equal the directory name")
+    prefix = "spec." if host == "spec" else f"host.{host}."
+    kinds = {}
+    for kind, spec in raw["kinds"].items():
+        rules = tuple(_rule(r, host) for r in spec["rules"])
+        for rule in rules:
+            if rule.check and rule.check["type"] == "schema":
+                check_schema(rule.check["schema"], f"{directory}: rule {rule.id}")
+        stray = [r.id for r in rules if not r.id.startswith(prefix)]
+        if stray:
+            raise ConfigError(f"{directory}: rule ids must start with '{prefix}': {stray}")
+        schema = None
+        if "schema" in spec:
+            schema_path = directory / spec["schema"]
+            try:
+                schema = json.loads(read_text(schema_path, within))
+            except (json.JSONDecodeError, RecursionError) as exc:
+                raise ConfigError(f"{schema_path}: {exc}") from exc
+            check_schema(schema, str(schema_path))
+            check_x_rules(schema, str(schema_path))
+        # Each schema-raised rule must be named by the schema and vice versa, so no schema
+        # error lacks an id, severity and source, and no declared rule is dead.
+        named = schema_rule_ids(schema) if schema else set()
+        declared = {r.id for r in rules if r.check is None}
+        if named != declared:
+            raise ConfigError(f"{directory}/{kind}: x-rule ids {sorted(named)} != rules "
+                              f"without a check {sorted(declared)}")
+        kinds[kind] = KindProfile(schema, rules)
+    return HostProfile(host, kinds, raw.get("yaml", "pyyaml"))
+
+
+def load_profiles(extra_dirs: list[Path], within: Path | None = None) -> dict[str, HostProfile]:
+    """The shipped profiles and those in `extra_dirs`, read as read_text reads with `within`."""
+    dirs = [(p, None) for p in sorted((DATA / "hosts").iterdir()) if p.is_dir()]
+    for extra in extra_dirs:
+        # Where a link leads, before listing it: a listing reads the directory.
+        try:
+            real = os.path.realpath(extra)
+        except ValueError as exc:  # such as a NUL in the path
+            raise ConfigError(f"host-dirs: {extra!r}: {exc}") from exc
+        if within is not None and not files.inside(real, os.path.realpath(within)):
+            raise ConfigError(f"host-dirs: {extra} is outside the lint root")
+        if not extra.is_dir():
+            raise ConfigError(f"host-dirs: {extra} is not a directory")
+        try:
+            dirs += [(p, within) for p in sorted(extra.iterdir()) if p.is_dir()]
+        except OSError as exc:
+            raise ConfigError(f"host-dirs: {extra}: {exc.strerror or exc}") from exc
+    profiles: dict[str, HostProfile] = {}
+    for directory, data_root in dirs:
+        profile = load_profile(directory, data_root)
+        if profile.host in profiles:
+            raise ConfigError(f"{directory}: host '{profile.host}' is defined twice")
+        profiles[profile.host] = profile
+    return profiles
+
+
+def load_config(root: Path, path: Path | None = None) -> RepoConfig:
+    """Read <root>/.skillchecker.yaml, or `path` for every root; a missing default file means
+    the defaults. The config's paths are relative to its own directory."""
+    within = root if path is None else None
+    if path is None:
+        path = root / CONFIG_NAME
+        raw: Any = read_yaml(path, within) if os.path.lexists(path) else {"version": 1}
+    else:
+        raw = read_yaml(path)
+    validate(raw, "config", str(path))
+    kinds = raw["kinds"] if "kinds" in raw else read_yaml(DATA / "kinds.yaml")
+    rules: dict[str, list[Rule]] = {kind: [] for kind in kinds}
+    for item in raw.get("rules", []):
+        rule = _rule(item, "repo")
+        if rule.check["type"] == "schema":
+            check_schema(rule.check["schema"], f"rule {rule.id}")
+        for kind in item["kinds"]:
+            if kind not in rules:
+                raise ConfigError(f"rule {rule.id}: unknown kind '{kind}' (known: {list(kinds)})")
+            rules[kind].append(rule)
+    return RepoConfig(
+        hosts=tuple(raw.get("hosts", ())),
+        host_dirs=tuple(path.parent / d for d in raw.get("host-dirs", ())),
+        kinds={k: tuple(v) for k, v in kinds.items()},
+        allowed_keys={k: frozenset(v) for k, v in raw.get("allowed-keys", {}).items()},
+        rules={k: tuple(v) for k, v in rules.items()},
+        baseline=path.parent / raw["baseline"] if "baseline" in raw else None,
+        data_root=within,
+    )
