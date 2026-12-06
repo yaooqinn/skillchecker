@@ -32,7 +32,9 @@ def to_sarif(findings: list[Finding]) -> str:
     results = []
     for f in findings:
         # A relative URI reference: '#', '?', '%' and spaces in a file name must be escaped.
-        physical: dict = {"artifactLocation": {"uri": quote(f.path), "uriBaseId": "%SRCROOT%"}}
+        # surrogateescape: a byte of a non-UTF-8 file name is escaped as itself.
+        uri = quote(f.path, errors="surrogateescape")
+        physical: dict = {"artifactLocation": {"uri": uri, "uriBaseId": "%SRCROOT%"}}
         if f.line is not None:
             physical["region"] = {"startLine": f.line}
         results.append({"ruleId": f.id, "ruleIndex": rule_ids.index(f.id),

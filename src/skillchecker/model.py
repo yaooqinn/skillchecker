@@ -63,7 +63,9 @@ class Finding:
         if anchor is None:
             text = lines[line - 1].strip() if line is not None and line <= len(lines) else ""
             anchor = f"{text}\0{detail}"
-        digest = hashlib.sha256("\0".join((rule.id, path, rule.host, anchor)).encode()).hexdigest()
+        # surrogateescape: a POSIX file name may hold bytes that are not UTF-8.
+        key = "\0".join((rule.id, path, rule.host, anchor)).encode("utf-8", "surrogateescape")
+        digest = hashlib.sha256(key).hexdigest()
         message = f"{rule.message}: {detail}" if detail else rule.message
         return Finding(rule.id, path, line, rule.host, rule.severity, rule.source, message,
                        digest[:16])

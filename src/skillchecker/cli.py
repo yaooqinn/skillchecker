@@ -60,6 +60,11 @@ def main(argv: list[str] | None = None) -> int:
                      help="exit 1 when a finding has this severity or a higher one "
                           "(default: error)")
     args = parser.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):
+        # CI logs are UTF-8 whatever the code page; a byte of a non-UTF-8 file name prints
+        # as an escape.
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     hosts = [h.strip() for h in args.hosts.split(",") if h.strip()] if args.hosts else None
     findings: list[Finding] = []
     try:

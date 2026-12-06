@@ -1,5 +1,10 @@
 """The command line: several roots, finding paths, --fail-on and exit codes."""
 import json
+import os
+import subprocess
+import sys
+
+import pytest
 
 from helpers import skill
 from skillchecker.cli import main
@@ -43,3 +48,28 @@ def test_a_deeply_nested_frontmatter_does_not_stop_the_run(tree, capsys, monkeyp
     got = {(f["id"], f["path"]) for f in json.loads(capsys.readouterr().out)["findings"]}
     assert ("host.hermes.frontmatter-yaml", ".agents/skills/a/SKILL.md") in got
     assert ("host.hermes.name-matches-dir", ".agents/skills/b/SKILL.md") in got
+
+
+def _lint_bytes(root, fmt, env=None):
+    return subprocess.run([sys.executable, "-m", "skillchecker", "lint", str(root), "--hosts", "spec",
+                           "--format", fmt], capture_output=True, env=env, timeout=60)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs a file system that takes any bytes in a name")
+@pytest.mark.parametrize("fmt", ["text", "json", "sarif", "github", "azure"])
+def test_a_file_name_that_is_not_utf8_is_reported_not_a_crash(tree, fmt):
+    skill_dir = tree({}) / ".agents/skills" / os.fsdecode(b"a\xff")
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text("no frontmatter\n")
+    proc = _lint_bytes(skill_dir.parent.parent.parent, fmt)
+    assert proc.returncode == 1, proc.stderr.decode(errors="replace")
+    assert b"spec.missing-frontmatter" in proc.stdout
+
+
+def test_output_is_utf8_whatever_the_stream_encoding(tree):
+    # A runner on a non-UTF-8 code page captures stdout through a pipe in that encoding.
+    name = "\u6280\u80fd"
+    root = tree({f".agents/skills/{name}/SKILL.md": "no frontmatter\n"})
+    proc = _lint_bytes(root, "github", {**os.environ, "PYTHONIOENCODING": "ascii"})
+    assert proc.returncode == 1, proc.stderr.decode(errors="replace")
+    assert name.encode() in proc.stdout
