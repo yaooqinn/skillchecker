@@ -12,7 +12,7 @@ rules also look at the names of the directories above the lint root, but read no
 
 It runs on your machine, as a GitHub Action, and in Azure Pipelines.
 
-Status: in development. No release yet, and the package is not on PyPI.
+Status: preview. The first release is v0.1.0; the package is not on PyPI yet.
 
 ## Install
 
@@ -72,13 +72,13 @@ escaped.
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: yaooqinn/skillchecker@v0
+- uses: yaooqinn/skillchecker@v0.1.0
   with:
     paths: .
     hosts: spec,claude-code,copilot
 ```
 
-`@v0` is a placeholder: no version is tagged yet. Until then, pin a commit SHA.
+Pin a release tag or, for a stronger guarantee, the commit SHA of one.
 
 Findings show as annotations on the pull request. The step fails when a finding reaches
 `fail-on`. The action runs on Linux and macOS runners; on a Windows runner it stops with an
