@@ -107,11 +107,13 @@ def key_lines(node: yaml.Node | None, line_of: Callable[[yaml.Mark], int],
 
 def _built_key(loader: yaml.BaseLoader, node: yaml.Node) -> Hashable:
     """A mapping key as `loader` builds it: 1 and true are not '1' and 'true' to PyYAML."""
-    if not isinstance(node, yaml.ScalarNode):  # a list or a map: no loader can hash it
-        raise yaml.constructor.ConstructorError(None, None, "found unhashable key", node.start_mark)
-    if node.tag in (_MERGE, _VALUE):  # resolved while the mapping is built, not as a value
-        return node.value
-    return loader.construct_object(node)
+    if isinstance(node, yaml.ScalarNode):
+        if node.tag in (_MERGE, _VALUE):  # resolved while the mapping is built, not as a value
+            return node.value
+        key = loader.construct_object(node)
+        if isinstance(key, Hashable):  # a tag can build a list from a scalar: !!seq abc
+            return key
+    raise yaml.constructor.ConstructorError(None, None, "found unhashable key", node.start_mark)
 
 
 class _Bounded:

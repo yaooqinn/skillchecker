@@ -120,3 +120,9 @@ def test_keys_are_the_values_the_parser_builds():
     assert (doc.line_of((2,)), doc.line_of(("2",)), doc.line_of((True,))) == (3, 4, 6)
     # Every scalar is a string to strictyaml, so there 1 and "1" are the same key.
     assert parse("---\n1: x\n\"1\": y\n---\n", "strictyaml").duplicate_keys == ((("1",), 3),)
+
+
+def test_a_key_that_builds_into_a_list_map_or_set_is_a_parse_error():
+    for tag in ("!!seq", "!!map", "!!set"):
+        doc = parse(f"---\nname: a\n{tag} abc: value\n---\n")
+        assert (doc.frontmatter, doc.error) == ({}, ("found unhashable key", 3)), tag
