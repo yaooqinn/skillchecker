@@ -6,6 +6,12 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `redact: true` on a `text-absent` check: its findings show only the first 4 characters of the
+  match, `***` and the match length, in every output format, so a rule whose match can hold a
+  credential does not print it.
+
 ## [0.4.0] - 2026-12-06
 
 ### Added

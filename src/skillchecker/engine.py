@@ -196,8 +196,13 @@ def check_text_absent(check: dict, ctx: Context) -> Iterator[Hit]:
     for number, text in enumerate(ctx.doc.lines, start=1):
         match = pattern.search(text)
         if match:
-            # repr(): an invisible match (a zero-width space, a tab) shows as an escape.
-            yield number, repr(match.group(0))
+            found = match.group(0)
+            if check.get("redact", False):
+                # The match may be a credential: reports leave the file's access boundary.
+                yield number, f"{found[:4] + '***'!r} ({len(found)} characters)"
+            else:
+                # repr(): an invisible match (a zero-width space, a tab) shows as an escape.
+                yield number, repr(found)
 
 
 def check_body_present(check: dict, ctx: Context) -> Iterator[Hit]:

@@ -9,6 +9,7 @@ import pytest
 
 from helpers import needs_symlinks, skill
 from skillchecker.cli import main
+from skillchecker.emit import EMITTERS
 
 
 def _two_roots(tree):
@@ -165,3 +166,31 @@ def test_a_config_error_is_one_line_of_escaped_text(tree, capsys, fmt, start):
     assert main(["lint", str(root), "--hosts", "spec", "--format", fmt]) == 2
     err = capsys.readouterr().err
     assert err.startswith(start) and err.count("\n") == 1, err
+
+
+# Token-shaped, but no real credential format: secret scanners must not flag the test itself.
+FAKE_TOKEN = "skc_FAKE_0123456789abcdefABCDEF"
+
+
+def _token_rule(tree, **check):
+    rules = [{"id": "repo.token", "kinds": ["skill"], "severity": "error", "message": "token",
+              "source": "test", "check": {"type": "text-absent", "pattern": "skc_[A-Za-z0-9_]+",
+                                          **check}}]
+    return tree({".agents/skills/a/SKILL.md": skill("a", body=f"key = {FAKE_TOKEN}\n"),
+                 ".skillchecker.yaml": {"version": 1, "rules": rules}})
+
+
+@pytest.mark.parametrize("fmt", list(EMITTERS))
+def test_a_redacted_match_is_never_printed(tree, capsys, fmt):
+    root = _token_rule(tree, redact=True)
+    assert main(["lint", str(root), "--hosts", "spec", "--format", fmt]) == 1
+    out, err = capsys.readouterr()
+    assert FAKE_TOKEN not in out + err
+    assert f"token: 'skc_***' ({len(FAKE_TOKEN)} characters)" in out
+
+
+@pytest.mark.parametrize("fmt", list(EMITTERS))
+def test_a_match_is_printed_in_full_without_redact(tree, capsys, fmt):
+    root = _token_rule(tree)
+    assert main(["lint", str(root), "--hosts", "spec", "--format", fmt]) == 1
+    assert f"token: '{FAKE_TOKEN}'" in capsys.readouterr().out
