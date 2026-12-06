@@ -14,6 +14,7 @@ from .frontmatter import PARSERS
 from .model import HostProfile, KindProfile, RepoConfig, Rule, Severity
 
 DATA = Path(__file__).parent / "data"
+PACKS = DATA / "packs"
 CONFIG_NAME = ".skillchecker.yaml"
 _META = json.loads((DATA / "meta.schema.json").read_text(encoding="utf-8"))
 
@@ -282,6 +283,21 @@ def load_profiles(extra_dirs: list[Path], within: Path | None = None) -> dict[st
     return profiles
 
 
+def load_pack(name: str) -> list[dict]:
+    """The rules of the shipped rule pack `name`, in the repository rule format. Each id starts
+    with '<name>.', so a pack rule never shares an id with a repository rule ('repo.')."""
+    path = PACKS / f"{name}.yaml"
+    if not path.is_file():
+        known = sorted(p.stem for p in PACKS.glob("*.yaml"))
+        raise ConfigError(f"rule-packs: unknown pack '{name}' (known: {known})")
+    raw = read_yaml(path)
+    validate(raw, "pack", str(path))
+    stray = [r["id"] for r in raw["rules"] if not r["id"].startswith(f"{name}.")]
+    if stray:
+        raise ConfigError(f"{path}: rule ids must start with '{name}.': {stray}")
+    return raw["rules"]
+
+
 def load_config(root: Path, path: Path | None = None) -> RepoConfig:
     """Read <root>/.skillchecker.yaml, or `path` for every root; a missing default file means
     the defaults. The config's paths are relative to its own directory."""
@@ -294,7 +310,8 @@ def load_config(root: Path, path: Path | None = None) -> RepoConfig:
     validate(raw, "config", str(path))
     kinds = raw["kinds"] if "kinds" in raw else read_yaml(DATA / "kinds.yaml")
     rules: dict[str, list[Rule]] = {kind: [] for kind in kinds}
-    for item in raw.get("rules", []):
+    packs = [item for name in raw.get("rule-packs", ()) for item in load_pack(name)]
+    for item in raw.get("rules", []) + packs:
         rule = _rule(item, "repo")
         if rule.check["type"] == "schema":
             check_schema(rule.check["schema"], f"rule {rule.id}")

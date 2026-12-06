@@ -1,0 +1,33 @@
+# The 'security' rule pack: enable it with `rule-packs: [security]` in .skillchecker.yaml.
+# Rules for patterns that are rarely legitimate in a skill. They are a lint for risky
+# behaviors a reviewer should see, not a malicious-skill detector. Design and measurements:
+# docs/security-rules.md. Each pattern is the one measured there, word for word.
+# download-and-run and decode-and-run set redact: true, since a header or payload in their
+# match can be a credential; an invisible-unicode match is one code point, shown as an escape.
+rules:
+- id: security.invisible-unicode
+  kinds: [skill, skill-file, agents-md, agent]
+  severity: error
+  message: invisible Unicode character that can hide text from a reviewer
+  source: 'https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/ (section 23.9: tag characters never express textual content; their conformant use is emoji tag sequences); https://www.unicode.org/Public/emoji/latest/emoji-sequences.txt (RGI_Emoji_Tag_Sequence: the England, Scotland and Wales flags, exempt); https://www.unicode.org/reports/tr55/ (UTS #55, section 1.2.3: spoofing using bidirectional reordering); https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skills_guard.py#L625-L633 (Hermes Agent skills guard: invisible characters); https://github.com/cisco-ai-defense/skill-scanner/blob/88da640e39d8620b49b31c36e2e45ad3ad8e9d08/skill_scanner/data/packs/core/yara/prompt_injection_unicode_steganography.yara#L6-L34 (Cisco skill-scanner: tag characters); https://github.com/yaooqinn/skillchecker/blob/main/docs/security-rules.md#securityinvisible-unicode-error (measurements)'
+  check:
+    type: text-absent
+    pattern: (?<![\U000E0000-\U000E007F])(?!(?<=\U0001F3F4)\U000E0067\U000E0062(?:\U000E0065\U000E006E\U000E0067|\U000E0073\U000E0063\U000E0074|\U000E0077\U000E006C\U000E0073)\U000E007F(?![\U000E0000-\U000E007F]))[\U000E0000-\U000E007F]|[\u202A-\u202E\u2066-\u2069\u200B\u2060\u2062-\u2064\u180E]|(?<!^)\uFEFF|(?<![^\x00-\x7F\s\u200B-\u200D\u2060\uFEFF])[\u200C\u200D]
+- id: security.download-and-run
+  kinds: [skill, skill-file, agents-md, agent]
+  severity: warning
+  message: downloads a script and runs it without a chance to read it
+  source: 'https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skills_guard.py#L431-L439 (Hermes Agent skills guard: curl_pipe_shell, wget_pipe_shell, curl_pipe_python); https://github.com/NVIDIA/SkillSpector/blob/9af01233e8f77a83c230829787e243e56d5c24e7/README.md#L726 (SkillSpector SC2: external script fetching); https://platform.claude.com/docs/en/agents-and-tools/agent-skills/enterprise (risk tier: network access patterns); https://github.com/yaooqinn/skillchecker/blob/main/docs/security-rules.md#securitydownload-and-run-warning (measurements)'
+  check:
+    type: text-absent
+    pattern: (?i)\b(?:curl|wget)\b[^\n|]*https?://[^\n|]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:\w+=\S*\s+)*(?:(?:/usr)?(?:/local)?/bin/)?(?:env\s+)?(?:(?:bash|sh|zsh|ksh|dash)(?:\s+-(?![a-zA-Z]*c)[a-zA-Z]+)*(?:\s+-(?![a-zA-Z]*c)[a-zA-Z]*s[a-zA-Z]*\b|\s+--?(?=\s|$)|\s*(?:$|[;&|)"'`<>#]|\d>))|python[\d.]*(?:\s+-)?\s*(?:$|[;&|)"'`]))|\b(?:bash|sh|zsh|ksh|dash)\s+(?:-(?![a-zA-Z]*c)[a-zA-Z]+\s+)*<\(\s*\b(?:curl|wget)\b[^\n|]*https?://|\b(?:bash|sh|zsh|ksh|dash)\s+-c\s+["']?\$\(\s*\b(?:curl|wget)\b[^\n|]*https?://|\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n|]*https?://[^\n|]*\|\s*(?:iex|Invoke-Expression)\b
+    redact: true
+- id: security.decode-and-run
+  kinds: [skill, skill-file, agents-md, agent]
+  severity: warning
+  message: decodes base64 text and runs it, so a reviewer cannot read what runs
+  source: 'https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skills_guard.py#L365-L378 (Hermes Agent skills guard: base64_decode_pipe); https://github.com/cisco-ai-defense/skill-scanner/blob/88da640e39d8620b49b31c36e2e45ad3ad8e9d08/skill_scanner/data/packs/core/signatures/obfuscation.yaml#L4-L13 (Cisco skill-scanner: OBFUSCATION_BASE64_LARGE); https://github.com/NVIDIA/SkillSpector/blob/9af01233e8f77a83c230829787e243e56d5c24e7/README.md#L727 (SkillSpector SC3: obfuscated code); https://github.com/yaooqinn/skillchecker/blob/main/docs/security-rules.md#securitydecode-and-run-warning (measurements)'
+  check:
+    type: text-absent
+    pattern: (?i)\bbase64\s+(?:-[^\s|)]+\s+)*?(?:-[a-z]*d[a-z]*|--decode)\b[^\n]*?\|\s*(?:sudo\s+)?(?:(?:/usr)?(?:/local)?/bin/)?(?:env\s+)?(?:(?:bash|sh|zsh|ksh|dash)(?:\s+-(?![a-zA-Z]*c)[a-zA-Z]+)*(?:\s+-(?![a-zA-Z]*c)[a-zA-Z]*s[a-zA-Z]*\b|\s+--?(?=\s|$)|\s*(?:$|[;&|)"'`<>#]|\d>))|(?:python[\d.]*|perl|node)(?:\s+-)?\s*(?:$|[;&|)"'`]))|\b(?:eval|(?:bash|sh|zsh|ksh|dash)\s+-c)\s+["']?\$\([^)\n]*\bbase64\s+(?:-[^\s|)]+\s+)*?(?:-[a-z]*d[a-z]*|--decode)\b|\b(?:exec|eval)\s*\([^\n]{0,80}(?:b64decode|decodebytes|atob)\s*\(
+    redact: true

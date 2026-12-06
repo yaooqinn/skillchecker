@@ -69,14 +69,29 @@
       }
     },
     "rule": {"allOf": [{"$ref": "#/$defs/rule-base"}], "unevaluatedProperties": false},
-    "repo-rule": {
+    "kinds-rule": {
+      "$comment": "A rule that names its kinds: a repository rule or a rule pack's rule.",
       "allOf": [{"$ref": "#/$defs/rule-base"}],
       "required": ["kinds", "check"],
       "properties": {
-        "id": {"pattern": "^repo\\."},
         "kinds": {"type": "array", "items": {"type": "string"}, "minItems": 1}
-      },
+      }
+    },
+    "repo-rule": {
+      "allOf": [{"$ref": "#/$defs/kinds-rule"}],
+      "properties": {"id": {"pattern": "^repo\\."}},
       "unevaluatedProperties": false
+    },
+    "pack-name": {"type": "string", "pattern": "^[a-z0-9-]+$"},
+    "pack": {
+      "$comment": "A rule pack shipped in data/packs/<name>.yaml; its rule ids start with '<name>.'.",
+      "type": "object",
+      "required": ["rules"],
+      "properties": {
+        "rules": {"type": "array", "items": {"allOf": [{"$ref": "#/$defs/kinds-rule"}],
+                                             "unevaluatedProperties": false}, "minItems": 1}
+      },
+      "additionalProperties": false
     },
     "profile": {
       "type": "object",
@@ -111,6 +126,7 @@
         "kinds": {"type": "object", "minProperties": 1, "additionalProperties": {"$ref": "#/$defs/globs"}},
         "allowed-keys": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}},
         "rules": {"type": "array", "items": {"$ref": "#/$defs/repo-rule"}},
+        "rule-packs": {"type": "array", "items": {"$ref": "#/$defs/pack-name"}, "uniqueItems": true},
         "baseline": {"type": "string", "minLength": 1}
       },
       "additionalProperties": false
