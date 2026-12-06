@@ -190,6 +190,18 @@ def test_a_redacted_match_is_never_printed(tree, capsys, fmt):
 
 
 @pytest.mark.parametrize("fmt", list(EMITTERS))
+def test_a_short_redacted_match_shows_no_characters(tree, capsys, fmt):
+    # Four characters of a six-character match would reveal most of it.
+    root = _token_rule(tree, redact=True)
+    skill_md = root / ".agents/skills/a/SKILL.md"
+    skill_md.write_text(skill_md.read_text().replace(FAKE_TOKEN, "skc_Q7"))
+    assert main(["lint", str(root), "--hosts", "spec", "--format", fmt]) == 1
+    out, err = capsys.readouterr()
+    assert "skc_" not in out + err
+    assert "token: '***' (6 characters)" in out
+
+
+@pytest.mark.parametrize("fmt", list(EMITTERS))
 def test_a_match_is_printed_in_full_without_redact(tree, capsys, fmt):
     root = _token_rule(tree)
     assert main(["lint", str(root), "--hosts", "spec", "--format", fmt]) == 1

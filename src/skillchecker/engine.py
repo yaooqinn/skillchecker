@@ -198,8 +198,10 @@ def check_text_absent(check: dict, ctx: Context) -> Iterator[Hit]:
         if match:
             found = match.group(0)
             if check.get("redact", False):
-                # The match may be a credential: reports leave the file's access boundary.
-                yield number, f"{found[:4] + '***'!r} ({len(found)} characters)"
+                # The match may be a credential: reports leave the file's access boundary. A prefix
+                # is shown only when it is a small part of the match.
+                shown = found[:4] if len(found) >= 12 else ""
+                yield number, f"{shown + '***'!r} ({len(found)} characters)"
             else:
                 # repr(): an invisible match (a zero-width space, a tab) shows as an escape.
                 yield number, repr(found)

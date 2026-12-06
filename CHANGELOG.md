@@ -8,8 +8,8 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
-- `redact: true` on a `text-absent` check: its findings show only the first 4 characters of the
-  match, `***` and the match length, in every output format, so a rule whose match can hold a
+- `redact: true` on a `text-absent` check: its findings show only `***` and the match length (with
+  the first 4 characters when the match has 12 or more), in every output format, so a rule whose match can hold a
   credential does not print it (#46).
 
 ## [0.4.0] - 2026-12-06
