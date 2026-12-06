@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import skill
+from helpers import needs_symlinks, skill
 from skillchecker.cli import main
 
 
@@ -40,11 +40,13 @@ def test_a_path_that_is_not_a_directory_exits_2(tree, capsys):
     assert "not a directory" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("paths", [[".", "pkg"], ["pkg", "."], [".", "."], ["pkg", "link"]])
+@pytest.mark.parametrize("paths", [[".", "pkg"], ["pkg", "."], [".", "."],
+                                   pytest.param(["pkg", "link"], marks=needs_symlinks)])
 def test_roots_that_overlap_exit_2(tree, capsys, monkeypatch, paths):
     # Each root applies its own config, so a file under two roots would get two verdicts.
     root = tree({"pkg/.agents/skills/a/SKILL.md": skill("a", "platforms: linux")})
-    (root / "link").symlink_to(root / "pkg")
+    if "link" in paths:
+        (root / "link").symlink_to(root / "pkg")
     monkeypatch.chdir(root)
     assert main(["lint", *paths, "--hosts", "spec"]) == 2
     captured = capsys.readouterr()
