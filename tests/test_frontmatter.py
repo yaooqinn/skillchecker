@@ -113,7 +113,6 @@ def test_deep_nesting_is_an_error_not_a_crash():
 
 
 def test_keys_are_the_values_the_parser_builds():
-    # 2 and "2" are two keys to PyYAML; true and True are one.
     doc = parse("---\nname: a\n2: x\n\"2\": y\ntrue: 1\nTrue: 2\n---\n")
     assert doc.frontmatter == {"name": "a", 2: "x", "2": "y", True: 2}
     assert doc.duplicate_keys == (((True,), 6),)
