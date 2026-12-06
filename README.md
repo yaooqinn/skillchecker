@@ -7,8 +7,9 @@ rules for your own repository.
 
 All rules are data. Every rule has an id, a severity, a message and a `source` that links to
 the document or code line it comes from. The tool does not read your home directory or any
-environment variable, so the same tree gives the same findings on every machine. (Location
-rules also look at the names of the directories above the lint root, but read nothing there.)
+environment variable, so the same tree gives the same findings on every machine. (File kinds
+and location rules also look at the names of the directories above the lint root, but read
+nothing there.)
 
 It runs on your machine, as a GitHub Action, and in Azure Pipelines.
 
@@ -122,8 +123,9 @@ Read the `source` of a finding to see where its rule comes from. The rule files 
 
 ## Files it checks
 
-Each file gets one kind: the first kind whose glob matches its path, relative to the root.
-The defaults:
+Each file gets one kind: the first kind whose glob matches its path from the root or, as for
+location rules, from a directory above the root. So linting `.github/agents` itself finds its
+plain `*.md` agents. The defaults:
 
 | Kind | Glob |
 |---|---|
@@ -310,8 +312,6 @@ entry without a reason is an error (`repo.baseline-reason`) and hides nothing.
 - There is no command to write a baseline, and no report of baseline entries that no longer
   match.
 - Each host profile covers one version of the host.
-- Kinds are matched from the lint root only. Linting `.github/agents` or `.claude/agents`
-  itself finds no plain `*.md` agent; lint a directory above it.
 - Location rules match the directory names above the lint root up to the file system root,
   not the repository root, so a checkout inside another tree's `.agents/skills` folder counts
   as inside that folder.

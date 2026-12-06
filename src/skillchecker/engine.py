@@ -78,9 +78,19 @@ def matches(path: str, globs: tuple[str, ...]) -> bool:
     return any(glob_regex(g).match(path) for g in globs)
 
 
-def kind_of(rel: str, kinds: dict[str, tuple[str, ...]]) -> str | None:
-    """The first kind whose globs match `rel`."""
-    return next((k for k, globs in kinds.items() if matches(rel, globs)), None)
+def from_above(rel: str, root: Path) -> list[str]:
+    """`rel`, a path from the lint root, then the same file's path from each directory above
+    the root, so a root that is itself inside a host's folder (linting .agents/skills or
+    .github/agents) keeps that location. Only the path's text is used; nothing above the root
+    is read."""
+    above = Path(os.path.abspath(root)).parts[1:]
+    return [rel] + ["/".join(above[i:]) + "/" + rel for i in range(len(above) - 1, -1, -1)]
+
+
+def kind_of(rel: str, root: Path, kinds: dict[str, tuple[str, ...]]) -> str | None:
+    """The first kind whose globs match the file's path from the root or a directory above it."""
+    paths = from_above(rel, root)
+    return next((k for k, globs in kinds.items() if any(matches(p, globs) for p in paths)), None)
 
 
 @dataclass(frozen=True)
@@ -134,16 +144,6 @@ def check_frontmatter_present(check: dict, ctx: Context) -> Iterator[Hit]:
         yield 1, "a UTF-8 BOM comes before the '---'"
 
 
-def _from_above(ctx: Context) -> Iterator[str]:
-    """The file's path from the lint root, then from each directory above it, so a root that
-    is itself inside a host's folder (linting .agents/skills) keeps that location. Only the
-    path's text is used; nothing above the root is read."""
-    yield ctx.path
-    above = Path(os.path.abspath(ctx.root)).parts[1:]
-    for i in range(len(above) - 1, -1, -1):
-        yield "/".join(above[i:]) + "/" + ctx.path
-
-
 PLUGIN_MANIFEST = ".claude-plugin/plugin.json"
 
 
@@ -158,7 +158,7 @@ def _in_plugin(roots: tuple[str, ...], ctx: Context) -> bool:
 
 def check_in_root(check: dict, ctx: Context) -> Iterator[Hit]:
     roots = tuple(check["roots"])
-    if any(matches(path, roots) for path in _from_above(ctx)):
+    if any(matches(path, roots) for path in from_above(ctx.path, ctx.root)):
         return
     if "plugin-roots" in check and _in_plugin(tuple(check["plugin-roots"]), ctx):
         return
@@ -393,7 +393,7 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
     validators = {(p.host, kind): (Draft202012Validator(kp.schema, format_checker=FORMATS),
                                    {r.id: r for r in kp.rules})
                   for p in selected for kind, kp in p.kinds.items() if kp.schema}
-    files, problems = discover(root, lambda rel: kind_of(rel, config.kinds))
+    files, problems = discover(root, lambda rel: kind_of(rel, root, config.kinds))
     findings = [Finding.make(NOT_CHECKED, rel, None, [], reason) for rel, reason in problems]
     for rel, kind, path in files:
         owners: list[Owner] = [(p.host, p.kinds[kind].rules, p.kinds[kind].schema, p.parser)

@@ -157,6 +157,17 @@ def test_copilot_loads_package_skills_and_plain_md_agents(tree):
         ("host.copilot.agent-required-field", "pkg/.github/agents/bad.md", 1)]
 
 
+def test_copilot_finds_plain_md_agents_when_the_lint_root_is_an_agents_folder(tree):
+    bad = "---\nname: bad\n---\nBody\n"
+    root = tree({".github/agents/team/bad.md": bad, ".claude/agents/bad.md": bad,
+                 "docs/bad.md": bad})
+    for sub, rel in ((".github/agents", "team/bad.md"), (".github/agents/team", "bad.md"),
+                     (".claude/agents", "bad.md")):
+        assert found(run(root / sub, ["copilot"])) == [
+            ("host.copilot.agent-required-field", rel, 1)], sub
+    assert run(root / "docs", ["copilot"]) == []  # plain Markdown elsewhere is not an agent
+
+
 # --- copilot agent fields --------------------------------------------------------------------
 
 def test_copilot_agent_fields_follow_the_cli_reference_table(tree):
