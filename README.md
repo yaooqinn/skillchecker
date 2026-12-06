@@ -148,12 +148,16 @@ Put `.skillchecker.yaml` at the root you lint. Every key except `version` is opt
 ```yaml
 version: 1
 hosts: [spec, claude-code, copilot]
-allowed-keys:            # extra frontmatter keys the host schemas accept
+allowed-keys:            # extra keys the hosts' unknown-key rules accept
   skill: [owner]
 host-dirs: [lint/hosts]  # more host profiles, see "Add a host"
 baseline: lint/baseline.yaml
 rules: []                # repository rules, see below
 ```
+
+`allowed-keys` only silences unknown-key findings (a host schema's `propertyNames`). It does
+not silence a rule about a known key, such as a host ignoring `allowed-tools`; use the baseline
+for that.
 
 ## Add a repository rule
 
@@ -268,6 +272,9 @@ entries:
     reason: the legacy skill keeps this key until the next release
 ```
 
+An entry may also hold `id` and `path` as notes for readers; only the fingerprint is matched,
+and it already covers the rule id and the path.
+
 Take the fingerprint from the JSON or SARIF output. It hashes the rule id, the path, the host,
 the text of the line and the finding's detail, such as the missing key, but not the line
 number. So an entry still matches after edits above it, and does not hide a different finding
@@ -281,6 +288,11 @@ entry without a reason is an error (`repo.baseline-reason`) and hides nothing.
 - There is no command to write a baseline, and no report of baseline entries that no longer
   match.
 - Each host profile covers one version of the host.
+- The `in-root` globs do not model that Codex skips hidden folders, or that Hermes skips a
+  `SKILL.md` inside another skill's `references/`, `templates/`, `scripts/` or `assets/`.
+- `links-exist` skips fenced code and inline code, but still reads indented code blocks and
+  HTML.
+- CI runs on Linux only; the action is not tested on macOS or Windows runners.
 - Not covered yet: Claude Code subagents, Copilot in VS Code and in the cloud agent, host
   rules for `AGENTS.md`, Copilot rules for `SKILL.md` fields, and skills in user home
   directories.
