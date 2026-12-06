@@ -120,6 +120,19 @@ def test_a_shared_config_resolves_its_paths_from_its_own_directory(tree, capsys,
     assert got == [("repo.baseline-reason", "ci/baseline.yaml", 2)]
 
 
+def test_finding_paths_and_sarif_uris_are_slash_separated(tree, capsys, monkeypatch):
+    # A root given with the OS separator, 'x\\one' on Windows.
+    root = tree({"x/one/.agents/skills/a/SKILL.md": skill("a", "platforms: linux")})
+    monkeypatch.chdir(root)
+    lint = ["lint", os.path.join("x", "one"), "--hosts", "spec", "--fail-on", "never", "--format"]
+    assert main([*lint, "json"]) == 0
+    paths = [f["path"] for f in json.loads(capsys.readouterr().out)["findings"]]
+    assert main([*lint, "sarif"]) == 0
+    results = json.loads(capsys.readouterr().out)["runs"][0]["results"]
+    uris = [r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] for r in results]
+    assert paths == uris == ["x/one/.agents/skills/a/SKILL.md"]
+
+
 def test_a_baseline_with_no_path_from_the_root_is_reported_by_its_absolute_path(tree, capsys,
                                                                                  monkeypatch):
     # On Windows a baseline on another drive than the root has no relative path from it.
