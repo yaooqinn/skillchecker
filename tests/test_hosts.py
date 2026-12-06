@@ -368,7 +368,8 @@ def test_claude_code_warns_on_an_mcp_server_entry_that_is_not_a_name_or_one_inli
 # --- codex: AGENTS.md ------------------------------------------------------------------------
 
 def test_codex_truncates_an_agents_md_over_the_default_32_kib_budget(tree):
-    root = tree({"AGENTS.md": "x" * 32767 + "\n", "pkg/AGENTS.md": "x" * 32768 + "\n"})
+    # No line breaks: the fixture writes text, and Windows would turn "\n" into two bytes.
+    root = tree({"AGENTS.md": "x" * 32768, "pkg/AGENTS.md": "x" * 32769})
     got = [(f.id, f.path, f.line, f.severity.value) for f in run(root, ["codex"])]
     assert got == [("host.codex.agents-md-max-bytes", "pkg/AGENTS.md", None, "warning")]
 
