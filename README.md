@@ -1,13 +1,257 @@
 # skillchecker
 
-A linter for agent skill files (`SKILL.md`). It checks each skill against the open
-[Agent Skills specification](https://agentskills.io/specification) and against the rules of
-the hosts you target, such as Claude Code, GitHub Copilot and Codex, plus rules you add for
-your own repository.
+A linter for agent skill files (`SKILL.md`) and agent context files. It checks each file
+against the open [Agent Skills specification](https://agentskills.io/specification) and against
+the rules of the hosts you target, such as Claude Code, GitHub Copilot and Codex. You can add
+rules for your own repository.
+
+All rules are data. Every rule has an id, a severity, a message and a `source` that links to
+the document or code line it comes from. The tool does not read your home directory or any
+environment variable, so the same tree gives the same findings on every machine.
 
 It runs on your machine, as a GitHub Action, and in Azure Pipelines.
 
-Status: in development. No release yet.
+Status: in development. No release yet, and the package is not on PyPI.
+
+## Install
+
+```bash
+pip install git+https://github.com/yaooqinn/skillchecker
+```
+
+It needs Python 3.10 or later. It depends on PyYAML and jsonschema.
+
+## Command line
+
+```bash
+skillchecker lint . --hosts spec,claude-code
+skillchecker lint plugins/a plugins/b --format json
+```
+
+Each `PATH` is a root. Files are found under it, and its own `.skillchecker.yaml` applies.
+Finding paths start with the `PATH` you gave, so they point at the right file in CI.
+
+| Option | Meaning |
+|---|---|
+| `--hosts` | Comma-separated host profiles. Default: `hosts` in the config. |
+| `--format` | `text` (default), `json`, `sarif` (SARIF 2.1.0), `github` (workflow commands), `azure` (Azure Pipelines logging commands). |
+| `--config` | A config file to use for every `PATH`. Default: `PATH/.skillchecker.yaml` if it exists. |
+| `--fail-on` | `error` (default), `warning`, `info` or `never`. |
+
+Exit codes: `0` no finding at or above `--fail-on`; `1` at least one; `2` bad input, such as
+an unknown host, a malformed config or a path that is not a directory.
+
+A JSON finding looks like this (source shortened):
+
+```json
+{
+ "id": "spec.unknown-key",
+ "path": ".agents/skills/a/SKILL.md",
+ "line": 4,
+ "host": "spec",
+ "severity": "error",
+ "source": "https://github.com/agentskills/agentskills/blob/83021e2.../docs/specification.mdx#L25-L32 (field table); ...",
+ "message": "key not in the specification field table: 'platforms'",
+ "fingerprint": "cea9becfa2099591"
+}
+```
+
+`line` is `null` when the finding is about the file as a whole, such as a skill in a
+directory the host does not load.
+
+## GitHub Action
+
+```yaml
+- uses: actions/checkout@v7
+- uses: yaooqinn/skillchecker@v0
+  with:
+    paths: .
+    hosts: spec,claude-code,copilot
+```
+
+`@v0` is a placeholder: no version is tagged yet. Until then, pin a commit SHA.
+
+Findings show as annotations on the pull request. The step fails when a finding reaches
+`fail-on`.
+
+| Input | Default | Meaning |
+|---|---|---|
+| `paths` | `.` | Space-separated directories to lint. |
+| `hosts` | empty | Comma-separated host profiles. Empty means the hosts in the config. |
+| `format` | `github` | Any `--format` value. `github` prints annotations. |
+| `config` | empty | A config file for every path. |
+| `fail-on` | `error` | `error`, `warning`, `info` or `never`. |
+| `setup-python` | `true` | Run `actions/setup-python` first. Set `false` if the job already has Python 3.10 or later. |
+| `python-version` | `3.13` | The version `actions/setup-python` installs. |
+
+The action installs itself into a private virtual environment, so it does not change the
+job's Python packages.
+
+In Azure Pipelines, run the command line with `--format azure`.
+
+## Hosts
+
+| Host id | Checks against |
+|---|---|
+| `spec` | The [Agent Skills specification](https://agentskills.io/specification) at agentskills/agentskills@83021e2: required fields, field types and lengths, name format, name equal to the directory, known fields only, 500-line limit. |
+| `claude-code` | The [Claude Code skills docs](https://code.claude.com/docs/en/skills): the `.claude/skills` root and the frontmatter reference. |
+| `copilot` | [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills) 1.0.121: skill roots, and `.agent.md` custom agent roots and fields. |
+| `codex` | OpenAI Codex CLI 0.166.0, as recorded in the [NVIDIA SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator) v1.3.1 Codex profile: roots, BOM, repeated keys, description rules, ignored fields. |
+| `hermes` | [Hermes Agent](https://github.com/NousResearch/hermes-agent) at caafe5389a: roots, the write-path validator and the advisory linter. |
+
+Read the `source` of a finding to see where its rule comes from. The rule files are in
+[`src/skillchecker/data/hosts`](src/skillchecker/data/hosts).
+
+## Files it checks
+
+Each file gets one kind: the first kind whose glob matches its path, relative to the root.
+The defaults:
+
+| Kind | Glob |
+|---|---|
+| `skill` | `**/skills/*/SKILL.md` |
+| `skill-file` | `**/skills/*/**` (other files in a skill directory) |
+| `agents-md` | `**/AGENTS.md` |
+| `agent` | `**/*.agent.md` |
+
+A `kinds` map in the config replaces this list. `**/` matches any number of directories,
+`**` matches anything, and `*` matches within one path segment.
+
+## Configure a repository
+
+Put `.skillchecker.yaml` at the root you lint. Every key except `version` is optional.
+
+```yaml
+version: 1
+hosts: [spec, claude-code, copilot]
+allowed-keys:            # extra frontmatter keys the host schemas accept
+  skill: [owner]
+host-dirs: [lint/hosts]  # more host profiles, see "Add a host"
+baseline: lint/baseline.yaml
+rules: []                # repository rules, see below
+```
+
+## Add a repository rule
+
+Add an entry to `rules`. The id starts with `repo.`. Each rule names the kinds it applies
+to, a severity (`error`, `warning` or `info`), a message, a source and a check.
+
+```yaml
+rules:
+  - id: repo.description-trigger
+    kinds: [skill]
+    severity: warning
+    message: description has no 'Use when' trigger
+    source: https://example.com/our-skill-guide#descriptions
+    check:
+      type: schema
+      schema: {properties: {description: {type: string, pattern: "Use when"}}}
+  - id: repo.no-home-path
+    kinds: [skill, skill-file, agents-md]
+    severity: warning
+    message: home directory path in the text
+    source: https://example.com/our-skill-guide#paths
+    check: {type: text-absent, pattern: "/(home|Users)/[^/\\s]+/"}
+```
+
+Check types:
+
+| Type | Finds |
+|---|---|
+| `schema` | Frontmatter that fails an inline JSON Schema (draft 2020-12). |
+| `text-absent` | Lines that match a regular expression. |
+| `max-lines` | Files longer than `max` lines. |
+| `in-root` | Files whose path matches none of the `roots` globs. |
+| `name-matches-dir` | A `field` (default `name`) not equal to the parent directory. `coerce: str` compares `str(value)`. |
+| `frontmatter-present` | A file whose first line is not `---`. |
+| `frontmatter-closed` | Frontmatter with no closing `---`. |
+| `frontmatter-parses` | Frontmatter that is not a valid YAML mapping. |
+| `duplicate-keys` | A frontmatter key that appears twice in one mapping. |
+| `links-exist` | Relative Markdown links, outside code fences, whose target does not exist. |
+
+The config is checked before any file is read. A rule without a source, or with an unknown
+kind or check type, stops the run with exit code 2.
+
+A new check type is code: one function in `CHECKS` in
+[`engine.py`](src/skillchecker/engine.py) and its shape in
+[`meta.schema.json`](src/skillchecker/data/meta.schema.json). A new file kind is data: a
+glob in `kinds` and rules that name the kind.
+
+## Add a host
+
+A host is a directory named after the host id. It holds `profile.yaml` and one JSON Schema
+per file kind it checks. Put it in a directory listed in `host-dirs`, or under
+`src/skillchecker/data/hosts` to ship it with the tool.
+
+```yaml
+# lint/hosts/acme/profile.yaml
+host: acme
+title: Acme agent 2.0
+kinds:
+  skill:
+    schema: skill.schema.json
+    rules:
+      - id: host.acme.no-license
+        severity: error
+        message: license is not supported
+        source: https://acme.example/docs/skills#fields
+      - id: host.acme.not-in-root
+        severity: warning
+        message: Acme does not load a skill outside .acme/skills
+        source: https://acme.example/docs/skills#locations
+        check: {type: in-root, roots: [".acme/skills/*/SKILL.md"]}
+```
+
+```json
+{"properties": {"license": {"not": {}, "x-rule": "host.acme.no-license"}}}
+```
+
+Rule ids start with `host.<host>.`. A rule with a `check` runs that check. A rule without one
+is raised by the schema: the `x-rule` next to a schema keyword names the rule it raises. Use
+a string for one rule, or a map from keyword to rule id, such as
+`{"type": "host.acme.name-type", "maxLength": "host.acme.name-length"}`.
+
+The profile does not load if the `x-rule` ids in the schema differ from the rules without a
+check. So every schema error has an id, a severity and a source, and no rule is dead.
+
+Then select the host with `--hosts acme` or `hosts: [acme]`.
+
+## Baseline
+
+A baseline hides findings you have reviewed. Each entry needs a reason.
+
+```yaml
+# lint/baseline.yaml
+entries:
+  - fingerprint: cea9becfa2099591
+    reason: the legacy skill keeps this key until the next release
+```
+
+Take the fingerprint from the JSON or SARIF output. It hashes the rule id, the path, the host
+and the text of the line, not the line number, so an entry still matches after edits above
+it. An entry without a reason is an error (`repo.baseline-reason`) and hides nothing.
+
+## Limitations
+
+- Azure Pipelines output is tested for format only. Azure has no info issue type, so info
+  findings print as plain log lines.
+- There is no command to write a baseline, and no report of baseline entries that no longer
+  match.
+- Each host profile covers one version of the host.
+- Not covered yet: Claude Code subagents, Copilot in VS Code and in the cloud agent, host
+  rules for `AGENTS.md`, Copilot rules for `SKILL.md` fields, and skills in user home
+  directories.
+
+## Development
+
+```bash
+python -m venv .venv
+.venv/bin/pip install -e ".[test]"
+.venv/bin/python -m pytest -q
+```
+
+`tests/fixtures/repo` is a sample tree. `tests/fixtures/repo.expected.json` lists every
+finding it must produce, and nothing else.
 
 ## License
 
