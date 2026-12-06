@@ -98,7 +98,7 @@ In Azure Pipelines, run the command line with `--format azure`.
 | Host id | Checks against |
 |---|---|
 | `spec` | The [Agent Skills specification](https://agentskills.io/specification) at agentskills/agentskills@83021e2: required fields, field types and lengths, name format, name equal to the directory, known fields only, under 500 lines. Like the reference parser (strictyaml), it reads every YAML scalar as a string and rejects flow style, anchors, aliases, tags and a BOM before the frontmatter. |
-| `claude-code` | The [Claude Code skills docs](https://code.claude.com/docs/en/skills): the `.claude/skills` root and the frontmatter reference. |
+| `claude-code` | The [Claude Code skills docs](https://code.claude.com/docs/en/skills): the `.claude/skills` root, plugin skills and the frontmatter reference. |
 | `copilot` | [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills) 1.0.121: skill roots, and `.agent.md` custom agent roots and fields. |
 | `codex` | OpenAI Codex CLI 0.166.0, as recorded in the [NVIDIA SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator) v1.3.1 Codex profile: roots, BOM, repeated keys, description rules, ignored fields. |
 | `hermes` | [Hermes Agent](https://github.com/NousResearch/hermes-agent) at caafe5389a: roots, the write-path validator and the advisory linter. |
@@ -189,7 +189,7 @@ Check types:
 | `schema` | Frontmatter that fails an inline JSON Schema (draft 2020-12). |
 | `text-absent` | Lines that match a regular expression. |
 | `max-lines` | Files longer than `max` lines. |
-| `in-root` | Files whose path matches none of the `roots` globs. The globs are matched against the path from the root and from each directory above it, so linting `.agents/skills` or a single skill directory keeps the location. |
+| `in-root` | Files whose path matches none of the `roots` globs. The globs are matched against the path from the root and from each directory above it, so linting `.agents/skills` or a single skill directory keeps the location. An optional `plugin: {marker, roots}` also accepts a file at one of `roots` below a directory of the lint root that holds `marker`. |
 | `name-matches-dir` | A `field` (default `name`) not equal to the parent directory (the root's name for a file at the root). An empty value is skipped. |
 | `field-pattern` | A `field` that does not match `pattern` (a Python regular expression, searched). |
 | `field-max-length` | A `field` longer than `max` characters. |
@@ -292,6 +292,9 @@ entry without a reason is an error (`repo.baseline-reason`) and hides nothing.
 - Each host profile covers one version of the host.
 - The `in-root` globs do not model that Codex skips hidden folders, or that Hermes skips a
   `SKILL.md` inside another skill's `references/`, `templates/`, `scripts/` or `assets/`.
+- A Claude Code plugin is recognised by its `.claude-plugin/plugin.json`, at or below the lint
+  root. Skills of a plugin without one, or in folders its manifest's `skills` key adds, get a
+  location warning.
 - `links-exist` skips fenced code and inline code, but still reads indented code blocks and
   HTML.
 - CI runs on Linux only; the action is not tested on macOS or Windows runners.

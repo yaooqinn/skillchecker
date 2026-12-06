@@ -93,6 +93,16 @@ def test_claude_code_loads_nested_project_skills_but_not_grouped_ones(tree):
         ("host.claude-code.not-in-root", ".claude/skills/group/b/SKILL.md", None)]
 
 
+def test_claude_code_loads_the_skills_of_a_plugin(tree):
+    root = tree({"plugins/p/.claude-plugin/plugin.json": '{"name": "p"}\n',
+                 "plugins/p/skills/a/SKILL.md": skill("a"),
+                 "plugins/q/.claude-plugin/plugin.json": '{"name": "q"}\n',
+                 "plugins/q/SKILL.md": skill("q"),
+                 "not-a-plugin/skills/b/SKILL.md": skill("b")})
+    assert found(run(root, ["claude-code"])) == [
+        ("host.claude-code.not-in-root", "not-a-plugin/skills/b/SKILL.md", None)]
+
+
 def test_copilot_loads_agents_from_a_package_directory(tree):
     root = tree({"pkg/.github/agents/a.agent.md": "---\ndescription: Reviews.\n---\nBody\n",
                  "pkg/.claude/agents/b.agent.md": "---\ndescription: Reviews.\n---\nBody\n"})

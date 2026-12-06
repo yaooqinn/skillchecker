@@ -137,10 +137,22 @@ def _from_above(ctx: Context) -> Iterator[str]:
         yield "/".join(above[i:]) + "/" + ctx.path
 
 
+def _in_plugin(plugin: dict, ctx: Context) -> bool:
+    """The file sits where a plugin loads it: in a directory of the lint root that holds the
+    plugin's `marker` file, at a path that matches the plugin's `roots`."""
+    parts = ctx.path.split("/")
+    return any((ctx.root.joinpath(*parts[:i]) / plugin["marker"]).is_file()
+               and matches("/".join(parts[i:]), tuple(plugin["roots"]))
+               for i in range(len(parts)))
+
+
 def check_in_root(check: dict, ctx: Context) -> Iterator[Hit]:
     roots = tuple(check["roots"])
-    if not any(matches(path, roots) for path in _from_above(ctx)):
-        yield None, f"roots {', '.join(roots)}"
+    if any(matches(path, roots) for path in _from_above(ctx)):
+        return
+    if "plugin" in check and _in_plugin(check["plugin"], ctx):
+        return
+    yield None, f"roots {', '.join(roots)}"
 
 
 def check_max_lines(check: dict, ctx: Context) -> Iterator[Hit]:
