@@ -2,7 +2,7 @@
 import json
 import os
 from pathlib import Path
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 import yaml
@@ -31,8 +31,18 @@ def validate(doc: Any, definition: str, where: str) -> None:
     except RecursionError as exc:  # aliases can nest a value past Python's recursion limit
         raise ConfigError(f"{where}: nested too deeply") from exc
     if error is not None:
-        at = ".".join(["$", *map(str, error.absolute_path)])  # json_path fails on a key like 1.5
-        raise ConfigError(f"{where}: {at}: {error.message}")
+        raise ConfigError(f"{where}: {_json_path(doc, error.absolute_path)}: {error.message}")
+
+
+def _json_path(doc: Any, keys: Iterable) -> str:
+    """'$' and the keys to a value: [i] for a list index, ['a.b'] for a key whose text has a
+    dot, .key for any other key. jsonschema's json_path reads a YAML int key as an index and
+    fails on a key like 1.5."""
+    at = "$"
+    for key in keys:
+        at += f"[{key}]" if isinstance(doc, list) else f"[{key!r}]" if "." in str(key) else f".{key}"
+        doc = doc[key]
+    return at
 
 
 def read_text(path: Path, within: Path | None = None) -> str:

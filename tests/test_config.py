@@ -111,6 +111,18 @@ def test_a_malformed_config_exits_2_not_a_crash(tree, capsys, config):
     assert "skillchecker: " in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("config, at", [
+    ('version: 1\nallowed-keys: {"a.b": 5}\n', "$.allowed-keys['a.b']"),  # not a.b nested
+    ("version: 1\nhosts: [spec, 5]\n", "$.hosts[1]"),
+    ("version: 1\nallowed-keys: {1: 5}\n", "$.allowed-keys.1"),  # a key, not an index
+])
+def test_a_config_error_names_the_path_to_the_bad_value(tree, config, at):
+    root = tree({".skillchecker.yaml": config})
+    with pytest.raises(ConfigError) as exc:
+        run(root, ["spec"])
+    assert f": {at}: " in str(exc.value)
+
+
 @pytest.mark.parametrize("schema", [
     # unevaluatedProperties raises its own error; its subschema's errors never surface.
     '{"unevaluatedProperties": {"type": "string", "x-rule": "host.acme.name-type"}}',
