@@ -65,7 +65,7 @@ def test_spec_compatibility_type_and_length_are_separate_rules(tree):
 def test_spec_warns_at_500_lines(tree):
     root = tree({SKILL_A: skill("a", body="x\n" * 495)})  # 4 + 495 = 499 lines
     assert run(root, ["spec"]) == []
-    root = tree({SKILL_A: skill("a", body="x\n" * 496)})  # 500 lines
+    root = tree({SKILL_A: skill("a", body="x\n" * 496)})
     assert found(run(root, ["spec"])) == [("spec.skill-md-max-lines", SKILL_A, 500)]
 
 
