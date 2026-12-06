@@ -73,7 +73,7 @@ escaped.
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: yaooqinn/skillchecker@v0.4.0
+- uses: yaooqinn/skillchecker@v0.5.0
   with:
     paths: .
     hosts: spec,claude-code,copilot
@@ -118,7 +118,7 @@ resources:
     - repository: skillchecker
       type: github
       name: yaooqinn/skillchecker
-      ref: refs/tags/v0.4.0
+      ref: refs/tags/v0.5.0
       endpoint: github  # a GitHub service connection in your project
 
 steps:
@@ -135,7 +135,7 @@ steps:
 | `hosts` | empty | Comma-separated host profiles; empty means the hosts in the config. |
 | `config` | empty | Config file used for every path. |
 | `failOn` | `error` | Fail the step at this severity or higher: `error`, `warning`, `info` or `never`. |
-| `version` | `0.4.0` | The skillchecker version installed from PyPI. |
+| `version` | `0.5.0` | The skillchecker version installed from PyPI. |
 | `pythonVersion` | `3.13` | The Python version `UsePythonVersion@0` selects. |
 
 Without a service connection, copy the template's two steps into your pipeline and replace each
