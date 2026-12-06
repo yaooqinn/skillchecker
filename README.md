@@ -73,7 +73,7 @@ escaped.
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: yaooqinn/skillchecker@v0.2.0
+- uses: yaooqinn/skillchecker@v0.3.0
   with:
     paths: .
     hosts: spec,claude-code,copilot
