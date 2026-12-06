@@ -240,12 +240,18 @@ names are defined under [Method](#method).
   <(curl URL)`, `source <(curl URL)`, `sh -c "$(curl URL)"` and `eval "$(curl URL)"`;
   PowerShell `iwr`/`irm`/`Invoke-WebRequest` of a URL piped to `iex`. The download and the
   pipe are in one command: the text between them holds no `|`, `;`, `&&`, backtick or line
-  break, and is at most 200 characters long (the longest match on any measured set is 141). A
-  shell reads its program from the pipe when it gets no `-c` and no script operand: options
-  without `c` (including `-o <name>` and long options such as `--norc`), then the end of the
-  command, optionally after `-` or `--`, or `-s` followed by arguments. `bash -- reader.sh`
-  runs `reader.sh`, so it is not matched. Python reads its program from the pipe with options
-  other than `-c` and `-m`, optionally followed by `-`.
+  break, and no `&` followed by a blank, which runs the download in the background. An `&`
+  inside a word, as in a URL query or the redirection `2>&1`, is allowed. The bounds are per
+  segment, not for the whole command: the URL starts within 200 characters of `curl`, and the
+  text up to the pipe is at most four segments of up to 200 characters, split at such an `&`
+  (the longest match on any measured set is 141 characters). A shell reads its program from
+  the pipe when it gets no `-c` and no script operand: options without `c` or `n` (including
+  `-o <name>` other than `-o noexec`, and long options such as `--norc` other than
+  `--noexec`), then the end of the command, optionally after `-` or `--`, or `-s` followed by
+  arguments. `bash -- reader.sh` runs `reader.sh`, and `bash -n` only checks the syntax of its
+  input, so neither is matched. Python reads its program from the pipe with single-letter
+  flags other than `-c` and `-m`, optionally followed by `-`; an option with an argument, such
+  as `-X utf8`, is not recognized.
 - **Message:** pipes a download to a shell or Python that runs it without a chance to read it.
 - **Sources:** Hermes `curl_pipe_shell`, `wget_pipe_shell`, `curl_pipe_python`
   ([skills_guard.py#L431-L439](https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skills_guard.py#L431-L439));
@@ -287,29 +293,32 @@ names are defined under [Method](#method).
   read a script operand (`curl URL | bash -- reader.sh`), or the pipe belonged to another
   command of the line (`curl -O URL && cat local.sh | sh`, `curl URL >/dev/null; printf
   done | sh`). The rule now stops at `;`, `&&` and a backtick, and needs the end of the
-  command after `-` or `--`. These are negative controls; they changed no finding on any
-  measured set.
+  command after `-` or `--`. A background command (`curl URL & printf : | sh`) and a syntax
+  check (`curl URL | bash -n`) are not matched either. These are negative controls; they
+  changed no finding on any measured set.
 - **Not matched:** a download to a file followed by a separate run of that file
   (`curl -o i.sh URL && sh i.sh`): a line-level pattern cannot tie the two names together,
-  and the file is there to read. A command longer than 200 characters from `curl` to the
-  pipe. A download piped through another command first (`curl URL | gunzip | sh`), or run
-  through a command substitution in backticks. `iex (irm URL)` and other PowerShell forms
-  without a pipe.
+  and the file is there to read. A command with a segment longer than 200 characters between
+  `curl` and the pipe. A download piped through another command first (`curl URL | gunzip |
+  sh`), or run through a command substitution in backticks. `iex (irm URL)` and other
+  PowerShell forms without a pipe.
 
 ```
-(?i)\b(?:curl|wget)\b(?=[^\n|;`]{0,200}?https?://)(?:[^\n|;&`]{0,200}&(?!&)){0,3}[^\n|;&`]{0,200}\|\s*(?:sudo\s+(?:-\S+\s+){0,4})?(?:\w+=\S*\s+){0,4}(?:(?:/usr)?(?:/local)?/bin/)?(?:env\s+)?(?:(?:bash|sh|zsh|ksh|dash)(?:\s+(?:-(?![a-zA-Z]*c)[a-zA-Z]+|[-+]o\s+\w+|--(?!rcfile\b|init-file\b)[a-z][a-z-]*)){0,8}(?:\s+-(?![a-zA-Z]*c)[a-zA-Z]*s[a-zA-Z]*\b|(?:\s+--?)?\s*(?:$|[;&|)"'`<>#]|\d>))|python[\d.]*(?:\s+-(?![a-zA-Z]*[cm])[a-zA-Z]+){0,8}(?:\s+-(?=\s|$)|\s*(?:$|[;&|)"'`<>#]|\d>)))|\b(?:(?:bash|sh|zsh|ksh|dash)|source)\s+(?:-(?![a-zA-Z]*c)[a-zA-Z]+\s+){0,8}<\(\s*(?:curl|wget)\b(?:(?!<\()[^\n)|;&`]){0,200}?https?://|\b(?:eval|(?:bash|sh|zsh|ksh|dash)\s+-c)\s+[\"']?\$\(\s*(?:curl|wget)\b(?:(?!\$\()[^\n);&`]){0,200}?https?://|\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b(?=[^\n|;`]{0,200}?https?://)(?:[^\n|;&`]{0,200}&(?!&)){0,3}[^\n|;&`]{0,200}\|\s*(?:iex|Invoke-Expression)\b
+(?i)\b(?:curl|wget)\b(?=[^\n|;`]{0,200}?https?://)(?:[^\n|;&`]{0,200}&(?![&\s])){0,3}[^\n|;&`]{0,200}\|\s*(?:sudo\s+(?:-\S+\s+){0,4})?(?:\w+=\S*\s+){0,4}(?:(?:/usr)?(?:/local)?/bin/)?(?:env\s+)?(?:(?:bash|sh|zsh|ksh|dash)(?:\s+(?:-(?![a-zA-Z]*[cn])[a-zA-Z]+|-o\s+(?!noexec\b)\w+|\+o\s+\w+|--(?!rcfile\b|init-file\b|noexec\b)[a-z][a-z-]*)){0,8}(?:\s+-(?![a-zA-Z]*[cn])[a-zA-Z]*s[a-zA-Z]*\b|(?:\s+--?)?\s*(?:$|[;&|)"'`<>#]|\d>))|python[\d.]*(?:\s+-(?![a-zA-Z]*[cm])[a-zA-Z]+){0,8}(?:\s+-(?=\s|$)|\s*(?:$|[;&|)"'`<>#]|\d>)))|\b(?:(?:bash|sh|zsh|ksh|dash)|source)\s+(?:-(?![a-zA-Z]*[cn])[a-zA-Z]+\s+){0,8}<\(\s*(?:curl|wget)\b(?:(?!<\()[^\n)|;&`]){0,200}?https?://|\b(?:eval|(?:bash|sh|zsh|ksh|dash)\s+-c)\s+[\"']?\$\(\s*(?:curl|wget)\b(?:(?!\$\()[^\n);&`]){0,200}?https?://|\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b(?=[^\n|;`]{0,200}?https?://)(?:[^\n|;&`]{0,200}&(?![&\s])){0,3}[^\n|;&`]{0,200}\|\s*(?:iex|Invoke-Expression)\b
 ```
 
 ### security.decode-and-run (warning)
 
 - **Files:** all four kinds.
-- **Matches:** `base64 -d`/`--decode` piped, in the same command (no `|`, `;`, `&&`,
-  backtick or line break between them, and no length limit, since a payload can sit there),
-  to a shell that reads its program from the pipe (as in `download-and-run`, with the same
-  `sudo`, `VAR=value`, path and `env` prefixes), to Python as in `download-and-run`, or to
-  Perl or Node with no program argument or with `-`; `eval "$(... base64 -d ...)"` and
-  `sh -c "$(... base64 -d ...)"`; `exec(` or `eval(` with a call to `b64decode`,
-  `decodebytes` or `atob` inside its parentheses, within 80 characters.
+- **Matches:** `base64 -d`/`--decode` piped, in the same command (no `|`, `;`, `&&`, `&`
+  followed by a blank, backtick or line break between them, and no length limit, since a
+  payload can sit there), to a shell that reads its program from the pipe (as in
+  `download-and-run`, with the same `sudo`, `VAR=value`, path and `env` prefixes), to Python
+  as in `download-and-run`, or to Perl or Node with no program argument or with `-`; `eval
+  "$(... base64 -d ...)"` and `sh -c "$(... base64 -d ...)"`; `exec(` or `eval(` with a call
+  to `b64decode`, `decodebytes` or `atob` inside its parentheses, after at most 80 steps,
+  where a step is one character or one parenthesized group of up to 80 characters (so the
+  text between can be longer than 80 characters).
 - **Message:** runs decoded base64 text, so a reviewer cannot read what runs.
 - **Sources:** Hermes `base64_decode_pipe`
   ([skills_guard.py#L365-L378](https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skills_guard.py#L365-L378));
@@ -331,8 +340,9 @@ names are defined under [Method](#method).
   cells (`` | `base64 -d` | node | ``), a script operand (`bash -- reader.sh`), and an
   `eval(` that closes before the decode call (`print(eval('1+1'), b64decode(data))`, and
   prose such as `Do not call eval(x) or b64decode(y)`). The rule now stops at `|`, `;`,
-  `&&` and a backtick, and the decode call must be inside the parentheses of `exec(` or
-  `eval(`. These are negative controls; they changed no finding on any measured set.
+  `&&`, an `&` followed by a blank and a backtick, and the decode call must be inside the
+  parentheses of `exec(` or `eval(`. A syntax check (`base64 -d x.b64 | bash -n`) is not
+  matched either. These are negative controls; they changed no finding on any measured set.
 - **Not matched:** a decode and a run on different lines (`data = base64.b64decode(...)`,
   then `exec(data)`). A decode piped through another command first
   (`base64 -d | gunzip | sh`), `bash <(... base64 -d)`, and a command substitution in
@@ -342,7 +352,7 @@ names are defined under [Method](#method).
   separators from pipes.
 
 ```
-(?i)\bbase64\s+(?:-[^\s|)]+\s+){0,4}?(?:-[a-z]*d[a-z]*|--decode)\b(?:(?!base64\s+-)[^\n|;&`]|&(?!&))*\|\s*(?:sudo\s+(?:-\S+\s+){0,4})?(?:\w+=\S*\s+){0,4}(?:(?:/usr)?(?:/local)?/bin/)?(?:env\s+)?(?:(?:bash|sh|zsh|ksh|dash)(?:\s+(?:-(?![a-zA-Z]*c)[a-zA-Z]+|[-+]o\s+\w+|--(?!rcfile\b|init-file\b)[a-z][a-z-]*)){0,8}(?:\s+-(?![a-zA-Z]*c)[a-zA-Z]*s[a-zA-Z]*\b|(?:\s+--?)?\s*(?:$|[;&|)"'`<>#]|\d>))|python[\d.]*(?:\s+-(?![a-zA-Z]*[cm])[a-zA-Z]+){0,8}(?:\s+-(?=\s|$)|\s*(?:$|[;&|)"'`<>#]|\d>))|(?:perl|node)(?:\s+-(?=\s|$)|\s*(?:$|[;&|)"'`<>#]|\d>)))|\b(?:eval|(?:bash|sh|zsh|ksh|dash)\s+-c)\s+[\"']?\$\((?:(?!\$\()[^)\n])*?\bbase64\s+(?:-[^\s|)]+\s+){0,4}?(?:-[a-z]*d[a-z]*|--decode)\b|\b(?:exec|eval)\s*\((?:(?!\b(?:exec|eval)\s*\()(?:\([^()\n]{0,80}\)|[^)\n])){0,80}?(?:b64decode|decodebytes|atob)\s*\(
+(?i)\bbase64\s+(?:-[^\s|)]+\s+){0,4}?(?:-[a-z]*d[a-z]*|--decode)\b(?:(?!base64\s+-)[^\n|;&`]|&(?![&\s]))*\|\s*(?:sudo\s+(?:-\S+\s+){0,4})?(?:\w+=\S*\s+){0,4}(?:(?:/usr)?(?:/local)?/bin/)?(?:env\s+)?(?:(?:bash|sh|zsh|ksh|dash)(?:\s+(?:-(?![a-zA-Z]*[cn])[a-zA-Z]+|-o\s+(?!noexec\b)\w+|\+o\s+\w+|--(?!rcfile\b|init-file\b|noexec\b)[a-z][a-z-]*)){0,8}(?:\s+-(?![a-zA-Z]*[cn])[a-zA-Z]*s[a-zA-Z]*\b|(?:\s+--?)?\s*(?:$|[;&|)"'`<>#]|\d>))|python[\d.]*(?:\s+-(?![a-zA-Z]*[cm])[a-zA-Z]+){0,8}(?:\s+-(?=\s|$)|\s*(?:$|[;&|)"'`<>#]|\d>))|(?:perl|node)(?:\s+-(?=\s|$)|\s*(?:$|[;&|)"'`<>#]|\d>)))|\b(?:eval|(?:bash|sh|zsh|ksh|dash)\s+-c)\s+[\"']?\$\((?:(?!\$\()[^)\n])*?\bbase64\s+(?:-[^\s|)]+\s+){0,4}?(?:-[a-z]*d[a-z]*|--decode)\b|\b(?:exec|eval)\s*\((?:(?!\b(?:exec|eval)\s*\()(?:\([^()\n]{0,80}\)|[^)\n])){0,80}?(?:b64decode|decodebytes|atob)\s*\(
 ```
 
 ## Candidates left out
@@ -638,16 +648,19 @@ Anything that needs a model, the network or execution:
 
 - The three rules are `text-absent` checks, which read one line at a time. A pattern split
   across lines, encoded, or built at run time is not seen.
-- Search time is linear in the length of a line. Each scan that could run to the end of a
-  line either has a length bound (200 characters for a download command, 80 for the text
-  between `exec(` and the decode call) or stops where the next match could start, so scans
-  from different starting points do not overlap. Python 3.10, the oldest supported version,
-  has no possessive quantifiers or atomic groups. The test suite lints lines of about 1 MB
-  that repeat the start of a match without completing it, and requires each lint to finish
-  within 2 seconds.
-- Recall is low: 1.9% of the malicious test skills, most of which (728 of 839) are harmful
-  requests in prose. The test split had been read before the last changes to every rule, so
-  this is not an independent estimate.
+- The patterns are built so that search time is linear in the length of a line. Each scan
+  that could run to the end of a line either has a bound per segment (for a download
+  command, up to four segments of up to 200 characters, split at an `&` inside a word; between
+  `exec(` and the decode call, up to 80 steps of one character or one parenthesized group of
+  up to 80 characters) or stops where the next match could start, so scans from different
+  starting points do not overlap. Python 3.10, the oldest supported version, has no
+  possessive quantifiers or atomic groups. The test suite lints lines of about 1 MB that
+  repeat the start of a match, either never completing it or completing it at the end of the
+  line, checks each line's findings and exit status, and requires each lint to finish within
+  2 seconds.
+- Recall is low: 1.9% of the malicious test skills. Most of the malicious skills of this test
+  split (728 of 839) are harmful requests in prose. The test split had been read before the
+  last changes to every rule, so this is not an independent estimate.
 - The default `skill-file` kind is `**/skills/*/**`. In a repository whose root is a single
   skill, with no `skills/` folder above it, only `SKILL.md` is read; the other files of the
   skill (for example `scripts/run.sh`) get no rule, as for the host rules. A repository can

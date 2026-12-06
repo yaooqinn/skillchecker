@@ -305,8 +305,9 @@ written, so it is not an independent estimate. Corpora, method and every rule's 
 [docs/security-rules.md](docs/security-rules.md).
 
 The pack is a lint for risky patterns that a reviewer should see, not a malware detector: a
-pattern split across lines or encoded is not seen, and most malicious skills are harmful
-requests in prose. To detect malicious skills, use a scanner built for it, such as
+pattern split across lines or encoded is not seen, and most malicious skills of that test split
+(728 of 839) are harmful requests in prose. To detect malicious skills, use a scanner built for
+it, such as
 [Cisco skill-scanner](https://github.com/cisco-ai-defense/skill-scanner) with its LLM judge
 (`--use-llm`). Put a vendor installer you trust in the baseline, with a reason; the entry also
 covers an identical copy of the line in the same file.
