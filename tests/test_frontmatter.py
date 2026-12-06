@@ -96,6 +96,11 @@ def test_a_key_merged_from_a_sequence_is_on_the_line_of_the_value_kept(key):
     assert doc.line_of((key,)) == {"first": 3, "second": 4}[doc.frontmatter[key]]
 
 
+def test_a_repeat_in_an_aliased_mapping_is_reported_once_where_it_is_written():
+    doc = parse("---\nbase: &b\n  x: 1\n  x: 2\n<<: *b\nother: *b\nlist: [*b]\n---\n")
+    assert doc.duplicate_keys == ((("base", "x"), 4),)
+
+
 def test_a_merge_key_override_is_not_a_repeat():
     doc = parse("---\nd: &d\n  author: alice\nmetadata:\n  <<: *d\n  author: bob\n---\n")
     assert doc.error is None and doc.duplicate_keys == ()
