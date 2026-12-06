@@ -163,6 +163,15 @@ def test_links_exist_check_ignores_urls_anchors_and_code_fences(tree):
     assert found(run(root, ["spec"])) == [("repo.links", ".agents/skills/a/SKILL.md", 9)]
 
 
+def test_links_exist_skips_a_target_that_decodes_to_an_absolute_path(tree):
+    rules = [{"id": "repo.links", "kinds": ["skill"], "severity": "error", "message": "broken link",
+              "source": "test", "check": {"type": "links-exist"}}]
+    body = "[abs](%2Fno-such-dir%2Fx.md) [rel](no%20such.md)\n"
+    root = tree({".agents/skills/a/SKILL.md": skill("a", body=body),
+                 ".skillchecker.yaml": {"version": 1, "rules": rules}})
+    assert [f.message for f in run(root, ["spec"])] == ["broken link: 'no%20such.md'"]
+
+
 MALFORMED = "---\nname: a\ndescription: a: b\n---\n# A\n"
 UNCLOSED = "---\nname: a\ndescription: Use when x.\n# A\n"
 
