@@ -1,3 +1,5 @@
+import pytest
+
 from helpers import skill
 from skillchecker.cli import main, run
 
@@ -71,3 +73,18 @@ def test_a_large_baseline_applies(tree):
     entries = "".join(f"  - fingerprint: '{i:016x}'\n    reason: r\n" for i in range(4000))
     root = _tree_with_baseline(tree, entries + f"  - fingerprint: {fp}\n    reason: r\n")
     assert run(root, ["spec"]) == []
+
+
+@pytest.mark.parametrize("text, line", [
+    ("<<: {entries: []}\n", None),  # entries from a merge key
+    ("<<:\n  entries:\n    - fingerprint: 0123456789abcdef\n", 3),
+    # YAML keeps the last of two keys: its entries are the ones that count and get reported.
+    ("entries: []\nentries:\n  - fingerprint: 0123456789abcdef\n", 3),
+    ("entries:\n  - fingerprint: 0123456789abcdef\nentries:\n  - fingerprint: 0123456789abcdef\n", 4),
+])
+def test_entries_are_read_and_reported_as_yaml_builds_them(tree, text, line):
+    root = tree({".agents/skills/a/SKILL.md": skill("a"),
+                 ".skillchecker.yaml": {"version": 1, "baseline": "baseline.yaml"},
+                 "baseline.yaml": text})
+    got = [(f.id, f.line) for f in run(root, ["spec"])]
+    assert got == ([] if line is None else [("repo.baseline-reason", line)])

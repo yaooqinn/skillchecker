@@ -27,7 +27,9 @@ def apply(findings: list[Finding], root: Path, path: Path, within: Path | None) 
     # number of entries, and its schema accepts only flat entries, so validation never walks
     # into what an alias expands to.
     node = yaml.compose(text, Loader=PARSERS["pyyaml"])
-    entries = next(v for k, v in node.value if k.value == "entries")
+    # As building `raw` does: expand '<<' merge keys, then the last 'entries' key wins.
+    PARSERS["pyyaml"]("").flatten_mapping(node)
+    entries = [v for k, v in node.value if k.value == "entries"][-1]
     entry_lines = [line_number(text, item.start_mark.index) for item in entries.value]
     lines = split_lines(text)
     reviewed, errors = set(), []
