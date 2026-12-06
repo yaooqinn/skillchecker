@@ -31,7 +31,8 @@ def validate(doc: Any, definition: str, where: str) -> None:
     except RecursionError as exc:  # aliases can nest a value past Python's recursion limit
         raise ConfigError(f"{where}: nested too deeply") from exc
     if error is not None:
-        raise ConfigError(f"{where}: {error.json_path}: {error.message}")
+        at = ".".join(["$", *map(str, error.absolute_path)])  # json_path fails on a key like 1.5
+        raise ConfigError(f"{where}: {at}: {error.message}")
 
 
 def read_text(path: Path, within: Path | None = None) -> str:

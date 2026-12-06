@@ -101,6 +101,8 @@ def test_an_empty_kinds_map_is_a_config_error(tree):
 @pytest.mark.parametrize("config", [
     "version: 1\nbaseline: 2024-02-31\n",  # a date PyYAML cannot build
     "version: 1\nallowed-keys: {1: 5, skill: 3}\n",  # errors under an int and a str key
+    "version: 1\nallowed-keys: {1.5: 5}\n",  # an error under a key that is not a JSON key
+    "version: 1\nallowed-keys: {2024-01-01: 5}\n",
     "version: 1\nhosts: " + "[" * 5000 + "]" * 5000 + "\n",
 ])
 def test_a_malformed_config_exits_2_not_a_crash(tree, capsys, config):
