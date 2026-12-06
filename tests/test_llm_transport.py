@@ -117,6 +117,11 @@ def test_a_certificate_for_another_name_fails_and_is_not_retried(certs, monkeypa
 @needs_openssl
 def test_the_call_deadline_bounds_slow_headers_over_tls(certs, monkeypatch):
     monkeypatch.setenv("SSL_CERT_FILE", str(certs.ca))
+    # RawServer listens on 127.0.0.1 only, and on Windows a refused connect to ::1 (the first
+    # address of localhost there) takes seconds of the deadline.
+    lookup = socket.getaddrinfo
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *args, **kwargs: [
+        address for address in lookup(*args, **kwargs) if address[0] == socket.AF_INET])
     with RawServer(_drip_headers, tls=certs.server) as server:
         started = time.monotonic()
         with pytest.raises(TransportError, match="deadline"):
