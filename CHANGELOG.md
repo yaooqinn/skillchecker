@@ -11,6 +11,8 @@ All notable changes to this project are listed here. The format follows
 - A plugin manifest link that does not resolve, such as one through a missing directory, no
   longer counts as a manifest (#25).
 - A dangling `.git` link no longer stops location matching at its directory (#26).
+- A config error path quotes a key that holds a bracket or a quote, not only one with a dot, so
+  a key such as `team[0]` no longer reads like a list index (#27).
 
 ## [0.3.0] - 2026-12-06
 
