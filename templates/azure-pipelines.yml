@@ -18,7 +18,7 @@ parameters:
   - name: version
     displayName: skillchecker version on PyPI
     type: string
-    default: "0.3.0"
+    default: "0.4.0"
   - name: pythonVersion
     type: string
     default: "3.13"
