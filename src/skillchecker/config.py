@@ -286,10 +286,10 @@ def load_profiles(extra_dirs: list[Path], within: Path | None = None) -> dict[st
 def load_pack(name: str) -> list[dict]:
     """The rules of the shipped rule pack `name`, in the repository rule format. Each id starts
     with '<name>.', so a pack rule never shares an id with a repository rule ('repo.')."""
-    path = PACKS / f"{name}.yaml"
-    if not path.is_file():
-        known = sorted(p.stem for p in PACKS.glob("*.yaml"))
+    known = sorted(p.stem for p in PACKS.glob("*.yaml"))
+    if name not in known:
         raise ConfigError(f"rule-packs: unknown pack '{name}' (known: {known})")
+    path = PACKS / f"{name}.yaml"
     raw = read_yaml(path)
     validate(raw, "pack", str(path))
     stray = [r["id"] for r in raw["rules"] if not r["id"].startswith(f"{name}.")]

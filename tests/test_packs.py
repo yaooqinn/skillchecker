@@ -136,6 +136,8 @@ def test_without_rule_packs_no_pack_rule_runs(tree):
 
 @pytest.mark.parametrize("packs, error", [
     (["nope"], "rule-packs: unknown pack 'nope' (known: ['security'])"),
+    # A name too long to be a file name: still an unknown pack, not an OS error.
+    (["a" * 256], f"rule-packs: unknown pack '{'a' * 256}' (known: ['security'])"),
     (["../hosts/spec/profile"], "$.rule-packs[0]"),
     (["security", "security"], "$.rule-packs: "),
 ])
