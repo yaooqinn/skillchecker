@@ -277,10 +277,10 @@ Usage that the reply does not carry is recorded as unknown, never as zero.
   no jitter. `Retry-After` in ASCII digits or as an HTTP date (always GMT) replaces the backoff. If it asks for more than `--max-wait` (default 120
   seconds), the call fails.
 - **Deadlines.** `--timeout` (default 300 seconds) bounds each socket operation.
-  `--call-deadline` (default 600 seconds) bounds each attempt by wall clock: at the deadline a
-  watchdog shuts down the attempt's socket, which ends a slow connect, proxy tunnel, TLS
-  handshake, status line, header or body, and the attempt counts as a timeout. Only the name
-  lookup is left to the system resolver. `--deadline`
+  `--call-deadline` (default 600 seconds) bounds each attempt by wall clock: every connect and
+  read of the attempt waits at most until the deadline, so a slow connect, proxy tunnel,
+  status line, header or body ends there, and the attempt counts as a timeout. A TLS handshake
+  is bounded per read by `--timeout`, and the name lookup by the system resolver. `--deadline`
   bounds the run: no attempt starts after it, and the run then exits `2`, resumable. The CI
   example also sets a job timeout.
 - **Attempts are what cost.** A retry after a timeout or a `5xx` may be billed twice, and its

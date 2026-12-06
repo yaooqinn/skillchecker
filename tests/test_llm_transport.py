@@ -114,6 +114,18 @@ def test_a_certificate_for_another_name_fails_and_is_not_retried(certs, monkeypa
     assert attempts.sent == 1
 
 
+@needs_openssl
+def test_the_call_deadline_bounds_slow_headers_over_tls(certs, monkeypatch):
+    monkeypatch.setenv("SSL_CERT_FILE", str(certs.ca))
+    with RawServer(_drip_headers, tls=certs.server) as server:
+        started = time.monotonic()
+        with pytest.raises(TransportError, match="deadline"):
+            call(f"https://localhost:{server.port}/v1", monkeypatch, retries=0,
+                 call_deadline=1.0, timeout=5)
+    assert time.monotonic() - started < 3
+    assert server.connections == 1
+
+
 # Redirects
 
 @pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
@@ -377,11 +389,11 @@ def _drip_error_body(connection):
 
 
 def _stall_before_eof(connection):
-    # No Content-Length: the body ends when the connection closes, after the deadline.
+    # No Content-Length: the body ends when the connection closes, long after the deadline.
     connection.sendall(_answer_head() + b"\r\n")
     time.sleep(0.6)
     connection.sendall(json.dumps(recorded("openai-responses/answer")).encode())
-    time.sleep(0.8)
+    time.sleep(4)
 
 
 @pytest.mark.parametrize("serve", [_drip_headers, _drip_error_body, _stall_before_eof],

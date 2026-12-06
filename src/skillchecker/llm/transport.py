@@ -8,10 +8,10 @@ the host; a loopback endpoint uses none. Only connection errors, timeouts and HT
 500, 502, 503, 504 and 529 are retried; a TLS error never is. Every attempt is counted and
 logged before it is sent.
 
-Deadlines: each socket operation has a timeout, and each attempt a wall-clock deadline. At
-the deadline a watchdog shuts down the attempt's sockets, which ends a slow connect, proxy
-tunnel, TLS handshake, status line, header or body; the attempt then counts as a timeout.
-Only the name lookup is outside it: the system resolver bounds that.
+Deadlines: each socket operation has a timeout, and each attempt a wall-clock deadline.
+Every connect and read of the attempt waits at most until the deadline, so a slow connect,
+proxy tunnel, status line, header or body ends there, and the attempt counts as a timeout.
+A TLS handshake is bounded per read, and the name lookup by the system resolver.
 
 Keys come only from environment variables and are kept in a Secret, which never prints, and
 added to a request only as it is built. Every error text from a server or the system passes
@@ -22,7 +22,6 @@ them to a file or to the output scrubs them there.
 """
 import datetime
 import email.utils
-import functools
 import http.client
 import ipaddress
 import json
@@ -90,8 +89,8 @@ class BaseURL:
                              "address")
         loopback = _is_loopback(parts.hostname)
         if parts.scheme == "http" and not loopback:
-            raise SetupError(f"endpoint URL for host {parts.hostname}: http:// is allowed only "
-                             "for localhost, 127.0.0.0/8 and ::1; use https://")
+            raise SetupError("an endpoint URL is http:// only for localhost, 127.0.0.0/8 and "
+                             "::1; use https://")
         return cls(text.rstrip("/"), parts.hostname, loopback)
 
 
@@ -100,11 +99,14 @@ def _visible_ascii(text: str) -> bool:
 
 
 def _split(url: str):
-    """urlsplit, with the port checked; None for a URL it cannot read. The ValueError is not
-    kept: its message can quote the URL."""
+    """urlsplit, with the port and a bracketed host checked (Python before 3.11.4 does not
+    check the host); None for a URL it cannot read. The ValueError is not kept: its message
+    can quote the URL."""
     try:
         parts = urlsplit(url)
         parts.port
+        if "[" in parts.netloc:
+            ipaddress.IPv6Address(parts.hostname or "")
         return parts
     except ValueError:
         return None
@@ -268,64 +270,53 @@ class _Retry(Exception):
         self.retry_after = retry_after
 
 
-class _Watchdog:
-    """Ends an attempt at its wall-clock deadline by shutting down every socket the attempt
-    opened, which wakes a connect, handshake or read blocked on it. It holds a duplicate of
-    each socket, so it never touches a descriptor that was closed and reused meanwhile."""
-
-    def __init__(self, seconds: float):
-        self._fired = False
-        self._stopped = False
-        self._sockets: list[socket.socket] = []
-        self._lock = threading.Lock()
-        self._timer = threading.Timer(seconds, self._fire)
-        self._timer.daemon = True
-        self._timer.start()
-
-    def watch(self, sock: socket.socket) -> None:
-        with self._lock:
-            if self._stopped:
-                return
-            self._sockets.append(sock.dup())
-            if self._fired:
-                _shut(self._sockets[-1])
-
-    def _fire(self) -> None:
-        with self._lock:
-            if self._stopped:
-                return
-            self._fired = True
-            for sock in self._sockets:
-                _shut(sock)
-
-    def stop(self) -> bool:
-        """Stop watching. True if the deadline passed first."""
-        self._timer.cancel()
-        with self._lock:
-            self._stopped = True
-            for sock in self._sockets:
-                sock.close()
-            self._sockets.clear()
-            return self._fired
+# The attempt running in this thread: `end`, its monotonic deadline, and `timeout`, the
+# timeout of each socket operation. A thread-local reaches the TLS socket, which ssl builds
+# from the TCP socket.
+_current = threading.local()
 
 
-def _shut(sock: socket.socket) -> None:
-    try:
-        sock.shutdown(socket.SHUT_RDWR)
-    except OSError:  # not connected yet, or already closed by the peer
-        pass
+def _socket_timeout() -> float | None:
+    """The timeout for the next socket operation: the per-operation timeout, or the time left
+    before the attempt's deadline if that is shorter. TimeoutError once it has passed."""
+    end = getattr(_current, "end", None)
+    if end is None:
+        return None
+    left = end - time.monotonic()
+    if left <= 0:
+        raise TimeoutError("call deadline passed")
+    return min(_current.timeout, left)
 
 
-def _connect(watchdog: _Watchdog, address, timeout, source_address=None) -> socket.socket:
-    """socket.create_connection, but each socket is watched before it connects."""
+class _BoundedReads:
+    """Each read waits at most until the attempt's deadline, so a status line, header or body
+    that arrives a byte at a time still ends there. http.client reads only via recv_into."""
+
+    def recv_into(self, *args, **kwargs):
+        timeout = _socket_timeout()
+        if timeout is not None:
+            self.settimeout(timeout)
+        return super().recv_into(*args, **kwargs)
+
+
+class _Socket(_BoundedReads, socket.socket):
+    pass
+
+
+class _SSLSocket(_BoundedReads, ssl.SSLSocket):
+    pass
+
+
+def _connect(address, timeout, source_address=None) -> socket.socket:
+    """socket.create_connection, with a _Socket whose connect also ends at the deadline."""
     host, port = address
     error = OSError(f"no address found for {host}")
     for family, kind, proto, _, sockaddr in socket.getaddrinfo(host, port, 0,
                                                               socket.SOCK_STREAM):
-        sock = socket.socket(family, kind, proto)
+        sock = _Socket(family, kind, proto)
         try:
-            watchdog.watch(sock)
-            sock.settimeout(timeout)
+            left = _socket_timeout()
+            sock.settimeout(timeout if left is None else left)
             if source_address:
                 sock.bind(source_address)
             sock.connect(sockaddr)
@@ -336,35 +327,36 @@ def _connect(watchdog: _Watchdog, address, timeout, source_address=None) -> sock
     raise error
 
 
-def _watched(connection_class, watchdog: _Watchdog):
-    def make(*args, **kwargs):
-        connection = connection_class(*args, **kwargs)
+class _HTTPConnection(http.client.HTTPConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
         # http.client opens every socket, the proxy's included, through this attribute.
-        connection._create_connection = functools.partial(_connect, watchdog)
-        return connection
-    return make
+        self._create_connection = _connect
+
+
+class _HTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _connect
 
 
 class _Request(urllib.request.Request):
-    """A POST that carries its attempt's watchdog, and the key, added only here."""
+    """A POST that adds the key only as it is built."""
 
-    def __init__(self, url: str, data: bytes, headers: dict, key: Secret | None,
-                 watchdog: _Watchdog):
+    def __init__(self, url: str, data: bytes, headers: dict, key: Secret | None):
         super().__init__(url, data, headers, method="POST")
         if key is not None:
             self.add_header("Authorization", "Bearer " + key.reveal())
-        self.watchdog = watchdog
 
 
 class _HTTPHandler(urllib.request.HTTPHandler):
     def http_open(self, req):
-        return self.do_open(_watched(http.client.HTTPConnection, req.watchdog), req)
+        return self.do_open(_HTTPConnection, req)
 
 
 class _HTTPSHandler(urllib.request.HTTPSHandler):
     def https_open(self, req):
-        return self.do_open(_watched(http.client.HTTPSConnection, req.watchdog), req,
-                            context=self._context)
+        return self.do_open(_HTTPSConnection, req, context=self._context)
 
 
 def _proxy_handler(base: BaseURL) -> urllib.request.ProxyHandler:
@@ -415,11 +407,12 @@ class Transport:
         self._attempts = attempts
         self.policy = policy
         self._sleep = sleep
+        context = ssl.create_default_context()
+        context.sslsocket_class = _SSLSocket
         # Calls go through opener.open, never urlopen(context=...), which builds an opener
         # that follows redirects.
         self._opener = urllib.request.build_opener(
-            _proxy_handler(base), _HTTPHandler(),
-            _HTTPSHandler(context=ssl.create_default_context()), _NoRedirect())
+            _proxy_handler(base), _HTTPHandler(), _HTTPSHandler(context=context), _NoRedirect())
 
     def __repr__(self) -> str:
         return f"Transport({self.base.url!r})"
@@ -448,12 +441,13 @@ class Transport:
         raise TransportError(f"POST {url}: {retry}; gave up after {number} attempts")
 
     def _attempt(self, url: str, data: bytes, headers: dict, key: Secret | None) -> object:
-        watchdog = _Watchdog(self.policy.call_deadline)
+        _current.end = end = time.monotonic() + self.policy.call_deadline
+        _current.timeout = self.policy.timeout
         try:
-            result = self._exchange(_Request(url, data, headers, key, watchdog))
+            result = self._exchange(_Request(url, data, headers, key))
         finally:
-            fired = watchdog.stop()
-        if fired:  # whatever the cut-off socket made of the reply
+            _current.end = None
+        if time.monotonic() >= end:  # whatever the cut-off reads made of the reply
             result = _Retry(f"call deadline of {self.policy.call_deadline:g} seconds passed")
         if isinstance(result, Exception):
             raise result
@@ -465,8 +459,7 @@ class Transport:
         url = request.full_url
         policy = self.policy
         try:
-            response = self._opener.open(request, timeout=min(policy.timeout,
-                                                              policy.call_deadline))
+            response = self._opener.open(request, timeout=policy.timeout)
         except urllib.error.HTTPError as exc:
             return self._status_error(url, exc)
         except urllib.error.URLError as exc:

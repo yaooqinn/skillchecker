@@ -113,8 +113,9 @@ class RawServer:
     a body of the Content-Length it declares) is read, then `serve(connection)` writes the
     reply."""
 
-    def __init__(self, serve):
+    def __init__(self, serve, tls: ssl.SSLContext | None = None):
         self._serve = serve
+        self._tls = tls
         self.connections = 0
         self._stop = threading.Event()
         self._sock = socket.socket()
@@ -137,6 +138,8 @@ class RawServer:
         with connection:
             try:
                 connection.settimeout(10)
+                if self._tls:
+                    connection = self._tls.wrap_socket(connection, server_side=True)
                 head = b""
                 while b"\r\n\r\n" not in head:
                     chunk = connection.recv(65536)
