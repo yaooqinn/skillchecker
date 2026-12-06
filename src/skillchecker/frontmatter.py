@@ -66,8 +66,10 @@ def key_lines(node: yaml.Node | None, line_of: Callable[[yaml.Mark], int],
     """Map each mapping key and sequence item index under `node` to its file line,
     `line_of(mark)`. `key_of` builds a key from its node, as the loader does, so the paths
     match the built value. A key seen twice in one mapping maps to its last line, the value
-    YAML keeps; `repeats` collects every occurrence after the first. Raises Unwalkable on a
-    cycle, an alias bomb or too deep a nesting."""
+    YAML keeps; `repeats` collects every occurrence after the first. The keys of a mapping
+    merged with a '<<' merge key (tag:yaml.org,2002:merge) are keys of the mapping it is merged
+    into, where that mapping's own keys win; a quoted '<<' is an ordinary key. Raises
+    Unwalkable on a cycle, an alias bomb or too deep a nesting."""
     out: dict[KeyPath, int] = {}
     count = 0
 
@@ -79,11 +81,17 @@ def key_lines(node: yaml.Node | None, line_of: Callable[[yaml.Mark], int],
             raise Unwalkable(f"frontmatter expands to over {MAX_NODES:,} nodes through aliases", at)
         if id(n) in ancestors:
             raise Unwalkable("frontmatter has a recursive alias", at)
-        if len(path) > MAX_DEPTH:
+        if len(ancestors) > MAX_DEPTH:  # a merged mapping nests without extending the path
             raise Unwalkable(f"frontmatter nests deeper than {MAX_DEPTH} levels", at)
         inside = ancestors | {id(n)}
         if isinstance(n, yaml.MappingNode):
-            pairs = [(key_of(k), k, v) for k, v in n.value]
+            merges = [(k, v) for k, v in n.value if k.tag == _MERGE]
+            for k, v in merges:
+                for merged in v.value if isinstance(v, yaml.SequenceNode) else [v]:
+                    walk(merged, path, inside, line_of(k.start_mark))
+            if repeats is not None:
+                repeats.extend((path + ("<<",), line_of(k.start_mark)) for k, _ in merges[1:])
+            pairs = [(key_of(k), k, v) for k, v in n.value if k.tag != _MERGE]
             kept = {name: v for name, _, v in pairs}
             seen: set[Hashable] = set()
             for name, k, v in pairs:
@@ -108,7 +116,7 @@ def key_lines(node: yaml.Node | None, line_of: Callable[[yaml.Mark], int],
 def _built_key(loader: yaml.BaseLoader, node: yaml.Node) -> Hashable:
     """A mapping key as `loader` builds it: 1 and true are not '1' and 'true' to PyYAML."""
     if isinstance(node, yaml.ScalarNode):
-        if node.tag in (_MERGE, _VALUE):  # resolved while the mapping is built, not as a value
+        if node.tag == _VALUE:  # resolved while the mapping is built, not as a value
             return node.value
         key = loader.construct_object(node)
         if isinstance(key, Hashable):  # a tag can build a list from a scalar: !!seq abc
@@ -168,8 +176,8 @@ PARSERS = {"pyyaml": _PyYAMLLoader, "strictyaml": _StrictYAMLLoader}
 
 
 def _load(block: str, parser: str) -> tuple[object, dict[KeyPath, int], list[tuple[KeyPath, int]]]:
-    """(value, key lines, repeated keys). Lines come from the nodes before construction:
-    building a value expands '<<' merge keys in place, which would read as repeats."""
+    """(value, key lines, repeated keys). Lines come from the nodes before construction, which
+    replaces '<<' merge keys in them with the merged pairs."""
     loader = PARSERS[parser](block)
     try:
         node = loader.get_single_node()

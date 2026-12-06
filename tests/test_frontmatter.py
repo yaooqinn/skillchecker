@@ -51,6 +51,14 @@ def test_a_repeated_parent_does_not_make_its_children_repeats():
     assert doc.duplicate_keys == ((("metadata",), 4),)
 
 
+def test_a_merge_key_is_not_a_repeat_of_a_quoted_merge_key_and_its_keys_join_the_parent():
+    # PyYAML: unquoted << merges the mapping into its parent; quoted "<<" is an ordinary key.
+    doc = parse('---\n"<<":\n  inner: 1\n<<: {name: a, description: b}\n---\n')
+    assert doc.frontmatter == {"<<": {"inner": 1}, "name": "a", "description": "b"}
+    assert doc.duplicate_keys == ()
+    assert (doc.line_of(("<<", "inner")), doc.line_of(("name",))) == (3, 4)
+
+
 def test_a_key_points_at_the_value_yaml_keeps():
     # PyYAML keeps the last of two equal keys, so a finding on the value belongs there.
     doc = parse("---\nname: a\nname: []\n---\n")
