@@ -45,8 +45,19 @@ runs:
       run: |
         # A private venv: the job's Python may be externally managed (PEP 668). -I keeps the
         # caller's checkout (the working directory) and PYTHON* variables off the import path.
-        py=python
-        command -v python > /dev/null 2>&1 || py=python3
+        # The first of python and python3 that runs Python 3.10 or later: 'python' may be
+        # Python 2, an older Python 3 or a stub that only names a package to install.
+        py=
+        for candidate in python python3; do
+          if "$candidate" -I -c 'import sys; sys.exit(sys.version_info < (3, 10))' > /dev/null 2>&1; then
+            py=$candidate
+            break
+          fi
+        done
+        if [ -z "$py" ]; then
+          echo "::error::skillchecker needs Python 3.10 or later as python or python3"
+          exit 1
+        fi
         venv="$RUNNER_TEMP/skillchecker-venv"
         "$py" -I -m venv --clear "$venv"
         bin="$venv/bin"

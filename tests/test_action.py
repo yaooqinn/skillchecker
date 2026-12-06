@@ -74,6 +74,19 @@ def test_install_uses_python3_when_there_is_no_python(tmp_path):
 
 
 @pytest.mark.skipif(SYSTEM_PYTHON is None, reason="needs python3")
+def test_install_skips_a_python_older_than_3_10(tmp_path):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    old = bindir / "python"  # stands in for Python 2 or 3.9: it cannot run the package
+    old.write_text("#!/bin/sh\necho 'Python 3.9' >&2\nexit 1\n")
+    old.chmod(0o755)
+    (bindir / "python3").symlink_to(SYSTEM_PYTHON)
+    proc = _step("Install skillchecker", tmp_path, {"PATH": f"{bindir}:/usr/bin:/bin"}, tmp_path)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert Path(_installed_python(tmp_path)).exists()
+
+
+@pytest.mark.skipif(SYSTEM_PYTHON is None, reason="needs python3")
 def test_install_replaces_an_existing_environment(tmp_path):
     stale = tmp_path / "runner_temp" / "skillchecker-venv" / "stale.txt"
     stale.parent.mkdir(parents=True)
