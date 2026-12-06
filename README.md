@@ -305,6 +305,13 @@ entry without a reason is an error (`repo.baseline-reason`) and hides nothing.
 - There is no command to write a baseline, and no report of baseline entries that no longer
   match.
 - Each host profile covers one version of the host.
+- Kinds are matched from the lint root only. Linting `.github/agents` or `.claude/agents`
+  itself finds no plain `*.md` agent; lint a directory above it.
+- Location rules match the directory names above the lint root up to the file system root,
+  not the repository root, so a checkout inside another tree's `.agents/skills` folder counts
+  as inside that folder.
+- The `strictyaml` parser mode rejects what strictyaml rejects for flow style, anchors,
+  aliases and tags, but not its other checks, such as sibling mappings indented differently.
 - The `in-root` globs do not model that Codex skips hidden folders, or that Hermes skips a
   `SKILL.md` inside another skill's `references/`, `templates/`, `scripts/` or `assets/`.
 - A Claude Code plugin is recognised by its `.claude-plugin/plugin.json`, at or below the lint
