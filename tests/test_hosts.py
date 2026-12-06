@@ -104,6 +104,14 @@ def test_location_matching_stops_at_the_nearest_directory_holding_git(tree):
         ("host.hermes.not-in-root", "a/SKILL.md", None)]
 
 
+@needs_symlinks
+def test_a_dangling_git_link_does_not_stop_location_matching(tree):
+    # A link to nothing is neither a Git directory nor a worktree's .git file.
+    root = tree({".github/agents/team/bad.md": "---\nname: x\n---\nBody\n"}) / ".github/agents/team"
+    os.symlink(root / "nowhere", root / ".git")
+    assert found(run(root, ["copilot"])) == [("host.copilot.agent-required-field", "bad.md", 1)]
+
+
 def test_codex_and_hermes_check_a_skill_in_a_grouping_folder(tree):
     rel = ".agents/skills/group/a/SKILL.md"
     root = tree({rel: "---\nname: a\n---\n# A\n"})

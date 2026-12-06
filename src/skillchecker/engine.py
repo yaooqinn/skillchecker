@@ -86,7 +86,8 @@ def prefixes(root: Path) -> tuple[str, ...]:
     the Git root: a checkout inside another tree's folder is not in it. Above the root, only
     the names and whether .git exists are used."""
     out, prefix, directory = [""], "", Path(os.path.abspath(root))
-    while not os.path.lexists(directory / ".git") and directory.parent != directory:
+    # exists(), not lexists(): a dangling .git link is neither a Git directory nor a .git file.
+    while not os.path.exists(directory / ".git") and directory.parent != directory:
         prefix = f"{directory.name}/{prefix}"
         out.append(prefix)
         directory = directory.parent
