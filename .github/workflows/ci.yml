@@ -110,6 +110,9 @@ jobs:
           ERRORS: ${{ steps.errors.outputs.exit-code }}
           NO_PYTHON: ${{ steps.no-python.outputs.exit-code }}
           NO_PYTHON_OUTCOME: ${{ steps.no-python.outcome }}
+        # One test per line: bash -e does not stop at a failure before the last && of a list.
         run: |
-          test "$CLEAN" = 0 && test "$ERRORS" = 1
-          test "$NO_PYTHON_OUTCOME" = failure && test "$NO_PYTHON" = 2
+          test "$CLEAN" = 0
+          test "$ERRORS" = 1
+          test "$NO_PYTHON_OUTCOME" = failure
+          test "$NO_PYTHON" = 2
