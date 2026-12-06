@@ -6,6 +6,15 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Internal: the model-call layer `skillchecker.llm`, on the standard library only, from
+  `docs/llm-layer.md`: the `openai-responses`, `openai-chat` and `anthropic` wire formats and
+  their call outcomes, and the transport rules (HTTPS except on loopback, verified TLS, no
+  redirects, a proxy policy, deadlines, retries, a request ceiling, keys from environment
+  variables kept out of every error). No command uses it yet, and `lint` never imports it
+  (#54).
+
 ## [0.5.0] - 2026-12-06
 
 ### Added
