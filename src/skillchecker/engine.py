@@ -14,7 +14,7 @@ from jsonschema import Draft202012Validator, FormatChecker, ValidationError
 
 from .files import discover, file_state, read
 from .frontmatter import Document, parse_bytes
-from .model import Finding, HostProfile, RepoConfig, Rule, Severity
+from .model import Finding, HostProfile, RepoConfig, Rule, Severity, line_anchor
 
 # Check types that read the parsed frontmatter mapping; they cannot run when it does not parse.
 MAPPING_CHECKS = frozenset({"schema", "name-matches-dir", "duplicate-keys", "field-pattern",
@@ -196,8 +196,17 @@ def check_text_absent(check: dict, ctx: Context) -> Iterator[Hit]:
     for number, text in enumerate(ctx.doc.lines, start=1):
         match = pattern.search(text)
         if match:
-            # repr(): an invisible match (a zero-width space, a tab) shows as an escape.
-            yield number, repr(match.group(0))
+            found = match.group(0)
+            if check.get("redact", False):
+                # The match may be a credential: reports leave the file's access boundary. A prefix
+                # is shown only when it is a small part of the match.
+                shown = found[:4] if len(found) >= 12 else ""
+                # Hashed as if unredacted: the hashed line text already holds the match anyway.
+                yield (number, f"{shown + '***'!r} ({len(found)} characters)",
+                       line_anchor(ctx.doc.lines, number, repr(found)))
+            else:
+                # repr(): an invisible match (a zero-width space, a tab) shows as an escape.
+                yield number, repr(found)
 
 
 def check_body_present(check: dict, ctx: Context) -> Iterator[Hit]:

@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 from helpers import needs_symlinks, skill
-from skillchecker.cli import main
+from skillchecker.cli import main, run
+from skillchecker.emit import EMITTERS
 
 
 def _two_roots(tree):
@@ -165,3 +166,70 @@ def test_a_config_error_is_one_line_of_escaped_text(tree, capsys, fmt, start):
     assert main(["lint", str(root), "--hosts", "spec", "--format", fmt]) == 2
     err = capsys.readouterr().err
     assert err.startswith(start) and err.count("\n") == 1, err
+
+
+# Token-shaped, but no real credential format: secret scanners must not flag the test itself.
+FAKE_TOKEN = "skc_FAKE_0123456789abcdefABCDEF"
+
+
+def _token_rule(tree, body=f"key = {FAKE_TOKEN}\n", **check):
+    rules = [{"id": "repo.token", "kinds": ["skill"], "severity": "error", "message": "token",
+              "source": "test", "check": {"type": "text-absent", "pattern": "skc_[A-Za-z0-9_]+",
+                                          **check}}]
+    return tree({".agents/skills/a/SKILL.md": skill("a", body=body),
+                 ".skillchecker.yaml": {"version": 1, "rules": rules}})
+
+
+@pytest.mark.parametrize("token", [FAKE_TOKEN, "skc_FAKE_012"])  # 12: the shortest with a prefix
+@pytest.mark.parametrize("fmt", list(EMITTERS))
+def test_a_redacted_match_is_never_printed(tree, capsys, fmt, token):
+    root = _token_rule(tree, body=f"key = {token}\n", redact=True)
+    assert main(["lint", str(root), "--hosts", "spec", "--format", fmt]) == 1
+    out, err = capsys.readouterr()
+    assert token[4:] not in out + err  # the hidden part, not only the whole token
+    assert f"token: 'skc_***' ({len(token)} characters)" in out
+
+
+@pytest.mark.parametrize("token", ["skc_Q7", "skc_FAKE_01"])
+@pytest.mark.parametrize("fmt", list(EMITTERS))
+def test_a_short_redacted_match_shows_no_characters(tree, capsys, fmt, token):
+    # Four characters of a match shorter than 12 would reveal too much of it.
+    root = _token_rule(tree, body=f"key = {token}\n", redact=True)
+    assert main(["lint", str(root), "--hosts", "spec", "--format", fmt]) == 1
+    out, err = capsys.readouterr()
+    assert "skc_" not in out + err and token[4:] not in out + err
+    assert f"token: '***' ({len(token)} characters)" in out
+
+
+@pytest.mark.parametrize("fmt", list(EMITTERS))
+def test_a_match_is_printed_in_full_without_redact(tree, capsys, fmt):
+    root = _token_rule(tree)
+    assert main(["lint", str(root), "--hosts", "spec", "--format", fmt]) == 1
+    assert f"token: '{FAKE_TOKEN}'" in capsys.readouterr().out
+
+
+def _fingerprint(tree, body=f"key = {FAKE_TOKEN}\n", **check) -> str:
+    [finding] = run(_token_rule(tree, body, **check), ["spec"])
+    return finding.fingerprint
+
+
+def test_a_text_absent_fingerprint_is_unchanged(tree):
+    # Baselines store fingerprints: this one was reviewed before redact existed.
+    assert _fingerprint(tree) == "4ba91a4f3d9db2bb"
+
+
+def test_redacting_a_match_keeps_its_fingerprint(tree):
+    assert _fingerprint(tree, redact=True) == _fingerprint(tree)
+
+
+def test_a_redacted_fingerprint_survives_reruns_and_a_line_shift(tree):
+    first = _fingerprint(tree, redact=True)
+    assert _fingerprint(tree, redact=True) == first
+    assert _fingerprint(tree, body=f"intro\n\nkey = {FAKE_TOKEN}\n", redact=True) == first
+
+
+def test_different_redacted_matches_on_one_line_have_distinct_fingerprints(tree):
+    # Both show as 'skc_***' (13 characters): a baseline entry for one must not hide the other.
+    body = "key = skc_FAKE_AAAA skc_FAKE_BBBB\n"
+    assert _fingerprint(tree, body, pattern="skc_FAKE_AAAA", redact=True) \
+        != _fingerprint(tree, body, pattern="skc_FAKE_BBBB", redact=True)

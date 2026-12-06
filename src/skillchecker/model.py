@@ -48,6 +48,12 @@ class RepoConfig:
     data_root: Path | None = None
 
 
+def line_anchor(lines: list[str], line: int | None, detail: str) -> str:
+    """The fingerprint anchor of a finding by default: the text of its line and its detail."""
+    text = lines[line - 1].strip() if line is not None and line <= len(lines) else ""
+    return f"{text}\0{detail}"
+
+
 @dataclass(frozen=True)
 class Finding:
     id: str
@@ -66,8 +72,7 @@ class Finding:
         the text of the line and the detail. Not the line number, so a baseline entry survives
         edits above the finding; the detail, so two findings on one line stay apart."""
         if anchor is None:
-            text = lines[line - 1].strip() if line is not None and line <= len(lines) else ""
-            anchor = f"{text}\0{detail}"
+            anchor = line_anchor(lines, line, detail)
         # surrogateescape: a POSIX file name may hold bytes that are not UTF-8.
         key = "\0".join((rule.id, path, rule.host, anchor)).encode("utf-8", "surrogateescape")
         digest = hashlib.sha256(key).hexdigest()

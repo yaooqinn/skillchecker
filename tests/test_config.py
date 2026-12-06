@@ -112,6 +112,44 @@ def test_a_sibling_must_be_a_file_name_not_a_path(tree, check):
         run(root, ["spec"])
 
 
+@pytest.mark.parametrize("check, error", [
+    ({"type": "max-lines", "max": 3, "redact": True},
+     "$.rules[0].check: Additional properties are not allowed ('redact' was unexpected)"),
+    ({"type": "text-absent", "pattern": "x", "redact": "true"},
+     "$.rules[0].check.redact: 'true' is not of type 'boolean'"),
+])
+def test_a_config_error_in_a_check_names_the_bad_property(tree, check, error):
+    rule = {"id": "repo.check", "kinds": ["skill"], "severity": "error", "message": "m",
+            "source": "test", "check": check}
+    root = tree({".skillchecker.yaml": {"version": 1, "rules": [rule]}})
+    with pytest.raises(ConfigError) as exc:
+        run(root, ["spec"])
+    assert str(exc.value).endswith(error)
+
+
+def test_an_error_in_one_rule_does_not_hide_a_typo_in_an_earlier_rule(tree):
+    rule = {"id": "repo.check", "kinds": ["skill"], "severity": "error", "message": "m",
+            "source": "test", "check": {"type": "text-absent", "pattern": "x"}}
+    bad = {**rule, "id": "repo.other", "check": {"type": "text-absent", "pattern": "x",
+                                                 "redact": "true"}}
+    root = tree({".skillchecker.yaml": {"version": 1, "rules": [{**rule, "typo": True}, bad]}})
+    with pytest.raises(ConfigError) as exc:
+        run(root, ["spec"])
+    assert "$.rules[0]" in str(exc.value) and "typo" in str(exc.value)
+
+
+def test_validation_does_not_keep_every_error_in_memory(tree):
+    import tracemalloc
+    from skillchecker.config import validate
+    doc = {"version": 1, "allowed-keys": {"skill": [0] * 10000}}
+    tracemalloc.start()
+    with pytest.raises(ConfigError):
+        validate(doc, "config", "c")
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert peak < 8 * 2**20, peak
+
+
 @pytest.mark.parametrize("config", [
     "version: 1\nbaseline: 2024-02-31\n",  # a date PyYAML cannot build
     "version: 1\nallowed-keys: {1: 5, skill: 3}\n",  # errors under an int and a str key

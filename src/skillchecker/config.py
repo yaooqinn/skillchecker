@@ -7,7 +7,7 @@ from typing import Any
 
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
-from jsonschema.exceptions import SchemaError
+from jsonschema.exceptions import SchemaError, ValidationError
 
 from . import files
 from .frontmatter import PARSERS
@@ -26,12 +26,50 @@ def validate(doc: Any, definition: str, where: str) -> None:
     validator = Draft202012Validator({**_META, "$ref": f"#/$defs/{definition}"},
                                      format_checker=FormatChecker())
     try:
-        # By path as text: a YAML mapping may mix int and str keys, which do not compare.
-        error = min(validator.iter_errors(doc), key=lambda e: [str(p) for p in e.path], default=None)
+        error = _first(_causes(validator.iter_errors(doc)))
     except RecursionError as exc:  # aliases can nest a value past Python's recursion limit
         raise ConfigError(f"{where}: nested too deeply") from exc
     if error is not None:
         raise ConfigError(f"{where}: {_json_path(doc, error.absolute_path)}: {error.message}")
+
+
+def _key(error: ValidationError) -> list[str]:
+    # By path as text: a YAML mapping may mix int and str keys, which do not compare.
+    return [str(p) for p in error.path]
+
+
+def _causes(errors: Iterable[ValidationError]) -> list[ValidationError]:
+    """The first other error, and each unevaluatedProperties error no other error sits under.
+
+    unevaluatedProperties also rejects the properties of a subschema that failed at the same
+    object: the other error is the cause. Keeps one other error, not all: a long list of bad
+    items would otherwise hold every error in memory."""
+    first = None
+    under: set[tuple] = set()  # every object path some other error sits at or under
+    unevaluated = []
+    for error in errors:
+        if error.validator == "unevaluatedProperties":
+            unevaluated.append(error)
+            continue
+        path = tuple(error.path)
+        under.update(path[:i] for i in range(len(path) + 1))
+        if first is None or _key(error) < _key(first):
+            first = error
+    return [first] * (first is not None) + [e for e in unevaluated if tuple(e.path) not in under]
+
+
+def _first(errors: Iterable[ValidationError]) -> ValidationError | None:
+    """The error at the first path, or under a oneOf, at the first path of the one branch whose
+    `const` matched (the check type a rule chose), so the error names the bad property."""
+    error = min(errors, key=_key, default=None)
+    if error is not None and error.validator == "oneOf":
+        branches: dict[str | int, list[ValidationError]] = {}
+        for sub in error.context:
+            branches.setdefault(sub.relative_schema_path[0], []).append(sub)
+        chosen = [b for b in branches.values() if all(e.validator != "const" for e in b)]
+        if len(chosen) == 1:
+            return _first(chosen[0])
+    return error
 
 
 def _json_path(doc: Any, keys: Iterable) -> str:
