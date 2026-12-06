@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "required": [
+    "name",
+    "description"
+  ],
+  "x-rule": {
+    "required": "host.vscode.required-field"
+  },
+  "properties": {
+    "name": {
+      "type": "string",
+      "x-rule": "host.vscode.required-field"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "x-rule": "host.vscode.required-field"
+    }
+  }
+}

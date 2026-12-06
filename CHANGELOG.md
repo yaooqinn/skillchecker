@@ -6,6 +6,12 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A `vscode` host for GitHub Copilot in VS Code, from its Agent Skills reference and custom
+  agent file reference: skill and agent roots, skill header fields, and agent field types,
+  targets and the deprecated `infer` (#17).
+
 ### Fixed
 
 - A plugin manifest link that does not resolve, such as one through a missing directory, no

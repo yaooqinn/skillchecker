@@ -461,6 +461,214 @@ def test_codex_trims_agents_md_with_the_unicode_white_space_of_rust_str_trim(tre
     assert found(run(root, ["codex"])) == [("host.codex.agents-md-empty", "d/AGENTS.md", None)]
 
 
+# --- vscode: GitHub Copilot in VS Code ------------------------------------------------------
+
+def test_vscode_loads_skills_from_the_github_claude_and_agents_skill_folders(tree):
+    root = tree({".github/skills/a/SKILL.md": skill("a"), ".claude/skills/b/SKILL.md": skill("b"),
+                 ".agents/skills/c/SKILL.md": skill("c"), "pkg/.github/skills/d/SKILL.md": skill("d"),
+                 "misc/skills/e/SKILL.md": skill("e"), ".github/skills/group/f/SKILL.md": skill("f")})
+    got = sorted((f.id, f.path, f.line, f.severity.value) for f in run(root, ["vscode"]))
+    assert got == [("host.vscode.not-in-root", ".github/skills/group/f/SKILL.md", None, "warning"),
+                   ("host.vscode.not-in-root", "misc/skills/e/SKILL.md", None, "warning")]
+
+
+def test_vscode_needs_a_skill_name_and_description(tree):
+    root = tree({".github/skills/a/SKILL.md": "---\nname: a\n---\n# A\n",
+                 ".github/skills/b/SKILL.md": "---\ndescription: Use when x.\n---\n# B\n"})
+    got = sorted((f.id, f.path, f.line, f.severity.value) for f in run(root, ["vscode"]))
+    assert got == [("host.vscode.required-field", ".github/skills/a/SKILL.md", 1, "error"),
+                   ("host.vscode.required-field", ".github/skills/b/SKILL.md", 1, "error")]
+
+
+def test_vscode_skill_name_and_description_are_non_empty_strings(tree):
+    # A key with a null, empty or non-string value is no name or description.
+    root = tree({".github/skills/a/SKILL.md": "---\nname: [a]\ndescription:\n---\n# A\n",
+                 ".github/skills/b/SKILL.md": "---\nname: b\ndescription: 123\n---\n# B\n",
+                 ".github/skills/c/SKILL.md": "---\nname: c\ndescription: ''\n---\n# C\n",
+                 ".github/skills/d/SKILL.md": "---\nname: on\ndescription: Use when x.\n---\n# D\n"})
+    got = sorted((f.id, f.path, f.line, f.severity.value) for f in run(root, ["vscode"]))
+    assert got == [("host.vscode.required-field", ".github/skills/a/SKILL.md", 2, "error"),
+                   ("host.vscode.required-field", ".github/skills/a/SKILL.md", 3, "error"),
+                   ("host.vscode.required-field", ".github/skills/b/SKILL.md", 3, "error"),
+                   ("host.vscode.required-field", ".github/skills/c/SKILL.md", 3, "error"),
+                   ("host.vscode.required-field", ".github/skills/d/SKILL.md", 2, "error")]
+
+
+def test_vscode_skill_location_finding_names_the_ways_to_add_a_location(tree):
+    root = tree({"misc/skills/e/SKILL.md": skill("e")})
+    [finding] = run(root, ["vscode"])
+    assert "default" in finding.message
+    assert "chat.agentSkillsLocations" in finding.message and "chatSkills" in finding.message
+
+
+def test_vscode_skill_name_holds_only_lowercase_letters_digits_and_hyphens(tree):
+    # Each directory has the skill's name, so only the character rule can fire.
+    names = ["web-test-2", "Web-Test", "web.test", "web_test", "web test"]
+    root = tree({f".github/skills/{n}/SKILL.md": skill(f"'{n}'") for n in names})
+    got = sorted((f.id, f.path, f.line, f.severity.value) for f in run(root, ["vscode"]))
+    assert got == sorted(("host.vscode.name-format", f".github/skills/{n}/SKILL.md", 2, "error")
+                         for n in names[1:])
+
+
+def test_vscode_skill_name_is_at_most_64_characters(tree):
+    ok, long = "a" * 64, "b" * 65
+    root = tree({f".github/skills/{ok}/SKILL.md": skill(ok),
+                 f".github/skills/{long}/SKILL.md": skill(long)})
+    got = [(f.id, f.path, f.line, f.severity.value) for f in run(root, ["vscode"])]
+    assert got == [("host.vscode.name-max-length", f".github/skills/{long}/SKILL.md", 2, "error")]
+
+
+def test_vscode_skill_name_matches_its_directory(tree):
+    root = tree({".github/skills/a/SKILL.md": skill("b")})
+    got = [(f.id, f.line, f.severity.value) for f in run(root, ["vscode"])]
+    assert got == [("host.vscode.name-matches-dir", 2, "error")]
+
+
+def test_vscode_skill_description_is_at_most_1024_characters(tree):
+    root = tree({".github/skills/a/SKILL.md": "---\nname: a\ndescription: " + "x" * 1024 + "\n---\n# A\n",
+                 ".github/skills/b/SKILL.md": "---\nname: b\ndescription: " + "x" * 1025 + "\n---\n# B\n"})
+    got = [(f.id, f.path, f.line, f.severity.value) for f in run(root, ["vscode"])]
+    assert got == [("host.vscode.description-max-length", ".github/skills/b/SKILL.md", 3, "error")]
+
+
+def test_vscode_accepts_every_documented_skill_field(tree):
+    root = tree({".github/skills/a/SKILL.md": skill(
+        "a", "argument-hint: '[test file] [options]'", "user-invocable: false",
+        "disable-model-invocation: true", "context: fork")})
+    assert run(root, ["vscode"]) == []
+
+
+def vsc_agent(*lines: str) -> str:
+    return "---\n" + "\n".join(lines) + "\n---\nReview the changes.\n"
+
+
+def test_vscode_loads_agents_from_the_github_and_claude_agents_folders(tree):
+    body = vsc_agent("description: Reviews.")
+    root = tree({".github/agents/a.agent.md": body, ".github/agents/b.md": body,
+                 ".claude/agents/c.md": body, "pkg/.github/agents/d.agent.md": body,
+                 "misc/e.agent.md": body})
+    got = [(f.id, f.path, f.line, f.severity.value) for f in run(root, ["vscode"])]
+    assert got == [("host.vscode.agent-not-in-root", "misc/e.agent.md", None, "warning")]
+
+
+def test_vscode_agent_location_finding_names_the_setting_that_adds_a_location(tree):
+    root = tree({"misc/e.agent.md": vsc_agent("description: Reviews.")})
+    [finding] = run(root, ["vscode"])
+    assert "default" in finding.message and "chat.agentFilesLocations" in finding.message
+
+
+def test_vscode_agent_description_is_required_by_an_explicit_copilot_target(tree):
+    # Without target the selected harness picks the schema, and Local does not require a
+    # description; only the info finding says that Copilot and the Claude format do.
+    root = tree({".github/agents/a.agent.md": vsc_agent("name: A"),
+                 ".github/agents/b.agent.md": vsc_agent("name: B", "target: github-copilot"),
+                 ".github/agents/c.agent.md": vsc_agent("name: C", "target: vscode"),
+                 ".claude/agents/d.md": vsc_agent("name: d")})
+    got = sorted((f.id, f.path, f.line, f.severity.value) for f in run(root, ["vscode"]))
+    assert got == [("host.vscode.agent-description-harness", ".claude/agents/d.md", 1, "info"),
+                   ("host.vscode.agent-description-harness", ".github/agents/a.agent.md", 1, "info"),
+                   ("host.vscode.agent-description-required", ".github/agents/b.agent.md", 1, "warning")]
+
+
+def test_vscode_accepts_every_documented_agent_field(tree):
+    # Every header field but the deprecated infer, which has a test of its own; then each
+    # target with the fields it accepts; then the Claude agent format in .claude/agents.
+    every = vsc_agent(
+        "name: Reviewer", "description: Reviews changes.", "argument-hint: A change to review",
+        "advancedOptions: {}", "tools: ['read', 'search', 'github/*']", "agents: ['*']",
+        "model: ['model-a', 'model-b']", "model-policy: required", "reasoning-effort: high",
+        "skills: ['review']", "deferred-tool-loading: true", "strict-tools-list: false",
+        "include-custom-instructions: true", "github: {toolsets: [repos], permissions: {}}",
+        "user-invocable: false", "disable-model-invocation: false", "mcp-servers:",
+        "handoffs:", "  - label: Implement", "    agent: agent", "    prompt: Implement the plan.",
+        "    send: false", "    model: Model A (copilot)", "  - {label: Plan, agent: plan, prompt: Plan.}",
+        "hooks: {}")
+    root = tree({".github/agents/every.agent.md": every,
+                 ".github/agents/one.agent.md": vsc_agent("description: Reviews.", "tools: read",
+                                                          "model: model-a", "model-policy: preferred",
+                                                          "mcp-servers: {}"),
+                 ".github/agents/copilot.agent.md": vsc_agent(
+                     "description: Reviews.", "target: github-copilot", "skills: [review]",
+                     "mcp-servers: {}"),
+                 ".github/agents/local.agent.md": vsc_agent(
+                     "target: vscode", "handoffs: []", "agents: []", "argument-hint: A change",
+                     "advancedOptions: {}"),
+                 ".claude/agents/claude.md": vsc_agent(
+                     "name: code-reviewer", "description: Reviews code.", "tools: Read, Grep, Glob, Bash",
+                     "disallowedTools: Write, Edit", "model: sonnet", "permissionMode: plan",
+                     "skills: review", "mcpServers: [github]", "hooks: {}", "memory: project")})
+    assert run(root, ["vscode"]) == []
+
+
+def test_vscode_warns_on_a_documented_agent_field_of_the_wrong_type(tree):
+    values = ["name: [A]", "description: 5", "argument-hint: {a: 1}", "advancedOptions: [x]",
+              "tools: 3", "agents: '*'", "model: [1]", "model-policy: strict",
+              "reasoning-effort: 2", "deferred-tool-loading: 'true'", "strict-tools-list: 1",
+              "include-custom-instructions: maybe", "github: repos", "user-invocable: 'no'",
+              "disable-model-invocation: 0", "target: copilot", "mcp-servers: [a]",
+              "handoffs: {label: x}", "hooks: [a]"]
+    root = tree({".github/agents/a.agent.md": vsc_agent(*values)})
+    got = sorted((f.id, f.line, f.severity.value) for f in run(root, ["vscode"]))
+    assert got == [("host.vscode.agent-field-value", line, "warning")
+                   for line in range(2, 2 + len(values))]
+
+
+def test_vscode_checks_each_handoff_entry(tree):
+    root = tree({".github/agents/a.agent.md": vsc_agent(
+        "description: Plans.", "target: vscode", "handoffs:",
+        "  - {label: Go, agent: agent, prompt: Go.}",
+        "  - {label: Go, agent: agent}",
+        "  - {label: Go, agent: agent, prompt: Go., send: later}",
+        "  - {label: Go, agent: agent, prompt: Go., model: 5}",
+        "  - Go")})
+    got = sorted((f.id, f.line) for f in run(root, ["vscode"]))
+    assert got == [("host.vscode.agent-field-value", line) for line in (6, 7, 8, 9)]
+
+
+def test_vscode_checks_the_github_toolsets_array_and_permissions_map(tree):
+    root = tree({".github/agents/a.agent.md": vsc_agent(
+        "description: Reviews.", "github:", "  toolsets: false", "  permissions: []"),
+                 ".github/agents/b.agent.md": vsc_agent(
+        "description: Reviews.", "github:", "  toolsets: [repos]", "  permissions: {}")})
+    got = sorted((f.id, f.path, f.line, f.severity.value) for f in run(root, ["vscode"]))
+    assert got == [("host.vscode.agent-field-value", ".github/agents/a.agent.md", line, "warning")
+                   for line in (4, 5)]
+
+
+def test_vscode_warns_that_infer_is_deprecated(tree):
+    root = tree({".github/agents/a.agent.md": vsc_agent("description: Reviews.", "infer: false")})
+    got = [(f.id, f.line, f.severity.value) for f in run(root, ["vscode"])]
+    assert got == [("host.vscode.agent-infer-deprecated", 3, "warning")]
+
+
+def test_vscode_warns_on_a_field_the_explicit_target_does_not_accept(tree):
+    root = tree({".github/agents/a.agent.md": vsc_agent(
+        "description: Reviews.", "target: github-copilot", "handoffs: []", "agents: []",
+        "argument-hint: A change", "advancedOptions: {}", "skills: [review]"),
+                 ".github/agents/b.agent.md": vsc_agent(
+        "description: Reviews.", "target: vscode", "skills: [review]", "mcp-servers: {}",
+        "handoffs: []")})
+    got = sorted((f.id, f.path, f.line, f.severity.value) for f in run(root, ["vscode"]))
+    assert got == sorted(
+        [("host.vscode.agent-target-unsupported", ".github/agents/a.agent.md", line, "warning")
+         for line in (4, 5, 6, 7)]
+        + [("host.vscode.agent-target-unsupported", ".github/agents/b.agent.md", line, "warning")
+           for line in (4, 5)])
+
+
+def test_vscode_reports_an_agent_key_in_neither_field_table_as_info(tree):
+    root = tree({".github/agents/a.agent.md": vsc_agent("description: Reviews.", "mode: agent")})
+    got = [(f.id, f.line, f.severity.value) for f in run(root, ["vscode"])]
+    assert got == [("host.vscode.agent-unknown-key", 3, "info")]
+
+
+def test_vscode_does_not_type_agent_skills_which_the_claude_format_shares(tree):
+    # The header table types skills as an array of strings, but the Claude agent format in
+    # .claude/agents gives skills no type, and the two share one agent schema here.
+    root = tree({".claude/agents/a.md": vsc_agent("name: a", "description: Reviews.", "skills: review")})
+    assert run(root, ["vscode"]) == []
+
+
 # --- hermes: the write validator and the advisory linter -------------------------------------
 
 def test_hermes_rejects_on_write_a_description_over_60_and_an_empty_body(tree):

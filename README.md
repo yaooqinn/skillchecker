@@ -149,6 +149,7 @@ script is tested on Linux and macOS with bash; it has not yet run on Azure Pipel
 | `spec` | The [Agent Skills specification](https://agentskills.io/specification) at agentskills/agentskills@83021e2: required fields, field types and lengths, name format, name equal to the directory, known fields only, under 500 lines. Like the reference parser (strictyaml), it reads every YAML scalar as a string and rejects flow style, anchors, aliases, tags and a BOM before the frontmatter. |
 | `claude-code` | The [Claude Code skills docs](https://code.claude.com/docs/en/skills): the `.claude/skills` root, plugin skills and the frontmatter reference. The [subagents docs](https://code.claude.com/docs/en/sub-agents): the `.claude/agents` root and its subfolders, the subagent files Claude Code skips (no name or description, a bad name, frontmatter that is not closed or does not parse), and the frontmatter fields and values; not subagents in a plugin. |
 | `copilot` | [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills) 1.0.121: skill roots, and custom agent roots and fields. |
+| `vscode` | GitHub Copilot in VS Code: the [Agent Skills reference](https://code.visualstudio.com/docs/agents/reference/agent-skills-reference) (skill roots, required non-empty string `name` and `description`, name format and length, name equal to the directory, description length) and the [custom agent file reference](https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference) (agent roots, field types and values, the `github` toolsets array and permissions map, `description` for `target: github-copilot` (info without a `target`), the deprecated `infer`, fields an explicit `target` does not accept). |
 | `codex` | OpenAI Codex CLI 0.166.0, as recorded in the [NVIDIA SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator) v1.3.1 Codex profile: roots, BOM, repeated keys, description rules, ignored fields. For `AGENTS.md`, the Codex 0.174.0 source and the [AGENTS.md guide](https://learn.chatgpt.com/docs/agent-configuration/agents-md): the 32 KiB default size budget, empty files, and an `AGENTS.override.md` in the same folder. |
 | `hermes` | [Hermes Agent](https://github.com/NousResearch/hermes-agent) at caafe5389a: roots, the write-path validator and the advisory linter. |
 
@@ -389,8 +390,19 @@ entry without a reason is an error (`repo.baseline-reason`) and hides nothing.
   fields; those rules are not modeled. A plain `*.md` there is not a file kind either.
 - Each file has one kind, so `.claude/agents/AGENTS.md` gets the agent rules but not the Codex
   `AGENTS.md` rules.
-- Not covered yet: Copilot in VS Code and in the cloud agent, Copilot rules for `SKILL.md`
-  fields and `AGENTS.md`, and skills in user home directories.
+- The `vscode` host checks `.claude/agents` files, which VS Code reads in the Claude agent
+  format, with the same agent schema: it types only the fields both formats share, and does
+  not check the Claude format's own rules, such as its required `name`; a missing
+  `description` there is info, as in a file without `target`. A key that Claude Code
+  documents but VS Code's Claude agent format table does not list gets an info finding.
+- Without `target`, VS Code validates an agent with the schema of the selected harness, which
+  a lint run cannot see, so the `vscode` host reports no field as unsupported. With an
+  explicit `target`, it reports only the fields the reference names as unsupported.
+- The `vscode` host does not model skill or agent locations added by settings
+  (`chat.agentSkillsLocations`, `chat.agentFilesLocations`), by agent plugins or by extensions
+  (`chatSkills`); files there get a location warning that says how VS Code can still load them.
+- Not covered yet: Copilot in the cloud agent, Copilot rules for `SKILL.md` fields and
+  `AGENTS.md`, `*.instructions.md` files, and skills in user home directories.
 
 ## Development
 
