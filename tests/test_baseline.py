@@ -76,7 +76,7 @@ def test_a_large_baseline_applies(tree):
 
 
 @pytest.mark.parametrize("text, line", [
-    ("<<: {entries: []}\n", None),  # entries from a merge key
+    ("<<: {entries: []}\n", None),
     ("<<:\n  entries:\n    - fingerprint: 0123456789abcdef\n", 3),
     # YAML keeps the last of two keys: its entries are the ones that count and get reported.
     ("entries: []\nentries:\n  - fingerprint: 0123456789abcdef\n", 3),

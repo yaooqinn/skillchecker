@@ -270,8 +270,9 @@ a string for one rule, or a map from keyword to rule id, such as
 The profile does not load if the `x-rule` ids in the schema differ from the rules without a
 check, or if a keyword that can fail, such as `type` or `required`, has no `x-rule`. So every
 schema error has an id, a severity and a source, and no rule is dead. A host schema or a
-repository `schema` rule cannot use `$ref` or `$dynamicRef`: each schema is self-contained,
-so a lint run never fetches a file or a URL.
+repository `schema` rule, inline or in a file, cannot use `$ref` or `$dynamicRef`: each schema
+is self-contained, so a lint run never fetches a file or a URL. Schemas use JSON Schema draft
+2020-12; a `$schema` that names another dialect is a config error.
 
 Data files (config, baseline, profiles, schemas) are read as UTF-8 on every platform; one that
 is not UTF-8 stops the run with exit code 2.

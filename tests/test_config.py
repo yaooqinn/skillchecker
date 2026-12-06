@@ -126,3 +126,39 @@ def test_a_subschema_used_only_inside_not_needs_no_x_rule(tree):
               '{"not": {"type": "integer"}, "x-rule": "host.acme.name-type"}}}')
     root = _acme(tree, schema, (".agents/skills/a/SKILL.md", "---\nname: 1\n---\n"))
     assert [(f.id, f.line) for f in run(root, ["acme"])] == [("host.acme.name-type", 2)]
+
+
+def test_a_host_rule_with_an_inline_schema_reference_is_a_config_error(tree):
+    profile = ACME + """      - id: host.acme.inline
+        severity: error
+        message: m
+        source: test
+        check: {type: schema, schema: {properties: {name: {$ref: "#/missing"}}}}
+"""
+    root = tree({"hosts/acme/profile.yaml": profile,
+                 "hosts/acme/skill.schema.json": '{"properties": {"name": {"type": "string", '
+                                                 '"x-rule": "host.acme.name-type"}}}',
+                 ".skillchecker.yaml": {"version": 1, "host-dirs": ["hosts"]},
+                 ".agents/skills/a/SKILL.md": skill("a")})
+    with pytest.raises(ConfigError, match=r"\$ref and \$dynamicRef are not supported"):
+        run(root, ["acme"])
+
+
+def test_a_subschema_in_another_dialect_is_a_config_error(tree):
+    # Another dialect has keywords, such as draft-07 "dependencies", that this check does not
+    # walk, so a reference could hide there.
+    schema = {"properties": {"name": {"$schema": "http://json-schema.org/draft-07/schema#",
+                                      "dependencies": {"x": {"$ref": "#/missing"}}}}}
+    rules = [{"id": "repo.x", "kinds": ["skill"], "severity": "error", "message": "m",
+              "source": "test", "check": {"type": "schema", "schema": schema}}]
+    root = tree({".skillchecker.yaml": {"version": 1, "rules": rules},
+                 ".agents/skills/a/SKILL.md": skill("a")})
+    with pytest.raises(ConfigError, match="draft 2020-12"):
+        run(root, ["spec"])
+
+
+def test_a_host_dir_that_is_not_a_valid_path_exits_2(tree, capsys):
+    root = tree({".agents/skills/a/SKILL.md": skill("a")})
+    (root / ".skillchecker.yaml").write_text('version: 1\nhost-dirs: ["a\\0b"]\n', encoding="utf-8")
+    assert main(["lint", str(root), "--hosts", "spec"]) == 2
+    assert "host-dirs" in capsys.readouterr().err

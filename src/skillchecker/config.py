@@ -114,6 +114,9 @@ def _subschemas(schema: dict, where: str, surfacing: bool = False) -> Iterator[d
     yield from walk(schema, where)
 
 
+_DIALECT = "https://json-schema.org/draft/2020-12/schema"
+
+
 def check_schema(schema: dict, where: str) -> None:
     try:
         Draft202012Validator.check_schema(schema)
@@ -121,8 +124,12 @@ def check_schema(schema: dict, where: str) -> None:
         raise ConfigError(f"{where}: invalid JSON Schema: {exc.message}") from exc
     # A reference could reach a value that is not a schema, or loop, only at lint time; and
     # a lint run must not fetch a file or a URL.
-    if any("$ref" in sub or "$dynamicRef" in sub for sub in _subschemas(schema, where)):
+    subs = list(_subschemas(schema, where))
+    if any("$ref" in sub or "$dynamicRef" in sub for sub in subs):
         raise ConfigError(f"{where}: $ref and $dynamicRef are not supported")
+    # Another dialect brings keywords the walk above does not visit.
+    if any(sub.get("$schema", _DIALECT) != _DIALECT for sub in subs):
+        raise ConfigError(f"{where}: only JSON Schema draft 2020-12 is supported")
 
 
 def check_x_rules(schema: dict, where: str) -> None:
@@ -168,6 +175,9 @@ def load_profile(directory: Path, within: Path | None = None) -> HostProfile:
     kinds = {}
     for kind, spec in raw["kinds"].items():
         rules = tuple(_rule(r, host) for r in spec["rules"])
+        for rule in rules:
+            if rule.check and rule.check["type"] == "schema":
+                check_schema(rule.check["schema"], f"{directory}: rule {rule.id}")
         stray = [r.id for r in rules if not r.id.startswith(prefix)]
         if stray:
             raise ConfigError(f"{directory}: rule ids must start with '{prefix}': {stray}")
@@ -196,7 +206,10 @@ def load_profiles(extra_dirs: list[Path], within: Path | None = None) -> dict[st
     dirs = [(p, None) for p in sorted((DATA / "hosts").iterdir()) if p.is_dir()]
     for extra in extra_dirs:
         # Where a link leads, before listing it: a listing reads the directory.
-        real = os.path.realpath(extra)
+        try:
+            real = os.path.realpath(extra)
+        except ValueError as exc:  # such as a NUL in the path
+            raise ConfigError(f"host-dirs: {extra!r}: {exc}") from exc
         if within is not None and not files.inside(real, os.path.realpath(within)):
             raise ConfigError(f"host-dirs: {extra} is outside the lint root")
         if not extra.is_dir():
