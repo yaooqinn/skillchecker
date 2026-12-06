@@ -104,6 +104,16 @@
     },
     "github": {
       "type": "object",
+      "properties": {
+        "toolsets": {
+          "type": "array",
+          "x-rule": "host.vscode.agent-field-value"
+        },
+        "permissions": {
+          "type": "object",
+          "x-rule": "host.vscode.agent-field-value"
+        }
+      },
       "x-rule": "host.vscode.agent-field-value"
     },
     "user-invocable": {
@@ -209,6 +219,12 @@
             "not": {},
             "x-rule": "host.vscode.agent-target-unsupported"
           }
+        },
+        "required": [
+          "description"
+        ],
+        "x-rule": {
+          "required": "host.vscode.agent-description-required"
         }
       }
     },
@@ -234,13 +250,22 @@
             "x-rule": "host.vscode.agent-target-unsupported"
           }
         }
+      }
+    },
+    {
+      "if": {
+        "not": {
+          "required": [
+            "target"
+          ]
+        }
       },
-      "else": {
+      "then": {
         "required": [
           "description"
         ],
         "x-rule": {
-          "required": "host.vscode.agent-description-required"
+          "required": "host.vscode.agent-description-harness"
         }
       }
     }

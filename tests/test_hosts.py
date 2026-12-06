@@ -423,6 +423,27 @@ def test_vscode_needs_a_skill_name_and_description(tree):
                    ("host.vscode.required-field", ".github/skills/b/SKILL.md", 1, "error")]
 
 
+def test_vscode_skill_name_and_description_are_non_empty_strings(tree):
+    # A key with a null, empty or non-string value is no name or description.
+    root = tree({".github/skills/a/SKILL.md": "---\nname: [a]\ndescription:\n---\n# A\n",
+                 ".github/skills/b/SKILL.md": "---\nname: b\ndescription: 123\n---\n# B\n",
+                 ".github/skills/c/SKILL.md": "---\nname: c\ndescription: ''\n---\n# C\n",
+                 ".github/skills/d/SKILL.md": "---\nname: on\ndescription: Use when x.\n---\n# D\n"})
+    got = sorted((f.id, f.path, f.line, f.severity.value) for f in run(root, ["vscode"]))
+    assert got == [("host.vscode.required-field", ".github/skills/a/SKILL.md", 2, "error"),
+                   ("host.vscode.required-field", ".github/skills/a/SKILL.md", 3, "error"),
+                   ("host.vscode.required-field", ".github/skills/b/SKILL.md", 3, "error"),
+                   ("host.vscode.required-field", ".github/skills/c/SKILL.md", 3, "error"),
+                   ("host.vscode.required-field", ".github/skills/d/SKILL.md", 2, "error")]
+
+
+def test_vscode_skill_location_finding_names_the_ways_to_add_a_location(tree):
+    root = tree({"misc/skills/e/SKILL.md": skill("e")})
+    [finding] = run(root, ["vscode"])
+    assert "default" in finding.message
+    assert "chat.agentSkillsLocations" in finding.message and "chatSkills" in finding.message
+
+
 def test_vscode_skill_name_holds_only_lowercase_letters_digits_and_hyphens(tree):
     # Each directory has the skill's name, so only the character rule can fire.
     names = ["web-test-2", "Web-Test", "web.test", "web_test", "web test"]
@@ -473,12 +494,22 @@ def test_vscode_loads_agents_from_the_github_and_claude_agents_folders(tree):
     assert got == [("host.vscode.agent-not-in-root", "misc/e.agent.md", None, "warning")]
 
 
-def test_vscode_agent_needs_a_description_unless_the_target_is_the_local_schema(tree):
+def test_vscode_agent_location_finding_names_the_setting_that_adds_a_location(tree):
+    root = tree({"misc/e.agent.md": vsc_agent("description: Reviews.")})
+    [finding] = run(root, ["vscode"])
+    assert "default" in finding.message and "chat.agentFilesLocations" in finding.message
+
+
+def test_vscode_agent_description_is_required_by_an_explicit_copilot_target(tree):
+    # Without target the selected harness picks the schema, and Local does not require a
+    # description; only the info finding says that Copilot and the Claude format do.
     root = tree({".github/agents/a.agent.md": vsc_agent("name: A"),
                  ".github/agents/b.agent.md": vsc_agent("name: B", "target: github-copilot"),
-                 ".github/agents/c.agent.md": vsc_agent("name: C", "target: vscode")})
+                 ".github/agents/c.agent.md": vsc_agent("name: C", "target: vscode"),
+                 ".claude/agents/d.md": vsc_agent("name: d")})
     got = sorted((f.id, f.path, f.line, f.severity.value) for f in run(root, ["vscode"]))
-    assert got == [("host.vscode.agent-description-required", ".github/agents/a.agent.md", 1, "warning"),
+    assert got == [("host.vscode.agent-description-harness", ".claude/agents/d.md", 1, "info"),
+                   ("host.vscode.agent-description-harness", ".github/agents/a.agent.md", 1, "info"),
                    ("host.vscode.agent-description-required", ".github/agents/b.agent.md", 1, "warning")]
 
 
@@ -535,6 +566,16 @@ def test_vscode_checks_each_handoff_entry(tree):
         "  - Go")})
     got = sorted((f.id, f.line) for f in run(root, ["vscode"]))
     assert got == [("host.vscode.agent-field-value", line) for line in (6, 7, 8, 9)]
+
+
+def test_vscode_checks_the_github_toolsets_array_and_permissions_map(tree):
+    root = tree({".github/agents/a.agent.md": vsc_agent(
+        "description: Reviews.", "github:", "  toolsets: false", "  permissions: []"),
+                 ".github/agents/b.agent.md": vsc_agent(
+        "description: Reviews.", "github:", "  toolsets: [repos]", "  permissions: {}")})
+    got = sorted((f.id, f.path, f.line, f.severity.value) for f in run(root, ["vscode"]))
+    assert got == [("host.vscode.agent-field-value", ".github/agents/a.agent.md", line, "warning")
+                   for line in (4, 5)]
 
 
 def test_vscode_warns_that_infer_is_deprecated(tree):
