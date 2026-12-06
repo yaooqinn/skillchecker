@@ -21,6 +21,9 @@ kinds:
         source: "https://code.claude.com/docs/en/skills#frontmatter-reference (Claude Code ignores a field it does not recognize without reporting an error)"
   agent:
     schema: agent.schema.json
+    # A subagent in a plugin's agents/ folder follows other rules: it loads without a name or
+    # with YAML that does not parse, and some fields are ignored. Those rules are not modeled.
+    skip-in-plugin: ["agents/**"]
     rules:
       - id: host.claude-code.agent-not-in-root
         severity: warning
@@ -32,14 +35,19 @@ kinds:
         message: Claude Code skips a subagent whose frontmatter is not valid YAML
         source: "https://code.claude.com/docs/en/sub-agents#subagent-files-claude-code-skips (YAML that doesn't parse: Claude Code reads no fields from the file and skips it)"
         check: {type: frontmatter-parses}
+      - id: host.claude-code.agent-frontmatter-closed
+        severity: error
+        message: Claude Code reads no frontmatter without a closing '---', so the file has no name and is not a subagent
+        source: "https://code.claude.com/docs/en/sub-agents#frontmatter-reference (YAML frontmatter between --- markers at the top of the file); https://code.claude.com/docs/en/sub-agents#subagent-files-claude-code-skips (no name: Claude Code treats the file as documentation)"
+        check: {type: frontmatter-closed}
       - id: host.claude-code.agent-name-required
         severity: warning
-        message: Claude Code treats a file without a name as documentation, not as a subagent
-        source: "https://code.claude.com/docs/en/sub-agents#supported-frontmatter-fields (only name and description are required); https://code.claude.com/docs/en/sub-agents#subagent-files-claude-code-skips (no name, or an opening --- that isn't the file's first line: Claude Code treats the file as documentation)"
+        message: Claude Code treats a file without a name (a non-empty string) as documentation, not as a subagent
+        source: "https://code.claude.com/docs/en/sub-agents#supported-frontmatter-fields (only name and description are required; name: a unique identifier such as code-reviewer); https://code.claude.com/docs/en/sub-agents#subagent-files-claude-code-skips (no name, or an opening --- that isn't the file's first line: Claude Code treats the file as documentation)"
       - id: host.claude-code.agent-description-required
         severity: error
-        message: Claude Code skips a subagent that has a name but no description
-        source: "https://code.claude.com/docs/en/sub-agents#supported-frontmatter-fields (only name and description are required); https://code.claude.com/docs/en/sub-agents#subagent-files-claude-code-skips (a name but no description: Claude Code skips the file)"
+        message: Claude Code skips a subagent that has a name but no description (a non-empty string)
+        source: "https://code.claude.com/docs/en/sub-agents#supported-frontmatter-fields (only name and description are required; description: when Claude should delegate to this subagent); https://code.claude.com/docs/en/sub-agents#subagent-files-claude-code-skips (a name but no description: Claude Code skips the file)"
       - id: host.claude-code.agent-name-format
         severity: error
         message: Claude Code skips a subagent whose name starts with '-' or contains ':'
@@ -57,4 +65,4 @@ kinds:
       - id: host.claude-code.agent-field-value
         severity: warning
         message: value not one the Claude Code subagent frontmatter reference documents
-        source: "https://code.claude.com/docs/en/sub-agents#supported-frontmatter-fields (tools and disallowedTools: a comma-separated string or a YAML list; permissionMode, memory, effort, isolation and color: the listed values; autoCompactWindow: a token count of 100000 or more; experimental: a map)"
+        source: "https://code.claude.com/docs/en/sub-agents#supported-frontmatter-fields (tools and disallowedTools: a comma-separated string or a YAML list; permissionMode, memory, effort, isolation and color: the listed values; maxTurns: a number of turns; autoCompactWindow: a token count of 100000 or more; skills: a list of skill names; mcpServers: a list of server names and inline definitions, each with the server name as key and a server config as value; hooks: lifecycle hooks, a map of events; background and omitClaudeMd: set to true; initialPrompt: the first user turn; experimental: a map whose cacheTtl is 5m or 1h, any other value is ignored)"

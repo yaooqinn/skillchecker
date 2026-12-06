@@ -5,6 +5,8 @@
     "severity": {"enum": ["error", "warning", "info"]},
     "coerce": {"enum": ["none", "str", "str-strip", "str-strip-quotes", "strip-nfkc"]},
     "globs": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1},
+    "file-name": {"type": "string", "pattern": "^(?!\\.\\.?$)[^/\\\\]+$",
+                  "$comment": "One path component: a file in the same directory, not a path."},
     "check": {
       "type": "object",
       "required": ["type"],
@@ -45,10 +47,12 @@
         {"properties": {"type": {"const": "bom"}}, "additionalProperties": false},
         {"properties": {"type": {"const": "symlink"}}, "additionalProperties": false},
         {"properties": {"type": {"const": "body-present"}}, "additionalProperties": false},
-        {"properties": {"type": {"const": "text-present"}}, "additionalProperties": false},
-        {"properties": {"type": {"const": "max-bytes"}, "max": {"type": "integer", "minimum": 0}},
+        {"properties": {"type": {"const": "text-present"}, "unless-sibling": {"$ref": "#/$defs/file-name"}},
+         "additionalProperties": false},
+        {"properties": {"type": {"const": "max-bytes"}, "max": {"type": "integer", "minimum": 0},
+                        "unless-sibling": {"$ref": "#/$defs/file-name"}},
          "required": ["max"], "additionalProperties": false},
-        {"properties": {"type": {"const": "sibling-absent"}, "file": {"type": "string", "minLength": 1}},
+        {"properties": {"type": {"const": "sibling-absent"}, "file": {"$ref": "#/$defs/file-name"}},
          "required": ["file"], "additionalProperties": false}
       ]
     },
@@ -87,6 +91,7 @@
             "required": ["rules"],
             "properties": {
               "schema": {"type": "string"},
+              "skip-in-plugin": {"$ref": "#/$defs/globs"},
               "rules": {"type": "array", "items": {"$ref": "#/$defs/rule"}}
             },
             "additionalProperties": false

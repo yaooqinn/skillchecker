@@ -156,13 +156,13 @@ def check_frontmatter_present(check: dict, ctx: Context) -> Iterator[Hit]:
 PLUGIN_MANIFEST = ".claude-plugin/plugin.json"
 
 
-def _in_plugin(roots: tuple[str, ...], ctx: Context) -> bool:
-    """The file sits where a plugin loads it: at a path that matches `roots` below a directory
-    of the lint root that holds PLUGIN_MANIFEST, a regular file inside the root. Only its
-    presence counts, so it is not read."""
-    parts = ctx.path.split("/")
+def _in_plugin(roots: tuple[str, ...], rel: str, root: Path) -> bool:
+    """The file `rel` sits where a plugin loads it: at a path that matches `roots` below a
+    directory of the lint root that holds PLUGIN_MANIFEST, a regular file inside the root. Only
+    its presence counts, so it is not read."""
+    parts = rel.split("/")
     return any(matches("/".join(parts[i:]), roots)
-               and is_file_inside(ctx.root.joinpath(*parts[:i], PLUGIN_MANIFEST), ctx.root)
+               and is_file_inside(root.joinpath(*parts[:i], PLUGIN_MANIFEST), root)
                for i in range(len(parts)))
 
 
@@ -170,7 +170,7 @@ def check_in_root(check: dict, ctx: Context) -> Iterator[Hit]:
     roots = tuple(check["roots"])
     if any(matches(prefix + ctx.path, roots) for prefix in ctx.above):
         return
-    if "plugin-roots" in check and _in_plugin(tuple(check["plugin-roots"]), ctx):
+    if "plugin-roots" in check and _in_plugin(tuple(check["plugin-roots"]), ctx.path, ctx.root):
         return
     yield None, f"roots {', '.join(roots)}"
 
@@ -205,21 +205,39 @@ def check_body_present(check: dict, ctx: Context) -> Iterator[Hit]:
         yield doc.body_line - 1, "nothing after the frontmatter"
 
 
+def _has_sibling(ctx: Context, name: str) -> bool:
+    """A regular file named `name` next to this one, inside the root; it is not read."""
+    return is_file_inside((ctx.root / ctx.path).parent / name, ctx.root)
+
+
+def _shadowed(check: dict, ctx: Context) -> bool:
+    """The host reads the `unless-sibling` file next to this one instead of this file."""
+    return "unless-sibling" in check and _has_sibling(ctx, check["unless-sibling"])
+
+
+# What Rust's str::trim() strips: the Unicode White_Space property
+# (https://doc.rust-lang.org/std/primitive.char.html#method.is_whitespace). Python's
+# str.strip() also strips U+001C-U+001F; neither strips a BOM.
+RUST_WHITESPACE = ("\t\n\v\f\r \x85\xa0\u1680" + "".join(map(chr, range(0x2000, 0x200B)))
+                   + "\u2028\u2029\u202f\u205f\u3000")
+
+
 def check_text_present(check: dict, ctx: Context) -> Iterator[Hit]:
-    """An empty or whitespace-only file. Bytes that are not text have no lines but are not blank."""
-    if ctx.doc.error is None and not "".join(ctx.doc.lines).strip():
+    """An empty or whitespace-only file, as Rust's str::trim() sees it. Bytes that are not text
+    have no lines but are not blank."""
+    if ctx.doc.error is None and not "".join(ctx.doc.lines).strip(RUST_WHITESPACE) \
+            and not _shadowed(check, ctx):
         yield None, "empty or whitespace only"
 
 
 def check_max_bytes(check: dict, ctx: Context) -> Iterator[Hit]:
-    if ctx.size > check["max"]:
+    if ctx.size > check["max"] and not _shadowed(check, ctx):
         # One per file: the anchor is empty, since the size moves with every edit.
         yield None, f"{ctx.size:,} bytes, limit {check['max']:,}", ""
 
 
 def check_sibling_absent(check: dict, ctx: Context) -> Iterator[Hit]:
-    """A regular file named `file` next to this one, inside the root; it is not read."""
-    if is_file_inside((ctx.root / ctx.path).parent / check["file"], ctx.root):
+    if _has_sibling(ctx, check["file"]):
         yield None, f"{check['file']} next to it"
 
 
@@ -429,7 +447,8 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
     findings = [Finding.make(NOT_CHECKED, rel, None, [], reason) for rel, reason in problems]
     for rel, kind, path in files:
         owners: list[Owner] = [(p.host, p.kinds[kind].rules, p.kinds[kind].schema, p.parser)
-                               for p in selected if kind in p.kinds]
+                               for p in selected if kind in p.kinds
+                               and not _in_plugin(p.kinds[kind].skip_in_plugin, rel, root)]
         if config.rules.get(kind):
             owners.append(("repo", config.rules[kind], None, "pyyaml"))
         if not owners:

@@ -3,47 +3,12 @@
   "required": [
     "name"
   ],
-  "x-rule": {
-    "required": "host.claude-code.agent-name-required"
-  },
-  "if": {
-    "required": [
-      "name"
-    ]
-  },
-  "then": {
-    "required": [
-      "description"
-    ],
-    "x-rule": {
-      "required": "host.claude-code.agent-description-required"
-    }
-  },
-  "propertyNames": {
-    "enum": [
-      "name",
-      "description",
-      "tools",
-      "disallowedTools",
-      "model",
-      "permissionMode",
-      "maxTurns",
-      "autoCompactWindow",
-      "skills",
-      "mcpServers",
-      "hooks",
-      "memory",
-      "background",
-      "omitClaudeMd",
-      "effort",
-      "isolation",
-      "color",
-      "initialPrompt",
-      "experimental"
-    ],
-    "x-rule": "host.claude-code.agent-unknown-key"
-  },
   "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "\\S",
+      "x-rule": "host.claude-code.agent-name-required"
+    },
     "tools": {
       "type": [
         "string",
@@ -82,9 +47,43 @@
       ],
       "x-rule": "host.claude-code.agent-field-value"
     },
+    "maxTurns": {
+      "type": "integer",
+      "minimum": 1,
+      "x-rule": "host.claude-code.agent-field-value"
+    },
     "autoCompactWindow": {
       "type": "integer",
       "minimum": 100000,
+      "x-rule": "host.claude-code.agent-field-value"
+    },
+    "skills": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "x-rule": "host.claude-code.agent-field-value"
+      },
+      "x-rule": "host.claude-code.agent-field-value"
+    },
+    "mcpServers": {
+      "type": "array",
+      "items": {
+        "type": [
+          "string",
+          "object"
+        ],
+        "minProperties": 1,
+        "maxProperties": 1,
+        "additionalProperties": {
+          "type": "object",
+          "x-rule": "host.claude-code.agent-field-value"
+        },
+        "x-rule": "host.claude-code.agent-field-value"
+      },
+      "x-rule": "host.claude-code.agent-field-value"
+    },
+    "hooks": {
+      "type": "object",
       "x-rule": "host.claude-code.agent-field-value"
     },
     "memory": {
@@ -93,6 +92,14 @@
         "project",
         "local"
       ],
+      "x-rule": "host.claude-code.agent-field-value"
+    },
+    "background": {
+      "type": "boolean",
+      "x-rule": "host.claude-code.agent-field-value"
+    },
+    "omitClaudeMd": {
+      "type": "boolean",
       "x-rule": "host.claude-code.agent-field-value"
     },
     "effort": {
@@ -124,9 +131,75 @@
       ],
       "x-rule": "host.claude-code.agent-field-value"
     },
+    "initialPrompt": {
+      "type": "string",
+      "x-rule": "host.claude-code.agent-field-value"
+    },
     "experimental": {
       "type": "object",
+      "properties": {
+        "cacheTtl": {
+          "enum": [
+            "5m",
+            "1h"
+          ],
+          "x-rule": "host.claude-code.agent-field-value"
+        }
+      },
       "x-rule": "host.claude-code.agent-field-value"
     }
+  },
+  "x-rule": {
+    "required": "host.claude-code.agent-name-required"
+  },
+  "if": {
+    "required": [
+      "name"
+    ],
+    "properties": {
+      "name": {
+        "type": "string",
+        "pattern": "\\S"
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "description"
+    ],
+    "properties": {
+      "description": {
+        "type": "string",
+        "pattern": "\\S",
+        "x-rule": "host.claude-code.agent-description-required"
+      }
+    },
+    "x-rule": {
+      "required": "host.claude-code.agent-description-required"
+    }
+  },
+  "propertyNames": {
+    "enum": [
+      "name",
+      "description",
+      "tools",
+      "disallowedTools",
+      "model",
+      "permissionMode",
+      "maxTurns",
+      "autoCompactWindow",
+      "skills",
+      "mcpServers",
+      "hooks",
+      "memory",
+      "background",
+      "omitClaudeMd",
+      "effort",
+      "isolation",
+      "color",
+      "initialPrompt",
+      "experimental"
+    ],
+    "x-rule": "host.claude-code.agent-unknown-key"
   }
 }

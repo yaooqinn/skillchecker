@@ -58,13 +58,13 @@ kinds:
       - id: host.codex.agents-md-max-bytes
         severity: warning
         message: Codex truncates AGENTS.md text past project_doc_max_bytes, 32 KiB by default
-        source: "https://learn.chatgpt.com/docs/agent-configuration/agents-md#how-codex-discovers-guidance (Codex stops adding files once the combined size reaches project_doc_max_bytes, 32 KiB by default); https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/config/defaults.toml#L9 (project_doc_max_bytes = 32768); https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/core/src/agents_md.rs#L162-L175 (a file larger than the remaining budget is truncated)"
-        check: {type: max-bytes, max: 32768}
+        source: "https://learn.chatgpt.com/docs/agent-configuration/agents-md#how-codex-discovers-guidance (Codex stops adding files once the combined size reaches project_doc_max_bytes, 32 KiB by default); https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/config/defaults.toml#L9 (project_doc_max_bytes = 32768); https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/core/src/agents_md.rs#L162-L175 (a file larger than the remaining budget is truncated), #L258-L271 (an AGENTS.override.md in the same directory is taken instead, before any file is read)"
+        check: {type: max-bytes, max: 32768, unless-sibling: AGENTS.override.md}
       - id: host.codex.agents-md-empty
         severity: warning
         message: Codex skips an AGENTS.md that is empty or only whitespace
-        source: "https://learn.chatgpt.com/docs/agent-configuration/agents-md#how-codex-discovers-guidance (Codex skips empty files); https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/core/src/agents_md.rs#L177-L188 (only text that is not empty after trim is added)"
-        check: {type: text-present}
+        source: "https://learn.chatgpt.com/docs/agent-configuration/agents-md#how-codex-discovers-guidance (Codex skips empty files); https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/core/src/agents_md.rs#L177-L188 (only text that is not empty after trim is added), #L258-L271 (an AGENTS.override.md in the same directory is taken instead, before any file is read)"
+        check: {type: text-present, unless-sibling: AGENTS.override.md}
       - id: host.codex.agents-md-overridden
         severity: warning
         message: Codex reads AGENTS.override.md instead of this AGENTS.md
