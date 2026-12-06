@@ -10,8 +10,8 @@ python -m venv .venv
 .venv/bin/python -m pytest -q
 ```
 
-It needs Python 3.10 or later on Linux or macOS. All tests must pass before you open a pull
-request.
+It needs Python 3.10 or later on Linux, macOS or Windows; on Windows the venv's programs are in
+`.venv\Scripts` instead of `.venv/bin`. All tests must pass before you open a pull request.
 
 ## Add a host profile or a rule
 

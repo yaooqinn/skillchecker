@@ -46,11 +46,6 @@ runs:
       shell: bash
       run: |
         trap 'status=$?; if [ "$status" -ne 0 ]; then echo "exit-code=2" >> "$GITHUB_OUTPUT"; fi' EXIT
-        # Not tested on Windows, where Python and Git Bash differ in line endings and drives.
-        if [ "$RUNNER_OS" = Windows ]; then
-          echo "::error::skillchecker does not support Windows runners yet"
-          exit 1
-        fi
         # A private venv: the job's Python may be externally managed (PEP 668). -I keeps the
         # caller's checkout (the working directory) and PYTHON* variables off the import path.
         # The first of python and python3 that runs Python 3.10 or later: 'python' may be
@@ -68,8 +63,13 @@ runs:
         fi
         venv="$RUNNER_TEMP/skillchecker-venv"
         "$py" -I -m venv --clear "$venv"
-        "$venv/bin/python" -I -m pip install --disable-pip-version-check --quiet "$GITHUB_ACTION_PATH"
-        echo "SKILLCHECKER_PYTHON=$venv/bin/python" >> "$GITHUB_ENV"
+        # Python on Windows puts the interpreter in Scripts/, not bin/.
+        bin="$venv/bin"
+        if [ -d "$venv/Scripts" ]; then
+          bin="$venv/Scripts"
+        fi
+        "$bin/python" -I -m pip install --disable-pip-version-check --quiet "$GITHUB_ACTION_PATH"
+        echo "SKILLCHECKER_PYTHON=$bin/python" >> "$GITHUB_ENV"
 
     - name: Run skillchecker
       id: run
@@ -81,8 +81,9 @@ runs:
         INPUT_CONFIG: ${{ inputs.config }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
       run: |
-        # Every whitespace-separated word on every line; read stops at the missing NUL.
-        read -r -d '' -a paths <<< "$INPUT_PATHS" || true
+        # Every whitespace-separated word on every line, of LF or CRLF text; read stops at the
+        # missing NUL.
+        IFS=$' \t\r\n' read -r -d '' -a paths <<< "$INPUT_PATHS" || true
         if [ "${#paths[@]}" -eq 0 ]; then
           echo "::error::skillchecker: the paths input is empty"
           echo "exit-code=2" >> "$GITHUB_OUTPUT"
@@ -109,7 +110,8 @@ runs:
         else
           # Other formats print file names and frontmatter text as they are: no line of them
           # may run as a workflow command. stderr joins stdout, so it all comes before resume.
-          token=$("$SKILLCHECKER_PYTHON" -I -c 'import secrets; print(secrets.token_hex(16))')
+          # No newline: Python on Windows ends a line with CRLF, and $(...) keeps the CR.
+          token=$("$SKILLCHECKER_PYTHON" -I -c 'import secrets; print(secrets.token_hex(16), end="")')
           echo "::stop-commands::$token"
           "$SKILLCHECKER_PYTHON" -I -m skillchecker "${args[@]}" -- "${paths[@]}" 2>&1 || status=$?
           echo "::$token::"

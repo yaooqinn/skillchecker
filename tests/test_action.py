@@ -1,5 +1,6 @@
 """The composite action's shell steps, run with bash the way the runner runs them."""
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -24,7 +25,7 @@ def _runs_the_package(python: str | None) -> bool:
 SYSTEM_PYTHON = next(p for p in (shutil.which("python3", path="/usr/bin:/bin"), sys.executable)
                      if _runs_the_package(p))
 
-pytestmark = pytest.mark.skipif(BASH is None or os.name == "nt", reason="needs bash on POSIX")
+pytestmark = pytest.mark.skipif(BASH is None, reason="needs bash")
 
 
 def _step(name: str, tmp_path: Path, env: dict, cwd: Path) -> subprocess.CompletedProcess:
@@ -50,6 +51,17 @@ def _bin_with(tmp_path: Path, **links: str) -> str:
     return f"{bindir}:/usr/bin:/bin"
 
 
+def _path_with_python(tmp_path: Path) -> str:
+    """A PATH whose python is SYSTEM_PYTHON."""
+    if os.name == "nt":  # a Windows PATH: the directory that holds python.exe
+        return str(Path(SYSTEM_PYTHON).parent)
+    return _bin_with(tmp_path, python=SYSTEM_PYTHON)
+
+
+posix_stubs = pytest.mark.skipif(os.name == "nt", reason="stub interpreters are POSIX shell "
+                                                         "scripts and links on a POSIX PATH")
+
+
 def _installed_python(tmp_path: Path) -> str:
     env = dict(line.split("=", 1) for line in (tmp_path / "github_env").read_text().splitlines())
     return env["SKILLCHECKER_PYTHON"]
@@ -61,7 +73,7 @@ def test_install_ignores_modules_in_the_working_directory(tmp_path):
     for module in ("venv", "pip"):
         (work / f"{module}.py").write_text(
             f"open({str(tmp_path / 'hijacked')!r}, 'w').write('{module}')\nraise SystemExit(3)\n")
-    proc = _step("Install skillchecker", tmp_path, {"PATH": _bin_with(tmp_path, python=SYSTEM_PYTHON)}, work)
+    proc = _step("Install skillchecker", tmp_path, {"PATH": _path_with_python(tmp_path)}, work)
     assert proc.returncode == 0, proc.stderr
     assert not (tmp_path / "hijacked").exists()
     version = subprocess.run([_installed_python(tmp_path), "-m", "skillchecker", "lint", "--help"],
@@ -69,6 +81,7 @@ def test_install_ignores_modules_in_the_working_directory(tmp_path):
     assert version.returncode == 0
 
 
+@posix_stubs
 def test_install_uses_python3_when_there_is_no_python(tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()
@@ -80,6 +93,7 @@ def test_install_uses_python3_when_there_is_no_python(tmp_path):
     assert Path(_installed_python(tmp_path)).exists()
 
 
+@posix_stubs
 def test_install_skips_a_python_older_than_3_10(tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()
@@ -96,21 +110,13 @@ def test_install_replaces_an_existing_environment(tmp_path):
     stale = tmp_path / "runner_temp" / "skillchecker-venv" / "stale.txt"
     stale.parent.mkdir(parents=True)
     stale.write_text("from an earlier run\n")
-    proc = _step("Install skillchecker", tmp_path, {"PATH": _bin_with(tmp_path, python=SYSTEM_PYTHON)},
+    proc = _step("Install skillchecker", tmp_path, {"PATH": _path_with_python(tmp_path)},
                  tmp_path)
     assert proc.returncode == 0, proc.stderr
     assert not stale.exists()
 
 
-def test_install_stops_on_a_windows_runner(tmp_path):
-    proc = _step("Install skillchecker", tmp_path, {"PATH": os.environ["PATH"], "RUNNER_OS": "Windows"},
-                 tmp_path)
-    assert proc.returncode == 1
-    assert proc.stdout == "::error::skillchecker does not support Windows runners yet\n"
-    assert (tmp_path / "github_env").read_text() == ""
-    assert (tmp_path / "github_output").read_text() == "exit-code=2\n"
-
-
+@posix_stubs
 def test_install_without_a_usable_python_reports_exit_code_2(tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()
@@ -124,6 +130,7 @@ def test_install_without_a_usable_python_reports_exit_code_2(tmp_path):
     assert (tmp_path / "github_output").read_text() == "exit-code=2\n"
 
 
+@posix_stubs
 def test_install_failure_after_python_selection_reports_exit_code_2(tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()
@@ -136,8 +143,8 @@ def test_install_failure_after_python_selection_reports_exit_code_2(tmp_path):
 
 
 def _run(tmp_path: Path, paths: str, cwd: Path = REPO, fmt: str = "text",
-         fail_on: str = "error") -> subprocess.CompletedProcess:
-    env = {"PATH": os.environ["PATH"], "SKILLCHECKER_PYTHON": sys.executable,
+         fail_on: str = "error", python: str = sys.executable) -> subprocess.CompletedProcess:
+    env = {"PATH": os.environ["PATH"], "SKILLCHECKER_PYTHON": python,
            "INPUT_PATHS": paths, "INPUT_HOSTS": "spec", "INPUT_FORMAT": fmt,
            "INPUT_CONFIG": "", "INPUT_FAIL_ON": fail_on}
     return _step("Run skillchecker", tmp_path, env, cwd)
@@ -148,6 +155,12 @@ def test_run_lints_every_path_of_a_multiline_input(tmp_path):
     assert proc.returncode == 1, proc.stderr
     assert "tests/fixtures/repo/.agents/skills/" in proc.stdout
     assert "exit-code=1" in (tmp_path / "github_output").read_text()
+
+
+def test_run_splits_a_multiline_input_with_crlf_line_ends(tmp_path):
+    proc = _run(tmp_path, "tests/fixtures/clean\r\ntests/fixtures/repo\r\n")
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "tests/fixtures/repo/.agents/skills/" in proc.stdout
 
 
 def test_run_treats_paths_as_paths_not_options(tmp_path):
@@ -168,8 +181,26 @@ def test_a_clean_tree_passes_through_the_run_step(tmp_path):
     assert "exit-code=0" in (tmp_path / "github_output").read_text()
 
 
-def test_run_stops_workflow_commands_around_output_that_is_not_annotations(tmp_path):
-    proc = _run(tmp_path, "tests/fixtures/repo")
+def _crlf_python(tmp_path: Path) -> str:
+    """An interpreter that ends lines with CRLF, as Python on Windows does on a pipe."""
+    if os.name == "nt":
+        return sys.executable
+    script = tmp_path / "crlf.py"
+    script.write_text("import subprocess, sys\n"
+                      "proc = subprocess.run([sys.executable, *sys.argv[1:]], stdout=subprocess.PIPE)\n"
+                      "sys.stdout.buffer.write(proc.stdout.replace(b'\\n', b'\\r\\n'))\n"
+                      "sys.exit(proc.returncode)\n")
+    # A shell wrapper, not a '#!' line: the kernel splits a '#!' line at a space in the path.
+    wrapper = tmp_path / "crlf-python"
+    wrapper.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(script))} "$@"\n')
+    wrapper.chmod(0o755)
+    return str(wrapper)
+
+
+@pytest.mark.parametrize("line_end", ["LF", "CRLF"])
+def test_run_stops_workflow_commands_around_output_that_is_not_annotations(tmp_path, line_end):
+    python = _crlf_python(tmp_path) if line_end == "CRLF" else sys.executable
+    proc = _run(tmp_path, "tests/fixtures/repo", python=python)
     first, *body, last = proc.stdout.splitlines()
     token = first.removeprefix("::stop-commands::")
     assert first.startswith("::stop-commands::") and len(token) >= 32

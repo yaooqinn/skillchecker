@@ -1,7 +1,7 @@
 """Host rule data checked against its cited sources, one test per behaviour."""
 import os
 
-from helpers import skill
+from helpers import needs_symlinks, skill
 from skillchecker.cli import run
 
 
@@ -117,6 +117,7 @@ def test_codex_does_not_load_a_skill_below_its_scan_depth(tree):
     assert found(run(root, ["codex"])) == [("host.codex.not-in-root", rel, None)]
 
 
+@needs_symlinks
 def test_codex_skips_a_linked_skill_md_but_follows_a_linked_folder(tree):
     root = tree({"shared/a.md": skill("a"), "shared/b/SKILL.md": skill("b")})
     (root / ".agents/skills/a").mkdir(parents=True)
@@ -152,6 +153,7 @@ def test_claude_code_finds_a_plugin_by_a_manifest_it_does_not_read(tree):
     assert run(root, ["claude-code"]) == []
 
 
+@needs_symlinks
 def test_claude_code_reads_a_plugin_manifest_only_inside_the_root(tree):
     base = tree({"outside/plugin.json": '{"name": "p"}\n',
                  "root/plugins/p/skills/a/SKILL.md": skill("a")})

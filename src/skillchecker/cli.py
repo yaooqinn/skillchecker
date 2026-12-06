@@ -56,8 +56,9 @@ def _identities(path: Path) -> list[tuple[int, int]]:
 def _under(root: Path, finding: Finding) -> Finding:
     """Prefix the root as given, so the path is relative to the working directory, as CI
     annotations need. The fingerprint stays root-relative, so a baseline does not depend on it.
-    A baseline next to a shared config is '../' from the root; normpath folds that away."""
-    return replace(finding, path=posixpath.normpath(f"{root.as_posix()}/{finding.path}"))
+    A baseline next to a shared config is '../' from the root; normpath folds that away. One
+    with no path from the root is absolute and stays so."""
+    return replace(finding, path=posixpath.normpath((root / finding.path).as_posix()))
 
 
 def main(argv: list[str] | None = None) -> int:
