@@ -46,3 +46,17 @@ def test_every_parameter_reaches_the_step():
     used = " ".join(str(v) for v in step["env"].values())
     for name in {p["name"] for p in TEMPLATE["parameters"]} - {"pythonVersion"}:
         assert f"parameters.{name}" in used, name
+
+
+def test_the_template_rejects_empty_paths(tmp_path):
+    proc = _step(tmp_path, " \r\n")
+    assert proc.returncode == 2
+    assert "##vso[task.logissue type=error]skillchecker: the paths parameter is empty" in proc.stdout
+
+
+def test_the_template_leaves_other_files_in_the_agent_temp_directory_alone(tmp_path):
+    kept = tmp_path / "skillchecker-venv" / "keep.txt"
+    kept.parent.mkdir()
+    kept.write_text("from another step\n", encoding="utf-8")
+    assert _step(tmp_path, "tests/fixtures/clean").returncode == 0
+    assert kept.exists()

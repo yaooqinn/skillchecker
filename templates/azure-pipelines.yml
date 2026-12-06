@@ -18,7 +18,7 @@ parameters:
   - name: version
     displayName: skillchecker version on PyPI
     type: string
-    default: "0.2.0"
+    default: "0.3.0"
   - name: pythonVersion
     type: string
     default: "3.13"
@@ -30,13 +30,18 @@ steps:
       versionSpec: ${{ parameters.pythonVersion }}
 
   - bash: |
-      set -eu
-      venv="$AGENT_TEMPDIRECTORY/skillchecker-venv"
-      python -I -m venv --clear "$venv"
+      set -e
+      read -r -d '' -a paths <<< "$(printf '%s' "$SC_PATHS" | tr -d '\r')" || true
+      if [ "${#paths[@]}" -eq 0 ]; then
+        echo "##vso[task.logissue type=error]skillchecker: the paths parameter is empty"
+        exit 2
+      fi
+      # A new directory each run: venv --clear would empty whatever a fixed path held.
+      venv=$(mktemp -d "$AGENT_TEMPDIRECTORY/skillchecker-venv.XXXXXX")
+      python -I -m venv "$venv"
       bin="$venv/bin"
       [ -d "$bin" ] || bin="$venv/Scripts"
       "$bin/python" -I -m pip install --disable-pip-version-check --quiet "$SC_PACKAGE"
-      read -r -d '' -a paths <<< "$(printf '%s' "$SC_PATHS" | tr -d '\r')" || true
       args=(lint --format azure --fail-on "$SC_FAIL_ON")
       [ -z "$SC_HOSTS" ] || args+=(--hosts "$SC_HOSTS")
       [ -z "$SC_CONFIG" ] || args+=(--config "$SC_CONFIG")
