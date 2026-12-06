@@ -145,10 +145,16 @@ def test_a_baseline_with_no_path_from_the_root_is_reported_by_its_absolute_path(
         raise ValueError("path is on mount 'D:', start on mount 'C:'")
 
     monkeypatch.setattr(os.path, "relpath", relpath)
-    assert main(["lint", "one", "--config", "ci/.skillchecker.yaml", "--hosts", "spec",
-                 "--format", "json"]) == 1
+    lint = ["lint", "one", "--config", "ci/.skillchecker.yaml", "--hosts", "spec", "--format"]
+    assert main([*lint, "json"]) == 1
     got = [(f["id"], f["path"], f["line"]) for f in json.loads(capsys.readouterr().out)["findings"]]
-    assert got == [("repo.baseline-reason", (Path.cwd() / "ci/baseline.yaml").as_posix(), 2)]
+    baseline = Path.cwd() / "ci/baseline.yaml"
+    assert got == [("repo.baseline-reason", baseline.as_posix(), 2)]
+    # In SARIF an absolute URI, not one relative to the source root.
+    assert main([*lint, "sarif"]) == 1
+    result, = json.loads(capsys.readouterr().out)["runs"][0]["results"]
+    assert result["locations"][0]["physicalLocation"]["artifactLocation"] == {
+        "uri": baseline.as_uri()}
 
 
 @pytest.mark.parametrize("fmt, start", [("text", "skillchecker: "), ("json", "skillchecker: "),
