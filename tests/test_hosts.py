@@ -106,7 +106,6 @@ def test_location_matching_stops_at_the_nearest_directory_holding_git(tree):
 
 @needs_symlinks
 def test_a_dangling_git_link_does_not_stop_location_matching(tree):
-    # A link to nothing is neither a Git directory nor a worktree's .git file.
     root = tree({".github/agents/team/bad.md": "---\nname: x\n---\nBody\n"}) / ".github/agents/team"
     os.symlink(root / "nowhere", root / ".git")
     assert found(run(root, ["copilot"])) == [("host.copilot.agent-required-field", "bad.md", 1)]
@@ -173,7 +172,6 @@ def test_claude_code_reads_a_plugin_manifest_only_inside_the_root(tree):
 
 @needs_symlinks
 def test_claude_code_does_not_count_a_manifest_link_through_a_missing_directory(tree):
-    # The OS cannot open plugin.json: the link passes through `missing`, which does not exist.
     root = tree({"plugins/p/.claude-plugin/valid.json": '{"name": "p"}\n',
                  "plugins/p/skills/a/SKILL.md": skill("a")})
     os.symlink("missing/../valid.json", root / "plugins/p/.claude-plugin/plugin.json")
