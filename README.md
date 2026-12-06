@@ -59,6 +59,12 @@ A JSON finding looks like this (source shortened):
 `line` is `null` when the finding is about the file as a whole, such as a skill in a
 directory the host does not load.
 
+File names and frontmatter text come from the checkout, so text output keeps each finding on
+one line: unprintable characters, such as a newline, print as escapes, and so does a
+CI runner command marker (`##[`, `##vso[`, or `::` at the start of a line). With
+`--format github` or `azure`, a config error is printed as an error command with its text
+escaped.
+
 ## GitHub Action
 
 ```yaml
@@ -83,6 +89,10 @@ Findings show as annotations on the pull request. The step fails when a finding 
 | `fail-on` | `error` | `error`, `warning`, `info` or `never`. |
 | `setup-python` | `true` | Run `actions/setup-python` first. Set `false` if the job already has Python 3.10 or later as `python` or `python3`. |
 | `python-version` | `3.13` | The version `actions/setup-python` installs. |
+
+With a format other than `github`, the action stops workflow commands while the output prints
+(`::stop-commands::` with a random token), so no line of a JSON or SARIF report runs as a
+command.
 
 The step output `exit-code` holds the command line's exit code (`0`, `1` or `2`), so a later
 step can tell findings from bad input.

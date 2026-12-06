@@ -56,3 +56,16 @@ def test_sarif_uri_escapes_characters_that_are_not_part_of_a_path():
     sarif = json.loads(to_sarif([_finding(Severity.ERROR, 1, path="a#b/c d%/SKILL.md")]))
     location = sarif["runs"][0]["results"][0]["locations"][0]["physicalLocation"]
     assert location["artifactLocation"]["uri"] == "a%23b/c%20d%25/SKILL.md"
+
+
+def test_text_and_azure_info_lines_cannot_carry_a_runner_command():
+    # File names and frontmatter text are untrusted: a CI runner reads a line that starts with
+    # '::', or holds '##[' (GitHub) or '##vso[' (Azure) anywhere, as a command.
+    evil = "a\n::error::x\r\x1b[31m ##[warning]y ##vso[task.setvariable variable=v]z"
+    text = to_text([_finding(Severity.ERROR, 4, evil, path="::warning::p/SKILL.md"),
+                    _finding(Severity.WARNING, 1, evil, path=" ::notice::q/SKILL.md")])
+    info = to_azure([_finding(Severity.INFO, 2, evil, path="r##vso[task.complete]/SKILL.md")])
+    assert len(text.splitlines()) == 2 and len(info.splitlines()) == 1
+    for line in (text + info).splitlines():
+        assert not line.lstrip().startswith("::")
+        assert "##[" not in line and "##vso[" not in line and "\x1b" not in line

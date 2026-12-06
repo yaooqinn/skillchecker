@@ -75,6 +75,16 @@ runs:
         [ -z "$INPUT_HOSTS" ] || args+=(--hosts "$INPUT_HOSTS")
         [ -z "$INPUT_CONFIG" ] || args+=(--config "$INPUT_CONFIG")
         status=0
-        "$SKILLCHECKER_PYTHON" -I -m skillchecker "${args[@]}" -- "${paths[@]}" || status=$?
+        if [ "$INPUT_FORMAT" = github ]; then
+          # Annotations are workflow commands with escaped data; so is a config error.
+          "$SKILLCHECKER_PYTHON" -I -m skillchecker "${args[@]}" -- "${paths[@]}" || status=$?
+        else
+          # Other formats print file names and frontmatter text as they are: no line of them
+          # may run as a workflow command. stderr joins stdout, so it all comes before resume.
+          token=$("$SKILLCHECKER_PYTHON" -I -c 'import secrets; print(secrets.token_hex(16))')
+          echo "::stop-commands::$token"
+          "$SKILLCHECKER_PYTHON" -I -m skillchecker "${args[@]}" -- "${paths[@]}" 2>&1 || status=$?
+          echo "::$token::"
+        fi
         echo "exit-code=$status" >> "$GITHUB_OUTPUT"
         exit "$status"

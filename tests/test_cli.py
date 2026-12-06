@@ -89,3 +89,13 @@ def test_a_shared_config_resolves_its_paths_from_its_own_directory(tree, capsys,
                  "--format", "json"]) == 1
     got = [(f["id"], f["path"], f["line"]) for f in json.loads(capsys.readouterr().out)["findings"]]
     assert got == [("repo.baseline-reason", "ci/baseline.yaml", 2)]
+
+
+@pytest.mark.parametrize("fmt, start", [("text", "skillchecker: "), ("json", "skillchecker: "),
+                                        ("github", "::error title=skillchecker::"),
+                                        ("azure", "##vso[task.logissue type=error]")])
+def test_a_config_error_is_one_line_of_escaped_text(tree, capsys, fmt, start):
+    root = tree({".skillchecker.yaml": "version: 1\nhost-dirs: [\"h\\n::warning::injected\"]\n"})
+    assert main(["lint", str(root), "--hosts", "spec", "--format", fmt]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith(start) and err.count("\n") == 1, err

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from . import baseline
 from .config import CONFIG_NAME, ConfigError, load_config, load_profiles
-from .emit import EMITTERS
+from .emit import EMITTERS, azure_error, github_error, plain
 from .engine import lint
 from .model import Finding, Severity
 
@@ -72,7 +72,10 @@ def main(argv: list[str] | None = None) -> int:
         for root in args.paths:
             findings += [_under(root, f) for f in run(root, hosts, args.config)]
     except ConfigError as exc:
-        print(f"skillchecker: {exc}", file=sys.stderr)
+        # The message can quote file names and config text from the checkout.
+        error = {"github": github_error, "azure": azure_error}.get(args.format)
+        print(error(f"skillchecker: {exc}") if error else plain(f"skillchecker: {exc}"),
+              file=sys.stderr)
         return 2
     # A shared config's baseline is read once per root; report each of its findings once.
     findings = sorted({f.sort_key(): f for f in findings}.values(), key=Finding.sort_key)

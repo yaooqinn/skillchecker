@@ -1,5 +1,6 @@
 """Output formats: plain text, JSON, SARIF 2.1.0, GitHub Actions and Azure Pipelines commands."""
 import json
+import re
 from urllib.parse import quote
 
 from .model import Finding, Severity
@@ -7,11 +8,30 @@ from .model import Finding, Severity
 TOOL = "skillchecker"
 
 
+# A CI runner reads '##[name ...]' (GitHub) and '##vso[name ...]' (Azure) anywhere in a line
+# as a command, and a line that starts with '::' (GitHub).
+_RUNNER_COMMAND = re.compile(r"##(?=\[|vso\[)")
+
+
+def plain(text: str) -> str:
+    """Untrusted text (file names, frontmatter) on one line that no CI runner reads as a
+    command: unprintable characters, such as a newline, an escape sequence or a lone surrogate
+    from a file name, become Python escapes, and so does the second '#' of a command marker."""
+    text = "".join(c if c.isprintable() else c.encode("unicode_escape").decode("ascii")
+                   for c in text)
+    return _RUNNER_COMMAND.sub(lambda _: "#\\x23", text)
+
+
+def _line(text: str) -> str:
+    # Only a file name can start a line; './' keeps it a path and stops a '::' command.
+    return "./" + text if text.lstrip().startswith("::") else text
+
+
 def to_text(findings: list[Finding]) -> str:
     out = []
     for f in findings:
         where = f"{f.path}:{f.line}" if f.line is not None else f.path
-        out.append(f"{where}: {f.severity.value} {f.id} [{f.host}] {f.message}")
+        out.append(_line(plain(f"{where}: {f.severity.value} {f.id} [{f.host}] {f.message}")))
     return "".join(line + "\n" for line in out)
 
 
@@ -58,6 +78,10 @@ def _escape(text: str, prop: bool) -> str:
 _GH_COMMAND = {Severity.ERROR: "error", Severity.WARNING: "warning", Severity.INFO: "notice"}
 
 
+def github_error(message: str) -> str:
+    return f"::error title={TOOL}::{_escape(message, False)}"
+
+
 def to_github(findings: list[Finding]) -> str:
     out = []
     for f in findings:
@@ -77,13 +101,17 @@ def _azure_escape(text: str, prop: bool) -> str:
     return text.replace("]", "%5D").replace(";", "%3B") if prop else text
 
 
+def azure_error(message: str) -> str:
+    return f"##vso[task.logissue type=error]{_azure_escape(message, False)}"
+
+
 def to_azure(findings: list[Finding]) -> str:
     out = []
     for f in findings:
         text = _azure_escape(f"[{f.host}] {f.id}: {f.message}", False)
         if f.severity is Severity.INFO:
             # task.logissue takes only error or warning; info stays a plain log line.
-            out.append(f"{f.path}:{f.line or ''}: info {text}")
+            out.append(plain(f"{f.path}:{f.line or ''}: info [{f.host}] {f.id}: {f.message}"))
             continue
         props = [f"type={f.severity.value}", f"sourcepath={_azure_escape(f.path, True)}"]
         if f.line is not None:

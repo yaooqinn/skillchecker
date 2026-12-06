@@ -84,9 +84,9 @@ def test_install_replaces_an_existing_environment(tmp_path):
     assert not stale.exists()
 
 
-def _run(tmp_path: Path, paths: str, cwd: Path = REPO) -> subprocess.CompletedProcess:
+def _run(tmp_path: Path, paths: str, cwd: Path = REPO, fmt: str = "text") -> subprocess.CompletedProcess:
     env = {"PATH": os.environ["PATH"], "SKILLCHECKER_PYTHON": sys.executable,
-           "INPUT_PATHS": paths, "INPUT_HOSTS": "spec", "INPUT_FORMAT": "text",
+           "INPUT_PATHS": paths, "INPUT_HOSTS": "spec", "INPUT_FORMAT": fmt,
            "INPUT_CONFIG": "", "INPUT_FAIL_ON": "error"}
     return _step("Run skillchecker", tmp_path, env, cwd)
 
@@ -101,7 +101,7 @@ def test_run_lints_every_path_of_a_multiline_input(tmp_path):
 def test_run_treats_paths_as_paths_not_options(tmp_path):
     proc = _run(tmp_path, "--help")
     assert proc.returncode == 2
-    assert "not a directory" in proc.stderr and "usage" not in proc.stdout
+    assert "not a directory" in proc.stdout + proc.stderr and "usage" not in proc.stdout
 
 
 def test_run_rejects_empty_paths(tmp_path):
@@ -114,3 +114,18 @@ def test_a_clean_tree_passes_through_the_run_step(tmp_path):
     proc = _run(tmp_path, str(FIXTURES / "clean"), cwd=tmp_path)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "exit-code=0" in (tmp_path / "github_output").read_text()
+
+
+def test_run_stops_workflow_commands_around_output_that_is_not_annotations(tmp_path):
+    proc = _run(tmp_path, "tests/fixtures/repo")
+    first, *body, last = proc.stdout.splitlines()
+    token = first.removeprefix("::stop-commands::")
+    assert first.startswith("::stop-commands::") and len(token) >= 32
+    assert last == f"::{token}::"
+    assert any(line.startswith("tests/fixtures/repo/") for line in body)
+
+
+def test_run_prints_annotations_as_workflow_commands(tmp_path):
+    proc = _run(tmp_path, "tests/fixtures/repo", fmt="github")
+    assert proc.returncode == 1
+    assert all(line.startswith(("::error ", "::warning ", "::notice ")) for line in proc.stdout.splitlines())
