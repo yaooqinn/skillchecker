@@ -1,0 +1,188 @@
+"""Local stand-ins for model providers: an HTTP(S) server on 127.0.0.1 that records each
+request and plays scripted replies, a CONNECT proxy that refuses every tunnel, and test
+certificates made with the openssl command."""
+import http.server
+import json
+import shutil
+import ssl
+import subprocess
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pytest
+
+REPLIES = Path(__file__).resolve().parent / "fixtures" / "llm"
+
+needs_openssl = pytest.mark.skipif(shutil.which("openssl") is None,
+                                   reason="making test certificates needs the openssl command")
+
+
+def recorded(name: str) -> dict:
+    """A recorded provider reply from tests/fixtures/llm, such as 'anthropic/answer'."""
+    return json.loads((REPLIES / f"{name}.json").read_text(encoding="utf-8"))
+
+
+@dataclass
+class Reply:
+    status: int = 200
+    body: bytes | dict = b""
+    headers: dict = field(default_factory=lambda: {"Content-Type": "application/json"})
+    reason: str | None = None
+    drip: float = 0.0  # seconds between body bytes, for a slow body
+
+
+@dataclass
+class Request:
+    method: str
+    path: str
+    headers: dict  # names lower-cased
+    body: bytes
+
+    def json(self):
+        return json.loads(self.body)
+
+
+class Server:
+    """Plays `replies` in order, one per request; a request with no reply left gets a 418,
+    which no client retries."""
+
+    def __init__(self, replies: list[Reply], tls: ssl.SSLContext | None = None):
+        self.replies = list(replies)
+        self.requests: list[Request] = []
+        server = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                server.requests.append(Request(
+                    self.command, self.path, {k.lower(): v for k, v in self.headers.items()},
+                    self.rfile.read(length)))
+                reply = server.replies.pop(0) if server.replies else Reply(418, b"unexpected")
+                body = reply.body if isinstance(reply.body, bytes) else json.dumps(
+                    reply.body).encode()
+                self.send_response(reply.status, reply.reason)
+                for name, value in reply.headers.items():
+                    self.send_header(name, value)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                try:
+                    if reply.drip:
+                        for i in range(len(body)):
+                            self.wfile.write(body[i:i + 1])
+                            self.wfile.flush()
+                            time.sleep(reply.drip)
+                    else:
+                        self.wfile.write(body)
+                except OSError:
+                    pass  # the client gave up on a slow body
+
+            do_GET = do_POST
+
+            def log_message(self, *args):
+                pass
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.httpd.daemon_threads = True
+        if tls:
+            self.httpd.socket = tls.wrap_socket(self.httpd.socket, server_side=True)
+        self.scheme = "https" if tls else "http"
+
+    @property
+    def port(self) -> int:
+        return self.httpd.server_address[1]
+
+    @property
+    def url(self) -> str:
+        return f"{self.scheme}://127.0.0.1:{self.port}"
+
+    def __enter__(self):
+        threading.Thread(target=self.httpd.serve_forever, args=(0.01,), daemon=True).start()
+        return self
+
+    def __exit__(self, *exc):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+class RefusingProxy:
+    """An HTTP proxy that records each CONNECT request and refuses it with a 403."""
+
+    def __init__(self):
+        self.requests: list[Request] = []
+        proxy = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_CONNECT(self):
+                proxy.requests.append(Request(
+                    self.command, self.path, {k.lower(): v for k, v in self.headers.items()},
+                    b""))
+                self.send_response(403)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.httpd.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+
+    def __enter__(self):
+        threading.Thread(target=self.httpd.serve_forever, args=(0.01,), daemon=True).start()
+        return self
+
+    def __exit__(self, *exc):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+_CA = """[req]
+distinguished_name = dn
+x509_extensions = ext
+prompt = no
+[dn]
+CN = skillchecker test CA
+[ext]
+basicConstraints = critical,CA:TRUE
+keyUsage = critical,keyCertSign,cRLSign
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always
+"""
+_LEAF = """[req]
+distinguished_name = dn
+prompt = no
+[dn]
+CN = localhost
+[ext]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature,keyEncipherment
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:localhost
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid
+"""
+
+
+@dataclass(frozen=True)
+class Certs:
+    ca: Path  # the CA certificate a client must trust
+    server: ssl.SSLContext  # serves a certificate for DNS name localhost only, signed by `ca`
+
+
+def make_certs(directory: Path) -> Certs:
+    def openssl(*args):
+        subprocess.run(["openssl", *args], cwd=directory, check=True, capture_output=True)
+
+    (directory / "ca.cnf").write_text(_CA)
+    (directory / "leaf.cnf").write_text(_LEAF)
+    openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-config", "ca.cnf",
+            "-keyout", "ca.key", "-out", "ca.pem")
+    openssl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-config", "leaf.cnf",
+            "-keyout", "leaf.key", "-out", "leaf.csr")
+    openssl("x509", "-req", "-in", "leaf.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
+            "-set_serial", "2", "-days", "2", "-extfile", "leaf.cnf", "-extensions", "ext",
+            "-out", "leaf.pem")
+    server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server.load_cert_chain(directory / "leaf.pem", directory / "leaf.key")
+    return Certs(directory / "ca.pem", server)
