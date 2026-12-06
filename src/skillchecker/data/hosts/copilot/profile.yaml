@@ -1,0 +1,29 @@
+# GitHub Copilot CLI 1.0.121 ('copilot help skills', 'copilot help agents') and the Copilot docs.
+# Neither says what happens to an unknown SKILL.md field, so the skill kind has no key schema;
+# the agents help says any other agent field is ignored with a warning.
+host: copilot
+title: GitHub Copilot CLI 1.0.121
+kinds:
+  skill:
+    rules:
+      - id: host.copilot.not-in-root
+        severity: warning
+        message: Copilot CLI does not load a skill outside .github/skills, .agents/skills or .claude/skills
+        source: "https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills (project skills: .github/skills, .claude/skills or .agents/skills); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/copilot-cli.yaml#L9 (CP-ROOT)"
+        check: {type: in-root, roots: [".github/skills/*/SKILL.md", ".agents/skills/*/SKILL.md", ".claude/skills/*/SKILL.md"]}
+  agent:
+    schema: agent.schema.json
+    rules:
+      - id: host.copilot.agent-not-in-root
+        severity: warning
+        message: Copilot CLI does not load an agent outside .github/agents or .claude/agents
+        source: "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#custom-agent-locations (project agents: .github/agents and .claude/agents)"
+        check: {type: in-root, roots: [".github/agents/**", ".claude/agents/**"]}
+      - id: host.copilot.agent-required-field
+        severity: error
+        message: description is required
+        source: "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#custom-agent-frontmatter-fields (description is required)"
+      - id: host.copilot.agent-unknown-key
+        severity: warning
+        message: key not in the Copilot CLI agent fields; ignored with a warning
+        source: "Copilot CLI 1.0.121 'copilot help agents' (any other field is ignored with a warning); field table https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#custom-agent-frontmatter-fields"

@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "x-rule names the rule (profile.yaml) raised when a keyword in the same subschema fails.",
+  "type": "object",
+  "required": [
+    "name",
+    "description"
+  ],
+  "x-rule": {
+    "required": "spec.required-field"
+  },
+  "propertyNames": {
+    "enum": [
+      "name",
+      "description",
+      "license",
+      "compatibility",
+      "metadata",
+      "allowed-tools"
+    ],
+    "x-rule": "spec.unknown-key"
+  },
+  "properties": {
+    "name": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "x-rule": {
+        "type": "spec.name-type",
+        "maxLength": "spec.name-max-length",
+        "pattern": "spec.name-format"
+      }
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "x-rule": {
+        "type": "spec.description-type",
+        "minLength": "spec.description-empty",
+        "maxLength": "spec.description-max-length"
+      }
+    },
+    "compatibility": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "x-rule": "spec.compatibility-max-length"
+    },
+    "allowed-tools": {"type": "string", "x-rule": "spec.allowed-tools-type"},
+    "metadata": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "x-rule": "spec.metadata-string-map"
+      },
+      "x-rule": "spec.metadata-string-map"
+    }
+  }
+}

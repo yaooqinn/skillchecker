@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "Shapes of the skillchecker data files: host profiles, the repository config and the baseline. Validated at load time so a bad data file fails before any lint runs.",
+  "$defs": {
+    "severity": {"enum": ["error", "warning", "info"]},
+    "globs": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1},
+    "check": {
+      "type": "object",
+      "required": ["type"],
+      "oneOf": [
+        {"properties": {"type": {"const": "frontmatter-parses"}}, "additionalProperties": false},
+        {"properties": {"type": {"const": "in-root"}, "roots": {"$ref": "#/$defs/globs"}},
+         "required": ["roots"], "additionalProperties": false},
+        {"properties": {"type": {"const": "max-lines"}, "max": {"type": "integer", "minimum": 1}},
+         "required": ["max"], "additionalProperties": false},
+        {"properties": {"type": {"const": "text-absent"}, "pattern": {"type": "string", "format": "regex"}},
+         "required": ["pattern"], "additionalProperties": false},
+        {"properties": {"type": {"const": "name-matches-dir"}, "field": {"type": "string"},
+                        "coerce": {"enum": ["none", "str"]}},
+         "additionalProperties": false},
+        {"properties": {"type": {"const": "schema"}, "schema": {"type": "object"}},
+         "required": ["schema"], "additionalProperties": false},
+        {"properties": {"type": {"const": "duplicate-keys"}}, "additionalProperties": false},
+        {"properties": {"type": {"const": "links-exist"}}, "additionalProperties": false},
+        {"properties": {"type": {"const": "frontmatter-closed"}}, "additionalProperties": false},
+        {"properties": {"type": {"const": "frontmatter-present"}}, "additionalProperties": false}
+      ]
+    },
+    "rule-base": {
+      "type": "object",
+      "required": ["id", "severity", "source", "message"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$"},
+        "severity": {"$ref": "#/$defs/severity"},
+        "source": {"type": "string", "minLength": 1},
+        "message": {"type": "string", "minLength": 1},
+        "check": {"$ref": "#/$defs/check"}
+      }
+    },
+    "rule": {"allOf": [{"$ref": "#/$defs/rule-base"}], "unevaluatedProperties": false},
+    "repo-rule": {
+      "allOf": [{"$ref": "#/$defs/rule-base"}],
+      "required": ["kinds", "check"],
+      "properties": {
+        "id": {"pattern": "^repo\\."},
+        "kinds": {"type": "array", "items": {"type": "string"}, "minItems": 1}
+      },
+      "unevaluatedProperties": false
+    },
+    "profile": {
+      "type": "object",
+      "required": ["host", "title", "kinds"],
+      "properties": {
+        "host": {"type": "string", "pattern": "^[a-z0-9-]+$"},
+        "title": {"type": "string"},
+        "kinds": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["rules"],
+            "properties": {
+              "schema": {"type": "string"},
+              "rules": {"type": "array", "items": {"$ref": "#/$defs/rule"}}
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "config": {
+      "type": "object",
+      "required": ["version"],
+      "properties": {
+        "version": {"const": 1},
+        "hosts": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "host-dirs": {"type": "array", "items": {"type": "string"}},
+        "kinds": {"type": "object", "additionalProperties": {"$ref": "#/$defs/globs"}},
+        "allowed-keys": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}},
+        "rules": {"type": "array", "items": {"$ref": "#/$defs/repo-rule"}},
+        "baseline": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "baseline": {
+      "type": "object",
+      "required": ["entries"],
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["fingerprint"],
+            "properties": {
+              "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+              "id": {"type": "string"},
+              "path": {"type": "string"},
+              "reason": {"type": ["string", "null"]}
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

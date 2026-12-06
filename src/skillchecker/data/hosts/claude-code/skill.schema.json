@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "propertyNames": {
+    "enum": [
+      "name",
+      "description",
+      "when_to_use",
+      "argument-hint",
+      "arguments",
+      "disable-model-invocation",
+      "user-invocable",
+      "allowed-tools",
+      "disallowed-tools",
+      "model",
+      "effort",
+      "context",
+      "agent",
+      "background",
+      "hooks",
+      "paths",
+      "shell",
+      "metadata",
+      "license",
+      "compatibility"
+    ],
+    "x-rule": "host.claude-code.unknown-key"
+  }
+}

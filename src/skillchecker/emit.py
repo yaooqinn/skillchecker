@@ -1,0 +1,93 @@
+"""Output formats: plain text, JSON, SARIF 2.1.0, GitHub Actions and Azure Pipelines commands."""
+import json
+
+from .model import Finding, Severity
+
+TOOL = "skillchecker"
+
+
+def to_text(findings: list[Finding]) -> str:
+    out = []
+    for f in findings:
+        where = f"{f.path}:{f.line}" if f.line is not None else f.path
+        out.append(f"{where}: {f.severity.value} {f.id} [{f.host}] {f.message}")
+    return "".join(line + "\n" for line in out)
+
+
+def to_json(findings: list[Finding]) -> str:
+    return json.dumps({"tool": TOOL, "findings": [f.to_dict() for f in findings]}, indent=1) + "\n"
+
+
+_SARIF_LEVEL = {Severity.ERROR: "error", Severity.WARNING: "warning", Severity.INFO: "note"}
+
+
+def to_sarif(findings: list[Finding]) -> str:
+    rule_ids = sorted({f.id for f in findings})
+    first = {rid: next(f for f in findings if f.id == rid) for rid in rule_ids}
+    rules = [{"id": rid, "shortDescription": {"text": first[rid].message.split(": ")[0]},
+              "defaultConfiguration": {"level": _SARIF_LEVEL[first[rid].severity]},
+              "properties": {"host": first[rid].host, "source": first[rid].source}}
+             for rid in rule_ids]
+    results = []
+    for f in findings:
+        physical: dict = {"artifactLocation": {"uri": f.path, "uriBaseId": "%SRCROOT%"}}
+        if f.line is not None:
+            physical["region"] = {"startLine": f.line}
+        results.append({"ruleId": f.id, "ruleIndex": rule_ids.index(f.id),
+                        "level": _SARIF_LEVEL[f.severity],
+                        "message": {"text": f"[{f.host}] {f.message}"},
+                        "locations": [{"physicalLocation": physical}],
+                        "partialFingerprints": {f"{TOOL}/v1": f.fingerprint},
+                        "properties": {"host": f.host}})
+    sarif = {"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0",
+             "runs": [{"tool": {"driver": {"name": TOOL, "rules": rules}}, "results": results}]}
+    return json.dumps(sarif, indent=1) + "\n"
+
+
+def _escape(text: str, prop: bool) -> str:
+    # GitHub workflow-command escaping (actions/toolkit packages/core/src/command.ts
+    # escapeData / escapeProperty).
+    text = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    return text.replace(":", "%3A").replace(",", "%2C") if prop else text
+
+
+_GH_COMMAND = {Severity.ERROR: "error", Severity.WARNING: "warning", Severity.INFO: "notice"}
+
+
+def to_github(findings: list[Finding]) -> str:
+    out = []
+    for f in findings:
+        props = [f"file={_escape(f.path, True)}"]
+        if f.line is not None:
+            props.append(f"line={f.line}")
+        props.append(f"title={_escape(f.id, True)}")
+        out.append(f"::{_GH_COMMAND[f.severity]} {','.join(props)}::"
+                   f"{_escape(f'[{f.host}] {f.message}', False)}")
+    return "".join(line + "\n" for line in out)
+
+
+def _azure_escape(text: str, prop: bool) -> str:
+    # Azure Pipelines logging-command escaping (azure-pipelines-task-lib taskcommand.ts
+    # escapedata / escape).
+    text = text.replace("%", "%AZP25").replace("\r", "%0D").replace("\n", "%0A")
+    return text.replace("]", "%5D").replace(";", "%3B") if prop else text
+
+
+def to_azure(findings: list[Finding]) -> str:
+    out = []
+    for f in findings:
+        text = _azure_escape(f"[{f.host}] {f.id}: {f.message}", False)
+        if f.severity is Severity.INFO:
+            # task.logissue takes only error or warning; info stays a plain log line.
+            out.append(f"{f.path}:{f.line or ''}: info {text}")
+            continue
+        props = [f"type={f.severity.value}", f"sourcepath={_azure_escape(f.path, True)}"]
+        if f.line is not None:
+            props.append(f"linenumber={f.line}")
+        props.append(f"code={_azure_escape(f.id, True)}")
+        out.append(f"##vso[task.logissue {';'.join(props)}]{text}")
+    return "".join(line + "\n" for line in out)
+
+
+EMITTERS = {"text": to_text, "json": to_json, "sarif": to_sarif, "github": to_github,
+            "azure": to_azure}

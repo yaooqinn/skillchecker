@@ -1,0 +1,220 @@
+"""Walk the tree, classify files by kind and run the data-defined rules on each file."""
+import os
+import re
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from urllib.parse import unquote
+
+from jsonschema import Draft202012Validator, ValidationError
+
+from .frontmatter import Document, parse
+from .model import Finding, HostProfile, RepoConfig, Rule
+
+SKIP_DIRS = frozenset({".git"})
+
+
+@lru_cache(maxsize=None)
+def glob_regex(pattern: str) -> re.Pattern:
+    """`**/` = any directories (or none), `**` = anything, `*` = within one path segment."""
+    out, i = [], 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+        elif pattern.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif pattern[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        else:
+            out.append(re.escape(pattern[i]))
+            i += 1
+    return re.compile("".join(out) + r"\Z")
+
+
+def matches(path: str, globs: tuple[str, ...]) -> bool:
+    return any(glob_regex(g).match(path) for g in globs)
+
+
+def discover(root: Path, kinds: dict[str, tuple[str, ...]]) -> list[tuple[str, str]]:
+    """(relative POSIX path, kind) for every file that some kind claims, in sorted order."""
+    found = []
+    for directory, subdirs, files in os.walk(root):
+        subdirs[:] = sorted(d for d in subdirs if d not in SKIP_DIRS)
+        for name in sorted(files):
+            rel = (Path(directory) / name).relative_to(root).as_posix()
+            kind = next((k for k, globs in kinds.items() if matches(rel, globs)), None)
+            if kind is not None:
+                found.append((rel, kind))
+    return found
+
+
+@dataclass(frozen=True)
+class Context:
+    path: str
+    doc: Document
+    root: Path
+
+
+Hit = tuple[int | None, str]  # (line or None, detail)
+
+
+def _schema_errors(validator: Draft202012Validator, doc: Document,
+                   allowed: frozenset[str]) -> Iterator[tuple[ValidationError, int, str]]:
+    for err in validator.iter_errors(doc.frontmatter):
+        path = tuple(err.absolute_path)
+        if "propertyNames" in err.absolute_schema_path:
+            # propertyNames does not extend the path; the failing instance is the key itself.
+            if not path and err.instance in allowed:
+                continue
+            path += (err.instance,)
+            detail = f"'{err.instance}'"
+        else:
+            field = ".".join(map(str, path)) or "frontmatter"
+            detail = err.message if err.validator == "required" else f"{field} ({err.validator})"
+        yield err, doc.line_of(path), detail
+
+
+def _x_rule(err: ValidationError) -> str:
+    ref = err.schema.get("x-rule") if isinstance(err.schema, dict) else None
+    rule_id = ref.get(err.validator) if isinstance(ref, dict) else ref
+    if not rule_id:
+        # load_profile checks ids, not keyword coverage; a schema keyword without an
+        # x-rule is a data bug, so stop rather than report an unsourced finding.
+        raise ValueError(f"schema keyword '{err.validator}' at {list(err.absolute_schema_path)} "
+                         f"has no x-rule")
+    return rule_id
+
+
+def check_frontmatter_parses(check: dict, ctx: Context) -> Iterator[Hit]:
+    if ctx.doc.error and not ctx.doc.unclosed:  # frontmatter-closed reports the unclosed case
+        message, line = ctx.doc.error
+        yield line, message
+
+
+def check_frontmatter_closed(check: dict, ctx: Context) -> Iterator[Hit]:
+    if ctx.doc.unclosed:
+        yield 1, ctx.doc.error[0]
+
+
+def check_frontmatter_present(check: dict, ctx: Context) -> Iterator[Hit]:
+    if not ctx.doc.present:
+        yield 1, "line 1 is not '---'"
+
+
+def check_in_root(check: dict, ctx: Context) -> Iterator[Hit]:
+    if not matches(ctx.path, tuple(check["roots"])):
+        yield None, f"roots {', '.join(check['roots'])}"
+
+
+def check_max_lines(check: dict, ctx: Context) -> Iterator[Hit]:
+    count = len(ctx.doc.lines)
+    if count > check["max"]:
+        yield check["max"] + 1, f"{count} lines, limit {check['max']}"
+
+
+def check_text_absent(check: dict, ctx: Context) -> Iterator[Hit]:
+    pattern = re.compile(check["pattern"])
+    for number, text in enumerate(ctx.doc.lines, start=1):
+        match = pattern.search(text)
+        if match:
+            yield number, f"'{match.group(0)}'"
+
+
+def check_name_matches_dir(check: dict, ctx: Context) -> Iterator[Hit]:
+    field = check.get("field", "name")
+    value = ctx.doc.frontmatter.get(field)
+    if value is None:
+        return
+    if check.get("coerce", "none") == "str":
+        value = str(value).strip()
+    elif not isinstance(value, str):
+        return  # a type rule reports it; comparing a non-string would double-report
+    directory = ctx.path.rsplit("/", 2)[-2] if ctx.path.count("/") else ""
+    if value != directory:
+        yield ctx.doc.line_of((field,)), f"'{value}' vs directory '{directory}'"
+
+
+def check_duplicate_keys(check: dict, ctx: Context) -> Iterator[Hit]:
+    for path, line in ctx.doc.duplicate_keys:
+        yield line, f"'{'.'.join(path)}' repeated"
+
+
+# [text](target) or ![alt](target), optional <...> around the target and an optional title.
+_LINK = re.compile(r"\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+[\"'][^)]*)?\)")
+_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:")
+_FENCE = re.compile(r"^\s*(```|~~~)")
+
+
+def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
+    """Relative markdown link targets outside code fences must exist on disk."""
+    base, fenced = (ctx.root / ctx.path).parent, False
+    for number, text in enumerate(ctx.doc.lines, start=1):
+        if _FENCE.match(text):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        for target in _LINK.findall(text):
+            if target.startswith(("#", "/")) or _SCHEME.match(target):
+                continue  # an anchor, an absolute path or a URL: not a relative file link
+            path = unquote(target.split("#", 1)[0].split("?", 1)[0])
+            if path and not (base / path).exists():
+                yield number, f"'{target}'"
+
+
+def check_schema(check: dict, ctx: Context) -> Iterator[Hit]:
+    validator = Draft202012Validator(check["schema"])
+    for _, line, detail in _schema_errors(validator, ctx.doc, frozenset()):
+        yield line, detail
+
+
+CHECKS: dict[str, Callable[[dict, Context], Iterator[Hit]]] = {
+    "frontmatter-parses": check_frontmatter_parses,
+    "in-root": check_in_root,
+    "max-lines": check_max_lines,
+    "text-absent": check_text_absent,
+    "name-matches-dir": check_name_matches_dir,
+    "schema": check_schema,
+    "duplicate-keys": check_duplicate_keys,
+    "links-exist": check_links_exist,
+    "frontmatter-closed": check_frontmatter_closed,
+    "frontmatter-present": check_frontmatter_present,
+}
+
+
+def _run_checks(rules: tuple[Rule, ...], ctx: Context) -> Iterator[Finding]:
+    for rule in rules:
+        if rule.check is not None:
+            for line, detail in CHECKS[rule.check["type"]](rule.check, ctx):
+                yield Finding.make(rule, ctx.path, line, ctx.doc.lines, detail)
+
+
+def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> list[Finding]:
+    selected = [profiles[h] for h in config.hosts]
+    validators = {(p.host, kind): (Draft202012Validator(kp.schema), {r.id: r for r in kp.rules})
+                  for p in selected for kind, kp in p.kinds.items() if kp.schema}
+    findings: list[Finding] = []
+    for rel, kind in discover(root, config.kinds):
+        # Skill directories may hold binary files; text rules then see replacement chars.
+        doc = parse((root / rel).read_text(encoding="utf-8", errors="replace"))
+        ctx = Context(rel, doc, root)
+        for profile in selected:
+            kind_profile = profile.kinds.get(kind)
+            if kind_profile is None:
+                continue  # the host does not define this file kind
+            # A profile that reports a missing frontmatter does not also report each missing key.
+            reports_absent = any(r.check and r.check["type"] == "frontmatter-present"
+                                 for r in kind_profile.rules)
+            if ((profile.host, kind) in validators and doc.error is None
+                    and (doc.present or not reports_absent)):
+                validator, by_id = validators[(profile.host, kind)]
+                allowed = config.allowed_keys.get(kind, frozenset())
+                for err, line, detail in _schema_errors(validator, doc, allowed):
+                    findings.append(Finding.make(by_id[_x_rule(err)], rel, line, doc.lines, detail))
+            findings.extend(_run_checks(kind_profile.rules, ctx))
+        findings.extend(_run_checks(config.rules.get(kind, ()), ctx))
+    return sorted(findings, key=Finding.sort_key)

@@ -1,0 +1,43 @@
+# OpenAI Codex CLI skills, from NVIDIA/SkillEvaluator v1.3.1 src/skillevaluator/harness/profiles/codex.yaml
+# (verified there against Codex 0.166.0). Rules without 'check' are raised by skill.schema.json.
+host: codex
+title: OpenAI Codex CLI 0.166.0 (SkillEvaluator v1.3.1 codex profile)
+kinds:
+  skill:
+    schema: skill.schema.json
+    rules:
+      - id: host.codex.not-in-root
+        severity: warning
+        message: Codex does not load a project skill outside .agents/skills or .codex/skills
+        source: "https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/codex.yaml#L10 (CX-ROOT, not loaded)"
+        check: {type: in-root, roots: [".agents/skills/*/SKILL.md", ".codex/skills/*/SKILL.md"]}
+      - id: host.codex.bom
+        severity: error
+        message: Codex drops a SKILL.md that starts with a UTF-8 BOM
+        source: "https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/codex.yaml#L15 (CX-BOM, not loaded)"
+        check: {type: text-absent, pattern: "^\\ufeff"}
+      - id: host.codex.duplicate-key
+        severity: error
+        message: Codex drops a skill whose frontmatter repeats a key
+        source: "https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/codex.yaml#L14 (CX-STRICT-YAML, not loaded)"
+        check: {type: duplicate-keys}
+      - id: host.codex.description-required
+        severity: error
+        message: Codex drops a skill without a non-empty string description
+        source: "https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/codex.yaml#L13 (CX-DESC-MISSING, not loaded)"
+      - id: host.codex.description-cut
+        severity: warning
+        message: Codex cuts a description over 1,024 code points in the skill list
+        source: "https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/codex.yaml#L11 (CX-DESC-CUT, degraded)"
+      - id: host.codex.allowed-tools-ignored
+        severity: info
+        message: Codex ignores allowed-tools
+        source: "https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/codex.yaml#L23 (CX-ALLOWED-TOOLS, advisory)"
+      - id: host.codex.dmi-ignored
+        severity: info
+        message: Codex ignores disable-model-invocation; the model can still pick this skill
+        source: "https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/codex.yaml#L25 (CX-DMI-IGNORED, degraded)"
+      - id: host.codex.claude-only-field
+        severity: info
+        message: Claude Code only field; Codex ignores it
+        source: "https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/codex.yaml#L28 (CX-CLAUDE-ONLY, advisory); field list https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/overlay.py#L39-L46"

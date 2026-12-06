@@ -1,0 +1,47 @@
+# Hermes Agent (NousResearch/hermes-agent@caafe5389a): write-path validator, advisory linter and loader.
+host: hermes
+title: Hermes Agent NousResearch/hermes-agent@caafe5389a
+kinds:
+  skill:
+    schema: skill.schema.json
+    rules:
+      - id: host.hermes.not-in-root
+        severity: warning
+        message: Hermes does not load a project skill outside .hermes/skills or .agents/skills
+        source: "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L511-L517 (project roots .hermes/skills and .agents/skills); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/hermes.yaml#L12 (HM-ROOT)"
+        check: {type: in-root, roots: [".hermes/skills/*/SKILL.md", ".agents/skills/*/SKILL.md"]}
+      - id: host.hermes.name-matches-dir
+        severity: warning
+        message: str(name) differs from the skill directory
+        source: "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_linter.py#L84-L90 (name-dir-mismatch on str(name); advisory)"
+        check: {type: name-matches-dir, coerce: str}
+      - id: host.hermes.missing-frontmatter
+        severity: error
+        message: SKILL.md must start with YAML frontmatter; rejected on write
+        source: "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_manager_tool.py#L147-L149 (a leading BOM is tolerated)"
+        check: {type: frontmatter-present}
+      - id: host.hermes.unclosed-frontmatter
+        severity: error
+        message: frontmatter is not closed; rejected on write
+        source: "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_manager_tool.py#L150-L152"
+        check: {type: frontmatter-closed}
+      - id: host.hermes.name-format
+        severity: warning
+        message: name must be lowercase letters, digits, hyphens and underscores
+        source: "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_linter.py#L84-L86 (name-format; advisory)"
+      - id: host.hermes.required-field
+        severity: error
+        message: required field missing
+        source: "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_manager_tool.py#L159-L161 (frontmatter must include name and description)"
+      - id: host.hermes.description-max-length
+        severity: error
+        message: description over 1,024 characters; rejected on write
+        source: "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_manager_tool.py#L162-L164 (description over 1,024 characters is rejected on write)"
+      - id: host.hermes.description-over-60
+        severity: warning
+        message: description over 60 characters; the skill index clips it
+        source: "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_linter.py#L93-L98 and https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L846 (limit 60; enforced on a new or changed description, tools/skill_manager_tool.py#L170-L182)"
+      - id: host.hermes.dmi-ignored
+        severity: info
+        message: Hermes ignores disable-model-invocation; the model can still pick this skill
+        source: "https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/hermes.yaml#L28 (HM-DMI-IGNORED, effect degraded); hermes-agent reads no disable-model-invocation key"

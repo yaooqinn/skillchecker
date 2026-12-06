@@ -1,0 +1,72 @@
+"""Domain types: rules, host profiles, the repository config and findings."""
+import hashlib
+from dataclasses import dataclass
+from enum import Enum
+
+
+class Severity(str, Enum):
+    ERROR = "error"
+    WARNING = "warning"
+    INFO = "info"
+
+
+@dataclass(frozen=True)
+class Rule:
+    id: str
+    host: str  # a host profile name, or "repo" for repository rules
+    severity: Severity
+    source: str
+    message: str
+    check: dict | None  # None: raised by the kind's JSON Schema through x-rule
+
+
+@dataclass(frozen=True)
+class KindProfile:
+    schema: dict | None
+    rules: tuple[Rule, ...]
+
+
+@dataclass(frozen=True)
+class HostProfile:
+    host: str
+    kinds: dict[str, KindProfile]
+
+
+@dataclass(frozen=True)
+class RepoConfig:
+    hosts: tuple[str, ...]
+    host_dirs: tuple[str, ...]
+    kinds: dict[str, tuple[str, ...]]  # ordered: the first matching kind wins
+    allowed_keys: dict[str, frozenset[str]]
+    rules: dict[str, tuple[Rule, ...]]  # kind -> repository rules
+    baseline: str | None
+
+
+@dataclass(frozen=True)
+class Finding:
+    id: str
+    path: str
+    line: int | None
+    host: str
+    severity: Severity
+    source: str
+    message: str
+    fingerprint: str
+
+    @staticmethod
+    def make(rule: Rule, path: str, line: int | None, lines: list[str], detail: str = "") -> "Finding":
+        # The fingerprint uses the text of the line, not its number, so a baseline entry
+        # survives edits above the finding.
+        text = lines[line - 1].strip() if line is not None and line <= len(lines) else ""
+        digest = hashlib.sha256("\0".join((rule.id, path, rule.host, text)).encode()).hexdigest()
+        message = f"{rule.message}: {detail}" if detail else rule.message
+        return Finding(rule.id, path, line, rule.host, rule.severity, rule.source, message,
+                       digest[:16])
+
+    def to_dict(self) -> dict:
+        return {"id": self.id, "path": self.path, "line": self.line, "host": self.host,
+                "severity": self.severity.value, "source": self.source, "message": self.message,
+                "fingerprint": self.fingerprint}
+
+    def sort_key(self) -> tuple:
+        return (self.path, self.line or 0, self.host, self.id, self.message)
