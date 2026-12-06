@@ -52,19 +52,21 @@ def discover(root: Path, kind_of: Callable[[str], str | None]
 
 
 def file_state(path: Path, root: Path) -> bool | str:
-    """Whether `path` is a regular file, as a host that follows links sees it, without leaving
-    `root`: False when it does not exist (a dangling link included), or why it cannot be told
-    inside the root. The file is not opened."""
+    """Whether `path` is a regular file, as a host that follows links sees it: False when it
+    does not exist (a dangling link included) or is not a file, or why it cannot be told inside
+    `root`. The file is not opened."""
     try:
-        # Strict: a link through a missing directory ('missing/../x') does not open.
-        real = os.path.realpath(path, strict=True)
+        # The OS's own lookup: Python's realpath follows more links than the kernel does.
+        mode = os.stat(path).st_mode
     except FileNotFoundError:
         return False
     except OSError as exc:
         return f"not resolvable ({exc.strerror})"
-    if not inside(real, os.path.realpath(root)):
+    if not stat.S_ISREG(mode):
+        return False
+    if not inside(os.path.realpath(path), os.path.realpath(root)):
         return "symlink to a path outside the lint root"
-    return os.path.isfile(real)
+    return True
 
 
 def read(path: Path, root: Path) -> bytes | str:
