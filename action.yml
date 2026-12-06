@@ -30,12 +30,13 @@ inputs:
 outputs:
   exit-code:
     description: The skillchecker exit code. 0 no finding at fail-on, 1 findings, 2 bad input or install failure.
-    value: ${{ steps.run.outputs.exit-code || steps.install.outputs.exit-code }}
+    value: ${{ steps.run.outputs.exit-code || steps.install.outputs.exit-code || (steps.setup.outcome == 'failure' && '2') || '' }}
 
 runs:
   using: composite
   steps:
     - if: inputs.setup-python == 'true'
+      id: setup
       uses: actions/setup-python@v7
       with:
         python-version: ${{ inputs.python-version }}

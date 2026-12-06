@@ -99,7 +99,7 @@ With a format other than `github`, the action stops workflow commands while the 
 command.
 
 The step output `exit-code` holds the command line's exit code (`0`, `1` or `2`), or `2` if
-installation fails, so a later step can tell findings from errors.
+setting up Python or installation fails, so a later step can tell findings from errors.
 
 The action installs itself into a fresh private virtual environment, so it does not change the
 job's Python packages. It runs Python in isolated mode, so modules in your checkout cannot
