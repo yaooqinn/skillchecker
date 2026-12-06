@@ -30,7 +30,7 @@ def apply(findings: list[Finding], root: Path, rel: str) -> list[Finding]:
         if (entry.get("reason") or "").strip():
             reviewed.add(entry["fingerprint"])
         else:
-            errors.append(Finding.make(MISSING_REASON, rel, entry_lines[("entries", str(i))],
+            errors.append(Finding.make(MISSING_REASON, rel, entry_lines[("entries", i)],
                                        lines, entry["fingerprint"]))
     kept = [f for f in findings if f.fingerprint not in reviewed]
     return sorted(kept + errors, key=Finding.sort_key)

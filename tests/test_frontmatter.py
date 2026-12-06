@@ -20,7 +20,7 @@ def test_every_key_and_item_has_its_file_line():
     assert doc.key_lines[("metadata",)] == 3
     assert doc.key_lines[("metadata", "hermes")] == 4
     assert doc.key_lines[("metadata", "hermes", "tags")] == 5
-    assert doc.key_lines[("list", "1")] == 8
+    assert doc.key_lines[("list", 1)] == 8
     assert doc.frontmatter["metadata"]["hermes"]["tags"] == ["a", "b"]
 
 
@@ -110,3 +110,13 @@ def test_deep_nesting_is_an_error_not_a_crash():
         doc = parse(text)
         assert doc.frontmatter == {}
         assert doc.error is not None and "levels" in doc.error[0]
+
+
+def test_keys_are_the_values_the_parser_builds():
+    # 2 and "2" are two keys to PyYAML; true and True are one.
+    doc = parse("---\nname: a\n2: x\n\"2\": y\ntrue: 1\nTrue: 2\n---\n")
+    assert doc.frontmatter == {"name": "a", 2: "x", "2": "y", True: 2}
+    assert doc.duplicate_keys == (((True,), 6),)
+    assert (doc.line_of((2,)), doc.line_of(("2",)), doc.line_of((True,))) == (3, 4, 6)
+    # Every scalar is a string to strictyaml, so there 1 and "1" are the same key.
+    assert parse("---\n1: x\n\"1\": y\n---\n", "strings").duplicate_keys == ((("1",), 3),)

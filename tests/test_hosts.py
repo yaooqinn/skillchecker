@@ -78,6 +78,12 @@ def test_copilot_agent_fields_follow_the_cli_reference_table(tree):
     assert found(run(root, ["copilot"])) == [("host.copilot.agent-description-type", rel, 2)]
 
 
+def test_copilot_reports_a_typed_key_at_its_line(tree):
+    rel = ".github/agents/a.agent.md"
+    root = tree({rel: "---\ndescription: Reviews.\non: yes\n---\nBody\n"})  # YAML 1.1: on is true
+    assert found(run(root, ["copilot"])) == [("host.copilot.agent-unknown-key", rel, 3)]
+
+
 # --- hermes: the write validator and the advisory linter -------------------------------------
 
 def test_hermes_measures_str_of_the_description_for_the_write_limit(tree):

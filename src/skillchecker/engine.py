@@ -225,7 +225,7 @@ def check_field_true(check: dict, ctx: Context) -> Iterator[Hit]:
 
 def check_duplicate_keys(check: dict, ctx: Context) -> Iterator[Hit]:
     for path, line in ctx.doc.duplicate_keys:
-        yield line, f"'{'.'.join(path)}' repeated"
+        yield line, f"'{'.'.join(map(str, path))}' repeated"
 
 
 # [text](target) or ![alt](target): a <...> target may hold spaces, a bare one balanced

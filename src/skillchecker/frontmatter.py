@@ -1,11 +1,12 @@
 """Parse a file into its lines and its YAML frontmatter, with the file line of every key."""
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field
 
 import yaml
 
-KeyPath = tuple[str, ...]
+KeyPath = tuple[Hashable, ...]  # mapping keys as built, and sequence item indexes
+_MERGE, _VALUE = "tag:yaml.org,2002:merge", "tag:yaml.org,2002:value"
 
 # Aliases let a few lines expand into a huge or endless tree; real frontmatter is far smaller.
 MAX_NODES = 10_000
@@ -43,7 +44,7 @@ class Document:
 
     def line_of(self, path: tuple) -> int:
         """Line of the key at `path`, else of its nearest parent key, else line 1 (the '---')."""
-        keys = tuple(str(p) for p in path)
+        keys = tuple(path)
         while keys:
             if keys in self.key_lines:
                 return self.key_lines[keys]
@@ -60,10 +61,13 @@ class Unwalkable(ValueError):
 
 
 def key_lines(node: yaml.Node | None, line_of: Callable[[yaml.Mark], int],
-              repeats: list[tuple[KeyPath, int]] | None = None) -> dict[KeyPath, int]:
-    """Map each mapping key and sequence item under `node` to its file line, `line_of(mark)`.
-    A key seen twice in one mapping maps to its last line, the value YAML keeps; `repeats`
-    collects every occurrence after the first. Raises Unwalkable on a cycle or an alias bomb."""
+              repeats: list[tuple[KeyPath, int]] | None = None,
+              key_of: Callable[[yaml.Node], Hashable] = lambda k: k.value) -> dict[KeyPath, int]:
+    """Map each mapping key and sequence item index under `node` to its file line,
+    `line_of(mark)`. `key_of` builds a key from its node, as the loader does, so the paths
+    match the built value. A key seen twice in one mapping maps to its last line, the value
+    YAML keeps; `repeats` collects every occurrence after the first. Raises Unwalkable on a
+    cycle, an alias bomb or too deep a nesting."""
     out: dict[KeyPath, int] = {}
     count = 0
 
@@ -79,10 +83,10 @@ def key_lines(node: yaml.Node | None, line_of: Callable[[yaml.Mark], int],
             raise Unwalkable(f"frontmatter nests deeper than {MAX_DEPTH} levels", at)
         inside = ancestors | {id(n)}
         if isinstance(n, yaml.MappingNode):
-            kept = {str(k.value): v for k, v in n.value}
-            seen: set[str] = set()
-            for k, v in n.value:
-                name = str(k.value)
+            pairs = [(key_of(k), k, v) for k, v in n.value]
+            kept = {name: v for name, _, v in pairs}
+            seen: set[Hashable] = set()
+            for name, k, v in pairs:
                 key, line = path + (name,), line_of(k.start_mark)
                 if name in seen and repeats is not None:
                     repeats.append((key, line))
@@ -93,12 +97,21 @@ def key_lines(node: yaml.Node | None, line_of: Callable[[yaml.Mark], int],
         elif isinstance(n, yaml.SequenceNode):
             for i, item in enumerate(n.value):
                 line = line_of(item.start_mark)
-                out[path + (str(i),)] = line
-                walk(item, path + (str(i),), inside, line)
+                out[path + (i,)] = line
+                walk(item, path + (i,), inside, line)
 
     if node is not None:
         walk(node, (), frozenset(), line_of(node.start_mark))
     return out
+
+
+def _built_key(loader: yaml.BaseLoader, node: yaml.Node) -> Hashable:
+    """A mapping key as `loader` builds it: 1 and true are not '1' and 'true' to PyYAML."""
+    if not isinstance(node, yaml.ScalarNode):  # a list or a map: no loader can hash it
+        raise yaml.constructor.ConstructorError(None, None, "found unhashable key", node.start_mark)
+    if node.tag in (_MERGE, _VALUE):  # resolved while the mapping is built, not as a value
+        return node.value
+    return loader.construct_object(node)
 
 
 class _Bounded:
@@ -145,7 +158,8 @@ def _load(block: str, scalars: str) -> tuple[object, dict[KeyPath, int], list[tu
         node = loader.get_single_node()
         repeats: list[tuple[KeyPath, int]] = []
         # Raises before any value is built if the graph has a cycle or an alias bomb.
-        lines = key_lines(node, lambda mark: _file_line(block, mark.index), repeats)
+        lines = key_lines(node, lambda mark: _file_line(block, mark.index), repeats,
+                          lambda k: _built_key(loader, k))
         return (loader.construct_document(node) if node is not None else None), lines, repeats
     finally:
         loader.dispose()
