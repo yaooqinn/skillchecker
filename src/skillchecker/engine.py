@@ -87,14 +87,8 @@ def _schema_errors(validator: Draft202012Validator, doc: Document,
 
 
 def _x_rule(err: ValidationError) -> str:
-    ref = err.schema.get("x-rule") if isinstance(err.schema, dict) else None
-    rule_id = ref.get(err.validator) if isinstance(ref, dict) else ref
-    if not rule_id:
-        # load_profile checks ids, not keyword coverage; a schema keyword without an
-        # x-rule is a data bug, so stop rather than report an unsourced finding.
-        raise ValueError(f"schema keyword '{err.validator}' at {list(err.absolute_schema_path)} "
-                         f"has no x-rule")
-    return rule_id
+    ref = err.schema["x-rule"]  # config.check_x_rules: every keyword that can fail has one
+    return ref[err.validator] if isinstance(ref, dict) else ref
 
 
 def check_frontmatter_parses(check: dict, ctx: Context) -> Iterator[Hit]:

@@ -1,0 +1,93 @@
+"""Loading the repository config, the baseline and host profiles: bad input exits 2."""
+import os
+import subprocess
+import sys
+
+import pytest
+
+from helpers import skill
+from skillchecker.cli import main, run
+from skillchecker.config import ConfigError
+
+ACME = """host: acme
+title: Acme agent
+kinds:
+  skill:
+    schema: skill.schema.json
+    rules:
+      - id: host.acme.name-type
+        severity: error
+        message: name must be a string
+        source: test
+"""
+
+
+def _acme(tree, schema: str, *files):
+    return tree({"hosts/acme/profile.yaml": ACME, "hosts/acme/skill.schema.json": schema,
+                 ".skillchecker.yaml": {"version": 1, "host-dirs": ["hosts"]}, **dict(files)})
+
+
+def test_a_config_that_is_not_utf8_exits_2(tree, capsys):
+    root = tree({".agents/skills/a/SKILL.md": skill("a")})
+    (root / ".skillchecker.yaml").write_bytes(b"version: 1\nhosts: [spec]  # caf\xe9\n")
+    assert main(["lint", str(root)]) == 2
+    assert "not UTF-8" in capsys.readouterr().err
+
+
+def test_a_baseline_that_is_not_utf8_exits_2(tree, capsys):
+    root = tree({".agents/skills/a/SKILL.md": skill("a"),
+                 ".skillchecker.yaml": {"version": 1, "baseline": "baseline.yaml"}})
+    (root / "baseline.yaml").write_bytes(b"entries: []  # caf\xe9\n")
+    assert main(["lint", str(root), "--hosts", "spec"]) == 2
+    assert "not UTF-8" in capsys.readouterr().err
+
+
+def test_utf8_data_files_do_not_depend_on_the_locale(tree):
+    rules = [{"id": "repo.x", "kinds": ["skill"], "severity": "error", "message": "caf\u00e9",
+              "source": "test", "check": {"type": "max-lines", "max": 1}}]
+    root = tree({".agents/skills/a/SKILL.md": skill("a"),
+                 ".skillchecker.yaml": {"version": 1, "rules": rules}})
+    (root / ".skillchecker.yaml").write_text(
+        (root / ".skillchecker.yaml").read_text(encoding="utf-8").replace("caf\\xE9", "caf\u00e9"),
+        encoding="utf-8")
+    env = {**os.environ, "LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0",
+           "PYTHONIOENCODING": "utf-8"}
+    proc = subprocess.run([sys.executable, "-m", "skillchecker", "lint", str(root), "--hosts", "spec"],
+                          env=env, capture_output=True, text=True, encoding="utf-8")
+    assert proc.returncode == 1, proc.stderr
+    assert "repo.x [repo] caf\u00e9" in proc.stdout
+
+
+def test_an_x_rule_map_must_name_every_keyword_of_its_schema(tree):
+    schema = ('{"properties": {"name": {"type": "string", "maxLength": 3, '
+              '"x-rule": {"type": "host.acme.name-type"}}}}')
+    root = _acme(tree, schema)
+    with pytest.raises(ConfigError, match="maxLength"):
+        run(root, ["acme"])
+
+
+def test_a_schema_keyword_without_an_x_rule_is_a_config_error(tree):
+    root = _acme(tree, '{"required": ["name"], "properties": {"name": {"type": "string", '
+                       '"x-rule": "host.acme.name-type"}}}')
+    with pytest.raises(ConfigError, match="required"):
+        run(root, ["acme"])
+
+
+@pytest.mark.parametrize("ref", ["https://example.invalid/s.json", "other.json"])
+def test_schemas_may_only_refer_to_themselves(tree, ref):
+    schema = ('{"properties": {"name": {"$ref": "%s", "type": "string", '
+              '"x-rule": "host.acme.name-type"}}}' % ref)
+    with pytest.raises(ConfigError, match=r"\$ref"):
+        run(_acme(tree, schema, (".agents/skills/a/SKILL.md", skill("a"))), ["acme"])
+    rules = [{"id": "repo.x", "kinds": ["skill"], "severity": "error", "message": "m",
+              "source": "test", "check": {"type": "schema", "schema": {"$ref": ref}}}]
+    root = tree({".skillchecker.yaml": {"version": 1, "rules": rules}})
+    with pytest.raises(ConfigError, match=r"\$ref"):
+        run(root, ["spec"])
+
+
+def test_an_empty_kinds_map_is_a_config_error(tree):
+    root = tree({".agents/skills/a/SKILL.md": skill("a", "platforms: [linux]"),
+                 ".skillchecker.yaml": {"version": 1, "kinds": {}}})
+    with pytest.raises(ConfigError, match="kinds"):
+        run(root, ["spec"])

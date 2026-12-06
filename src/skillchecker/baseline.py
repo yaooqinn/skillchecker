@@ -3,7 +3,7 @@ from pathlib import Path
 
 import yaml
 
-from .config import ConfigError, read_yaml, validate
+from .config import ConfigError, parse_yaml, read_text, validate
 from .frontmatter import key_lines
 from .model import Finding, Rule, Severity
 
@@ -19,9 +19,9 @@ def apply(findings: list[Finding], root: Path, rel: str) -> list[Finding]:
     path = root / rel
     if not path.is_file():
         raise ConfigError(f"baseline {rel}: file not found")
-    raw = read_yaml(path)
+    text = read_text(path)  # one read: the values and their lines come from the same text
+    raw = parse_yaml(text, rel)
     validate(raw, "baseline", rel)
-    text = path.read_text()
     entry_lines = key_lines(yaml.compose(text, Loader=yaml.SafeLoader), offset=0)
     lines = text.splitlines()
     reviewed, errors = set(), []

@@ -1,7 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$comment": "x-rule names the rule (profile.yaml) raised when a keyword in the same subschema fails.",
-  "type": "object",
   "required": [
     "name",
     "description"

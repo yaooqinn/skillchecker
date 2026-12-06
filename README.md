@@ -114,7 +114,7 @@ The defaults:
 | `agents-md` | `**/AGENTS.md` |
 | `agent` | `**/*.agent.md` |
 
-A `kinds` map in the config replaces this list. `**/` matches any number of directories,
+A non-empty `kinds` map in the config replaces this list. `**/` matches any number of directories,
 `**` matches anything, and `*` matches within one path segment.
 
 A file is opened only if a selected host or repository rule applies to its kind. Only regular
@@ -232,7 +232,13 @@ a string for one rule, or a map from keyword to rule id, such as
 `{"type": "host.acme.name-type", "maxLength": "host.acme.name-length"}`.
 
 The profile does not load if the `x-rule` ids in the schema differ from the rules without a
-check. So every schema error has an id, a severity and a source, and no rule is dead.
+check, or if a keyword that can fail, such as `type` or `required`, has no `x-rule`. So every
+schema error has an id, a severity and a source, and no rule is dead. A `$ref` in a host
+schema or a repository `schema` rule must point inside the same schema (`#/...`), so a lint
+run never fetches a file or a URL.
+
+Data files (config, baseline, profiles, schemas) are read as UTF-8 on every platform; one that
+is not UTF-8 stops the run with exit code 2.
 
 Then select the host with `--hosts acme` or `hosts: [acme]`.
 

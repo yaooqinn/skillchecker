@@ -75,7 +75,7 @@
         "version": {"const": 1},
         "hosts": {"type": "array", "items": {"type": "string"}, "minItems": 1},
         "host-dirs": {"type": "array", "items": {"type": "string"}},
-        "kinds": {"type": "object", "additionalProperties": {"$ref": "#/$defs/globs"}},
+        "kinds": {"type": "object", "minProperties": 1, "additionalProperties": {"$ref": "#/$defs/globs"}},
         "allowed-keys": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}},
         "rules": {"type": "array", "items": {"$ref": "#/$defs/repo-rule"}},
         "baseline": {"type": "string", "minLength": 1}

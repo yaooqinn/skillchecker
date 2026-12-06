@@ -1,6 +1,7 @@
 """Load and validate the data: host profiles shipped with the tool and the repository config."""
 import json
 from pathlib import Path
+from collections.abc import Iterator
 from typing import Any
 
 import yaml
@@ -11,7 +12,7 @@ from .model import HostProfile, KindProfile, RepoConfig, Rule, Severity
 
 DATA = Path(__file__).parent / "data"
 CONFIG_NAME = ".skillchecker.yaml"
-_META = json.loads((DATA / "meta.schema.json").read_text())
+_META = json.loads((DATA / "meta.schema.json").read_text(encoding="utf-8"))
 
 
 class ConfigError(ValueError):
@@ -26,11 +27,61 @@ def validate(doc: Any, definition: str, where: str) -> None:
         raise ConfigError(f"{where}: {error.json_path}: {error.message}")
 
 
-def read_yaml(path: Path) -> Any:
+def read_text(path: Path) -> str:
+    """A data file's text, decoded as UTF-8 whatever the locale."""
     try:
-        return yaml.safe_load(path.read_text())
-    except (OSError, yaml.YAMLError) as exc:
-        raise ConfigError(f"{path}: {exc}") from exc
+        return path.read_bytes().decode("utf-8")
+    except OSError as exc:
+        raise ConfigError(f"{path}: {exc.strerror or exc}") from exc
+    except UnicodeDecodeError as exc:
+        raise ConfigError(f"{path}: not UTF-8 (byte {exc.start})") from exc
+
+
+def parse_yaml(text: str, where: object) -> Any:
+    try:
+        return yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"{where}: {exc}") from exc
+
+
+def read_yaml(path: Path) -> Any:
+    return parse_yaml(read_text(path), path)
+
+
+# Keywords that raise a validation error of their own; the others only apply subschemas,
+# whose own keywords raise the error. A keyword that applies a subschema raises one itself
+# when that subschema is `false`, which _subschemas rejects.
+_ASSERTIONS = frozenset({
+    "type", "enum", "const", "multipleOf", "maximum", "exclusiveMaximum", "minimum",
+    "exclusiveMinimum", "maxLength", "minLength", "pattern", "format", "maxItems", "minItems",
+    "uniqueItems", "contains", "maxContains", "minContains", "maxProperties", "minProperties",
+    "required", "dependentRequired", "not", "anyOf", "oneOf"})
+
+
+# Subschemas whose errors never reach the result: their keyword reports one error itself.
+_SILENT = frozenset({"not", "if", "anyOf", "oneOf", "contains"})
+
+
+def _subschemas(node: Any, where: str, surfacing: bool = False) -> Iterator[dict]:
+    """Every schema object in a JSON Schema; with `surfacing`, only those whose own errors
+    reach the result. A `false` subschema is rejected: it cannot name a rule."""
+    if node is False:
+        raise ConfigError(f"{where}: a 'false' subschema cannot name a rule; use {{\"not\": {{}}}}")
+    if not isinstance(node, dict):
+        return
+    yield node
+    for key, value in node.items():
+        if surfacing and key in _SILENT:
+            continue
+        if key in ("properties", "patternProperties", "$defs", "dependentSchemas"):
+            for name, sub in value.items():
+                yield from _subschemas(sub, f"{where}/{key}/{name}", surfacing)
+        elif key in ("allOf", "anyOf", "oneOf", "prefixItems"):
+            for i, sub in enumerate(value):
+                yield from _subschemas(sub, f"{where}/{key}/{i}", surfacing)
+        elif key in ("not", "if", "then", "else", "items", "contains", "additionalProperties",
+                     "propertyNames", "unevaluatedItems", "unevaluatedProperties"):
+            yield from _subschemas(value, f"{where}/{key}", surfacing)
 
 
 def check_schema(schema: dict, where: str) -> None:
@@ -38,6 +89,21 @@ def check_schema(schema: dict, where: str) -> None:
         Draft202012Validator.check_schema(schema)
     except SchemaError as exc:
         raise ConfigError(f"{where}: invalid JSON Schema: {exc.message}") from exc
+    for sub in _subschemas(schema, where):
+        for key in ("$ref", "$dynamicRef"):
+            # Only references inside the schema itself: no file or network reads at lint time.
+            if key in sub and not str(sub[key]).startswith("#"):
+                raise ConfigError(f"{where}: {key} '{sub[key]}' must point inside the schema (#...)")
+
+
+def check_x_rules(schema: dict, where: str) -> None:
+    """Every keyword that can fail names its rule, so a schema error always maps to a rule."""
+    for sub in _subschemas(schema, where, surfacing=True):
+        ref = sub.get("x-rule")
+        keywords = sorted(_ASSERTIONS & sub.keys())
+        missing = [k for k in keywords if ref is None or (isinstance(ref, dict) and k not in ref)]
+        if missing:
+            raise ConfigError(f"{where}: no x-rule names the rule for {missing} in {sub}")
 
 
 def _rule(raw: dict, host: str) -> Rule:
@@ -77,11 +143,13 @@ def load_profile(directory: Path) -> HostProfile:
             raise ConfigError(f"{directory}: rule ids must start with '{prefix}': {stray}")
         schema = None
         if "schema" in spec:
+            schema_path = directory / spec["schema"]
             try:
-                schema = json.loads((directory / spec["schema"]).read_text())
-            except (OSError, json.JSONDecodeError) as exc:
-                raise ConfigError(f"{directory / spec['schema']}: {exc}") from exc
-            check_schema(schema, str(directory / spec["schema"]))
+                schema = json.loads(read_text(schema_path))
+            except json.JSONDecodeError as exc:
+                raise ConfigError(f"{schema_path}: {exc}") from exc
+            check_schema(schema, str(schema_path))
+            check_x_rules(schema, str(schema_path))
         # Each schema-raised rule must be named by the schema and vice versa, so no schema
         # error lacks an id, severity and source, and no declared rule is dead.
         named = schema_rule_ids(schema) if schema else set()
@@ -116,7 +184,7 @@ def load_config(root: Path, path: Path | None = None) -> RepoConfig:
         path = path or root / CONFIG_NAME
         raw = read_yaml(path)
     validate(raw, "config", str(path or root / CONFIG_NAME))
-    kinds = raw.get("kinds") or read_yaml(DATA / "kinds.yaml")
+    kinds = raw["kinds"] if "kinds" in raw else read_yaml(DATA / "kinds.yaml")
     rules: dict[str, list[Rule]] = {kind: [] for kind in kinds}
     for item in raw.get("rules", []):
         rule = _rule(item, "repo")
