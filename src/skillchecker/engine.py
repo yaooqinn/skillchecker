@@ -1,5 +1,6 @@
 """Walk the tree, classify files by kind and run the data-defined rules on each file."""
 import os
+import posixpath
 import re
 import unicodedata
 from collections.abc import Callable, Iterator
@@ -11,7 +12,7 @@ from urllib.parse import unquote
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker, ValidationError
 
-from .files import discover, is_file_inside, read
+from .files import discover, file_state, read
 from .frontmatter import Document, parse_bytes
 from .model import Finding, HostProfile, RepoConfig, Rule, Severity
 
@@ -111,8 +112,9 @@ class Context:
 
 
 # (line or None, detail), or (line, detail, fingerprint anchor) when the line text and the
-# detail would change with edits that do not change the finding (see Finding.make).
-Hit = tuple[int | None, str] | tuple[int | None, str, str]
+# detail would change with edits that do not change the finding (see Finding.make). A check
+# may also yield a finding of its own, such as a file it needed but could not check.
+Hit = tuple[int | None, str] | tuple[int | None, str, str] | Finding
 
 
 def _schema_errors(validator: Draft202012Validator, doc: Document,
@@ -163,7 +165,7 @@ def _in_plugin(roots: tuple[str, ...], rel: str, root: Path) -> bool:
     its presence counts, so it is not read."""
     parts = rel.split("/")
     return any(matches("/".join(parts[i:]), roots)
-               and is_file_inside(root.joinpath(*parts[:i], PLUGIN_MANIFEST), root)
+               and file_state(root.joinpath(*parts[:i], PLUGIN_MANIFEST), root) is True
                for i in range(len(parts)))
 
 
@@ -206,14 +208,24 @@ def check_body_present(check: dict, ctx: Context) -> Iterator[Hit]:
         yield doc.body_line - 1, "nothing after the frontmatter"
 
 
-def _has_sibling(ctx: Context, name: str) -> bool:
-    """A regular file named `name` next to this one, inside the root; it is not read."""
-    return is_file_inside((ctx.root / ctx.path).parent / name, ctx.root)
+def _sibling(ctx: Context, name: str) -> bool | Finding:
+    """Whether a regular file named `name` is next to this one (it is not read), or, when that
+    cannot be told inside the root, a not-checked finding for it."""
+    state = file_state((ctx.root / ctx.path).parent / name, ctx.root)
+    if isinstance(state, str):
+        return Finding.make(NOT_CHECKED, posixpath.join(posixpath.dirname(ctx.path), name),
+                            None, [], state)
+    return state
 
 
-def _shadowed(check: dict, ctx: Context) -> bool:
-    """The host reads the `unless-sibling` file next to this one instead of this file."""
-    return "unless-sibling" in check and _has_sibling(ctx, check["unless-sibling"])
+def _unless_sibling(check: dict, ctx: Context, hit: Hit) -> Iterator[Hit]:
+    """`hit`, unless the host reads the `unless-sibling` file next to this one instead; the
+    not-checked finding for that file when it cannot be told."""
+    sibling = "unless-sibling" in check and _sibling(ctx, check["unless-sibling"])
+    if isinstance(sibling, Finding):
+        yield sibling
+    elif not sibling:
+        yield hit
 
 
 # What Rust's str::trim() strips: the Unicode White_Space property
@@ -226,19 +238,22 @@ RUST_WHITESPACE = ("\t\n\v\f\r \x85\xa0\u1680" + "".join(map(chr, range(0x2000, 
 def check_text_present(check: dict, ctx: Context) -> Iterator[Hit]:
     """An empty or whitespace-only file, as Rust's str::trim() sees it. Bytes that are not text
     have no lines but are not blank."""
-    if ctx.doc.error is None and not "".join(ctx.doc.lines).strip(RUST_WHITESPACE) \
-            and not _shadowed(check, ctx):
-        yield None, "empty or whitespace only"
+    if ctx.doc.error is None and not "".join(ctx.doc.lines).strip(RUST_WHITESPACE):
+        yield from _unless_sibling(check, ctx, (None, "empty or whitespace only"))
 
 
 def check_max_bytes(check: dict, ctx: Context) -> Iterator[Hit]:
-    if ctx.size > check["max"] and not _shadowed(check, ctx):
+    if ctx.size > check["max"]:
         # One per file: the anchor is empty, since the size moves with every edit.
-        yield None, f"{ctx.size:,} bytes, limit {check['max']:,}", ""
+        detail = f"{ctx.size:,} bytes, limit {check['max']:,}"
+        yield from _unless_sibling(check, ctx, (None, detail, ""))
 
 
 def check_sibling_absent(check: dict, ctx: Context) -> Iterator[Hit]:
-    if _has_sibling(ctx, check["file"]):
+    sibling = _sibling(ctx, check["file"])
+    if isinstance(sibling, Finding):
+        yield sibling
+    elif sibling:
         yield None, f"{check['file']} next to it"
 
 
@@ -408,7 +423,8 @@ def _run_checks(rules: tuple[Rule, ...], ctx: Context) -> Iterator[Finding]:
     for rule in rules:
         if rule.check is not None:
             for hit in CHECKS[rule.check["type"]](rule.check, ctx):
-                yield Finding.make(rule, ctx.path, hit[0], ctx.doc.lines, *hit[1:])
+                yield hit if isinstance(hit, Finding) else \
+                    Finding.make(rule, ctx.path, hit[0], ctx.doc.lines, *hit[1:])
 
 
 Owner = tuple[str, tuple[Rule, ...], dict | None, str]  # (host or "repo", rules, schema, parser)
@@ -475,4 +491,5 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
                 for err, line, detail in _schema_errors(validator, doc, allowed):
                     findings.append(Finding.make(by_id[_x_rule(err)], rel, line, doc.lines, detail))
             findings.extend(_run_checks(rules, Context(rel, doc, root, above, len(data))))
-    return sorted(findings, key=Finding.sort_key)
+    # set(): several checks of one file may report the same sibling as not checked.
+    return sorted(set(findings), key=Finding.sort_key)

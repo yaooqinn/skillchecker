@@ -254,11 +254,14 @@ Check types:
 | `body-present` | Closed frontmatter with nothing but whitespace after it. |
 | `text-present` | A file that is empty or holds only whitespace: Unicode White_Space, as Rust's `str::trim()` strips it (not a BOM). |
 | `max-bytes` | A file larger than `max` bytes. |
-| `sibling-absent` | A file with a regular file named `file` next to it, inside the root (it is not read). `file` is a file name, not a path. |
+| `sibling-absent` | A file with a regular file named `file` next to it (it is not read). `file` is a file name, not a path. |
 
 `text-present` and `max-bytes` take an optional `unless-sibling`, a file name: a file with a
-regular file of that name next to it, inside the root, is not reported, as when the host reads
-that file instead.
+regular file of that name next to it is not reported, as when the host reads that file instead.
+
+The sibling is followed if it is a link, as hosts follow it. A link that leads outside the root,
+or that cannot be resolved for a reason other than a missing target, is reported as
+`repo.not-checked`, and the checks that depend on it do not report the file.
 
 The `name-matches-dir` and `field-*` checks take an optional `coerce`, which reads the field the
 way a host's Python code does: `none` (default; a non-string value is skipped), `str`

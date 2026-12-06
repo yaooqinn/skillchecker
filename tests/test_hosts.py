@@ -407,6 +407,21 @@ def test_codex_reads_agents_override_md_instead_of_agents_md_in_the_same_folder(
     assert found(run(root, ["codex"])) == [("host.codex.agents-md-overridden", "AGENTS.md", None)]
 
 
+@needs_symlinks
+def test_codex_override_link_outside_the_root_is_not_checked_rather_than_absent(tree):
+    # Codex follows the link and reads the override; the linter must not leave the root, so it
+    # reports the override as not checked and skips the AGENTS.md checks the override decides.
+    # A dangling link is absent to Codex (its metadata is NotFound), so b/AGENTS.md is checked.
+    base = tree({"shared.md": "# Shared\n", "pkg/AGENTS.md": "", "pkg/b/AGENTS.md": ""})
+    os.symlink("../shared.md", base / "pkg/AGENTS.override.md")
+    os.symlink("missing.md", base / "pkg/b/AGENTS.override.md")
+    got = [(f.id, f.path, f.line, f.message) for f in run(base / "pkg", ["codex"])]
+    assert got == [("repo.not-checked", "AGENTS.override.md", None,
+                    "not checked: symlink to a path outside the lint root"),
+                   ("host.codex.agents-md-empty", "b/AGENTS.md", None, "Codex skips an AGENTS.md "
+                    "that is empty or only whitespace: empty or whitespace only")]
+
+
 def test_codex_does_not_read_an_overridden_agents_md_so_its_size_and_text_do_not_matter(tree):
     root = tree({"AGENTS.md": "x" * 33000, "a/AGENTS.md": " \n",
                  "AGENTS.override.md": "# Root\n", "a/AGENTS.override.md": "# A\n"})

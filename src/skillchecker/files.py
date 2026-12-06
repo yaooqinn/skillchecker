@@ -51,14 +51,20 @@ def discover(root: Path, kind_of: Callable[[str], str | None]
     return files, problems
 
 
-def is_file_inside(path: Path, root: Path) -> bool:
-    """`path` is a regular file inside `root`, as read() requires; the file is not opened."""
+def file_state(path: Path, root: Path) -> bool | str:
+    """Whether `path` is a regular file, as a host that follows links sees it, without leaving
+    `root`: False when it does not exist (a dangling link included), or why it cannot be told
+    inside the root. The file is not opened."""
     try:
         # Strict: a link through a missing directory ('missing/../x') does not open.
         real = os.path.realpath(path, strict=True)
-    except OSError:
+    except FileNotFoundError:
         return False
-    return inside(real, os.path.realpath(root)) and os.path.isfile(real)
+    except OSError as exc:
+        return f"not resolvable ({exc.strerror})"
+    if not inside(real, os.path.realpath(root)):
+        return "symlink to a path outside the lint root"
+    return os.path.isfile(real)
 
 
 def read(path: Path, root: Path) -> bytes | str:
