@@ -117,6 +117,17 @@ The defaults:
 A `kinds` map in the config replaces this list. `**/` matches any number of directories,
 `**` matches anything, and `*` matches within one path segment.
 
+## Frontmatter that does not parse
+
+When a file's frontmatter is not closed or is not a YAML mapping, the schema checks of every
+host cannot run. A host rule reports this where the host has one, such as
+`spec.frontmatter-yaml` or `host.hermes.unclosed-frontmatter`. If none of the selected hosts
+has such a rule, `repo.frontmatter-unchecked` (an error) reports it once for the file and names
+the hosts whose checks did not run, so the file cannot pass unchecked.
+
+Like the reference parser, the frontmatter ends at the first later line that is `---`, even
+when that line was meant as a thematic break in the body.
+
 ## Configure a repository
 
 Put `.skillchecker.yaml` at the root you lint. Every key except `version` is optional.

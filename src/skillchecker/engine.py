@@ -10,9 +10,18 @@ from urllib.parse import unquote
 from jsonschema import Draft202012Validator, ValidationError
 
 from .frontmatter import Document, parse
-from .model import Finding, HostProfile, RepoConfig, Rule
+from .model import Finding, HostProfile, KindProfile, RepoConfig, Rule, Severity
 
 SKIP_DIRS = frozenset({".git"})
+
+# Check types that read the parsed frontmatter mapping; they cannot run when it does not parse.
+MAPPING_CHECKS = frozenset({"schema", "name-matches-dir", "duplicate-keys"})
+
+FRONTMATTER_UNCHECKED = Rule(
+    id="repo.frontmatter-unchecked", host="repo", severity=Severity.ERROR,
+    source="https://github.com/yaooqinn/skillchecker#frontmatter-that-does-not-parse (a file "
+           "whose frontmatter checks could not run must not pass)",
+    message="frontmatter does not parse, so these checks did not run", check=None)
 
 
 @lru_cache(maxsize=None)
@@ -167,6 +176,8 @@ def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
 
 
 def check_schema(check: dict, ctx: Context) -> Iterator[Hit]:
+    if ctx.doc.error:
+        return  # nothing to validate; the parse error is reported once per file
     validator = Draft202012Validator(check["schema"])
     for _, line, detail in _schema_errors(validator, ctx.doc, frozenset()):
         yield line, detail
@@ -193,6 +204,28 @@ def _run_checks(rules: tuple[Rule, ...], ctx: Context) -> Iterator[Finding]:
                 yield Finding.make(rule, ctx.path, line, ctx.doc.lines, detail)
 
 
+def _needs_mapping(rules: tuple[Rule, ...], schema: dict | None = None) -> bool:
+    return schema is not None or any(r.check and r.check["type"] in MAPPING_CHECKS for r in rules)
+
+
+def _reports_error(rules: tuple[Rule, ...], doc: Document) -> bool:
+    """Some rule reports `doc.error` (unclosed frontmatter, or another parse error)."""
+    wanted = "frontmatter-closed" if doc.unclosed else "frontmatter-parses"
+    return any(r.check and r.check["type"] == wanted for r in rules)
+
+
+def _unchecked(doc: Document, kinds: list[tuple[str, KindProfile]],
+               repo_rules: tuple[Rule, ...]) -> list[str]:
+    """Owners (hosts, 'repo') whose checks need the mapping, when no selected rule reports
+    why it is missing; empty when nothing is lost or the error is already reported."""
+    if doc.error is None:
+        return []
+    owners = [(host, kp.rules, kp.schema) for host, kp in kinds] + [("repo", repo_rules, None)]
+    if any(_reports_error(rules, doc) for _, rules, _ in owners):
+        return []
+    return [owner for owner, rules, schema in owners if _needs_mapping(rules, schema)]
+
+
 def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> list[Finding]:
     selected = [profiles[h] for h in config.hosts]
     validators = {(p.host, kind): (Draft202012Validator(kp.schema), {r.id: r for r in kp.rules})
@@ -202,6 +235,11 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
         # Skill directories may hold binary files; text rules then see replacement chars.
         doc = parse((root / rel).read_text(encoding="utf-8", errors="replace"))
         ctx = Context(rel, doc, root)
+        kinds = [(p.host, p.kinds[kind]) for p in selected if kind in p.kinds]
+        unchecked = _unchecked(doc, kinds, config.rules.get(kind, ()))
+        if unchecked:
+            findings.append(Finding.make(FRONTMATTER_UNCHECKED, rel, doc.error[1], doc.lines,
+                                         f"{doc.error[0]} ({', '.join(unchecked)})"))
         for profile in selected:
             kind_profile = profile.kinds.get(kind)
             if kind_profile is None:

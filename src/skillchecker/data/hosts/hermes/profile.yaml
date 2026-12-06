@@ -25,6 +25,11 @@ kinds:
         message: frontmatter is not closed; rejected on write
         source: "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_manager_tool.py#L150-L152"
         check: {type: frontmatter-closed}
+      - id: host.hermes.frontmatter-yaml
+        severity: error
+        message: frontmatter is not a YAML mapping; rejected on write
+        source: "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_manager_tool.py#L153-L158 (a YAML parse error or a non-mapping is rejected)"
+        check: {type: frontmatter-parses}
       - id: host.hermes.name-format
         severity: warning
         message: name must be lowercase letters, digits, hyphens and underscores

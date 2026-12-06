@@ -44,3 +44,42 @@ def test_unclosed_frontmatter_and_no_frontmatter():
     assert parse("---\nname: x\n").error == ("frontmatter has no closing '---'", 1)
     plain = parse("# Title\n")
     assert plain.error is None and plain.frontmatter == {} and plain.lines == ["# Title"]
+
+
+def test_a_repeated_parent_does_not_make_its_children_repeats():
+    doc = parse("---\nmetadata:\n  author: alice\nmetadata:\n  author: bob\n---\n")
+    assert doc.duplicate_keys == ((("metadata",), 4),)
+
+
+def test_a_key_points_at_the_value_yaml_keeps():
+    # PyYAML keeps the last of two equal keys, so a finding on the value belongs there.
+    doc = parse("---\nname: a\nname: []\n---\n")
+    assert doc.frontmatter == {"name": []}
+    assert doc.line_of(("name",)) == 3
+
+
+def test_yaml_that_pyyaml_cannot_construct_is_an_error_not_a_crash():
+    cases = {
+        "invalid date": ("---\nname: a\ndescription: 2024-02-31\n---\n", 3),
+        "NUL character": ("---\nname: a\x00\n---\n", 2),
+        "recursive alias": ("---\na: &a\n  b: *a\n---\n", 3),
+    }
+    for label, (text, line) in cases.items():
+        doc = parse(text)
+        assert doc.frontmatter == {}, label
+        assert doc.error is not None and doc.error[1] == line, label
+
+
+def test_an_alias_bomb_is_an_error():
+    rows = ["a0: &a0 [x, x, x, x, x, x, x, x, x, x]"]
+    rows += [f"a{i}: &a{i} [" + ", ".join([f"*a{i - 1}"] * 10) + "]" for i in range(1, 5)]
+    doc = parse("---\n" + "\n".join(rows) + "\n---\n")
+    assert doc.frontmatter == {}
+    assert doc.error is not None and "alias" in doc.error[0]
+
+
+def test_a_merge_key_override_is_not_a_repeat():
+    doc = parse("---\nd: &d\n  author: alice\nmetadata:\n  <<: *d\n  author: bob\n---\n")
+    assert doc.error is None and doc.duplicate_keys == ()
+    assert doc.frontmatter["metadata"] == {"author": "bob"}
+    assert doc.line_of(("metadata", "author")) == 6

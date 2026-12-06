@@ -5,6 +5,9 @@ import yaml
 
 KeyPath = tuple[str, ...]
 
+# Aliases let a few lines expand into a huge or endless tree; real frontmatter is far smaller.
+MAX_NODES = 10_000
+
 
 @dataclass(frozen=True)
 class Document:
@@ -27,27 +30,89 @@ class Document:
         return 1
 
 
+class Unwalkable(ValueError):
+    """The node graph has a cycle or expands past MAX_NODES; `line` is 0-based in the YAML."""
+
+    def __init__(self, message: str, line: int):
+        super().__init__(message)
+        self.line = line
+
+
 def key_lines(node: yaml.Node | None, offset: int,
               repeats: list[tuple[KeyPath, int]] | None = None) -> dict[KeyPath, int]:
     """Map each mapping key and sequence item under `node` to its 1-based line plus `offset`.
-    A key seen twice in one mapping keeps its first line; `repeats` collects the later ones."""
+    A key seen twice in one mapping maps to its last line, the value YAML keeps; `repeats`
+    collects every occurrence after the first. Raises Unwalkable on a cycle or an alias bomb."""
     out: dict[KeyPath, int] = {}
+    count = 0
 
-    def walk(n: yaml.Node | None, path: KeyPath) -> None:
+    def walk(n: yaml.Node, path: KeyPath, ancestors: frozenset[int], at: int) -> None:
+        # `at`: 0-based line of the key or item that leads to `n`.
+        nonlocal count
+        count += 1
+        if count > MAX_NODES:
+            raise Unwalkable(f"frontmatter expands to over {MAX_NODES:,} nodes through aliases", at)
+        if id(n) in ancestors:
+            raise Unwalkable("frontmatter has a recursive alias", at)
+        inside = ancestors | {id(n)}
         if isinstance(n, yaml.MappingNode):
+            kept = {str(k.value): v for k, v in n.value}
+            seen: set[str] = set()
             for k, v in n.value:
-                key, line = path + (str(k.value),), k.start_mark.line + 1 + offset
-                if key in out and repeats is not None:
+                name = str(k.value)
+                key, line = path + (name,), k.start_mark.line + 1 + offset
+                if name in seen and repeats is not None:
                     repeats.append((key, line))
-                out.setdefault(key, line)
-                walk(v, path + (str(k.value),))
+                seen.add(name)
+                if kept[name] is v:
+                    out[key] = line
+                    walk(v, key, inside, k.start_mark.line)
         elif isinstance(n, yaml.SequenceNode):
             for i, item in enumerate(n.value):
                 out[path + (str(i),)] = item.start_mark.line + 1 + offset
-                walk(item, path + (str(i),))
+                walk(item, path + (str(i),), inside, item.start_mark.line)
 
-    walk(node, ())
+    if node is not None:
+        walk(node, (), frozenset(), node.start_mark.line)
     return out
+
+
+class _Loader(yaml.SafeLoader):
+    def construct_object(self, node, deep=False):
+        # Valid YAML can still fail to build (2024-02-31 as a date): report it with its mark.
+        try:
+            return super().construct_object(node, deep)
+        except yaml.YAMLError:
+            raise
+        except (ValueError, OverflowError) as exc:
+            raise yaml.constructor.ConstructorError(None, None, str(exc), node.start_mark) from exc
+
+
+def _load(block: str) -> tuple[object, dict[KeyPath, int], list[tuple[KeyPath, int]]]:
+    """(value, key lines, repeated keys). Lines come from the nodes before construction:
+    building a value expands '<<' merge keys in place, which would read as repeats."""
+    loader = _Loader(block)
+    try:
+        node = loader.get_single_node()
+        repeats: list[tuple[KeyPath, int]] = []
+        # Block line 0 is file line 2 (after the opening '---'). Raises before any value is
+        # built if the graph has a cycle or an alias bomb.
+        lines = key_lines(node, offset=1, repeats=repeats)
+        return (loader.construct_document(node) if node is not None else None), lines, repeats
+    finally:
+        loader.dispose()
+
+
+def _error_line(exc: Exception, block: str) -> int:
+    """File line of an error in the YAML block, which starts on file line 2."""
+    if isinstance(exc, Unwalkable):
+        return exc.line + 2
+    mark = getattr(exc, "problem_mark", None) or getattr(exc, "context_mark", None)
+    if mark is not None:
+        return mark.line + 2
+    if isinstance(exc, yaml.reader.ReaderError):
+        return block.count("\n", 0, exc.position) + 2
+    return 1
 
 
 def parse(text: str) -> Document:
@@ -61,18 +126,12 @@ def parse(text: str) -> Document:
                         unclosed=True)
     block = "\n".join(lines[1:end])
     try:
-        # Two passes over a few lines: compose keeps the marks, load builds typed values.
-        node = yaml.compose(block, Loader=yaml.SafeLoader)
-        data = yaml.load(block, Loader=yaml.SafeLoader)
-    except yaml.MarkedYAMLError as exc:
-        mark = exc.problem_mark or exc.context_mark
-        return Document(lines, {}, error=(str(exc.problem), mark.line + 2 if mark else 1),
-                        present=True)
+        data, lines_of_keys, repeats = _load(block)
+    except (yaml.YAMLError, Unwalkable) as exc:
+        problem = getattr(exc, "problem", None) or str(exc)
+        return Document(lines, {}, error=(problem, _error_line(exc, block)), present=True)
     if data is None:
         data = {}
     if not isinstance(data, dict):
         return Document(lines, {}, error=("frontmatter is not a mapping", 2), present=True)
-    # Block line 0 is file line 2 (after the opening '---').
-    repeats: list[tuple[KeyPath, int]] = []
-    return Document(lines, data, key_lines(node, offset=1, repeats=repeats), None, tuple(repeats),
-                    present=True)
+    return Document(lines, data, lines_of_keys, None, tuple(repeats), present=True)

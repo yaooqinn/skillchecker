@@ -2,7 +2,7 @@
 import pytest
 
 from helpers import skill
-from skillchecker.cli import run
+from skillchecker.cli import main, run
 from skillchecker.config import ConfigError
 
 KINDS = {"skill": ["**/skills/*/SKILL.md"], "skill-file": ["**/skills/*/**"],
@@ -160,3 +160,60 @@ def test_links_exist_check_ignores_urls_anchors_and_code_fences(tree):
                  ".agents/skills/a/references/a.md": "# A\n",
                  ".skillchecker.yaml": {"version": 1, "rules": rules}})
     assert found(run(root, ["spec"])) == [("repo.links", ".agents/skills/a/SKILL.md", 9)]
+
+
+MALFORMED = "---\nname: a\ndescription: [unclosed\n---\n# A\n"
+UNCLOSED = "---\nname: a\ndescription: Use when x.\n# A\n"
+
+
+@pytest.mark.parametrize("hosts, rel, text", [
+    (["codex"], ".agents/skills/a/SKILL.md", MALFORMED),
+    (["codex"], ".agents/skills/a/SKILL.md", UNCLOSED),
+    (["claude-code"], ".claude/skills/a/SKILL.md", MALFORMED),
+    (["copilot"], ".github/agents/a.agent.md", MALFORMED),
+    (["copilot"], ".github/agents/a.agent.md", UNCLOSED),
+])
+def test_frontmatter_a_host_cannot_check_fails_the_run(tree, capsys, hosts, rel, text):
+    root = tree({rel: text})
+    assert found(run(root, hosts)) == [("repo.frontmatter-unchecked", rel, 1 if text is UNCLOSED else 3)]
+    assert main(["lint", str(root), "--hosts", ",".join(hosts)]) == 1
+
+
+def test_hermes_rejects_frontmatter_that_is_not_a_mapping(tree):
+    root = tree({".agents/skills/a/SKILL.md": "---\njust text\n---\n# A\n",
+                 ".agents/skills/b/SKILL.md": MALFORMED.replace("name: a", "name: b")})
+    assert found(run(root, ["hermes"])) == [
+        ("host.hermes.frontmatter-yaml", ".agents/skills/a/SKILL.md", 2),
+        ("host.hermes.frontmatter-yaml", ".agents/skills/b/SKILL.md", 3)]
+
+
+def test_a_parse_error_is_reported_once_when_a_host_reports_it(tree):
+    root = tree({".agents/skills/a/SKILL.md": MALFORMED})
+    assert found(run(root, ["spec", "codex", "claude-code"])) == [
+        ("host.claude-code.not-in-root", ".agents/skills/a/SKILL.md", None),
+        ("spec.frontmatter-yaml", ".agents/skills/a/SKILL.md", 3)]
+
+
+def test_repo_schema_rules_skip_frontmatter_that_does_not_parse(tree):
+    rules = [{"id": "repo.owner", "kinds": ["skill"], "severity": "error", "message": "owner",
+              "source": "test", "check": {"type": "schema", "schema": {"required": ["owner"]}}}]
+    root = tree({".agents/skills/a/SKILL.md": MALFORMED,
+                 ".skillchecker.yaml": {"version": 1, "rules": rules}})
+    assert found(run(root, ["spec"])) == [("spec.frontmatter-yaml", ".agents/skills/a/SKILL.md", 3)]
+    assert found(run(root, ["copilot"])) == [
+        ("repo.frontmatter-unchecked", ".agents/skills/a/SKILL.md", 3)]
+
+
+def test_repeated_parent_key_reports_only_the_parent(tree):
+    text = skill("a", "metadata:", "  author: alice", "metadata:", "  author: bob")
+    root = tree({".agents/skills/a/SKILL.md": text})
+    assert found(run(root, ["spec"])) == [("spec.duplicate-key", ".agents/skills/a/SKILL.md", 6)]
+
+
+def test_a_type_error_points_at_the_value_that_counts(tree):
+    root = tree({".agents/skills/a/SKILL.md": skill("a", "license: MIT", "license: [MIT]")})
+    rules = [{"id": "repo.license", "kinds": ["skill"], "severity": "error", "message": "license",
+              "source": "test",
+              "check": {"type": "schema", "schema": {"properties": {"license": {"type": "string"}}}}}]
+    tree({".skillchecker.yaml": {"version": 1, "rules": rules}})
+    assert ("repo.license", ".agents/skills/a/SKILL.md", 5) in found(run(root, ["spec"]))
