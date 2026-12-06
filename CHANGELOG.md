@@ -6,6 +6,22 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Claude Code rules for subagent files in `.claude/agents` and its subfolders, from the
+  subagents docs: location, the files Claude Code skips (no `name`, a `name` without a
+  `description`, a `name` that starts with `-`, contains `:` or is over 256 characters, and
+  YAML that does not parse), fields it ignores and field values outside the reference (#16).
+- Codex rules for `AGENTS.md`, from the Codex source and its AGENTS.md guide: a file over the
+  32 KiB default `project_doc_max_bytes` budget, an empty file, and an `AGENTS.md` next to an
+  `AGENTS.override.md`.
+- Check types `text-present`, `max-bytes` and `sibling-absent`.
+
+### Changed
+
+- With the `claude-code` host, agent files outside `.claude/agents`, such as
+  `.github/agents/*.agent.md`, now get a location warning.
+
 ## [0.2.0] - 2026-12-06
 
 ### Added

@@ -202,6 +202,108 @@ def test_copilot_reports_a_typed_key_at_its_line(tree):
     assert found(run(root, ["copilot"])) == [("host.copilot.agent-unknown-key", rel, 3)]
 
 
+# --- claude-code subagents ------------------------------------------------------------------
+
+def agent(name: str = "a", *extra: str) -> str:
+    head = ([f"name: {name}"] if name else []) + ["description: Reviews code."] + list(extra)
+    return "---\n" + "\n".join(head) + "\n---\nYou review code.\n"
+
+
+def test_claude_code_loads_subagents_from_any_agents_folder_and_its_subfolders(tree):
+    root = tree({".claude/agents/a.md": agent("a"), ".claude/agents/review/b.md": agent("b"),
+                 "pkg/.claude/agents/c.md": agent("c"), ".github/agents/d.agent.md": agent("d")})
+    assert found(run(root, ["claude-code"])) == [
+        ("host.claude-code.agent-not-in-root", ".github/agents/d.agent.md", None)]
+
+
+def test_claude_code_treats_a_subagent_file_without_a_name_as_documentation(tree):
+    # No frontmatter, or an opening '---' below line 1, reads as no frontmatter and no name.
+    root = tree({".claude/agents/README.md": "# Our agents\n",
+                 ".claude/agents/late.md": "\n" + agent("late"),
+                 ".claude/agents/nameless.md": agent("")})
+    got = sorted((f.id, f.path, f.line, f.severity.value) for f in run(root, ["claude-code"]))
+    assert got == [("host.claude-code.agent-name-required", rel, 1, "warning")
+                   for rel in (".claude/agents/README.md", ".claude/agents/late.md",
+                               ".claude/agents/nameless.md")]
+
+
+def test_claude_code_skips_a_named_subagent_without_a_description(tree):
+    root = tree({".claude/agents/a.md": "---\nname: a\n---\nYou review code.\n"})
+    got = [(f.id, f.line, f.severity.value) for f in run(root, ["claude-code"])]
+    assert got == [("host.claude-code.agent-description-required", 1, "error")]
+
+
+def test_claude_code_skips_a_subagent_whose_name_starts_with_a_hyphen_or_holds_a_colon(tree):
+    root = tree({".claude/agents/a.md": agent("-a"), ".claude/agents/b.md": agent("p:b"),
+                 ".claude/agents/c.md": agent("c-1.v2_x")})
+    assert found(run(root, ["claude-code"])) == [
+        ("host.claude-code.agent-name-format", ".claude/agents/a.md", 2),
+        ("host.claude-code.agent-name-format", ".claude/agents/b.md", 2)]
+
+
+def test_claude_code_skips_a_subagent_name_over_256_characters(tree):
+    root = tree({".claude/agents/a.md": agent("a" * 256), ".claude/agents/b.md": agent("b" * 257)})
+    assert found(run(root, ["claude-code"])) == [
+        ("host.claude-code.agent-name-max-length", ".claude/agents/b.md", 2)]
+
+
+def test_claude_code_skips_a_subagent_whose_frontmatter_does_not_parse(tree):
+    root = tree({".claude/agents/a.md": "---\nname: a\ndescription: [x\n---\nBody\n"})
+    assert [f.id for f in run(root, ["claude-code"])] == ["host.claude-code.agent-frontmatter-yaml"]
+
+
+def test_claude_code_accepts_every_documented_subagent_field(tree):
+    root = tree({".claude/agents/a.md": agent(
+        "a", "tools: Read, Grep, Bash", "disallowedTools:", "  - Write", "model: sonnet",
+        "permissionMode: manual", "maxTurns: 5", "autoCompactWindow: 100000", "skills:",
+        "  - review", "mcpServers:", "  - slack", "hooks: {}", "memory: project",
+        "background: true", "omitClaudeMd: true", "effort: xhigh", "isolation: worktree",
+        "color: cyan", "initialPrompt: Start.", "experimental:", "  cacheTtl: 1h")})
+    assert run(root, ["claude-code"]) == []
+
+
+def test_claude_code_warns_on_a_subagent_field_it_ignores(tree):
+    rel = ".claude/agents/a.md"
+    root = tree({rel: agent("a", "max-turns: 5", "user-invocable: false")})
+    got = sorted((f.id, f.line, f.severity.value) for f in run(root, ["claude-code"]))
+    assert got == [("host.claude-code.agent-unknown-key", 4, "warning"),
+                   ("host.claude-code.agent-unknown-key", 5, "warning")]
+
+
+def test_claude_code_warns_on_a_subagent_field_value_outside_the_reference(tree):
+    rel = ".claude/agents/a.md"
+    values = ["tools: 3", "disallowedTools: {Bash: x}", "model: 4", "permissionMode: ask",
+              "autoCompactWindow: 99999", "memory: global", "effort: extreme",
+              "isolation: container", "color: black", "experimental: 1h"]
+    root = tree({rel: agent("a", *values)})
+    got = sorted((f.id, f.line, f.severity.value) for f in run(root, ["claude-code"]))
+    assert got == [("host.claude-code.agent-field-value", line, "warning")
+                   for line in range(4, 4 + len(values))]
+
+
+# --- codex: AGENTS.md ------------------------------------------------------------------------
+
+def test_codex_truncates_an_agents_md_over_the_default_32_kib_budget(tree):
+    root = tree({"AGENTS.md": "x" * 32767 + "\n", "pkg/AGENTS.md": "x" * 32768 + "\n"})
+    got = [(f.id, f.path, f.line, f.severity.value) for f in run(root, ["codex"])]
+    assert got == [("host.codex.agents-md-max-bytes", "pkg/AGENTS.md", None, "warning")]
+
+
+def test_codex_skips_an_empty_or_whitespace_only_agents_md(tree):
+    root = tree({"AGENTS.md": "", "a/AGENTS.md": " \n\t\n", "b/AGENTS.md": "# Notes\n",
+                 "c/AGENTS.md": "x"})
+    (root / "c/AGENTS.md").write_bytes(b"\xff\xfe")  # not UTF-8: text Codex reads lossily
+    assert found(run(root, ["codex"])) == [("host.codex.agents-md-empty", "AGENTS.md", None),
+                                           ("host.codex.agents-md-empty", "a/AGENTS.md", None)]
+
+
+def test_codex_reads_agents_override_md_instead_of_agents_md_in_the_same_folder(tree):
+    root = tree({"AGENTS.md": "# Root\n", "AGENTS.override.md": "",  # an empty one still wins
+                 "a/AGENTS.md": "# A\n", "a/AGENTS.override.md/x": "a folder, not a file\n",
+                 "b/AGENTS.md": "# B\n", "AGENTS.override.md.bak": "# Old\n"})
+    assert found(run(root, ["codex"])) == [("host.codex.agents-md-overridden", "AGENTS.md", None)]
+
+
 # --- hermes: the write validator and the advisory linter -------------------------------------
 
 def test_hermes_rejects_on_write_a_description_over_60_and_an_empty_body(tree):

@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "required": [
+    "name"
+  ],
+  "x-rule": {
+    "required": "host.claude-code.agent-name-required"
+  },
+  "if": {
+    "required": [
+      "name"
+    ]
+  },
+  "then": {
+    "required": [
+      "description"
+    ],
+    "x-rule": {
+      "required": "host.claude-code.agent-description-required"
+    }
+  },
+  "propertyNames": {
+    "enum": [
+      "name",
+      "description",
+      "tools",
+      "disallowedTools",
+      "model",
+      "permissionMode",
+      "maxTurns",
+      "autoCompactWindow",
+      "skills",
+      "mcpServers",
+      "hooks",
+      "memory",
+      "background",
+      "omitClaudeMd",
+      "effort",
+      "isolation",
+      "color",
+      "initialPrompt",
+      "experimental"
+    ],
+    "x-rule": "host.claude-code.agent-unknown-key"
+  },
+  "properties": {
+    "tools": {
+      "type": [
+        "string",
+        "array"
+      ],
+      "items": {
+        "type": "string",
+        "x-rule": "host.claude-code.agent-field-value"
+      },
+      "x-rule": "host.claude-code.agent-field-value"
+    },
+    "disallowedTools": {
+      "type": [
+        "string",
+        "array"
+      ],
+      "items": {
+        "type": "string",
+        "x-rule": "host.claude-code.agent-field-value"
+      },
+      "x-rule": "host.claude-code.agent-field-value"
+    },
+    "model": {
+      "type": "string",
+      "x-rule": "host.claude-code.agent-field-value"
+    },
+    "permissionMode": {
+      "enum": [
+        "default",
+        "acceptEdits",
+        "auto",
+        "dontAsk",
+        "bypassPermissions",
+        "plan",
+        "manual"
+      ],
+      "x-rule": "host.claude-code.agent-field-value"
+    },
+    "autoCompactWindow": {
+      "type": "integer",
+      "minimum": 100000,
+      "x-rule": "host.claude-code.agent-field-value"
+    },
+    "memory": {
+      "enum": [
+        "user",
+        "project",
+        "local"
+      ],
+      "x-rule": "host.claude-code.agent-field-value"
+    },
+    "effort": {
+      "enum": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "x-rule": "host.claude-code.agent-field-value"
+    },
+    "isolation": {
+      "enum": [
+        "worktree"
+      ],
+      "x-rule": "host.claude-code.agent-field-value"
+    },
+    "color": {
+      "enum": [
+        "red",
+        "blue",
+        "green",
+        "yellow",
+        "purple",
+        "orange",
+        "pink",
+        "cyan"
+      ],
+      "x-rule": "host.claude-code.agent-field-value"
+    },
+    "experimental": {
+      "type": "object",
+      "x-rule": "host.claude-code.agent-field-value"
+    }
+  }
+}

@@ -114,9 +114,9 @@ In Azure Pipelines, run the command line with `--format azure`.
 | Host id | Checks against |
 |---|---|
 | `spec` | The [Agent Skills specification](https://agentskills.io/specification) at agentskills/agentskills@83021e2: required fields, field types and lengths, name format, name equal to the directory, known fields only, under 500 lines. Like the reference parser (strictyaml), it reads every YAML scalar as a string and rejects flow style, anchors, aliases, tags and a BOM before the frontmatter. |
-| `claude-code` | The [Claude Code skills docs](https://code.claude.com/docs/en/skills): the `.claude/skills` root, plugin skills and the frontmatter reference. |
+| `claude-code` | The [Claude Code skills docs](https://code.claude.com/docs/en/skills): the `.claude/skills` root, plugin skills and the frontmatter reference. The [subagents docs](https://code.claude.com/docs/en/sub-agents): the `.claude/agents` root and its subfolders, the subagent files Claude Code skips (no name, no description, a bad name, YAML that does not parse), and the frontmatter fields and values. |
 | `copilot` | [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills) 1.0.121: skill roots, and custom agent roots and fields. |
-| `codex` | OpenAI Codex CLI 0.166.0, as recorded in the [NVIDIA SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator) v1.3.1 Codex profile: roots, BOM, repeated keys, description rules, ignored fields. |
+| `codex` | OpenAI Codex CLI 0.166.0, as recorded in the [NVIDIA SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator) v1.3.1 Codex profile: roots, BOM, repeated keys, description rules, ignored fields. For `AGENTS.md`, the Codex 0.174.0 source and the [AGENTS.md guide](https://learn.chatgpt.com/docs/agent-configuration/agents-md): the 32 KiB default size budget, empty files, and an `AGENTS.override.md` in the same folder. |
 | `hermes` | [Hermes Agent](https://github.com/NousResearch/hermes-agent) at caafe5389a: roots, the write-path validator and the advisory linter. |
 
 Read the `source` of a finding to see where its rule comes from. The rule files are in
@@ -219,6 +219,9 @@ Check types:
 | `bom` | A file that starts with a UTF-8 byte order mark. |
 | `symlink` | A file that is itself a symbolic link (a linked folder on its path does not count). |
 | `body-present` | Closed frontmatter with nothing but whitespace after it. |
+| `text-present` | A file that is empty or holds only whitespace. |
+| `max-bytes` | A file larger than `max` bytes. |
+| `sibling-absent` | A file with a regular file named `file` next to it, inside the root (it is not read). |
 
 The `name-matches-dir` and `field-*` checks take an optional `coerce`, which reads the field the
 way a host's Python code does: `none` (default; a non-string value is skipped), `str`
@@ -332,9 +335,12 @@ entry without a reason is an error (`repo.baseline-reason`) and hides nothing.
   one in the baseline.
 - A rule's `source` must not be empty, but is not checked to be a link.
 - Windows is not supported. CI runs on Linux and macOS.
-- Not covered yet: Claude Code subagents, Copilot in VS Code and in the cloud agent, host
-  rules for `AGENTS.md`, Copilot rules for `SKILL.md` fields, and skills in user home
-  directories.
+- Codex budgets the combined size of every `AGENTS.md` from the project root to the working
+  directory; `host.codex.agents-md-max-bytes` reports only a single file over the budget.
+- Subagents in a Claude Code plugin's `agents/` folder are not a file kind, so their rules
+  (a missing name is allowed there) are not modeled.
+- Not covered yet: Copilot in VS Code and in the cloud agent, Copilot rules for `SKILL.md`
+  fields and `AGENTS.md`, and skills in user home directories.
 
 ## Development
 

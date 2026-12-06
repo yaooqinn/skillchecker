@@ -1,7 +1,8 @@
-# Claude Code skills (https://code.claude.com/docs/en/skills). All fields optional; unknown
-# fields are ignored without an error, so an unknown key is info, not an error.
+# Claude Code skills (https://code.claude.com/docs/en/skills) and subagents
+# (https://code.claude.com/docs/en/sub-agents). Unknown fields are ignored without an error, so
+# an unknown key is never an error.
 host: claude-code
-title: Claude Code skills docs
+title: Claude Code skills and subagents docs
 kinds:
   skill:
     schema: skill.schema.json
@@ -18,3 +19,42 @@ kinds:
         severity: info
         message: key not in the Claude Code frontmatter reference; ignored
         source: "https://code.claude.com/docs/en/skills#frontmatter-reference (Claude Code ignores a field it does not recognize without reporting an error)"
+  agent:
+    schema: agent.schema.json
+    rules:
+      - id: host.claude-code.agent-not-in-root
+        severity: warning
+        message: Claude Code does not load a subagent outside .claude/agents
+        source: "https://code.claude.com/docs/en/sub-agents#choose-the-subagent-scope (project subagents: .claude/agents/, every one between the working directory and the repository root; scanned recursively, so subfolders such as agents/review/ load)"
+        check: {type: in-root, roots: ["**/.claude/agents/**"]}
+      - id: host.claude-code.agent-frontmatter-yaml
+        severity: error
+        message: Claude Code skips a subagent whose frontmatter is not valid YAML
+        source: "https://code.claude.com/docs/en/sub-agents#subagent-files-claude-code-skips (YAML that doesn't parse: Claude Code reads no fields from the file and skips it)"
+        check: {type: frontmatter-parses}
+      - id: host.claude-code.agent-name-required
+        severity: warning
+        message: Claude Code treats a file without a name as documentation, not as a subagent
+        source: "https://code.claude.com/docs/en/sub-agents#supported-frontmatter-fields (only name and description are required); https://code.claude.com/docs/en/sub-agents#subagent-files-claude-code-skips (no name, or an opening --- that isn't the file's first line: Claude Code treats the file as documentation)"
+      - id: host.claude-code.agent-description-required
+        severity: error
+        message: Claude Code skips a subagent that has a name but no description
+        source: "https://code.claude.com/docs/en/sub-agents#supported-frontmatter-fields (only name and description are required); https://code.claude.com/docs/en/sub-agents#subagent-files-claude-code-skips (a name but no description: Claude Code skips the file)"
+      - id: host.claude-code.agent-name-format
+        severity: error
+        message: Claude Code skips a subagent whose name starts with '-' or contains ':'
+        source: "https://code.claude.com/docs/en/sub-agents#subagent-files-claude-code-skips (a name that starts with -, contains :, or is longer than 256 characters: Claude Code skips the file); https://code.claude.com/docs/en/sub-agents#supported-frontmatter-fields (names can't contain :, which is reserved for plugin-scoped identifiers)"
+        check: {type: field-pattern, field: name, pattern: "\\A(?!-)[^:]*\\Z"}
+      - id: host.claude-code.agent-name-max-length
+        severity: error
+        message: Claude Code skips a subagent whose name is over 256 characters
+        source: "https://code.claude.com/docs/en/sub-agents#subagent-files-claude-code-skips (a name that starts with -, contains :, or is longer than 256 characters: Claude Code skips the file); https://code.claude.com/docs/en/sub-agents#supported-frontmatter-fields (unique identifier of at most 256 characters)"
+        check: {type: field-max-length, field: name, max: 256}
+      - id: host.claude-code.agent-unknown-key
+        severity: warning
+        message: key not in the Claude Code subagent frontmatter reference; ignored
+        source: "https://code.claude.com/docs/en/sub-agents#supported-frontmatter-fields (field names must match the table exactly: Claude Code ignores a field it doesn't recognize without reporting an error)"
+      - id: host.claude-code.agent-field-value
+        severity: warning
+        message: value not one the Claude Code subagent frontmatter reference documents
+        source: "https://code.claude.com/docs/en/sub-agents#supported-frontmatter-fields (tools and disallowedTools: a comma-separated string or a YAML list; permissionMode, memory, effort, isolation and color: the listed values; autoCompactWindow: a token count of 100000 or more; experimental: a map)"

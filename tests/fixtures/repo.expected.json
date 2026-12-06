@@ -210,6 +210,27 @@
   "severity": "warning"
  },
  {
+  "id": "host.claude-code.agent-not-in-root",
+  "path": ".github/agents/bar.agent.md",
+  "line": null,
+  "host": "claude-code",
+  "severity": "warning"
+ },
+ {
+  "id": "host.claude-code.agent-unknown-key",
+  "path": ".github/agents/bar.agent.md",
+  "line": 5,
+  "host": "claude-code",
+  "severity": "warning"
+ },
+ {
+  "id": "host.claude-code.agent-unknown-key",
+  "path": ".github/agents/bar.agent.md",
+  "line": 6,
+  "host": "claude-code",
+  "severity": "warning"
+ },
+ {
   "id": "host.copilot.agent-unknown-key",
   "path": ".github/agents/bar.agent.md",
   "line": 6,
@@ -238,10 +259,24 @@
   "severity": "warning"
  },
  {
+  "id": "host.claude-code.agent-not-in-root",
+  "path": "misc/agents/foo.agent.md",
+  "line": null,
+  "host": "claude-code",
+  "severity": "warning"
+ },
+ {
   "id": "host.copilot.agent-not-in-root",
   "path": "misc/agents/foo.agent.md",
   "line": null,
   "host": "copilot",
+  "severity": "warning"
+ },
+ {
+  "id": "host.claude-code.agent-name-required",
+  "path": "misc/agents/foo.agent.md",
+  "line": 1,
+  "host": "claude-code",
   "severity": "warning"
  }
 ]

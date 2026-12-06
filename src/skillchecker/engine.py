@@ -106,6 +106,7 @@ class Context:
     doc: Document
     root: Path
     above: tuple[str, ...]  # prefixes(root)
+    size: int  # bytes in the file
 
 
 # (line or None, detail), or (line, detail, fingerprint anchor) when the line text and the
@@ -202,6 +203,24 @@ def check_body_present(check: dict, ctx: Context) -> Iterator[Hit]:
     if doc.present and not doc.unclosed and doc.lines \
             and not "\n".join(doc.lines[doc.body_line - 1:]).strip():
         yield doc.body_line - 1, "nothing after the frontmatter"
+
+
+def check_text_present(check: dict, ctx: Context) -> Iterator[Hit]:
+    """An empty or whitespace-only file. Bytes that are not text have no lines but are not blank."""
+    if ctx.doc.error is None and not "".join(ctx.doc.lines).strip():
+        yield None, "empty or whitespace only"
+
+
+def check_max_bytes(check: dict, ctx: Context) -> Iterator[Hit]:
+    if ctx.size > check["max"]:
+        # One per file: the anchor is empty, since the size moves with every edit.
+        yield None, f"{ctx.size:,} bytes, limit {check['max']:,}", ""
+
+
+def check_sibling_absent(check: dict, ctx: Context) -> Iterator[Hit]:
+    """A regular file named `file` next to this one, inside the root; it is not read."""
+    if is_file_inside((ctx.root / ctx.path).parent / check["file"], ctx.root):
+        yield None, f"{check['file']} next to it"
 
 
 def check_bom(check: dict, ctx: Context) -> Iterator[Hit]:
@@ -358,6 +377,9 @@ CHECKS: dict[str, Callable[[dict, Context], Iterator[Hit]]] = {
     "field-pattern": check_field_pattern,
     "field-max-length": check_field_max_length,
     "field-true": check_field_true,
+    "text-present": check_text_present,
+    "max-bytes": check_max_bytes,
+    "sibling-absent": check_sibling_absent,
 }
 
 
@@ -430,5 +452,5 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
                 allowed = config.allowed_keys.get(kind, frozenset())
                 for err, line, detail in _schema_errors(validator, doc, allowed):
                     findings.append(Finding.make(by_id[_x_rule(err)], rel, line, doc.lines, detail))
-            findings.extend(_run_checks(rules, Context(rel, doc, root, above)))
+            findings.extend(_run_checks(rules, Context(rel, doc, root, above, len(data))))
     return sorted(findings, key=Finding.sort_key)
