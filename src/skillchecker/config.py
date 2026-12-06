@@ -90,12 +90,12 @@ _MAP = frozenset({"properties", "patternProperties", "dependentSchemas"})
 
 
 def _subschemas(schema: dict, where: str, surfacing: bool = False) -> Iterator[dict]:
-    """Every schema object a validation can reach, and those under `$defs`; with
-    `surfacing`, only those whose own errors reach the result, where a `false` subschema is
-    rejected because it cannot name a rule."""
+    """Every schema object a validation can reach, and those under `$defs` and
+    `contentSchema`; with `surfacing`, only those whose own errors reach the result. A `false`
+    subschema is rejected: it cannot name a rule, and jsonschema reports it without its path."""
 
     def walk(node: Any, at: str) -> Iterator[dict]:
-        if node is False and surfacing:
+        if node is False:
             raise ConfigError(f"{at}: a 'false' subschema cannot name a rule; use {{\"not\": {{}}}}")
         if not isinstance(node, dict):
             return
@@ -109,7 +109,7 @@ def _subschemas(schema: dict, where: str, surfacing: bool = False) -> Iterator[d
             elif key in _LIST:
                 for i, sub in enumerate(value):
                     yield from walk(sub, f"{at}/{key}/{i}")
-            elif key in _ONE:
+            elif key in _ONE or (key == "contentSchema" and not surfacing):
                 yield from walk(value, f"{at}/{key}")
 
     yield from walk(schema, where)
@@ -120,12 +120,15 @@ _DIALECT = "https://json-schema.org/draft/2020-12/schema"
 
 def check_schema(schema: dict, where: str) -> None:
     try:
+        json.dumps(schema)  # YAML can build what JSON cannot: a schema that contains itself
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise ConfigError(f"{where}: the schema is not JSON data, contains itself or nests "
+                          "too deeply") from exc
+    try:
         Draft202012Validator.check_schema(schema)
-        subs = list(_subschemas(schema, where))
     except SchemaError as exc:
         raise ConfigError(f"{where}: invalid JSON Schema: {exc.message}") from exc
-    except RecursionError as exc:  # a YAML alias can make a schema contain itself
-        raise ConfigError(f"{where}: the schema contains itself or nests too deeply") from exc
+    subs = list(_subschemas(schema, where))
     # A reference could reach a value that is not a schema, or loop, only at lint time; and
     # a lint run must not fetch a file or a URL.
     if any("$ref" in sub or "$dynamicRef" in sub for sub in subs):

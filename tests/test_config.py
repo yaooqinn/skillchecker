@@ -177,12 +177,21 @@ def _acme_inline(tree, check_schema_yaml: str, *files):
                  ".skillchecker.yaml": {"version": 1, "host-dirs": ["hosts"]}, **dict(files)})
 
 
-def test_an_inline_host_rule_may_use_a_false_subschema(tree):
+def test_an_inline_false_subschema_is_a_config_error_that_names_the_fix(tree):
+    # jsonschema reports a `false` subschema without its path, and sorts extra keys of mixed
+    # types; `{"not": {}}` has neither problem.
     closed = "{additionalProperties: false, properties: {name: {}, description: {}}}"
+    root = _acme_inline(tree, closed, (".agents/skills/a/SKILL.md", skill("a")))
+    with pytest.raises(ConfigError, match=r'use \{"not": \{\}\}'):
+        run(root, ["acme"])
+
+
+def test_an_inline_not_subschema_reports_each_extra_field(tree):
+    closed = "{additionalProperties: {not: {}}, properties: {name: {}, description: {}}}"
     root = _acme_inline(tree, closed, (".agents/skills/a/SKILL.md", skill("a")),
-                        (".agents/skills/b/SKILL.md", skill("b", "extra: 1")))
-    ids = sorted((f.id, f.path.rsplit("/", 2)[-2]) for f in run(root, ["acme"]))
-    assert ids == [("host.acme.closed", "b")]
+                        (".agents/skills/b/SKILL.md", skill("b", "1: x", "extra: y")))
+    found = [(f.id, f.path.rsplit("/", 2)[-2], f.line) for f in run(root, ["acme"])]
+    assert sorted(found) == [("host.acme.closed", "b", 4), ("host.acme.closed", "b", 5)]
 
 
 def test_a_recursive_inline_schema_is_a_config_error(tree, capsys):
@@ -209,3 +218,19 @@ def test_a_definition_in_another_dialect_is_a_config_error(tree):
                  ".agents/skills/a/SKILL.md": skill("a")})
     with pytest.raises(ConfigError, match="draft 2020-12"):
         run(root, ["spec"])
+
+
+def test_a_content_schema_in_another_dialect_is_a_config_error(tree):
+    schema = {"contentSchema": {"$schema": "http://json-schema.org/draft-07/schema#"}}
+    rules = [{"id": "repo.x", "kinds": ["skill"], "severity": "error", "message": "m",
+              "source": "test", "check": {"type": "schema", "schema": schema}}]
+    root = tree({".skillchecker.yaml": {"version": 1, "rules": rules},
+                 ".agents/skills/a/SKILL.md": skill("a")})
+    with pytest.raises(ConfigError, match="draft 2020-12"):
+        run(root, ["spec"])
+
+
+def test_a_schema_that_contains_itself_through_an_annotation_is_a_config_error(tree, capsys):
+    root = _acme_inline(tree, "&s {default: *s}", (".agents/skills/a/SKILL.md", skill("a")))
+    assert main(["lint", str(root), "--hosts", "spec"]) == 2
+    assert "contains itself" in capsys.readouterr().err
