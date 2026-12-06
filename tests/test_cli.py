@@ -55,7 +55,8 @@ def test_two_names_for_one_directory_overlap(tree, capsys, monkeypatch, paths):
     # On a case-insensitive volume pkg and PKG are one directory, but os.path.realpath keeps
     # the case it is given. A link that realpath leaves alone names the directory the same way.
     root = tree({"pkg/.agents/skills/a/SKILL.md": skill("a", "platforms: linux")})
-    (root / "PKG").symlink_to(root / "pkg")
+    if not (root / "PKG").exists():
+        (root / "PKG").symlink_to(root / "pkg")
     monkeypatch.setattr(os.path, "realpath", lambda path, **_: os.path.abspath(path))
     monkeypatch.chdir(root)
     assert main(["lint", *paths, "--hosts", "spec"]) == 2
