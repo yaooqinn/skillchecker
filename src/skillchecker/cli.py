@@ -1,5 +1,7 @@
 """Command line: skillchecker lint PATH... [--hosts h1,h2] [--format FORMAT] [--fail-on LEVEL]."""
 import argparse
+import itertools
+import os
 import posixpath
 import sys
 from dataclasses import replace
@@ -9,6 +11,7 @@ from . import baseline
 from .config import CONFIG_NAME, ConfigError, load_config, load_profiles
 from .emit import EMITTERS, azure_error, github_error, plain
 from .engine import lint
+from .files import inside
 from .model import Finding, Severity
 
 # --fail-on LEVEL: the severities that make the exit code 1.
@@ -69,6 +72,11 @@ def main(argv: list[str] | None = None) -> int:
     hosts = [h.strip() for h in args.hosts.split(",") if h.strip()] if args.hosts else None
     findings: list[Finding] = []
     try:
+        # Each root applies its own config: a file under two roots would get two verdicts.
+        for (a, real_a), (b, real_b) in itertools.combinations(
+                [(p, os.path.realpath(p)) for p in args.paths], 2):
+            if inside(real_a, real_b) or inside(real_b, real_a):
+                raise ConfigError(f"{a} and {b} overlap; lint each directory once")
         for root in args.paths:
             findings += [_under(root, f) for f in run(root, hosts, args.config)]
     except ConfigError as exc:
@@ -78,6 +86,7 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return 2
     # A shared config's baseline is read once per root; report each of its findings once.
+    # Roots do not overlap, so no other two findings share a path.
     findings = sorted({f.sort_key(): f for f in findings}.values(), key=Finding.sort_key)
     sys.stdout.write(EMITTERS[args.format](findings))
     return 1 if any(f.severity in FAIL_ON[args.fail_on] for f in findings) else 0

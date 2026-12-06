@@ -30,7 +30,8 @@ skillchecker lint plugins/a plugins/b --format json
 ```
 
 Each `PATH` is a root. Files are found under it, and its own `.skillchecker.yaml` applies.
-Finding paths start with the `PATH` you gave, so they point at the right file in CI.
+Finding paths start with the `PATH` you gave, so they point at the right file in CI. Roots
+must not overlap: the same directory twice, or one root inside another, exits with code `2`.
 
 | Option | Meaning |
 |---|---|
