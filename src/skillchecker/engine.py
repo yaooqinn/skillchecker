@@ -11,7 +11,7 @@ from urllib.parse import unquote
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker, ValidationError
 
-from .files import discover, read
+from .files import discover, is_file_inside, read
 from .frontmatter import Document, parse_bytes
 from .model import Finding, HostProfile, RepoConfig, Rule, Severity
 
@@ -34,6 +34,13 @@ NOT_CHECKED = Rule(
 FORMATS = FormatChecker()
 
 
+def _strip_nfkc(value: object) -> object:
+    """A string stripped, then NFKC-normalized, as the Agent Skills reference validator reads a
+    name before its checks; any other value as is.
+    https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/validator.py#L37"""
+    return unicodedata.normalize("NFKC", value.strip()) if isinstance(value, str) else value
+
+
 @FORMATS.checks("agentskills-name")
 def _agentskills_name(value: object) -> bool:
     """A name the Agent Skills reference validator accepts: after NFKC normalization, lowercase
@@ -41,7 +48,7 @@ def _agentskills_name(value: object) -> bool:
     https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/validator.py#L25-L58"""
     if not isinstance(value, str):
         return True  # a type rule reports it
-    name = unicodedata.normalize("NFKC", value.strip())
+    name = _strip_nfkc(value)
     return (bool(name) and name == name.lower() and not name.startswith("-")
             and not name.endswith("-") and "--" not in name
             and all(c.isalnum() or c == "-" for c in name))
@@ -71,9 +78,26 @@ def matches(path: str, globs: tuple[str, ...]) -> bool:
     return any(glob_regex(g).match(path) for g in globs)
 
 
-def kind_of(rel: str, kinds: dict[str, tuple[str, ...]]) -> str | None:
-    """The first kind whose globs match `rel`."""
-    return next((k for k, globs in kinds.items() if matches(rel, globs)), None)
+def prefixes(root: Path) -> tuple[str, ...]:
+    """Prefixes that turn a path from the lint root into the path from the root itself (''),
+    then from each directory above it, so a root that is itself inside a host's folder
+    (linting .agents/skills or .github/agents) keeps that location. The walk stops at the
+    nearest directory, the root included, that holds .git, as the Copilot CLI search stops at
+    the Git root: a checkout inside another tree's folder is not in it. Above the root, only
+    the names and whether .git exists are used."""
+    out, prefix, directory = [""], "", Path(os.path.abspath(root))
+    while not os.path.lexists(directory / ".git") and directory.parent != directory:
+        prefix = f"{directory.name}/{prefix}"
+        out.append(prefix)
+        directory = directory.parent
+    return tuple(out)
+
+
+def kind_of(rel: str, above: tuple[str, ...], kinds: dict[str, tuple[str, ...]]) -> str | None:
+    """The first kind whose globs match the file's path from the root or a directory above it
+    (`above`: the root's prefixes)."""
+    paths = [p + rel for p in above]
+    return next((k for k, globs in kinds.items() if any(matches(p, globs) for p in paths)), None)
 
 
 @dataclass(frozen=True)
@@ -81,6 +105,7 @@ class Context:
     path: str
     doc: Document
     root: Path
+    above: tuple[str, ...]  # prefixes(root)
 
 
 # (line or None, detail), or (line, detail, fingerprint anchor) when the line text and the
@@ -127,31 +152,22 @@ def check_frontmatter_present(check: dict, ctx: Context) -> Iterator[Hit]:
         yield 1, "a UTF-8 BOM comes before the '---'"
 
 
-def _from_above(ctx: Context) -> Iterator[str]:
-    """The file's path from the lint root, then from each directory above it, so a root that
-    is itself inside a host's folder (linting .agents/skills) keeps that location. Only the
-    path's text is used; nothing above the root is read."""
-    yield ctx.path
-    above = Path(os.path.abspath(ctx.root)).parts[1:]
-    for i in range(len(above) - 1, -1, -1):
-        yield "/".join(above[i:]) + "/" + ctx.path
-
-
 PLUGIN_MANIFEST = ".claude-plugin/plugin.json"
 
 
 def _in_plugin(roots: tuple[str, ...], ctx: Context) -> bool:
     """The file sits where a plugin loads it: at a path that matches `roots` below a directory
-    of the lint root that holds PLUGIN_MANIFEST, a regular file inside the root."""
+    of the lint root that holds PLUGIN_MANIFEST, a regular file inside the root. Only its
+    presence counts, so it is not read."""
     parts = ctx.path.split("/")
     return any(matches("/".join(parts[i:]), roots)
-               and isinstance(read(ctx.root.joinpath(*parts[:i], PLUGIN_MANIFEST), ctx.root), bytes)
+               and is_file_inside(ctx.root.joinpath(*parts[:i], PLUGIN_MANIFEST), ctx.root)
                for i in range(len(parts)))
 
 
 def check_in_root(check: dict, ctx: Context) -> Iterator[Hit]:
     roots = tuple(check["roots"])
-    if any(matches(path, roots) for path in _from_above(ctx)):
+    if any(matches(prefix + ctx.path, roots) for prefix in ctx.above):
         return
     if "plugin-roots" in check and _in_plugin(tuple(check["plugin-roots"]), ctx):
         return
@@ -199,6 +215,7 @@ COERCE: dict[str, Callable[[object], object]] = {
     "str": str,
     "str-strip": lambda v: str(v).strip(),
     "str-strip-quotes": lambda v: str(v).strip().strip("'\""),
+    "strip-nfkc": _strip_nfkc,
 }
 
 
@@ -217,6 +234,8 @@ def check_name_matches_dir(check: dict, ctx: Context) -> Iterator[Hit]:
     if not present or not isinstance(value, str) or not value:
         return
     directory = Path(os.path.abspath(ctx.root / ctx.path)).parent.name
+    if check.get("coerce") == "strip-nfkc":
+        directory = unicodedata.normalize("NFKC", directory)  # validator.py#L61 does too
     if value != directory:
         yield ctx.doc.line_of((check.get("field", "name"),)), f"'{value}' vs directory '{directory}'"
 
@@ -383,7 +402,8 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
     validators = {(p.host, kind): (Draft202012Validator(kp.schema, format_checker=FORMATS),
                                    {r.id: r for r in kp.rules})
                   for p in selected for kind, kp in p.kinds.items() if kp.schema}
-    files, problems = discover(root, lambda rel: kind_of(rel, config.kinds))
+    above = prefixes(root)
+    files, problems = discover(root, lambda rel: kind_of(rel, above, config.kinds))
     findings = [Finding.make(NOT_CHECKED, rel, None, [], reason) for rel, reason in problems]
     for rel, kind, path in files:
         owners: list[Owner] = [(p.host, p.kinds[kind].rules, p.kinds[kind].schema, p.parser)
@@ -410,5 +430,5 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
                 allowed = config.allowed_keys.get(kind, frozenset())
                 for err, line, detail in _schema_errors(validator, doc, allowed):
                     findings.append(Finding.make(by_id[_x_rule(err)], rel, line, doc.lines, detail))
-            findings.extend(_run_checks(rules, Context(rel, doc, root)))
+            findings.extend(_run_checks(rules, Context(rel, doc, root, above)))
     return sorted(findings, key=Finding.sort_key)

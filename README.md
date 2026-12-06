@@ -7,8 +7,9 @@ rules for your own repository.
 
 All rules are data. Every rule has an id, a severity, a message and a `source` that links to
 the document or code line it comes from. The tool does not read your home directory or any
-environment variable, so the same tree gives the same findings on every machine. (Location
-rules also look at the names of the directories above the lint root, but read nothing there.)
+environment variable, so the same tree gives the same findings on every machine. (File kinds
+and location rules also look at the names of the directories above the lint root, up to the
+nearest one that holds `.git`, but read nothing there.)
 
 It runs on your machine, as a GitHub Action, and in Azure Pipelines.
 
@@ -32,7 +33,8 @@ skillchecker lint plugins/a plugins/b --format json
 
 Each `PATH` is a root. Files are found under it, and its own `.skillchecker.yaml` applies.
 Finding paths start with the `PATH` you gave, so they point at the right file in CI. Roots
-must not overlap: the same directory twice, or one root inside another, exits with code `2`.
+must not overlap: the same directory twice, or one root inside another, exits with code `2`,
+whatever names reach it (a link, or `pkg` and `PKG` on a case-insensitive volume).
 
 | Option | Meaning |
 |---|---|
@@ -122,8 +124,9 @@ Read the `source` of a finding to see where its rule comes from. The rule files 
 
 ## Files it checks
 
-Each file gets one kind: the first kind whose glob matches its path, relative to the root.
-The defaults:
+Each file gets one kind: the first kind whose glob matches its path from the root or, as for
+location rules, from a directory above the root. So linting `.github/agents` itself finds its
+plain `*.md` agents. The defaults:
 
 | Kind | Glob |
 |---|---|
@@ -203,7 +206,7 @@ Check types:
 | `schema` | Frontmatter that fails an inline JSON Schema (draft 2020-12). |
 | `text-absent` | Lines that match a regular expression. |
 | `max-lines` | Files longer than `max` lines. |
-| `in-root` | Files whose path matches none of the `roots` globs. The globs are matched against the path from the root and from each directory above it, so linting `.agents/skills` or a single skill directory keeps the location. An optional `plugin-roots` also accepts a file at one of those globs below a directory of the lint root that holds a Claude Code plugin manifest, `.claude-plugin/plugin.json`, as a regular file inside the root. |
+| `in-root` | Files whose path matches none of the `roots` globs. The globs are matched against the path from the root and from each directory above it, up to the nearest directory that holds `.git` (the root included), so linting `.agents/skills` or a single skill directory keeps the location, and a checkout inside another tree's folder does not count as inside it. An optional `plugin-roots` also accepts a file at one of those globs below a directory of the lint root that holds a Claude Code plugin manifest, `.claude-plugin/plugin.json`, as a regular file inside the root (of any size: it is not read). |
 | `name-matches-dir` | A `field` (default `name`) not equal to the parent directory (the root's name for a file at the root). An empty value is skipped. |
 | `field-pattern` | A `field` that does not match `pattern` (a Python regular expression, searched). |
 | `field-max-length` | A `field` longer than `max` characters. |
@@ -219,7 +222,10 @@ Check types:
 
 The `name-matches-dir` and `field-*` checks take an optional `coerce`, which reads the field the
 way a host's Python code does: `none` (default; a non-string value is skipped), `str`
-(`str(value)`), `str-strip` (`str(value).strip()`) or `str-strip-quotes` (also strips quotes).
+(`str(value)`), `str-strip` (`str(value).strip()`), `str-strip-quotes` (also strips quotes) or
+`strip-nfkc` (a string stripped, then NFKC-normalized, as the Agent Skills reference validator
+reads a name; a non-string value is skipped). With `strip-nfkc`, `name-matches-dir` also
+NFKC-normalizes the directory name.
 
 The config is checked before any file is read. A rule without a source, or with an unknown
 kind or check type, stops the run with exit code 2.
@@ -307,11 +313,8 @@ entry without a reason is an error (`repo.baseline-reason`) and hides nothing.
 - There is no command to write a baseline, and no report of baseline entries that no longer
   match.
 - Each host profile covers one version of the host.
-- Kinds are matched from the lint root only. Linting `.github/agents` or `.claude/agents`
-  itself finds no plain `*.md` agent; lint a directory above it.
-- Location rules match the directory names above the lint root up to the file system root,
-  not the repository root, so a checkout inside another tree's `.agents/skills` folder counts
-  as inside that folder.
+- Outside a Git checkout (no `.git` at or above the lint root), kinds and location rules match
+  the directory names above the lint root up to the file system root.
 - The `strictyaml` parser mode rejects what strictyaml rejects for flow style, anchors,
   aliases and tags, but not its other checks, such as sibling mappings indented differently.
 - The `in-root` globs do not model that Codex skips hidden folders, or that Hermes skips a
@@ -327,8 +330,6 @@ entry without a reason is an error (`repo.baseline-reason`) and hides nothing.
 - Hermes keeps a legacy description over 60 characters when an edit leaves it unchanged. The
   linter cannot tell a legacy description from a new one, so it reports both; put a legacy
   one in the baseline.
-- The `spec` name checks do not apply the NFKC normalization and surrounding-space stripping
-  the reference validator applies before its length check and its directory comparison.
 - A rule's `source` must not be empty, but is not checked to be a link.
 - Windows is not supported. CI runs on Linux and macOS.
 - Not covered yet: Claude Code subagents, Copilot in VS Code and in the cloud agent, host

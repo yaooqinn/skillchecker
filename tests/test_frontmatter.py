@@ -1,3 +1,5 @@
+import pytest
+
 from skillchecker.frontmatter import parse, parse_bytes
 
 TEXT = """---
@@ -51,6 +53,14 @@ def test_a_repeated_parent_does_not_make_its_children_repeats():
     assert doc.duplicate_keys == ((("metadata",), 4),)
 
 
+def test_a_merge_key_is_not_a_repeat_of_a_quoted_merge_key_and_its_keys_join_the_parent():
+    # PyYAML: unquoted << merges the mapping into its parent; quoted "<<" is an ordinary key.
+    doc = parse('---\n"<<":\n  inner: 1\n<<: {name: a, description: b}\n---\n')
+    assert doc.frontmatter == {"<<": {"inner": 1}, "name": "a", "description": "b"}
+    assert doc.duplicate_keys == ()
+    assert (doc.line_of(("<<", "inner")), doc.line_of(("name",))) == (3, 4)
+
+
 def test_a_key_points_at_the_value_yaml_keeps():
     # PyYAML keeps the last of two equal keys, so a finding on the value belongs there.
     doc = parse("---\nname: a\nname: []\n---\n")
@@ -76,6 +86,19 @@ def test_an_alias_bomb_is_an_error():
     doc = parse("---\n" + "\n".join(rows) + "\n---\n")
     assert doc.frontmatter == {}
     assert doc.error is not None and "alias" in doc.error[0]
+
+
+@pytest.mark.parametrize("key", ["x", "description"])
+def test_a_key_merged_from_a_sequence_is_on_the_line_of_the_value_kept(key):
+    # PyYAML 6.0.3 keeps the earlier mapping's value; 6.0.4 keeps the later one unless the
+    # key is a single character.
+    doc = parse(f"---\n<<:\n  - {{{key}: first}}\n  - {{{key}: second}}\n---\n")
+    assert doc.line_of((key,)) == {"first": 3, "second": 4}[doc.frontmatter[key]]
+
+
+def test_a_repeat_in_an_aliased_mapping_is_reported_once_where_it_is_written():
+    doc = parse("---\nbase: &b\n  x: 1\n  x: 2\n<<: *b\nother: *b\nlist: [*b]\n---\n")
+    assert doc.duplicate_keys == ((("base", "x"), 4),)
 
 
 def test_a_merge_key_override_is_not_a_repeat():

@@ -66,49 +66,66 @@ def key_lines(node: yaml.Node | None, line_of: Callable[[yaml.Mark], int],
     """Map each mapping key and sequence item index under `node` to its file line,
     `line_of(mark)`. `key_of` builds a key from its node, as the loader does, so the paths
     match the built value. A key seen twice in one mapping maps to its last line, the value
-    YAML keeps; `repeats` collects every occurrence after the first. Raises Unwalkable on a
-    cycle, an alias bomb or too deep a nesting."""
+    YAML keeps; `repeats` collects every occurrence after the first, once, where the mapping
+    is written rather than where an alias reuses it. The keys of a mapping merged with a '<<'
+    merge key (tag:yaml.org,2002:merge) are keys of the mapping it is merged into; a quoted
+    '<<' is an ordinary key. Which merged value wins differs between PyYAML versions, so the
+    lines of merged keys are only right on nodes PyYAML has built: building replaces each '<<'
+    with the pairs it keeps. Raises Unwalkable on a cycle, an alias bomb or too deep a
+    nesting."""
     out: dict[KeyPath, int] = {}
     count = 0
 
-    def walk(n: yaml.Node, path: KeyPath, ancestors: frozenset[int], at: int) -> None:
-        # `at`: file line of the key or item that leads to `n`.
+    def walk(n: yaml.Node, path: KeyPath, ancestors: frozenset[int], at: int, report: bool) -> None:
+        # `at`: file line of the key or item that leads to `n`. `report`: `n` is written here,
+        # not reached through an alias (an alias node starts where its anchor is written).
         nonlocal count
         count += 1
         if count > MAX_NODES:
             raise Unwalkable(f"frontmatter expands to over {MAX_NODES:,} nodes through aliases", at)
         if id(n) in ancestors:
             raise Unwalkable("frontmatter has a recursive alias", at)
-        if len(path) > MAX_DEPTH:
+        if len(ancestors) > MAX_DEPTH:  # a merged mapping nests without extending the path
             raise Unwalkable(f"frontmatter nests deeper than {MAX_DEPTH} levels", at)
         inside = ancestors | {id(n)}
         if isinstance(n, yaml.MappingNode):
-            pairs = [(key_of(k), k, v) for k, v in n.value]
+            merges = [(k, v) for k, v in n.value if k.tag == _MERGE]
+            for k, v in merges:
+                for merged in v.value if isinstance(v, yaml.SequenceNode) else [v]:
+                    walk(merged, path, inside, line_of(k.start_mark),
+                         report and merged.start_mark.index > k.start_mark.index)
+            if report:
+                repeats.extend((path + ("<<",), line_of(k.start_mark)) for k, _ in merges[1:])
+            pairs = [(key_of(k), k, v) for k, v in n.value if k.tag != _MERGE]
             kept = {name: v for name, _, v in pairs}
             seen: set[Hashable] = set()
             for name, k, v in pairs:
                 key, line = path + (name,), line_of(k.start_mark)
-                if name in seen and repeats is not None:
+                if name in seen and report:
                     repeats.append((key, line))
                 seen.add(name)
                 if kept[name] is v:
                     out[key] = line
-                    walk(v, key, inside, line)
+                    walk(v, key, inside, line, report and v.start_mark.index > k.start_mark.index)
         elif isinstance(n, yaml.SequenceNode):
+            end = n.start_mark.index  # where the last item written here ends
             for i, item in enumerate(n.value):
+                here = item.start_mark.index >= end
+                if here:
+                    end = item.end_mark.index
                 line = line_of(item.start_mark)
                 out[path + (i,)] = line
-                walk(item, path + (i,), inside, line)
+                walk(item, path + (i,), inside, line, report and here)
 
     if node is not None:
-        walk(node, (), frozenset(), line_of(node.start_mark))
+        walk(node, (), frozenset(), line_of(node.start_mark), repeats is not None)
     return out
 
 
 def _built_key(loader: yaml.BaseLoader, node: yaml.Node) -> Hashable:
     """A mapping key as `loader` builds it: 1 and true are not '1' and 'true' to PyYAML."""
     if isinstance(node, yaml.ScalarNode):
-        if node.tag in (_MERGE, _VALUE):  # resolved while the mapping is built, not as a value
+        if node.tag == _VALUE:  # resolved while the mapping is built, not as a value
             return node.value
         key = loader.construct_object(node)
         if isinstance(key, Hashable):  # a tag can build a list from a scalar: !!seq abc
@@ -168,16 +185,23 @@ PARSERS = {"pyyaml": _PyYAMLLoader, "strictyaml": _StrictYAMLLoader}
 
 
 def _load(block: str, parser: str) -> tuple[object, dict[KeyPath, int], list[tuple[KeyPath, int]]]:
-    """(value, key lines, repeated keys). Lines come from the nodes before construction:
-    building a value expands '<<' merge keys in place, which would read as repeats."""
+    """(value, key lines, repeated keys). Repeats come from the nodes as written, lines from
+    the nodes as built, where each '<<' merge key is replaced with the pairs PyYAML keeps."""
     loader = PARSERS[parser](block)
+
+    def line_of(mark: yaml.Mark) -> int:
+        return _file_line(block, mark.index)
+
+    def key_of(key: yaml.Node) -> Hashable:
+        return _built_key(loader, key)
+
     try:
         node = loader.get_single_node()
         repeats: list[tuple[KeyPath, int]] = []
         # Raises before any value is built if the graph has a cycle or an alias bomb.
-        lines = key_lines(node, lambda mark: _file_line(block, mark.index), repeats,
-                          lambda k: _built_key(loader, k))
-        return (loader.construct_document(node) if node is not None else None), lines, repeats
+        key_lines(node, line_of, repeats, key_of)
+        value = loader.construct_document(node) if node is not None else None
+        return value, key_lines(node, line_of, key_of=key_of), repeats
     finally:
         loader.dispose()
 

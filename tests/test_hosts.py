@@ -27,6 +27,15 @@ def test_spec_rejects_a_blank_description(tree):
     assert found(run(root, ["spec"])) == [("spec.description-empty", SKILL_A, 3)]
 
 
+def test_spec_name_length_and_directory_checks_strip_and_nfkc_normalize(tree):
+    ligatures = "\ufb03" * 30  # 30 characters, 90 after NFKC ('ffi' each)
+    long_skill = f".agents/skills/{ligatures}/SKILL.md"
+    root = tree({SKILL_A: skill('" a "'),
+                 ".agents/skills/\ufb01/SKILL.md": skill("fi"),  # the directory normalizes to 'fi'
+                 long_skill: skill(ligatures)})
+    assert found(run(root, ["spec"])) == [("spec.name-max-length", long_skill, 2)]
+
+
 def test_spec_reads_scalars_as_strings_like_the_reference_parser(tree):
     root = tree({".agents/skills/on/SKILL.md": skill("on", "metadata:", "  version: 1.0", "  1: one")})
     assert run(root, ["spec"]) == []
@@ -84,6 +93,17 @@ def test_a_lint_root_inside_a_skills_folder_keeps_the_skills_location(tree):
         assert run(root / sub, ["spec", "codex", "copilot", "hermes"]) == [], sub
 
 
+def test_location_matching_stops_at_the_nearest_directory_holding_git(tree):
+    base = tree({"repo/.git/HEAD": "ref: refs/heads/main\n",
+                 "repo/.agents/skills/a/SKILL.md": skill("a"),
+                 # A checkout (a worktree: .git is a file) inside another tree's skills folder.
+                 ".agents/skills/checkout/.git": "gitdir: /elsewhere\n",
+                 ".agents/skills/checkout/a/SKILL.md": skill("a")})
+    assert run(base / "repo/.agents/skills", ["hermes"]) == []
+    assert found(run(base / ".agents/skills/checkout", ["hermes"])) == [
+        ("host.hermes.not-in-root", "a/SKILL.md", None)]
+
+
 def test_codex_and_hermes_check_a_skill_in_a_grouping_folder(tree):
     rel = ".agents/skills/group/a/SKILL.md"
     root = tree({rel: "---\nname: a\n---\n# A\n"})
@@ -125,6 +145,13 @@ def test_claude_code_loads_the_skills_of_a_plugin(tree):
         ("host.claude-code.not-in-root", "plugins/p/SKILL.md", None)]
 
 
+def test_claude_code_finds_a_plugin_by_a_manifest_it_does_not_read(tree):
+    big = '{"name": "p", "description": "' + "x" * (1 << 20) + '"}\n'  # valid, over 1 MiB
+    root = tree({"plugins/p/.claude-plugin/plugin.json": big,
+                 "plugins/p/skills/a/SKILL.md": skill("a")})
+    assert run(root, ["claude-code"]) == []
+
+
 def test_claude_code_reads_a_plugin_manifest_only_inside_the_root(tree):
     base = tree({"outside/plugin.json": '{"name": "p"}\n',
                  "root/plugins/p/skills/a/SKILL.md": skill("a")})
@@ -147,6 +174,17 @@ def test_copilot_loads_package_skills_and_plain_md_agents(tree):
                  "pkg/.github/agents/bad.md": "---\nname: bad\n---\nBody\n"})
     assert found(run(root, ["copilot"])) == [
         ("host.copilot.agent-required-field", "pkg/.github/agents/bad.md", 1)]
+
+
+def test_copilot_finds_plain_md_agents_when_the_lint_root_is_an_agents_folder(tree):
+    bad = "---\nname: bad\n---\nBody\n"
+    root = tree({".github/agents/team/bad.md": bad, ".claude/agents/bad.md": bad,
+                 "docs/bad.md": bad})
+    for sub, rel in ((".github/agents", "team/bad.md"), (".github/agents/team", "bad.md"),
+                     (".claude/agents", "bad.md")):
+        assert found(run(root / sub, ["copilot"])) == [
+            ("host.copilot.agent-required-field", rel, 1)], sub
+    assert run(root / "docs", ["copilot"]) == []  # plain Markdown elsewhere is not an agent
 
 
 # --- copilot agent fields --------------------------------------------------------------------

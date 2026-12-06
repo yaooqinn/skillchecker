@@ -22,11 +22,9 @@
   "properties": {
     "name": {
       "type": "string",
-      "maxLength": 64,
       "format": "agentskills-name",
       "x-rule": {
         "type": "spec.name-type",
-        "maxLength": "spec.name-max-length",
         "format": "spec.name-format"
       }
     },

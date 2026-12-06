@@ -32,7 +32,8 @@ kinds:
       - id: spec.name-max-length
         severity: error
         message: name over 64 characters
-        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L61 (1-64 characters)"
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L61 (1-64 characters); https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/validator.py#L37-L43 (measured after stripping and NFKC normalization)"
+        check: {type: field-max-length, field: name, coerce: strip-nfkc, max: 64}
       - id: spec.description-empty
         severity: error
         message: description is empty or blank
@@ -60,8 +61,8 @@ kinds:
       - id: spec.name-matches-dir
         severity: error
         message: name differs from the parent directory
-        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L65 (must match the parent directory name)"
-        check: {type: name-matches-dir, coerce: none}
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L65 (must match the parent directory name); https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/validator.py#L37 (the name stripped and NFKC-normalized), #L60-L62 (compared with the NFKC-normalized directory name)"
+        check: {type: name-matches-dir, coerce: strip-nfkc}
       - id: spec.description-type
         severity: error
         message: description must be a non-empty string

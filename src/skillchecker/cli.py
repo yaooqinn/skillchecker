@@ -11,7 +11,6 @@ from . import baseline
 from .config import CONFIG_NAME, ConfigError, load_config, load_profiles
 from .emit import EMITTERS, azure_error, github_error, plain
 from .engine import lint
-from .files import inside
 from .model import Finding, Severity
 
 # --fail-on LEVEL: the severities that make the exit code 1.
@@ -41,6 +40,17 @@ def run(root: Path, hosts: list[str] | None = None, config: Path | None = None) 
     if cfg.baseline is None:
         return findings
     return baseline.apply(findings, root, cfg.baseline, cfg.data_root)
+
+
+def _identities(path: Path) -> list[tuple[int, int]]:
+    """(device, inode) of the directory and of each directory above it; empty if it cannot be
+    read, which run() reports. Not path strings: on a case-insensitive volume pkg and PKG are
+    one directory."""
+    real = Path(os.path.realpath(path))
+    try:
+        return [(st.st_dev, st.st_ino) for st in map(os.stat, [real, *real.parents])]
+    except OSError:
+        return []
 
 
 def _under(root: Path, finding: Finding) -> Finding:
@@ -73,9 +83,9 @@ def main(argv: list[str] | None = None) -> int:
     findings: list[Finding] = []
     try:
         # Each root applies its own config: a file under two roots would get two verdicts.
-        for (a, real_a), (b, real_b) in itertools.combinations(
-                [(p, os.path.realpath(p)) for p in args.paths], 2):
-            if inside(real_a, real_b) or inside(real_b, real_a):
+        for (a, ids_a), (b, ids_b) in itertools.combinations(
+                [(p, _identities(p)) for p in args.paths], 2):
+            if ids_a and ids_b and (ids_a[0] in ids_b or ids_b[0] in ids_a):
                 raise ConfigError(f"{a} and {b} overlap; lint each directory once")
         for root in args.paths:
             findings += [_under(root, f) for f in run(root, hosts, args.config)]

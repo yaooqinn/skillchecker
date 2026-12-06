@@ -50,6 +50,21 @@ def test_roots_that_overlap_exit_2(tree, capsys, monkeypatch, paths):
     assert "overlap" in captured.err and captured.out == ""
 
 
+@pytest.mark.parametrize("paths", [["pkg", "PKG"], ["PKG", "pkg/.agents"]])
+def test_two_names_for_one_directory_overlap(tree, capsys, monkeypatch, paths):
+    # On a case-insensitive volume pkg and PKG are one directory, but os.path.realpath keeps
+    # the case it is given. On a case-sensitive volume, a link that realpath leaves alone
+    # names the directory the same way.
+    root = tree({"pkg/.agents/skills/a/SKILL.md": skill("a", "platforms: linux")})
+    if not (root / "PKG").exists():
+        (root / "PKG").symlink_to(root / "pkg")
+        monkeypatch.setattr(os.path, "realpath", lambda path, **_: os.path.abspath(path))
+    monkeypatch.chdir(root)
+    assert main(["lint", *paths, "--hosts", "spec"]) == 2
+    captured = capsys.readouterr()
+    assert "overlap" in captured.err and captured.out == ""
+
+
 def test_a_deeply_nested_frontmatter_does_not_stop_the_run(tree, capsys, monkeypatch):
     root = tree({".agents/skills/a/SKILL.md": "---\nname: a\nx: " + "[" * 5000 + "]" * 5000 + "\n---\n",
                  ".agents/skills/b/SKILL.md": skill("c")})
