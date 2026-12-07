@@ -17,14 +17,17 @@ ends there, and the attempt counts as a timeout. The name lookup is bounded by t
 resolver.
 
 Keys come only from environment variables and are kept in a Secret, which never prints, and
-added to a request only as it is built. Every error text from a server or the system passes
-the keyring's scrubber, which replaces each loaded key with '***', and is then cut to 300
-characters. Errors are raised outside except blocks, so none chains to an exception that
-holds unscrubbed text. An error names the endpoint's host, never its URL, whose path can be
+added to a request only as it is built. An error message names what went wrong with safe
+metadata only: the endpoint's host, an HTTP status, an exception type or errno name. It never
+holds text the server or the system chose (an error body, a reason phrase, a header, an
+exception's text): a key a server echoes there can come back escaped or cut, in a form no
+scrubber recognises. Errors are raised outside except blocks, so none chains to an exception
+that holds such text. An error names the endpoint's host, never its URL, whose path can be
 private. Replies and Attempt records are returned as received: whoever writes them to a file
 or to the output scrubs them there; their repr shows lengths, not the text.
 """
 import datetime
+import errno
 import http.client
 import ipaddress
 import json
@@ -42,7 +45,6 @@ from urllib.parse import urlsplit
 
 RETRY_STATUSES = frozenset({408, 429, 500, 502, 503, 504, 529})
 MAX_REPLY_BYTES = 4 * 1024 * 1024
-MAX_ERROR_BYTES = 64 * 1024
 ERROR_TEXT_CHARS = 300
 _CHUNK = 64 * 1024
 
@@ -91,6 +93,9 @@ class BaseURL:
         if parts.scheme not in ("http", "https") or not parts.hostname:
             raise SetupError("an endpoint URL is https://HOST/... or http:// to a loopback "
                              "address")
+        if not _shown_host(parts.hostname):
+            raise SetupError("an endpoint host is a DNS name of a-z, 0-9, '-' and '_', or an "
+                             "IP address")
         loopback = _is_loopback(parts.hostname)
         if parts.scheme == "http" and not loopback:
             raise SetupError("an endpoint URL is http:// only for localhost, 127.0.0.0/8 and "
@@ -114,6 +119,20 @@ def _split(url: str):
         return parts
     except ValueError:
         return None
+
+
+# urlsplit lower-cases the host. Errors and reprs name it, so it holds nothing to escape.
+_HOST = re.compile(r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.?", re.ASCII)
+
+
+def _shown_host(host: str) -> bool:
+    if _HOST.fullmatch(host):
+        return True
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return "%" not in host  # an IPv6 zone can be any text
 
 
 def _is_loopback(host: str) -> bool:
@@ -147,9 +166,21 @@ class Secret:
         raise TypeError("a Secret cannot be pickled")
 
 
+# Variable names are shown in errors and reprs: upper case, so that a key typed in by mistake,
+# which holds lower case, is refused rather than shown.
+_VARIABLE = re.compile(r"[A-Z_][A-Z0-9_]{0,63}", re.ASCII)
+
+
+def check_variable_name(variable: str) -> None:
+    if not _VARIABLE.fullmatch(variable):
+        raise SetupError("an environment variable name is A-Z, 0-9 and '_', not starting with "
+                         "a digit")
+
+
 def header_variable(variable: str) -> str:
     """The value of an environment variable that goes into an HTTP header. The error never
     quotes the value, which may be a key, and the frame that raises it does not hold it."""
+    check_variable_name(variable)
     error = _header_variable_error(variable)
     if error is not None:
         raise SetupError(error)
@@ -206,7 +237,8 @@ class Keyring:
         return "".join(pieces) + text[done:]
 
     def clean(self, value: object) -> str:
-        """Server or system text for an error message: scrubbed, then cut to 300 characters."""
+        """An error message, scrubbed, then cut to 300 characters. Messages hold no server
+        text; this is a second defence."""
         return self.scrub(str(value))[:ERROR_TEXT_CHARS]
 
     def __repr__(self) -> str:
@@ -415,6 +447,25 @@ def _usable_proxy(proxy: str | None) -> bool:
             and "@" not in parts.netloc and parts.path in ("", "/"))
 
 
+# OpenSSL's reason codes, such as CERTIFICATE_VERIFY_FAILED.
+_TLS_REASON = re.compile(r"[A-Z0-9_]{1,64}", re.ASCII)
+
+
+def _tls_failure(exc: ssl.SSLError) -> str:
+    """A TLS error by OpenSSL's reason code and verify code, never its text."""
+    reason = exc.reason if isinstance(exc.reason, str) and _TLS_REASON.fullmatch(
+        exc.reason) else type(exc).__name__
+    code = getattr(exc, "verify_code", None)
+    return f"TLS error {reason}" + (f" (verify code {code})" if isinstance(code, int) else "")
+
+
+def _failure(exc: object) -> str:
+    """An exception by its type and errno name, such as ConnectionRefusedError (ECONNREFUSED),
+    never its text: http.client quotes the status line or header it could not read."""
+    code = errno.errorcode.get(getattr(exc, "errno", None))
+    return type(exc).__name__ + (f" ({code})" if code else "")
+
+
 def _tunnel_status(reason: object) -> int | None:
     """The status a proxy refused CONNECT with, from http.client's error for it
     ('Tunnel connection failed: 403 Forbidden'); None for any other error."""
@@ -540,26 +591,28 @@ class Transport:
         except urllib.error.HTTPError as exc:
             return self._status_error(exc)
         except urllib.error.URLError as exc:
-            if isinstance(exc.reason, ssl.SSLError):
-                return TransportError(f"{where}: TLS error: {self._keyring.clean(exc.reason)}")
-            status = _tunnel_status(exc.reason)
+            reason = exc.reason if isinstance(exc.reason, BaseException) else exc
+            if isinstance(reason, ssl.SSLError):
+                return TransportError(f"{where}: {_tls_failure(reason)}")
+            status = _tunnel_status(reason)
             if status is not None and status not in RETRY_STATUSES:
                 # Such as 403 or 407: sending again would be refused again.
                 return TransportError(f"{where}: the proxy refused the tunnel with HTTP "
                                       f"{status}")
-            return _Retry(f"connection error: {self._keyring.clean(exc.reason)}")
+            if status is not None:
+                return _Retry(f"the proxy refused the tunnel with HTTP {status}")
+            return _Retry(f"connection error: {_failure(reason)}")
         except ssl.SSLError as exc:  # raised while reading the status line, not wrapped
-            return TransportError(f"{where}: TLS error: {self._keyring.clean(exc)}")
+            return TransportError(f"{where}: {_tls_failure(exc)}")
         except (OSError, http.client.HTTPException) as exc:
-            return _Retry(f"connection error: {self._keyring.clean(exc)}")
+            return _Retry(f"connection error: {_failure(exc)}")
         with response:
             if response.status != 200:
                 return ProtocolError(f"{where}: HTTP {response.status} is not a reply")
             kind = response.headers.get_content_type()
             if kind != "application/json":
                 # A text/event-stream (SSE) reply is never read: it may not end.
-                return ProtocolError(f"{where}: reply Content-Type is "
-                                     f"{self._keyring.clean(kind)}, not application/json")
+                return ProtocolError(f"{where}: reply Content-Type is not application/json")
             body = self._read(response, MAX_REPLY_BYTES)
         if isinstance(body, Exception):
             return body
@@ -582,34 +635,21 @@ class Transport:
                 chunks.append(chunk)
                 size += len(chunk)
         except ssl.SSLError as exc:
-            return TransportError(f"TLS error: {self._keyring.clean(exc)}")
+            return TransportError(f"{self._where}: {_tls_failure(exc)}")
         except (OSError, http.client.HTTPException) as exc:
-            return _Retry(f"connection error: {self._keyring.clean(exc)}")
+            return _Retry(f"connection error: {_failure(exc)}")
         if size <= limit and response.length:  # read1 gives b'' at an early close
             return _Retry("connection error: the connection closed before the whole body "
                           "arrived")
         return b"".join(chunks)
 
     def _status_error(self, exc: urllib.error.HTTPError) -> Exception:
+        """The status decides what happens. The body is never read and the reason phrase never
+        quoted: the server chooses both."""
+        exc.close()
         status, where = exc.code, self._where
-        try:
-            if 300 <= status < 400:  # its body does not matter
-                return TransportError(f"{where}: HTTP {status} redirect refused")
-            body = self._read(exc, MAX_ERROR_BYTES)
-        finally:
-            exc.close()
-        # The status decides what happens; the body only explains it, so a body cut short by
-        # the deadline or a broken connection changes nothing. The reason phrase is not
-        # quoted: the server chooses it.
-        if isinstance(body, Exception):
-            detail = f"error body not read: {body}"
-        else:
-            detail = self._keyring.clean(body.decode("utf-8", "replace"))
+        if 300 <= status < 400:
+            return TransportError(f"{where}: HTTP {status} redirect refused")
         if status in RETRY_STATUSES:
-            # Retried even when the body is over 64 KiB, such as a load balancer's error page:
-            # only the first 64 KiB is read.
-            return _Retry(f"HTTP {status}: {detail}",
-                          _retry_after(exc.headers.get("Retry-After")), status)
-        if not isinstance(body, Exception) and len(body) > MAX_ERROR_BYTES:
-            return ProtocolError(f"{where}: HTTP {status} error body is over 64 KiB")
-        return TransportError(f"{where}: HTTP {status}: {detail}")
+            return _Retry(f"HTTP {status}", _retry_after(exc.headers.get("Retry-After")), status)
+        return TransportError(f"{where}: HTTP {status}")

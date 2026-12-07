@@ -8,7 +8,7 @@ too, whatever its status says.
 
 An Outcome holds the reply as received, keys included if the server echoed one: whoever writes
 it to a file or to the output scrubs it there. Its repr shows lengths, not the text. A
-ProtocolError message may quote reply fields; Client.call scrubs and cuts it.
+ProtocolError message names the field and never quotes its value, which the server chose.
 """
 import json
 from dataclasses import dataclass
@@ -144,6 +144,14 @@ def _count(usage: dict, field: str) -> int | None:
     return value
 
 
+def _unexpected(what: str, value: object) -> ProtocolError:
+    """An unexpected status, reason or type, by its length or JSON type only: a key the
+    server echoes there would be shown escaped, in a form no scrubber recognises."""
+    shape = f"{len(value)} chars" if isinstance(value, str) else (
+        "absent" if value is None else type(value).__name__)
+    return ProtocolError(f"unexpected {what} ({shape})")
+
+
 def _field(obj: dict, name: str, kind: type) -> Any:
     value = obj.get(name)
     if not isinstance(value, kind):
@@ -168,9 +176,9 @@ def _responses(env: dict) -> tuple[Kind, str]:
             return Kind.TRUNCATED, text
         if reason == "content_filter":
             return Kind.REFUSAL, text if refusal is None else refusal
-        raise ProtocolError(f"Responses reply incomplete for reason {reason!r}")
+        raise _unexpected("Responses incomplete reason", reason)
     if status != "completed":
-        raise ProtocolError(f"Responses reply status {status!r}")
+        raise _unexpected("Responses status", status)
     if not messages:
         raise ProtocolError("completed Responses reply holds no message")
     if unfinished:
@@ -192,7 +200,7 @@ def _responses_text(env: dict) -> tuple[int, bool, str | None, str]:
         if kind == "reasoning":
             continue
         if kind != "message":
-            raise ProtocolError(f"Responses reply holds an output item of type {kind!r}")
+            raise _unexpected("Responses output item type", kind)
         if item.get("phase") == "commentary":
             continue
         messages += 1
@@ -204,7 +212,7 @@ def _responses_text(env: dict) -> tuple[int, bool, str | None, str]:
             elif kind == "refusal":
                 refusals.append(_field(part, "refusal", str))
             else:
-                raise ProtocolError(f"Responses message holds a part of type {kind!r}")
+                raise _unexpected("Responses content part type", kind)
     return messages, unfinished, ("".join(refusals) if refusals else None), "".join(texts)
 
 
@@ -236,7 +244,7 @@ def _chat(env: dict) -> tuple[Kind, str]:
         return Kind.TRUNCATED, content or ""
     if reason == "content_filter":
         return Kind.REFUSAL, refusal if refusal is not None else content or ""
-    raise ProtocolError(f"chat reply finish_reason {reason!r}")
+    raise _unexpected("chat finish_reason", reason)
 
 
 def _anthropic(env: dict) -> tuple[Kind, str]:
@@ -245,7 +253,7 @@ def _anthropic(env: dict) -> tuple[Kind, str]:
     for block in _field(env, "content", list):
         kind = _type(block)
         if kind.endswith("tool_use"):  # tool_use, server_tool_use
-            raise ProtocolError(f"Messages reply holds a tool call block {kind!r}")
+            raise ProtocolError("Messages reply holds a tool call block")
         if kind == "text":
             texts.append(_field(block, "text", str))
     text = "".join(texts)  # thinking, redacted_thinking and other blocks are skipped
@@ -255,7 +263,7 @@ def _anthropic(env: dict) -> tuple[Kind, str]:
         return Kind.TRUNCATED, text
     if reason == "refusal":
         return Kind.REFUSAL, text
-    raise ProtocolError(f"Messages reply stop_reason {reason!r}")
+    raise _unexpected("Messages stop_reason", reason)
 
 
 _READERS = {Wire.OPENAI_RESPONSES: _responses, Wire.OPENAI_CHAT: _chat,

@@ -1,12 +1,16 @@
 """Transport rules: URLs, TLS, redirects, proxies, retries, deadlines, size caps, the request
 ceiling, keys, and secrets kept out of every error."""
+import dataclasses
 import email.utils
+import errno
 import json
 import os
 import pickle
 import socket
+import string
 import time
 import traceback
+import urllib.parse
 
 import pytest
 
@@ -58,7 +62,10 @@ def test_https_or_loopback_http_is_accepted(url):
     "http://127.1/v1", "http://[::ffff:127.0.0.1]/v1", "ftp://127.0.0.1/v1",
     "file:///etc/passwd", "api.openai.com/v1", "https:///v1", "https://host:99999/v1",
     "https://api.example/v1?api-version=1", "https://api.example/v1#x",
-    "https://api.example/v1?"])
+    "https://api.example/v1?",
+    # Errors and reprs name the host, so it must hold nothing to escape.
+    "https://api%2eexample/v1", "https://api!example/v1", "https://api'example/v1",
+    "https://[fe80::1%25eth0]/v1"])
 def test_other_urls_are_an_error(url):
     with pytest.raises(SetupError):
         BaseURL.parse(url)
@@ -75,6 +82,22 @@ def test_a_bad_url_is_an_error_that_does_not_quote_it(url):
         BaseURL.parse(url)
     # Without locals: the caller passed the URL in, so its own frames hold it anyway.
     assert "hunter2" not in _everything_about(err.value, with_locals=False)
+
+
+@pytest.mark.parametrize("label", ["", "OpenAI", "open_ai", "a:b", "a b", "x" * 33])
+def test_an_endpoint_label_is_lower_case_letters_digits_and_dashes(label):
+    url = BaseURL.parse("http://127.0.0.1:1/v1")
+    assert Endpoint("vllm-2", Wire.OPENAI_RESPONSES, url, None).name == "vllm-2"
+    with pytest.raises(SetupError, match="label"):
+        Endpoint(label, Wire.OPENAI_RESPONSES, url, None)
+
+
+@pytest.mark.parametrize("variable", ["openai_api_key", "1KEY", "KEY-A", ""])
+def test_a_key_variable_name_is_upper_case(monkeypatch, variable):
+    monkeypatch.setenv(variable or "UNUSED", KEY)
+    with pytest.raises(SetupError, match="variable name"):
+        Endpoint("local", Wire.OPENAI_RESPONSES, BaseURL.parse("http://127.0.0.1:1/v1"),
+                 variable)
 
 
 # TLS
@@ -224,7 +247,7 @@ def test_a_proxy_that_refuses_the_tunnel_with_a_retried_status_is_retried(monkey
 def test_a_proxy_that_no_proxy_bypasses_is_not_checked(monkeypatch, no_proxy):
     monkeypatch.setenv("HTTPS_PROXY", "socks5://127.0.0.1:1080")
     monkeypatch.setenv("NO_PROXY", no_proxy)
-    with pytest.raises(TransportError, match="test guard"):  # direct, so the guard stops it
+    with pytest.raises(TransportError, match="connection error"):  # direct: the guard stops it
         call("https://api.example.test/v1", monkeypatch, retries=0)
 
 
@@ -390,6 +413,15 @@ def test_a_connection_error_is_retried(monkeypatch):
     assert (attempts.sent, waits) == (3, [1, 2])
 
 
+def test_a_connection_error_names_its_type_not_its_text(monkeypatch):
+    def reset(self, address):
+        raise ConnectionResetError(errno.ECONNRESET, "reset after the peer sent q7zcanary")
+    monkeypatch.setattr(socket.socket, "connect", reset)
+    with pytest.raises(TransportError, match="connection error: ConnectionResetError") as err:
+        call("http://127.0.0.1:1/v1", monkeypatch, retries=0)
+    assert "q7zcanary" not in str(err.value)
+
+
 def test_the_network_guard_stops_any_remote_connection(monkeypatch):
     with pytest.raises(OSError, match="test guard"):
         socket.create_connection(("api.openai.com", 443), timeout=1)
@@ -417,14 +449,6 @@ def test_a_reply_body_over_4_mib_is_a_protocol_error(monkeypatch):
     big = Reply(body=b'{"pad": "' + b"x" * (4 * 1024 * 1024) + b'"}')
     with Server([big, big]) as server:
         with pytest.raises(ProtocolError, match="4 MiB"):
-            call(server.url + "/v1", monkeypatch)
-    assert len(server.requests) == 1
-
-
-def test_an_error_body_over_64_kib_is_a_protocol_error(monkeypatch):
-    big = Reply(400, b"x" * (64 * 1024 + 1))
-    with Server([big, big]) as server:
-        with pytest.raises(ProtocolError, match="64 KiB"):
             call(server.url + "/v1", monkeypatch)
     assert len(server.requests) == 1
 
@@ -517,12 +541,11 @@ def test_a_slow_error_body_does_not_change_what_its_status_decides(monkeypatch, 
     attempts, waits = Attempts(), []
     started = time.monotonic()
     with RawServer(serve) as server:
-        with pytest.raises(TransportError, match=match) as err:
+        with pytest.raises(TransportError, match=match):
             call(server.url + "/v1", monkeypatch, attempts=attempts, waits=waits, retries=1,
                  call_deadline=1.0, timeout=5)
     assert time.monotonic() - started < 3.5
     assert (server.connections, attempts.sent, waits) == (1, 1, [])
-    assert "error body not read" in str(err.value)
 
 
 def _slow_connect(monkeypatch, seconds: float) -> None:
@@ -640,26 +663,207 @@ def _everything_about(exc: BaseException, with_locals: bool = True) -> str:
     return "".join(texts)
 
 
-@pytest.mark.parametrize("status", [302, 400, 401, 429, 500])
-def test_a_key_echoed_by_the_server_never_reaches_an_error(monkeypatch, capsys, caplog, status):
-    caplog.set_level("DEBUG")
-    headers = {"Content-Type": "application/json", "Location": f"http://127.0.0.1:1/{KEY}",
-               "Retry-After": "999"}
-    echo = Reply(status, f'{{"error": "bad key {KEY}"}}'.encode(), headers, reason=f"Bad {KEY}")
-    logged = []
-    with Server([echo] * 3) as server:
-        client = make_client(server.url + "/v1", monkeypatch,
-                             attempts=Attempts(log=logged.append), retries=2)
-        with pytest.raises(TransportError) as err:
-            client.call("system", "user")
-    assert server.requests[0].headers["authorization"] == f"Bearer {KEY}"
-    text = _everything_about(err.value)
-    assert KEY not in text
-    if status != 302:
-        assert "bad key ***" in text
+# No value the server chooses reaches an error, a repr or an attempt record
+
+CANARY = "q7zcanary"
+# Keys are visible ASCII. repr, JSON and URL encoding each escape a different set of
+# punctuation, and repr picks its quote by the quotes the text holds: one key per mark, and
+# one with every mark.
+ECHO_KEYS = [f"sk-{CANARY}-{mark}x{mark}" for mark in string.punctuation] + [
+    f"sk-{CANARY}-{string.punctuation}"]
+
+
+def _leaks(text: str, key: str) -> list[str]:
+    """The forms of `key` found in `text`, ignoring case. The canary also catches a part of
+    the key, or any other escaping of it."""
+    forms = {"raw": key, "repr": repr(key)[1:-1], "json": json.dumps(key)[1:-1],
+             "url": urllib.parse.quote(key, safe=""), "url-path": urllib.parse.quote(key),
+             "url-form": urllib.parse.quote_plus(key), "canary": CANARY}
+    return [name for name, form in forms.items() if form.lower() in text.lower()]
+
+
+def _echo(key: str) -> str:
+    """What a hostile server sends back: the key, and a part of it that no scrubber can
+    recognise, so a test passes only if no message holds the server's text at all."""
+    return f"{key} {key[:-1]}"
+
+
+def _edit(fixture: str, *changes) -> dict:
+    envelope = recorded(fixture)
+    for path, value in changes:
+        *parents, last = path
+        target = envelope
+        for step in parents:
+            target = target[step]
+        target[last] = value
+    return envelope
+
+
+def _echo_envelopes(key: str) -> dict[str, tuple[Wire, dict]]:
+    """A 200 reply per field of an envelope, holding the key in that field."""
+    key = _echo(key)
+    r, c, a = "openai-responses/answer", "openai-chat/answer", "anthropic/answer"
+    return {
+        "responses-status": (Wire.OPENAI_RESPONSES, _edit(r, (["status"], key))),
+        "responses-reason": (Wire.OPENAI_RESPONSES, _edit(
+            r, (["status"], "incomplete"), (["incomplete_details"], {"reason": key}))),
+        "responses-item-type": (Wire.OPENAI_RESPONSES, _edit(r, (["output", 0, "type"], key))),
+        "responses-part-type": (Wire.OPENAI_RESPONSES, _edit(
+            r, (["output", 1, "content", 0, "type"], key))),
+        "responses-role": (Wire.OPENAI_RESPONSES, _edit(r, (["output", 1, "role"], key))),
+        "responses-message-status": (Wire.OPENAI_RESPONSES, _edit(
+            r, (["output", 1, "status"], key))),
+        "responses-usage": (Wire.OPENAI_RESPONSES, _edit(r, (["usage", "input_tokens"], key))),
+        "responses-model-and-text": (Wire.OPENAI_RESPONSES, _edit(
+            r, (["model"], key), (["output", 1, "content", 0, "text"], key))),
+        "chat-finish-reason": (Wire.OPENAI_CHAT, _edit(c, (["choices", 0, "finish_reason"], key))),
+        "chat-role": (Wire.OPENAI_CHAT, _edit(c, (["choices", 0, "message", "role"], key))),
+        "chat-content": (Wire.OPENAI_CHAT, _edit(c, (["choices", 0, "message", "content"], key))),
+        "anthropic-stop-reason": (Wire.ANTHROPIC, _edit(a, (["stop_reason"], key))),
+        "anthropic-block-type": (Wire.ANTHROPIC, _edit(a, (["content", 0, "type"], key))),
+        "anthropic-role": (Wire.ANTHROPIC, _edit(a, (["role"], key))),
+    }
+
+
+def _echo_replies(key: str) -> dict[str, list[Reply]]:
+    """HTTP replies holding the key in the reason phrase, headers and body: one list per call,
+    two replies where the first is retried."""
+    key = _echo(key)
+    headers = {"Content-Type": "application/json", "X-Echo": key, "Location": key,
+               "Retry-After": key}
+    body = {"error": {"message": f"bad key {key}", "type": key}}
+    return {
+        **{f"http-{status}": [Reply(status, body, headers, reason=key)] * (
+            2 if status in (429, 500) else 1) for status in (400, 401, 429, 500, 201)},
+        "redirect": [Reply(302, body, {**headers, "Location": f"http://127.0.0.1:1/{key}"},
+                           reason=key)],
+        "content-type": [Reply(200, body, {"Content-Type": f"text/{key}"})],
+        "not-json": [Reply(200, key.encode())],
+    }
+
+
+def _echo_raw(key: str) -> dict[str, bytes]:
+    """Replies http.server cannot send: a bad status line, a bad chunk size, oversized
+    headers."""
+    ok = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+    k = _echo(key).encode()
+    return {
+        "status-line": b"HTTP/1.1 OK " + k + b"\r\n\r\n",
+        "version": k + b" 200 OK\r\n\r\n",
+        "chunk-size": ok + b"Transfer-Encoding: chunked\r\n\r\n" + k + b"\r\n",
+        "long-header": ok + b"X-Echo: " + k + b"p" * 70000 + b"\r\n\r\n",
+        "many-headers": ok + b"".join(b"X-%d: %s\r\n" % (i, k) for i in range(120)) + b"\r\n",
+    }
+
+
+def _echo_client(url: str, key: str, monkeypatch, logged: list, wire=Wire.OPENAI_RESPONSES,
+                 retries=0, label="local", variable="TEST_LLM_KEY", model="test-model") -> Client:
+    monkeypatch.setenv("TEST_LLM_KEY", key)
+    cap = "max_tokens" if wire is Wire.OPENAI_CHAT else None
+    endpoint = Endpoint(label, wire, BaseURL.parse(url), variable, cap)
+    return Client(endpoint, model, Keyring(), Attempts(log=logged.append),
+                  policy=Policy(retries=retries, max_wait=5), sleep=lambda seconds: None)
+
+
+def _shown(client, logged, result, capsys, caplog, with_locals=True) -> str:
+    """Everything a run can show or log about a call: the error (str, repr, chain, traceback
+    with locals) or the outcome's repr, the client's and endpoint's reprs, each attempt record
+    as a repr and as a JSON line, and captured output and logs."""
+    texts = [repr(client), repr(client.endpoint)] if client is not None else []
+    for attempt in logged:
+        texts += [repr(attempt), str(attempt), json.dumps(dataclasses.asdict(attempt))]
+    if isinstance(result, BaseException):
+        texts.append(_everything_about(result, with_locals))
+    else:
+        texts += [repr(result), str(result)]
     captured = capsys.readouterr()
-    for place in (captured.out, captured.err, caplog.text, repr(logged), repr(client)):
-        assert KEY not in place
+    texts += [captured.out, captured.err, caplog.text]
+    caplog.clear()
+    return "\n".join(texts)
+
+
+def _run(client: Client):
+    try:
+        return client.call("system", "user")
+    except LLMError as exc:
+        return exc
+
+
+def _check(found: dict, key: str, text: str, where: str) -> None:
+    if leaks := _leaks(text, key):
+        found.setdefault(where, []).append((key, leaks))
+
+
+ECHO_SERVER_CASES = sorted({*_echo_envelopes("k"), *_echo_replies("k")})
+
+
+@pytest.mark.parametrize("case", ECHO_SERVER_CASES)
+def test_a_key_the_server_echoes_in_any_field_never_shows(monkeypatch, capsys, caplog, case):
+    caplog.set_level("DEBUG")
+    found = {}
+    for key in ECHO_KEYS:
+        envelopes = _echo_envelopes(key)
+        wire, replies = (envelopes[case][0], [Reply(body=envelopes[case][1])]) if (
+            case in envelopes) else (Wire.OPENAI_RESPONSES, _echo_replies(key)[case])
+        logged = []
+        with Server(replies) as server:
+            client = _echo_client(server.url + "/v1", key, monkeypatch, logged, wire,
+                                  retries=len(replies) - 1)
+            result = _run(client)
+        assert server.requests[0].headers["authorization"] == f"Bearer {key}"
+        _check(found, key, _shown(client, logged, result, capsys, caplog), case)
+    assert found == {}
+
+
+@pytest.mark.parametrize("case", sorted(_echo_raw("k")))
+def test_a_key_in_a_malformed_reply_never_shows(monkeypatch, capsys, caplog, case):
+    caplog.set_level("DEBUG")
+    found, pending = {}, []
+
+    def serve(connection):
+        connection.sendall(pending.pop(0))
+
+    with RawServer(serve) as server:
+        for key in ECHO_KEYS:
+            pending.append(_echo_raw(key)[case])
+            logged = []
+            client = _echo_client(server.url + "/v1", key, monkeypatch, logged)
+            result = _run(client)
+            pending.clear()
+            _check(found, key, _shown(client, logged, result, capsys, caplog), case)
+    assert found == {}
+
+
+@pytest.mark.parametrize("status", [403, 503])
+def test_a_key_a_proxy_echoes_never_shows(monkeypatch, capsys, caplog, status):
+    found = {}
+    for key in ECHO_KEYS:
+        logged = []
+        echo = _echo(key)
+        with RefusingProxy(status, {"Retry-After": echo, "X-Echo": echo}, reason=echo) as proxy:
+            monkeypatch.setenv("HTTPS_PROXY", proxy.url)
+            client = _echo_client("https://api.example.test/v1", key, monkeypatch, logged)
+            result = _run(client)
+        _check(found, key, _shown(client, logged, result, capsys, caplog), str(status))
+    assert found == {}
+
+
+@pytest.mark.parametrize("field", ["label", "variable", "model"])
+def test_a_key_typed_as_a_label_never_shows(monkeypatch, capsys, caplog, field):
+    found = {}
+    for key in ECHO_KEYS + ["sk-" + CANARY + "-lower-case-1"]:
+        logged = []
+        client = result = None
+        try:
+            client = _echo_client("http://127.0.0.1:1/v1", key, monkeypatch, logged,
+                                  **{field: key})
+        except SetupError as exc:
+            result = exc
+        if client is not None:  # set up anyway: then no call may show it either
+            result = _run(client)
+        # Without locals: the caller's own frames hold the label it passed in.
+        _check(found, key, _shown(client, logged, result, capsys, caplog, False), field)
+    assert found == {}
 
 
 PRIVATE_PATH = "/v1/private-tenant-7f3a"
@@ -708,34 +912,6 @@ def test_outcome_and_attempt_reprs_show_lengths_not_reply_text_or_labels(monkeyp
     # The raw values stay readable for scoring and for a writer that scrubs them.
     assert (outcome.skills, outcome.model) == (("release-notes",), KEY)
     assert (attempt.endpoint, attempt.model, attempt.number) == ("local", "test-model", 1)
-
-
-def test_a_provider_error_body_is_cut_to_300_characters_after_scrubbing(monkeypatch):
-    body = (KEY + "e" * 1000).encode()
-    with Server([Reply(400, body)]) as server:
-        with pytest.raises(TransportError) as err:
-            call(server.url + "/v1", monkeypatch)
-    message = str(err.value)
-    assert KEY not in message
-    assert "***" + "e" * 297 in message
-    assert "e" * 298 not in message
-
-
-@pytest.mark.parametrize("wire, envelope", [
-    (Wire.OPENAI_RESPONSES, {"status": "odd " + KEY + "x" * 5000, "output": []}),
-    (Wire.OPENAI_RESPONSES, {"status": "incomplete", "output": [],
-                             "incomplete_details": {"reason": "odd " + KEY + "x" * 5000}}),
-    (Wire.OPENAI_CHAT, {"choices": [{"finish_reason": "odd " + KEY + "x" * 5000,
-                                     "message": {"content": "{}"}}]}),
-    (Wire.ANTHROPIC, {"stop_reason": "odd " + KEY + "x" * 5000, "content": []}),
-], ids=["responses-status", "responses-reason", "chat-finish-reason", "anthropic-stop-reason"])
-def test_a_key_echoed_in_a_reply_status_never_reaches_an_error(monkeypatch, wire, envelope):
-    with Server([Reply(body=envelope)]) as server:
-        with pytest.raises(ProtocolError) as err:
-            call(server.url + "/v1", monkeypatch, wire=wire)
-    assert KEY not in _everything_about(err.value)
-    assert "odd ***" in str(err.value)
-    assert len(str(err.value)) <= 300
 
 
 def test_the_key_is_not_in_the_clients_attributes_or_a_traceback_with_locals(monkeypatch):

@@ -178,9 +178,10 @@ def drip(connection, data: bytes, gap: float) -> None:
 
 
 class RefusingProxy:
-    """An HTTP proxy that records each CONNECT request and refuses it with `status`."""
+    """An HTTP proxy that records each CONNECT request and refuses it with `status`, `headers`
+    and `reason`."""
 
-    def __init__(self, status: int = 403):
+    def __init__(self, status: int = 403, headers: dict | None = None, reason: str | None = None):
         self.requests: list[Request] = []
         proxy = self
 
@@ -189,7 +190,9 @@ class RefusingProxy:
                 proxy.requests.append(Request(
                     self.command, self.path, {k.lower(): v for k, v in self.headers.items()},
                     b""))
-                self.send_response(status)
+                self.send_response(status, reason)
+                for name, value in (headers or {}).items():
+                    self.send_header(name, value)
                 self.end_headers()
 
             def log_message(self, *args):
