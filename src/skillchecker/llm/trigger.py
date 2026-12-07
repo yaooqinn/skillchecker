@@ -230,12 +230,35 @@ def _trusted_root(given: Path | None) -> str:
     return os.path.realpath(top.decode("utf-8").strip())
 
 
+def _link_below(path: Path, root: str) -> str | None:
+    """The first component of `path` that is a symlink below `root`, or that leads into `root`
+    from outside it. Components are taken as written, so `pr/../base` checks `pr`."""
+    walked, below = Path(), False
+    for part in (Path.cwd() / path).parts:
+        walked /= part
+        real = os.path.realpath(walked)
+        if os.path.islink(walked) if below else (real != root and _inside(real, root)):
+            return str(walked)
+        below = below or real == root
+    return None
+
+
 def _check_paths(args, root: str) -> None:
-    """Before anything is read: the arm roots resolve inside the trusted root, so a link cannot
-    move an arm's boundary elsewhere; the run files resolve outside it."""
+    """Before anything is read: each arm root is a real directory path below the trusted root,
+    with no link that could move its boundary into the other arm or elsewhere, and the two arms
+    are disjoint; the run files resolve outside the trusted root."""
+    arms = {}
     for option, path in (("--baseline", args.baseline), ("--candidate", args.candidate)):
-        if not _inside(os.path.realpath(path), root):
+        arms[option] = os.path.realpath(path)
+        if not _inside(arms[option], root):
             raise TriggerError(f"{option} {path} resolves outside the trusted root {root}")
+        link = _link_below(path, root)
+        if link is not None:
+            raise TriggerError(f"{option} {path}: {link} is a symlink; an arm root must be a "
+                               f"path below the trusted root {root} without links")
+    base, cand = arms["--baseline"], arms["--candidate"]
+    if _inside(base, cand) or _inside(cand, base):
+        raise TriggerError(f"the baseline and the candidate overlap: {base} and {cand}")
     for option, path in (("--out", args.out), ("--log", args.log)):
         if path is not None and _inside(os.path.realpath(path), root):
             raise TriggerError(f"{option} {path} must be outside the trusted root {root}")
@@ -906,6 +929,14 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _finish_early(args, files: RunFiles, doc: dict) -> None:
+    """The report of a run that ends before any call. A dry run writes nothing."""
+    if not args.dry_run:
+        with files.lock(fresh=True):
+            _write(args.out / "trigger.json", _serialize(doc, files.keyring, "document"))
+    _emit(doc, args.format, files.keyring)
+
+
 def _trigger(args, keyring: Keyring, started: float) -> int:
     policy, gate = _settings(args)
     routers = _routers(args.router, _endpoints(args.endpoint))
@@ -924,23 +955,25 @@ def _trigger(args, keyring: Keyring, started: float) -> int:
                 {"skill": key, "folder": skills[key].baseline.folder,
                  "change": skills[key].quarantine_change}
                 for key in sorted(skills) if skills[key].quarantine_change is not None]}
-    # Neither shortcut reads a key or sends a call. A resumed run takes neither: its manifest
-    # must match first, and a mismatch exits 2.
+    # Neither shortcut reads a key or sends a call; each writes trigger.json alone, with its
+    # reason. A resumed run takes neither: its manifest must match first, and a mismatch exits 2.
+    deadline_at = None if args.deadline is None else started + args.deadline
+    files = RunFiles(args.out, keyring, deadline_at, args.log)
     if not args.resume and any(c["change"] == "quarantined in candidate"
                                for c in head["quarantine_changes"]):
         # The host would hide a skill it lists today, whatever the routers answer.
-        _emit({**head, "complete": True, "verdict": "regression",
-               "skills": [{"skill": key, "changed": changed[key]} for key in sorted(changed)]},
-              args.format, keyring)
+        _finish_early(args, files, {
+            **head, "complete": True, "verdict": "regression",
+            "reason": "a listed skill is quarantined in the candidate",
+            "skills": [{"skill": key, "changed": changed[key]} for key in sorted(changed)]})
         return 1
     if not args.resume and arms["baseline"].index == arms["candidate"].index:
-        _emit({**head, "complete": True, "verdict": "no visible change",
-               "skills": [{"skill": key, "changed": False} for key in sorted(changed)]},
-              args.format, keyring)
+        _finish_early(args, files, {
+            **head, "complete": True, "verdict": "no visible change",
+            "reason": "the rendered indexes are identical",
+            "skills": [{"skill": key, "changed": False} for key in sorted(changed)]})
         return 0
 
-    deadline_at = None if args.deadline is None else started + args.deadline
-    files = RunFiles(args.out, keyring, deadline_at, args.log)
     clients = _clients(args, routers, keyring, policy, files)
     _check_inputs(args, requests, arms, keyring)
     manifest = _manifest(args, gate, arms, skills, request_bytes, routers, clients)

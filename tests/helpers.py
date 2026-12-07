@@ -1,4 +1,5 @@
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -6,6 +7,8 @@ import pytest
 needs_symlinks = pytest.mark.skipif(os.name == "nt", reason="creating a symlink on Windows needs a "
                                                             "privilege or developer mode")
 needs_fifo = pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="Windows has no FIFOs")
+needs_openssl = pytest.mark.skipif(shutil.which("openssl") is None,
+                                   reason="making test certificates needs the openssl command")
 
 
 def link_chain(link: Path, target: str, length: int = 50) -> None:

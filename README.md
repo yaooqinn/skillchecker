@@ -92,6 +92,16 @@ outside `--trusted-root`. Exit codes: `0` pass, no visible change, or inconclusi
 regression, or inconclusive with `--fail-on-inconclusive`; `2` error. The options, the threat
 model, the scoring and a CI recipe are in [docs/llm-layer.md](docs/llm-layer.md).
 
+### Run eval trigger in CI
+
+Copy [docs/examples/eval-trigger.yml](docs/examples/eval-trigger.yml) to `.github/workflows/`.
+It needs skillchecker 0.6.0 or later: 0.6.0 is the first release with `eval trigger`. It runs on
+`pull_request_target` for pull requests into the default branch, so the workflow and its flags
+come from that branch, and reads the pull request's skills as data only. Its header lists what
+to set up first: an environment with required reviewers that holds the key, a hash-pinned
+requirements file and a request file. Each rule it follows, and why, is in the
+[CI recipe](docs/llm-layer.md#ci-recipe).
+
 ## GitHub Action
 
 ```yaml

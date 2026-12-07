@@ -1,0 +1,6 @@
+{"id": "deploy-1", "text": "Deploy build 1", "expected": ["deploy"]}
+{"id": "deploy-2", "text": "Deploy build 2", "expected": ["deploy"]}
+{"id": "deploy-3", "text": "Deploy build 3", "expected": ["deploy"]}
+{"id": "deploy-4", "text": "Deploy build 4", "expected": ["deploy"]}
+{"id": "deploy-5", "text": "Deploy build 5", "expected": ["deploy"]}
+{"id": "none-1", "text": "What does git rebase do?", "expected": []}

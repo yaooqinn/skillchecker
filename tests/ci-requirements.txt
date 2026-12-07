@@ -1,0 +1,21 @@
+# The packages the eval-trigger-recipe job in ci.yml installs from PyPI: setuptools, which
+# builds skillchecker, and skillchecker's dependencies. Each is one wheel for CPython 3.14 on
+# Linux x86_64, pinned by its hash. Made from setuptools>=77, PyYAML>=6.0 and jsonschema>=4.18
+# with `pip download --only-binary=:all: --python-version 3.14 --implementation cp
+# --abi cp314 --abi abi3 --abi none --platform manylinux_2_28_x86_64
+# --platform manylinux_2_17_x86_64 --platform manylinux2014_x86_64 --platform any`, then the
+# sha256 of each wheel.
+attrs==26.1.0 \
+    --hash=sha256:c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309
+jsonschema==4.26.0 \
+    --hash=sha256:d489f15263b8d200f8387e64b4c3a75f06629559fb73deb8fdfb525f2dab50ce
+jsonschema-specifications==2025.9.1 \
+    --hash=sha256:98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe
+pyyaml==6.0.4 \
+    --hash=sha256:c604dc2613c417130479cdd6e55c2faa691b6365aa82b3dafddfcecc2eaf1ac7
+referencing==0.37.0 \
+    --hash=sha256:381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231
+rpds-py==2026.9.1 \
+    --hash=sha256:eac2f5dbafd585dfe31f86a23ebf0d3ba480a9d49ebc87947267b5608d4ea0cd
+setuptools==84.2.1 \
+    --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2
