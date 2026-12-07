@@ -11,9 +11,10 @@ it to a file or to the output scrubs it there. Its repr shows lengths, not the t
 ProtocolError message names the field and never quotes its value, which the server chose.
 """
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
+from typing import Any, Generic, TypeVar
 
 from .transport import ProtocolError
 
@@ -54,23 +55,26 @@ class Usage:
     output_tokens: int | None
 
 
+T = TypeVar("T")
+
+
 @dataclass(frozen=True)
-class Outcome:
+class Outcome(Generic[T]):
     kind: Kind
     text: str  # the reply text, or the refusal text; empty if the reply had none
-    skills: tuple[str, ...] | None  # set exactly when kind is ANSWER
+    value: T | None  # what the caller's parser read from the text; set exactly when an answer
     usage: Usage
     model: str | None  # the model the reply names
 
     def __post_init__(self):
-        if (self.kind is Kind.ANSWER) != (self.skills is not None):
-            raise ValueError("an outcome has skills exactly when it is an answer")
+        if (self.kind is Kind.ANSWER) != (self.value is not None):
+            raise ValueError("an outcome has a value exactly when it is an answer")
 
     def __repr__(self) -> str:
-        # The text, skill names and model are the server's: an echoed key can be among them.
-        skills = "None" if self.skills is None else f"<{len(self.skills)} names>"
+        # The text, the value and the model are the server's: an echoed key can be among them.
+        value = "None" if self.value is None else "<parsed>"
         model = "None" if self.model is None else f"<{len(self.model)} chars>"
-        return (f"Outcome(kind={self.kind}, text=<{len(self.text)} chars>, skills={skills}, "
+        return (f"Outcome(kind={self.kind}, text=<{len(self.text)} chars>, value={value}, "
                 f"usage={self.usage!r}, model={model})")
 
 
@@ -117,8 +121,9 @@ def _unique_keys(pairs: list) -> dict:
     return dict(pairs)
 
 
-def read_reply(wire: Wire, envelope: object) -> Outcome:
-    """The outcome of one provider reply envelope (parsed JSON)."""
+def read_reply(wire: Wire, envelope: object, parse: Callable[[str], T | None]) -> Outcome[T]:
+    """The outcome of one provider reply envelope (parsed JSON). `parse` reads the text of an
+    answer; text it returns None for is no answer: parse."""
     if not isinstance(envelope, dict):
         raise ProtocolError("reply is not a JSON object")
     kind, text = _READERS[wire](envelope)
@@ -127,10 +132,10 @@ def read_reply(wire: Wire, envelope: object) -> Outcome:
         raise ProtocolError("reply field 'usage' is not an object")
     usage = _usage(wire, usage or {})
     model = envelope.get("model") if isinstance(envelope.get("model"), str) else None
-    skills = parse_skills(text) if kind is Kind.ANSWER else None
-    if kind is Kind.ANSWER and skills is None:
+    value = parse(text) if kind is Kind.ANSWER else None
+    if kind is Kind.ANSWER and value is None:
         kind = Kind.PARSE
-    return Outcome(kind, text, skills, usage, model)
+    return Outcome(kind, text, value, usage, model)
 
 
 def _usage(wire: Wire, usage: dict) -> Usage:

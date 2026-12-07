@@ -14,9 +14,9 @@ class FakeClient:
         self.replies = replies  # (system text, user text) -> provider reply envelope
         self.calls: list[tuple[str, str]] = []
 
-    def call(self, system: str, user: str) -> Outcome:
+    def call(self, system: str, user: str, parse) -> Outcome:
         self.calls.append((system, user))
         if (system, user) not in self.replies:
             pytest.fail(f"the fake provider holds no reply for user text {user!r}")
-        return read_reply(self.wire, self.replies[(system, user)])
+        return read_reply(self.wire, self.replies[(system, user)], parse)
 

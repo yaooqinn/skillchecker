@@ -17,6 +17,7 @@ from helpers import needs_symlinks
 from llm_server import Reply, Server
 from skillchecker.cli import main
 from skillchecker.llm import hermes_index, trigger
+from skillchecker.llm.run import KeyInOutput
 from skillchecker.llm.transport import Keyring
 from hermes_cases import EXFIL
 from test_hermes_index import HERMES_SRC, SCAN_PYTHON, _fake_hermes, _scanner, needs_git, needs_hermes
@@ -74,7 +75,8 @@ def make_world(tmp_path: Path, monkeypatch, hermes: Path, python: str = sys.exec
               tmp_path / "run", hermes, python)
     write_tree(w.base, BASE)
     write_tree(w.cand, CAND)
-    w.requests.write_text(rows(SHOULD + NONE), encoding="utf-8")
+    # The golden manifests hash the exact request bytes, including line endings.
+    w.requests.write_text(rows(SHOULD + NONE), encoding="utf-8", newline="\n")
     monkeypatch.setenv("TRIGGER_KEY", KEY)
     return w
 
@@ -944,9 +946,9 @@ def test_output_that_holds_a_key_raises_before_anything_is_written(monkeypatch, 
     keyring = Keyring()
     keyring.load("TRIGGER_KEY")
     nested = json.dumps({"detail": json.dumps({"k": ODD_KEY})})
-    with pytest.raises(trigger.KeyInOutput):
+    with pytest.raises(KeyInOutput):
         trigger._say(["a line before it", nested], keyring, sys.stderr)
-    with pytest.raises(trigger.KeyInOutput):
+    with pytest.raises(KeyInOutput):
         trigger._emit({"verdict": "pass", "note": nested}, "json", keyring)
     assert capsys.readouterr() == ("", "")
 
