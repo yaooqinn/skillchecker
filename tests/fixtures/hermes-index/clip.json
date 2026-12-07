@@ -1,0 +1,24 @@
+{
+  "hermes_commit": "caafe5389ae585ef77387a962aee05b1bcf17029",
+  "index_files": [
+    "accents/SKILL.md",
+    "exact/SKILL.md",
+    "lead-space/SKILL.md",
+    "long-word/SKILL.md",
+    "nbsp-gap/SKILL.md",
+    "punct/SKILL.md",
+    "tab-gap/SKILL.md",
+    "word-cut/SKILL.md"
+  ],
+  "project_files": [
+    "accents/SKILL.md",
+    "exact/SKILL.md",
+    "lead-space/SKILL.md",
+    "long-word/SKILL.md",
+    "nbsp-gap/SKILL.md",
+    "punct/SKILL.md",
+    "tab-gap/SKILL.md",
+    "word-cut/SKILL.md"
+  ],
+  "prompt": "## Skills\nBefore replying, scan the skills below. If a skill matches or is even partially relevant to your task, you MUST load it with skill_view(name) and follow its instructions. Err on the side of loading \u2014 it is always better to have context you don't need than to miss critical steps, pitfalls, or established workflows. Skills contain specialized knowledge \u2014 API endpoints, tool-specific commands, and proven workflows that outperform general-purpose approaches. Load the skill even if you think you could handle the task with basic tools like web_search or terminal. Skills also encode the user's preferred approach, conventions, and quality standards for tasks like code review, planning, and testing \u2014 load them even for tasks you already know how to do, because the skill defines how it should be done here.\nIf a skill has issues, fix it with skill_manage(action='patch').\nAfter difficult/iterative tasks, offer to save as a skill. If a skill you loaded was missing steps, had wrong commands, or needed pitfalls you discovered, update it before finishing.\n\n<available_skills>\n  - accents: [project] R\u00e9sum\u00e9 caf\u00e9 na\u00efve fa\u00e7ade cr\u00e8me br\u00fbl\u00e9e d\u00e9j\u00e0 vu \u00fcber...\n  - exact: [project] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx 123456789\n  - lead-space: [project]  Leading-space-then-one-very-long-word-that-has-no-bounda...\n  - long-word: [project] Supercalifragilisticexpialidocious-and-even-longer-hyphen...\n  - nbsp-gap: [project] Split at a...\n  - punct: [project] Format the files, then check every one of them again...\n  - tab-gap: [project] Split at a...\n  - word-cut: [project] Draft the release notes for a version from the merged...\n</available_skills>\n\nOnly proceed without loading a skill if genuinely none are relevant to the task."
+}

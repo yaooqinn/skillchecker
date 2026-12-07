@@ -1,0 +1,31 @@
+{
+  "hermes_commit": "caafe5389ae585ef77387a962aee05b1bcf17029",
+  "index_files": [
+    "data/csv-clean/SKILL.md",
+    "data/sql-lint/SKILL.md",
+    "docs/lint/SKILL.md",
+    "evil/SKILL.md",
+    "lang/py/packaging/SKILL.md",
+    "lang/py/typing/SKILL.md",
+    "ops/deploy/SKILL.md",
+    "release-notes/SKILL.md",
+    "review/SKILL.md",
+    "review/security/SKILL.md",
+    "scripts/bump/SKILL.md",
+    "web/lint/SKILL.md"
+  ],
+  "project_files": [
+    "data/csv-clean/SKILL.md",
+    "data/sql-lint/SKILL.md",
+    "docs/lint/SKILL.md",
+    "lang/py/packaging/SKILL.md",
+    "lang/py/typing/SKILL.md",
+    "ops/deploy/SKILL.md",
+    "release-notes/SKILL.md",
+    "review/SKILL.md",
+    "review/security/SKILL.md",
+    "scripts/bump/SKILL.md",
+    "web/lint/SKILL.md"
+  ],
+  "prompt": "## Skills\nBefore replying, scan the skills below. If a skill matches or is even partially relevant to your task, you MUST load it with skill_view(name) and follow its instructions. Err on the side of loading \u2014 it is always better to have context you don't need than to miss critical steps, pitfalls, or established workflows. Skills contain specialized knowledge \u2014 API endpoints, tool-specific commands, and proven workflows that outperform general-purpose approaches. Load the skill even if you think you could handle the task with basic tools like web_search or terminal. Skills also encode the user's preferred approach, conventions, and quality standards for tasks like code review, planning, and testing \u2014 load them even for tasks you already know how to do, because the skill defines how it should be done here.\nIf a skill has issues, fix it with skill_manage(action='patch').\nAfter difficult/iterative tasks, offer to save as a skill. If a skill you loaded was missing steps, had wrong commands, or needed pitfalls you discovered, update it before finishing.\n\n<available_skills>\n  data:\n    - csv-clean: [project] Clean a CSV file\n    - sql-lint: [project] Lint SQL files before review\n  - doc-lint: [project] Lint the docs\n  lang/py:\n    - packaging: [project] Build and publish a Python wheel\n    - typing: [project] Add type hints to Python code\n  - deploy: [project] Deploy the service to staging\n  - release-notes: [project] Draft the release notes for a version\n  review:\n    - review: [project] Review a pull request\n    - security-review: [project] Review a change for security issues\n  - bump: [project] Bump the version number\n  - web-lint: [project] Lint the web assets\n</available_skills>\n\nOnly proceed without loading a skill if genuinely none are relevant to the task."
+}
