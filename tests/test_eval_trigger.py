@@ -918,7 +918,8 @@ def test_five_losses_are_a_regression(world, capsys):
     assert r["lost"] == [i["id"] for i in SHOULD]
 
 
-def test_the_run_verdict_is_the_worst_router_verdict(world, capsys):
+@pytest.mark.parametrize("order", [("m", "bad"), ("bad", "m")], ids=["regression last", "regression first"])
+def test_the_run_verdict_is_the_worst_router_verdict(world, capsys, order):
     def answer(request):
         body = request.json()
         system, user = body["messages"][0]["content"], body["messages"][1]["content"]
@@ -928,10 +929,12 @@ def test_the_run_verdict_is_the_worst_router_verdict(world, capsys):
         return chat(json.dumps({"skills": wins(arm, user)}))
 
     with Server(answer=answer) as server:
-        code, out, err = run(capsys, world.argv(server.url, "--format", "json", "--router", "local:bad"))
+        code, out, err = run(capsys, world.argv(server.url, "--format", "json", "--router", f"local:{order[1]}",
+                                                router=f"local:{order[0]}"))
     assert code == 1, err
     doc = json.loads(out)
-    assert [(r["router"], r["verdict"]) for r in doc["routers"]] == [("local:m", "pass"), ("local:bad", "regression")]
+    assert [(r["router"], r["verdict"]) for r in doc["routers"]] == [
+        (f"local:{m}", "regression" if m == "bad" else "pass") for m in order]
     assert doc["verdict"] == "regression"
     assert report(world) == doc
 

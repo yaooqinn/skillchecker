@@ -882,7 +882,7 @@ the run measures. Nothing else may come from the pull request:
 - `eval trigger` runs end to end against a stand-in scanner exported from a local git
   repository and the local server: trust, keys, requests, arm order, resume, the ceiling and
   deadline, scoring, every gate rule and its exact boundary, the worst verdict over two
-  routers, quarantine changes between the arms, exit codes and file modes. The `hermes-scan`
+  routers in either order, quarantine changes between the arms, exit codes and file modes. The `hermes-scan`
   job also runs it with the pinned scanner under Hermes's interpreter.
 - A partial clone of Hermes that lacks an object, with stand-in transports that record a run (a
   file remote's upload-pack and a remote helper): the export exits `2` and none of them starts.
