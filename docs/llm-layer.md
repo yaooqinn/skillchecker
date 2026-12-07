@@ -127,8 +127,8 @@ router the host runs. A Copilot CLI provider is not in the first version. See
 
 | Wire | Request | Answer when | Reply text | Usage |
 |---|---|---|---|---|
-| `openai-responses` | `POST {base}/responses`: `model`, `instructions`, `input`, `store: false`, `max_output_tokens` | `status: "completed"` | the `text` of every `output_text` part in the `content` of every `output` item of `type: "message"` that is not `phase: "commentary"`, joined; other item types, such as `reasoning`, skipped, except a tool call (a type ending in `_call`) | `input_tokens`, `output_tokens` |
-| `openai-chat` | `POST {base}/chat/completions`: `model`, `messages` (system, user), the endpoint's cap field | `finish_reason: "stop"` | `choices[0].message.content` | `prompt_tokens`, `completion_tokens` |
+| `openai-responses` | `POST {base}/responses`: `model`, `instructions`, `input`, `store: false`, `max_output_tokens` | `status: "completed"` | the `text` of every `output_text` part in the `content` of every `output` item of `type: "message"` that is not `phase: "commentary"`, joined; `reasoning` items skipped; any other item type is a protocol error | `input_tokens`, `output_tokens` |
+| `openai-chat` | `POST {base}/chat/completions`: `model`, `messages` (system, user), the endpoint's cap field | `finish_reason: "stop"` | `choices[0].message.content`; a `tool_calls` or `function_call` with an entry is a protocol error, whatever the finish reason | `prompt_tokens`, `completion_tokens` |
 | `anthropic` | `POST {base}/messages`: `model`, `system`, `messages` (user), `max_tokens` | `stop_reason: "end_turn"` | every `text` block in `content`, joined; `thinking` blocks skipped | `input_tokens`, `output_tokens` |
 
 - Every request body is UTF-8 JSON with `Content-Type: application/json`. Without that header,
@@ -190,18 +190,28 @@ or relax the bar.
   `content-length` and `content-type`
   ([`Lib/urllib/request.py` L647-L649 at v3.14.3](https://github.com/python/cpython/blob/v3.14.3/Lib/urllib/request.py#L647-L649)),
   so a `302` would send the key to the second host. The opener holds a subclass of
-  `HTTPRedirectHandler` whose `redirect_request` returns `None`, so a `3xx` fails the call.
+  `HTTPRedirectHandler` whose `http_error_301`, `302`, `303`, `307` and `308` return `None`, so
+  a `3xx` fails the call as an `HTTPError`. The inherited `http_error_302` parses `Location`
+  before it calls `redirect_request`
+  ([L660-L697 at v3.14.3](https://github.com/python/cpython/blob/v3.14.3/Lib/urllib/request.py#L660-L697)),
+  and a bad host there raises a `ValueError` that quotes it, so it never runs.
   `build_opener` drops its default redirect handler only when given a subclass of it. Calls go
   through `opener.open(req, timeout=...)`, never `urlopen(..., context=...)`, which builds a
   new opener with the default redirect handler.
 - **Proxies.** For a remote endpoint, the opener keeps `urllib`'s `ProxyHandler`, which reads
   `HTTPS_PROXY` and `NO_PROXY` and picks the proxy by the destination's scheme. `urllib`
   reaches the proxy over plain TCP and sends `CONNECT`; TLS runs end to end with the endpoint,
-  not with the proxy. A proxy URL that is not `http://` with a host exits `2`, unless
-  `NO_PROXY` exempts the endpoint's host, which then gets no proxy. For a loopback endpoint the
-  opener holds `ProxyHandler({})`. An error never quotes a URL or proxy URL: either can hold a
-  password.
-- **Size.** A reply body is read up to 4 MiB, an error body up to 64 KiB. A larger body is a
+  not with the proxy. A proxy URL that is not `http://` with a host, or that holds a user
+  name or password (which would reach the proxy in plain text), exits `2`, unless `NO_PROXY`
+  exempts the endpoint's host, which then gets no proxy. For a loopback endpoint the opener
+  holds `ProxyHandler({})`. A proxy that refuses `CONNECT` with a status that is not retried
+  (see [Retries](#retries-deadlines-and-budget)), such as `403` or `407`, fails the call.
+- **Errors name the host.** An error names an endpoint by its host, never by its URL, and never
+  quotes a proxy URL: a URL path can be private, and a proxy URL can hold a password. The repr
+  of an endpoint, a client, a call outcome or an attempt record shows no URL path, reply text,
+  skill name or model name; the fields keep the raw values.
+- **Size and encoding.** A reply body must be UTF-8 JSON. A reply body is read up to 4 MiB,
+  an error body up to 64 KiB. A larger body is a
   protocol error, except on a retried status (see [Retries](#retries-deadlines-and-budget)):
   its first 64 KiB is read and the call is retried, since a load balancer's error page can be
   that large.
@@ -254,8 +264,8 @@ of the adapter table. Each call ends in exactly one outcome:
 | answer | the "answer when" status, and the reply text parses | no | yes |
 | no answer: parse | the "answer when" status, and the reply text does not parse | no | yes |
 | no answer: truncated | `status: "incomplete"` with reason `max_output_tokens` (Responses), `finish_reason: "length"` (chat), or `stop_reason` `"max_tokens"` or `"model_context_window_exceeded"` (Anthropic) | no | yes |
-| no answer: refusal | a `refusal` part in a message (Responses), incomplete reason `content_filter` (Responses), `message.refusal` set or `finish_reason: "content_filter"` (chat), `stop_reason: "refusal"` (Anthropic) | no | yes |
-| protocol error | a `200` whose `Content-Type` is not `application/json` (for example `text/plain` or `text/event-stream`), whose body is not the provider's envelope, or whose status is anything not listed above, such as Responses `failed`, a nonterminal status, `tool_calls` or `pause_turn`; a tool call in any wire's reply; a completed Responses reply with no `message` item; a chat `stop` with neither content nor refusal | no | no |
+| no answer: refusal | a `refusal` part in a message (Responses), incomplete reason `content_filter` (Responses), `message.refusal` set, even to `""`, or `finish_reason: "content_filter"` (chat), `stop_reason: "refusal"` (Anthropic) | no | yes |
+| protocol error | a `200` whose `Content-Type` is not `application/json` (for example `text/plain` or `text/event-stream`), whose body is not UTF-8 JSON in the provider's envelope, or whose status is anything not listed above, such as Responses `failed`, a nonterminal status, `tool_calls` or `pause_turn`; a tool call or other tool activity in any wire's reply, whatever its status (a Responses item other than `message` or `reasoning`, such as `mcp_approval_request`; a chat `tool_calls` or `function_call` with an entry); a completed Responses reply with no `message` item, or whose answer message has a status other than `completed`; a chat `stop` with neither content nor refusal | no | no |
 | transport error | see [Retries](#retries-deadlines-and-budget) | yes, if retryable | no |
 
 A protocol error, or a transport error that is out of retries, leaves the call unanswered,
@@ -272,15 +282,19 @@ Usage that the reply does not carry is recorded as unknown, never as zero.
 ### Retries, deadlines and budget
 
 - **Retried:** a connection error, a timeout, a passed call deadline, and HTTP 408, 429, 500,
-  502, 503, 504 and 529. **Not retried:** a TLS error, any other status, and every `200`.
+  502, 503, 504 and 529, from the endpoint or from a proxy refusing `CONNECT`. **Not retried:**
+  a TLS error, any other status, and every complete `200`. The status decides: an error body
+  only explains it, so a body that the deadline or a broken connection cuts short changes
+  neither the decision nor a `Retry-After` already received.
 - `--retries` (default 3). Backoff is exponential from 1 second, capped at `--max-wait`, with
-  no jitter. `Retry-After` in ASCII digits or as an HTTP date (always GMT) replaces the backoff. If it asks for more than `--max-wait` (default 120
-  seconds), the call fails.
+  no jitter. `Retry-After` in ASCII digits, or as an HTTP date in one of the three forms of
+  RFC 9110 section 5.6.7 (always GMT), replaces the backoff; any other value falls back to it.
+  If it asks for more than `--max-wait` (default 120 seconds), the call fails.
 - **Deadlines.** `--timeout` (default 300 seconds) bounds each socket operation.
-  `--call-deadline` (default 600 seconds) bounds each attempt by wall clock: every connect and
-  read of the attempt waits at most until the deadline, so a slow connect, proxy tunnel,
-  status line, header or body ends there, and the attempt counts as a timeout. A TLS handshake
-  is bounded per read by `--timeout`, and the name lookup by the system resolver. `--deadline`
+  `--call-deadline` (default 600 seconds) bounds each attempt by wall clock: every connect,
+  write, TLS handshake and read of the attempt waits at most until the deadline, so a slow
+  connect, upload, proxy tunnel, handshake, status line, header or body ends there, and the
+  attempt counts as a timeout. The name lookup is bounded by the system resolver. `--deadline`
   bounds the run: no attempt starts after it, and the run then exits `2`, resumable. The CI
   example also sets a job timeout.
 - **Attempts are what cost.** A retry after a timeout or a `5xx` may be billed twice, and its
