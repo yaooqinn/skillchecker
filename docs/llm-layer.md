@@ -710,7 +710,8 @@ Limits of the corpus:
   with old answers; so does a category change the index does not print, which still decides
   whether a skill changed. A resumed run takes neither shortcut of a fresh run (no visible
   change, a listed skill quarantined in the candidate): its manifest is compared first. A
-  matching run sends only the calls not yet stored. A long pause or a moving model alias can
+  matching run sends only the calls not yet stored. A call whose answer could not be stored is
+  sent again on resume; the provider may bill it twice. A long pause or a moving model alias can
   still split a run across model versions; the returned model field shows it.
 - **Lock.** From planning the calls to writing the report, an invocation holds the file `lock`
   in the run directory, made with `O_CREAT | O_EXCL` and removed on exit. Two invocations that
