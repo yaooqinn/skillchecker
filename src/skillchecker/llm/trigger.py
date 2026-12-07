@@ -22,6 +22,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import sys
 import threading
 import time
@@ -38,12 +39,13 @@ from .hermes_index import (HermesIndexError, HermesSource, quarantined, read_ski
                            snapshot)
 from .transport import (Attempt, Attempts, BaseURL, Keyring, LLMError, Policy, ProtocolError,
                         SetupError, TransportError)
-from .wire import Kind, Wire, request_body
+from .wire import Kind, Outcome, Wire, request_body
 
 FORMAT = 1
 ARMS = ("baseline", "candidate")
 VERDICTS = ("regression", "inconclusive", "pass")  # worst first
-NO_ANSWER = (Kind.PARSE, Kind.TRUNCATED, Kind.REFUSAL)
+KEY_IN_REPLY = "no answer: key"  # a reply that holds a loaded key, stored without its text
+NO_ANSWER = (Kind.PARSE.value, Kind.TRUNCATED.value, Kind.REFUSAL.value, KEY_IN_REPLY)
 
 INSTRUCTION = (
     "List the skills you would load before replying to the user's message. Do not answer the "
@@ -423,7 +425,7 @@ class RunFiles:
 
     def __init__(self, out: Path, keyring: Keyring, deadline_at: float | None, log: Path | None):
         self.out, self.calls = out, out / "calls"
-        self._keyring = keyring
+        self.keyring = keyring
         self._deadline_at = deadline_at
         self._log = log
         self._log_lock = threading.Lock()
@@ -433,7 +435,7 @@ class RunFiles:
         self.out.mkdir(mode=0o700, exist_ok=True)
         os.chmod(self.out, 0o700)
         self.calls.mkdir(mode=0o700, exist_ok=True)
-        _write(self.out / "manifest.json", _json(manifest, self._keyring))
+        _write(self.out / "manifest.json", _json(manifest, self.keyring))
 
     def stored(self) -> set[str]:
         if not self.calls.is_dir():
@@ -446,7 +448,7 @@ class RunFiles:
             raise RunDeadline("the run deadline passed")
         ref = f"{attempt.endpoint}:{attempt.model}"
         _append(self.out / "attempts.jsonl",
-                {"router": ref, "host": attempt.host, "attempt": attempt.number}, self._keyring)
+                {"router": ref, "host": attempt.host, "attempt": attempt.number}, self.keyring)
         self.sent[ref] = self.sent.get(ref, 0) + 1
 
     def attempts_total(self) -> dict[str, int]:
@@ -462,16 +464,40 @@ class RunFiles:
             with self._log_lock:
                 _append(self._log, {"router": call.router.ref, "arm": call.arm,
                                     "request": call.request.id, "repeat": call.repeat,
-                                    "body": body}, self._keyring)
+                                    "body": body}, self.keyring)
 
     def store(self, call: Call, record: dict) -> None:
-        text = json.dumps(_scrub(record, self._keyring), ensure_ascii=True)
+        text = json.dumps(_scrub(record, self.keyring), ensure_ascii=True)
         _write(self.calls / call.name, text + "\n")
 
     def records(self, calls: list[Call]) -> dict[str, dict]:
         stored = self.stored()
         return {c.name: json.loads((self.calls / c.name).read_text(encoding="utf-8"))
                 for c in calls if c.name in stored}
+
+
+_JSON_ESCAPE = re.compile(r'\\(?:u[0-9a-fA-F]{4}|["\\/bfnrt])')
+
+
+def _unescape(text: str) -> str:
+    """`text` with each JSON escape decoded, left to right, so that every JSON string inside
+    it appears decoded."""
+    return _JSON_ESCAPE.sub(lambda m: json.loads(f'"{m[0]}"'), text)
+
+
+def _record(outcome: Outcome, keyring: Keyring) -> dict:
+    """The stored call. A reply that holds a loaded key, raw or in a JSON string, is a no
+    answer stored as its outcome only: the scrubber replaces a key only in its raw form, so a
+    scrubbed reply text could still hold it escaped, and a scrubbed name could match a skill
+    named '***'. Every other answer is stored and scored as the reply gave it."""
+    texts = [outcome.text, outcome.model or "", *(outcome.skills or ())]
+    if keyring.holds_key(*texts, *map(_unescape, texts)):
+        return {"outcome": KEY_IN_REPLY, "reason": "reply holds a key"}
+    usage = outcome.usage
+    return {"outcome": outcome.kind.value, "text": outcome.text,
+            "skills": None if outcome.skills is None else list(outcome.skills),
+            "usage": {"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens},
+            "model": outcome.model}
 
 
 def _send(calls: list[Call], clients: dict[str, Client], system: dict[str, str], files: RunFiles,
@@ -489,13 +515,7 @@ def _send(calls: list[Call], clients: dict[str, Client], system: dict[str, str],
         try:
             files.log(call, request_body(router.endpoint.wire, router.model, *prompt,
                                          router.endpoint.cap, max_output_tokens))
-            outcome = clients[router.ref].call(*prompt)
-            usage = outcome.usage
-            files.store(call, {
-                "outcome": outcome.kind.value, "text": outcome.text,
-                "skills": None if outcome.skills is None else list(outcome.skills),
-                "usage": {"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens},
-                "model": outcome.model})
+            files.store(call, _record(clients[router.ref].call(*prompt), files.keyring))
         except (LLMError, OSError) as exc:
             with lock:
                 errors.append((call, exc))
@@ -528,14 +548,14 @@ def _score(router: Router, requests: list[Request], repeats: int, records: dict[
             hits = 0
             for k in range(repeats):
                 record = records[Call(router, arm, r, k).name]
-                kind = Kind(record["outcome"])
+                answered = record["outcome"] == Kind.ANSWER.value
                 # A no answer is not a hit and loads nothing.
-                loaded = set(record["skills"]) if kind is Kind.ANSWER else set()
-                if kind is Kind.ANSWER:
+                loaded = set(record["skills"]) if answered else set()
+                if answered:
                     n["answered"] += 1
                     n["loaded"] += len(loaded)
                 else:
-                    no_answer[kind] += 1
+                    no_answer[record["outcome"]] += 1
                 unexpected = bool(loaded - {r.expected} - always_on)
                 if r.expected is not None:
                     n["should"] += 1
@@ -554,7 +574,7 @@ def _score(router: Router, requests: list[Request], repeats: int, records: dict[
         arms[arm] = {
             "hit_rate": sum(hit[arm].values()) / len(should),
             "unexpected_load": {kind: float(share) for kind, share in load[arm].items()},
-            "no_answer": {kind.value.removeprefix("no answer: "): count / calls
+            "no_answer": {kind.removeprefix("no answer: "): count / calls
                           for kind, count in no_answer.items()},
             "no_answer_rate": float(silent[arm]),
             "mean_skills": n["loaded"] / n["answered"] if n["answered"] else None,
@@ -588,7 +608,8 @@ def _score(router: Router, requests: list[Request], repeats: int, records: dict[
         verdict = "pass"
     return {
         "router": router.ref, "verdict": verdict, "arms": arms,
-        "paired": {"wins": wins, "losses": losses, "ties": len(groups) - d, "d": d, "p_value": float(p)},
+        "paired": {"wins": wins, "losses": losses, "ties": len(groups) - d, "d": d,
+                   "p_value": float(p)},
         "skills": list(table.values()),
         "requests": [{"id": r.id, **{arm: hit[arm][r.id] for arm in ARMS}} for r, _ in should],
         "lost": [r.id for r, _ in should if hit["baseline"][r.id] and not hit["candidate"][r.id]],
@@ -601,7 +622,8 @@ def _accounting(routers: list[Router], plan: list[Call], records: dict[str, dict
     rows = []
     for router in routers:
         mine = [records[c.name] for c in plan if c.router == router and c.name in records]
-        usage = [r["usage"] for r in mine]
+        # A call stored without its reply (KEY_IN_REPLY) has unknown usage.
+        usage = [r.get("usage", {"input_tokens": None, "output_tokens": None}) for r in mine]
         rows.append({
             "router": router.ref,
             "planned": sum(c.router == router for c in plan), "stored": len(mine),
@@ -611,7 +633,7 @@ def _accounting(routers: list[Router], plan: list[Call], records: dict[str, dict
             "prompt_tokens": sum(u["input_tokens"] or 0 for u in usage),
             "completion_tokens": sum(u["output_tokens"] or 0 for u in usage),
             "usage_unknown": sum(None in (u["input_tokens"], u["output_tokens"]) for u in usage),
-            "models": sorted({r["model"] for r in mine if r["model"] is not None}),
+            "models": sorted({r["model"] for r in mine if r.get("model") is not None}),
         })
     return rows
 

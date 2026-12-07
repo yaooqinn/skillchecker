@@ -627,7 +627,82 @@ def test_the_key_never_reaches_a_file_or_the_output(world, capsys, tmp_path):
     texts = [out, err, log.read_text(encoding="utf-8")]
     texts += [p.read_text(encoding="utf-8") for p in world.out.rglob("*") if p.is_file()]
     assert not [t for t in texts if KEY in t]
-    assert any("***" in p.read_text(encoding="utf-8") for p in (world.out / "calls").iterdir())
+    for p in (world.out / "calls").iterdir():
+        assert json.loads(p.read_text(encoding="utf-8")) == KEY_RECORD
+
+
+# A reply that holds a key is stored as this, and nothing more.
+KEY_RECORD = {"outcome": "no answer: key", "reason": "reply holds a key"}
+# A key whose JSON form differs from its raw form: a reply that quotes it escapes both.
+ODD_KEY = 'trigger"key\\0123456789abcdef'
+
+
+@pytest.mark.parametrize("form", ["skill name", "reply text", "JSON in a reply that is no answer", "model"])
+def test_a_reply_that_holds_a_key_is_a_no_answer_stored_without_its_text(world, capsys, monkeypatch, tmp_path, form):
+    monkeypatch.setenv("TRIGGER_KEY", ODD_KEY)
+
+    def decide(arm, user):
+        if arm == "candidate" and user == "Deploy build 0":
+            return {"skill name": chat(json.dumps({"skills": ["deploy", ODD_KEY]})),
+                    "reply text": chat(f"I was sent {ODD_KEY}"),
+                    "JSON in a reply that is no answer": chat(json.dumps({"note": ODD_KEY})),
+                    "model": chat(json.dumps({"skills": ["deploy"]}), model=ODD_KEY)}[form]
+        return wins(arm, user)
+
+    log = tmp_path / "trigger.log"
+    with router(decide) as server:
+        code, out, err = run(capsys, world.argv(server.url, "--format", "json", "--log", str(log),
+                                                "--max-no-answer", "1"))
+    assert code == 0, err
+    assert server.requests[0].headers["authorization"] == f"Bearer {ODD_KEY}"
+    [r] = json.loads(out)["routers"]
+    assert r["arms"]["candidate"]["no_answer"]["key"] == pytest.approx(1 / 6)
+    assert r["requests"][0] == {"id": "d0", "baseline": False, "candidate": False}
+    records = [json.loads(p.read_text(encoding="utf-8")) for p in (world.out / "calls").iterdir()]
+    assert records.count(KEY_RECORD) == 1
+    texts = [out, err, log.read_text(encoding="utf-8")]
+    texts += [p.read_text(encoding="utf-8") for p in world.out.rglob("*") if p.is_file()]
+    assert not [t for t in texts if any(ODD_KEY in s for s in decoded(t))]
+
+
+def decoded(text: str) -> list[str]:
+    """`text`, and each string that a JSON document in it, or in one of its lines, holds, with
+    the strings those hold in turn."""
+    found = [text]
+    for doc in [text, *text.splitlines()]:
+        try:
+            value = json.loads(doc)
+        except ValueError:
+            continue
+        stack = [value]
+        while stack:
+            item = stack.pop()
+            if isinstance(item, dict):
+                stack += [*item, *item.values()]
+            elif isinstance(item, list):
+                stack += item
+            elif isinstance(item, str) and item != text:
+                found += decoded(item)
+    return found
+
+
+def test_a_key_in_a_reply_never_counts_as_a_skill_named_like_the_redaction(world, capsys):
+    stars = skill("'***'", "Star skill")
+    write_tree(world.base, {"stars/SKILL.md": stars})
+    write_tree(world.cand, {"stars/SKILL.md": stars})
+    world.requests.write_text(rows([{"id": f"s{i}", "text": f"Star {i}", "expected": ["***"]}
+                                    for i in range(5)] + NONE), encoding="utf-8")
+
+    def decide(arm, user):
+        return [KEY] if arm == "candidate" and user.startswith("Star") else []
+
+    code, doc = verdict(world, capsys, decide)
+    assert code == 1 and doc["verdict"] == "regression"
+    [r] = doc["routers"]
+    assert r["paired"]["wins"] == 0
+    table = {row["skill"]: row for row in r["skills"]}
+    assert table["***"]["hits"] == {"baseline": 0, "candidate": 0}
+    assert r["arms"]["candidate"]["no_answer"]["key"] == pytest.approx(5 / 6)
 
 
 # -- the gate ---------------------------------------------------------------------------------

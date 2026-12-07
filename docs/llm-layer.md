@@ -299,6 +299,12 @@ the self-signed certificate raised `ssl.SSLCertVerificationError`.
   [Transport rules](#transport-rules)), so for them the scrubber is a second defence. Two
   keys that overlap in a text are both replaced whole. The scrubber removes only loaded keys. Replies,
   provider errors and `--log` can still carry other private text.
+- **A key in a reply.** The scrubber matches a key only as written, so a reply that quotes it
+  in JSON would keep it escaped, and a scrubbed name would match a skill named `***`. So a
+  reply whose text, skill names or model hold a loaded key, in any case, as written or in a
+  JSON string once its escapes are decoded, is a no answer of kind `key`. Its stored call holds
+  only `{"outcome": "no answer: key", "reason": "reply holds a key"}`: no text, names, usage or
+  model, and nothing prints it. Every other answer is stored and scored as the reply gave it.
 - **Run files.** `--out` and `--log` must resolve outside the trusted root (see [Inputs and
   trust](#inputs-and-trust)), or the run exits `2`. The run directory is created with mode
   `0700` and every file with `0600`; on POSIX an existing `--log` is set to `0600` before the
@@ -672,7 +678,8 @@ Limits of the corpus:
   UTF-8 JSON, with sorted keys and no spaces, of `{"router", "arm", "request", "repeat"}`: the
   router reference, `baseline` or `candidate`, the request id, and the repeat index from 0. It
   holds the reply text, outcome, usage and returned model, not the prompt, and is written to a
-  temporary name and renamed.
+  temporary name and renamed. A reply that holds a key keeps only its outcome and reason (see
+  [Output, logs and run files](#output-logs-and-run-files)).
 - **Resume.** Without `--resume`, a non-empty `--out` exits `2`; with it, an `--out` that holds
   no manifest exits `2`. The run recomputes the manifest from its inputs. Any difference exits
   `2` before any call, so a changed candidate, request file, label, router or gate never pairs
@@ -686,7 +693,7 @@ Per call:
 - should-load request: **hit** if the expected skill is in the reply.
 - any request: an **unexpected load** for each skill in the reply that is neither expected nor
   always-on, including names not in the index.
-- a "no answer" outcome is not a hit and loads nothing.
+- a "no answer" outcome, a reply that holds a key included, is not a hit and loads nothing.
 
 Per request and arm, a repeat majority decides: the arm hits a request when more than half of
 its repeats hit.
