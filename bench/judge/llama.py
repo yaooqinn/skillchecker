@@ -1,0 +1,213 @@
+"""Start llama.cpp's llama-server with the frozen command of the judge measurement, record what it
+runs, check that it still runs it, and stop it.
+
+    python bench/judge/llama.py start --llama-server BIN --model GGUF --model-sha256 HEX \\
+        --record SERVER.json --log SERVER.log [--port 8080] [--threads 16]
+    python bench/judge/llama.py check --record SERVER.json
+    python bench/judge/llama.py stop --record SERVER.json
+
+`start` checks the model file's SHA-256 before it starts anything, starts the server on
+127.0.0.1 with an environment that holds only LD_LIBRARY_PATH (llama-server reads LLAMA_ARG_*
+variables as settings), waits for /health, and writes the record: the URL, the process, its
+command line and the identity. The identity is what decides a reply and holds no host path:
+`llama-server --version`, and from GET /props the build, the model file's name and the SHA-256 of
+the file the server loaded, its type, the SHA-256 of the chat template, the generation defaults
+and the slots; and the settings of the command line. `check` reads them again and refuses any
+difference, a server that is not running, or one whose command line is not the recorded one.
+
+Linux only: the command line is read from /proc.
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+HOST = "127.0.0.1"
+CTX_SIZE = 65536
+# The model name replies return: the server's default is the model's path on this host.
+ALIAS = "gemma-4-26b-a4b"
+
+
+class LlamaError(Exception):
+    """The server could not start, or does not run what its record says."""
+
+
+def settings(threads: int) -> list[str]:
+    """The frozen command after the model, host and port. The server's sampling defaults would
+    apply to every call (no request sends a sampling field), so the temperature is fixed here;
+    Gemma 4's default thinking would spend the output tokens, so reasoning is off. One slot:
+    calls run one at a time, each with the whole context."""
+    return ["--alias", ALIAS, "--threads", str(threads), "--threads-batch", str(threads), "--parallel", "1",
+            "--ctx-size", str(CTX_SIZE), "--flash-attn", "on", "--temp", "0",
+            "--reasoning", "off", "--no-webui"]
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with Path(path).open("rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _get(url: str) -> dict:
+    with urllib.request.urlopen(url, timeout=30) as reply:
+        return json.load(reply)
+
+
+def _healthy(url: str) -> bool:
+    try:
+        return _get(f"{url}/health").get("status") == "ok"
+    except (OSError, ValueError):  # refused, or 503 while the model loads
+        return False
+
+
+def start(binary: Path, model: Path, model_sha256: str, port: int, threads: int, record: Path,
+          log: Path, wait: float = 600.0) -> dict:
+    """Start the server and write its record; returns the record."""
+    binary, model = Path(os.path.abspath(binary)), Path(os.path.realpath(model))
+    got = sha256_file(model)
+    if got != model_sha256:
+        raise LlamaError(f"{model.name}: SHA-256 {got}, expected {model_sha256}")
+    if record.exists() and running(record):
+        raise LlamaError(f"the server of {record} is running; stop it first")
+    with socket.socket() as s:
+        if s.connect_ex((HOST, port)) == 0:
+            raise LlamaError(f"{HOST}:{port} is in use; its /health would not be this server's")
+    env = {"LD_LIBRARY_PATH": str(binary.parent)}
+    shown = subprocess.run([str(binary), "--version"], env=env, capture_output=True, text=True,
+                           timeout=60)
+    version = next((line for line in (shown.stdout + shown.stderr).splitlines()
+                    if line.startswith("version:")), None)
+    if shown.returncode != 0 or version is None:
+        raise LlamaError(f"{binary} --version printed no version line")
+    argv = [str(binary), "--model", str(model), "--host", HOST, "--port", str(port),
+            *settings(threads)]
+    url = f"http://{HOST}:{port}"
+    with log.open("ab") as out:
+        proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=out,
+                                stderr=subprocess.STDOUT, start_new_session=True)
+    until = time.monotonic() + wait
+    while not _healthy(url):
+        if proc.poll() is not None:
+            raise LlamaError(f"llama-server exited with {proc.returncode}; see {log}")
+        if time.monotonic() > until:
+            proc.terminate()
+            raise LlamaError(f"llama-server did not answer /health in {wait:g} s; see {log}")
+        time.sleep(0.5)
+    doc = {"url": url, "pid": proc.pid, "argv": argv, "version": version}
+    doc["identity"] = _identity(doc)
+    record.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+    return doc
+
+
+def _identity(doc: dict) -> dict:
+    props = _get(f"{doc['url']}/props")
+    argv = doc["argv"]
+    loaded = props["model_path"]
+    if loaded != argv[argv.index("--model") + 1]:
+        raise LlamaError(f"the server loaded {loaded}, not the model it was started with")
+    build = re.search(r"\(build (\d+), commit ([0-9a-f]+)\)", doc["version"])
+    if build is None or props["build_info"] != f"b{build[1]}-{build[2]}":
+        raise LlamaError(f"/props build_info {props['build_info']!r} is not the build of "
+                         f"{doc['version']!r}")
+    return {
+        "llama_server_version": doc["version"],
+        "build_info": props["build_info"],
+        "model_file": Path(loaded).name,
+        "model_sha256": sha256_file(Path(loaded)),
+        "model_ftype": props["model_ftype"],
+        "chat_template_sha256": hashlib.sha256(props["chat_template"].encode("utf-8")).hexdigest(),
+        "default_generation_settings": props["default_generation_settings"],
+        "total_slots": props["total_slots"],
+        "settings": argv[argv.index("--port") + 2:],
+    }
+
+
+def _cmdline(pid: int) -> list[str] | None:
+    if not Path("/proc/self/cmdline").exists():
+        raise LlamaError("reading the server's command line needs /proc (Linux)")
+    try:
+        data = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return None
+    return [a.decode("utf-8", "replace") for a in data.split(b"\0")[:-1]]
+
+
+def running(record: Path) -> bool:
+    """The recorded process runs the recorded command line. A script run as the server shows
+    its interpreter first, so the command line must end with the recorded one."""
+    doc = json.loads(record.read_text(encoding="utf-8"))
+    cmdline = _cmdline(doc["pid"])
+    return cmdline is not None and cmdline[-len(doc["argv"]):] == doc["argv"]
+
+
+def check(record: Path) -> dict:
+    """The live identity, when it is the recorded one."""
+    doc = json.loads(record.read_text(encoding="utf-8"))
+    if not running(record):
+        raise LlamaError(f"the server of {record} is not running with its recorded command line")
+    live = _identity(doc)
+    differ = sorted(k for k in set(live) | set(doc["identity"])
+                    if live.get(k) != doc["identity"].get(k))
+    if differ:
+        raise LlamaError(f"the server's identity differs from {record} in {', '.join(differ)}")
+    return live
+
+
+def stop(record: Path, wait: float = 60.0) -> None:
+    doc = json.loads(record.read_text(encoding="utf-8"))
+    if not running(record):
+        raise LlamaError(f"the server of {record} is not running with its recorded command line")
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        os.kill(doc["pid"], sig)
+        until = time.monotonic() + wait
+        while running(record) and time.monotonic() < until:
+            time.sleep(0.2)
+        if not running(record):
+            return
+    raise LlamaError(f"process {doc['pid']} did not stop")
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="llama.py", description="Start, check or stop the judge measurement's llama-server.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    s = sub.add_parser("start")
+    s.add_argument("--llama-server", type=Path, required=True)
+    s.add_argument("--model", type=Path, required=True)
+    s.add_argument("--model-sha256", required=True)
+    s.add_argument("--port", type=int, default=8080)
+    s.add_argument("--threads", type=int, default=16)
+    s.add_argument("--record", type=Path, required=True)
+    s.add_argument("--log", type=Path, required=True)
+    s.add_argument("--wait", type=float, default=600.0, help="seconds to wait for /health")
+    for name in ("check", "stop"):
+        sub.add_parser(name).add_argument("--record", type=Path, required=True)
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "start":
+            doc = start(args.llama_server, args.model, args.model_sha256, args.port,
+                        args.threads, args.record, args.log, args.wait)
+            print(json.dumps(doc["identity"], indent=1))
+        elif args.command == "check":
+            print(json.dumps(check(args.record), indent=1))
+        else:
+            stop(args.record)
+    except LlamaError as exc:
+        print(f"llama.py: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
