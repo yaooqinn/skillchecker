@@ -5,10 +5,10 @@ query or fragment. TLS checks the certificate and the host name. A redirect fail
 because urllib would copy the Authorization header to the new host. A remote endpoint uses
 the https proxy from the environment, which must be an http:// URL with no user name or
 password, unless NO_PROXY exempts the host; a loopback endpoint uses none. Only connection
-errors, timeouts and HTTP 408, 429, 500, 502, 503, 504 and 529 are retried; a TLS error never
-is, and nor is a proxy's refusal of the tunnel with another status. The status of an HTTP
-error decides; its body only explains it. Every attempt is counted and logged before it is
-sent.
+errors, timeouts and HTTP 408, 429, 500, 502, 503, 504 and 529, from the endpoint or from a
+proxy refusing the tunnel, are retried, after the reply's Retry-After if it has one. A TLS
+error never is, nor another status, nor a reply whose status line or headers break HTTP or
+http.client's size limits. Every attempt is counted and logged before it is sent.
 
 Deadlines: each socket operation has a timeout, and each attempt a wall-clock deadline.
 Every connect, write, TLS handshake and read of the attempt waits at most until the
@@ -399,10 +399,38 @@ class _HTTPConnection(http.client.HTTPConnection):
         self._create_connection = _connect
 
 
+class _TunnelRefused(OSError):
+    """A proxy's refusal of CONNECT, with its status and Retry-After. urllib wraps it, as any
+    OSError, in a URLError."""
+
+    def __init__(self, status: int, retry_after: str | None):
+        super().__init__(f"the proxy refused the tunnel with HTTP {status}")
+        self.status = status
+        self.retry_after = retry_after
+
+
 class _HTTPSConnection(http.client.HTTPSConnection):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._create_connection = _connect
+
+    def _tunnel(self):
+        """CONNECT through the proxy. http.client's own reads no header of a refusal before
+        Python 3.12, so the proxy's Retry-After would be lost."""
+        host = f"[{self._tunnel_host}]" if ":" in self._tunnel_host else self._tunnel_host
+        target = f"{host}:{self._tunnel_port}"
+        lines = [f"CONNECT {target} HTTP/1.1", f"Host: {target}"] + [
+            f"{name}: {value}" for name, value in self._tunnel_headers.items()
+            if name.lower() != "host"]
+        self.send(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1"))
+        response = self.response_class(self.sock, method="CONNECT")
+        try:
+            response.begin()
+        finally:
+            response.close()  # its file only: TLS runs over the socket next
+        if response.status != 200:
+            self.close()
+            raise _TunnelRefused(response.status, response.headers.get("Retry-After"))
 
 
 class _Request(urllib.request.Request):
@@ -459,18 +487,15 @@ def _tls_failure(exc: ssl.SSLError) -> str:
     return f"TLS error {reason}" + (f" (verify code {code})" if isinstance(code, int) else "")
 
 
+# The connection ended before the reply did: sent again, the request may be answered.
+_CUT_SHORT = (http.client.RemoteDisconnected, http.client.IncompleteRead)
+
+
 def _failure(exc: object) -> str:
     """An exception by its type and errno name, such as ConnectionRefusedError (ECONNREFUSED),
     never its text: http.client quotes the status line or header it could not read."""
     code = errno.errorcode.get(getattr(exc, "errno", None))
     return type(exc).__name__ + (f" ({code})" if code else "")
-
-
-def _tunnel_status(reason: object) -> int | None:
-    """The status a proxy refused CONNECT with, from http.client's error for it
-    ('Tunnel connection failed: 403 Forbidden'); None for any other error."""
-    match = re.match(r"Tunnel connection failed: (\d{3}) ", str(reason), re.ASCII)
-    return int(match.group(1)) if match else None
 
 
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -592,20 +617,11 @@ class Transport:
             return self._status_error(exc)
         except urllib.error.URLError as exc:
             reason = exc.reason if isinstance(exc.reason, BaseException) else exc
-            if isinstance(reason, ssl.SSLError):
-                return TransportError(f"{where}: {_tls_failure(reason)}")
-            status = _tunnel_status(reason)
-            if status is not None and status not in RETRY_STATUSES:
-                # Such as 403 or 407: sending again would be refused again.
-                return TransportError(f"{where}: the proxy refused the tunnel with HTTP "
-                                      f"{status}")
-            if status is not None:
-                return _Retry(f"the proxy refused the tunnel with HTTP {status}")
-            return _Retry(f"connection error: {_failure(reason)}")
-        except ssl.SSLError as exc:  # raised while reading the status line, not wrapped
-            return TransportError(f"{where}: {_tls_failure(exc)}")
-        except (OSError, http.client.HTTPException) as exc:
-            return _Retry(f"connection error: {_failure(exc)}")
+            if isinstance(reason, _TunnelRefused):
+                return self._by_status(reason.status, reason.retry_after, str(reason))
+            return self._broken(reason)
+        except (OSError, http.client.HTTPException) as exc:  # raised reading the reply head
+            return self._broken(exc)
         with response:
             if response.status != 200:
                 return ProtocolError(f"{where}: HTTP {response.status} is not a reply")
@@ -634,10 +650,8 @@ class Transport:
                     break
                 chunks.append(chunk)
                 size += len(chunk)
-        except ssl.SSLError as exc:
-            return TransportError(f"{self._where}: {_tls_failure(exc)}")
         except (OSError, http.client.HTTPException) as exc:
-            return _Retry(f"connection error: {_failure(exc)}")
+            return self._broken(exc)
         if size <= limit and response.length:  # read1 gives b'' at an early close
             return _Retry("connection error: the connection closed before the whole body "
                           "arrived")
@@ -650,6 +664,23 @@ class Transport:
         status, where = exc.code, self._where
         if 300 <= status < 400:
             return TransportError(f"{where}: HTTP {status} redirect refused")
+        return self._by_status(status, exc.headers.get("Retry-After"), f"HTTP {status}")
+
+    def _by_status(self, status: int, retry_after: str | None, message: str) -> Exception:
+        """The status decides, from the endpoint or from a proxy refusing CONNECT: one that is
+        retried waits for its Retry-After; any other, such as 403 or 407, fails the call."""
         if status in RETRY_STATUSES:
-            return _Retry(f"HTTP {status}", _retry_after(exc.headers.get("Retry-After")), status)
-        return TransportError(f"{where}: HTTP {status}")
+            return _Retry(message, _retry_after(retry_after), status)
+        return TransportError(f"{self._where}: {message}")
+
+    def _broken(self, exc: BaseException) -> Exception:
+        """The error for an exception raised while sending or reading."""
+        if isinstance(exc, ssl.SSLError):
+            return TransportError(f"{self._where}: {_tls_failure(exc)}")
+        if isinstance(exc, http.client.HTTPException) and not isinstance(exc, _CUT_SHORT):
+            # A status line, header or chunk that breaks HTTP or http.client's size limits,
+            # after the whole request went out: sending it again would be answered, and
+            # billed, the same way.
+            return ProtocolError(f"{self._where}: the reply breaks HTTP or a size limit "
+                                 f"({type(exc).__name__})")
+        return _Retry(f"connection error: {_failure(exc)}")

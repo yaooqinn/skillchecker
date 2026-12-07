@@ -243,6 +243,20 @@ def test_a_proxy_that_refuses_the_tunnel_with_a_retried_status_is_retried(monkey
     assert waits == [1]
 
 
+@pytest.mark.parametrize("retry_after, connects, waits, error", [
+    ("3", 2, [3], "503"), ("999", 1, [], "Retry-After")], ids=["short", "over-max-wait"])
+def test_a_proxy_refusal_honours_its_retry_after(monkeypatch, retry_after, connects, waits,
+                                                 error):
+    attempts, slept = Attempts(), []
+    with RefusingProxy(503, {"Retry-After": retry_after}) as proxy:
+        monkeypatch.setenv("HTTPS_PROXY", proxy.url)
+        with pytest.raises(TransportError, match=error):
+            call("https://api.example.test/v1", monkeypatch, attempts=attempts, waits=slept,
+                 retries=1, max_wait=5)
+    assert len(proxy.requests) == attempts.sent == connects
+    assert slept == waits
+
+
 @pytest.mark.parametrize("no_proxy", ["api.example.test", "*", ".example.test"])
 def test_a_proxy_that_no_proxy_bypasses_is_not_checked(monkeypatch, no_proxy):
     monkeypatch.setenv("HTTPS_PROXY", "socks5://127.0.0.1:1080")
@@ -489,6 +503,30 @@ def test_a_reply_cut_short_of_its_content_length_is_a_connection_error(monkeypat
     with RawServer(serve) as server:
         with pytest.raises(TransportError, match="connection"):
             call(server.url + "/v1", monkeypatch, retries=0)
+
+
+@pytest.mark.parametrize("head", [
+    b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-Pad: " + b"p" * 65536 + b"\r\n",
+    b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" + b"X-Pad: p\r\n" * 101,
+    b"HTTP/1.1 OK\r\n",
+    b"HTTX/1.1 200 OK\r\n",
+    b"HTTP/1.1 200 " + b"p" * 65536 + b"\r\n",
+], ids=["long-header", "many-headers", "bad-status", "bad-version", "long-status-line"])
+def test_a_reply_head_that_breaks_http_or_its_limits_is_not_sent_again(monkeypatch, head):
+    # The request was sent whole and answered: sending it again would only bill it again.
+    body = json.dumps(recorded("openai-responses/answer")).encode()
+    with RawServer(lambda connection: connection.sendall(
+            head + b"Content-Length: %d\r\n\r\n" % len(body) + body)) as server:
+        with pytest.raises(ProtocolError):
+            call(server.url + "/v1", monkeypatch, retries=1)
+    assert server.connections == 1
+
+
+def test_a_connection_closed_before_the_reply_is_retried(monkeypatch):
+    with RawServer(lambda connection: None) as server:
+        with pytest.raises(TransportError, match="connection error"):
+            call(server.url + "/v1", monkeypatch, retries=1)
+    assert server.connections == 2
 
 
 def _answer_head() -> bytes:
