@@ -526,11 +526,22 @@ parses it
 ([`agent/prompt_builder.py`](https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/prompt_builder.py#L1432)),
 so a quarantined skill's frontmatter, valid or not, and its name never stop the run: the rules
 below apply to listed skills. The run does not know a quarantined skill's name either, so it
-keys the skill by its folder path below the arm root (`.` for a `SKILL.md` at the root): a
-request can expect that key, and the check that both arms hold the same skills compares
-listed names and quarantined folder paths. A skill listed in one arm and quarantined in the
-other then has two keys, and the run exits `2`, unless its name equals its folder path. The
-report lists each quarantined skill per arm, by that folder path.
+keys the skill by its folder path below the arm root (`.` for a `SKILL.md` at the root), and a
+request can expect that key. A quarantined folder path that equals the name of a listed skill,
+in the same arm or in the other, exits `2`, naming both: a request could not tell them apart.
+
+Both arms must hold the same skills, matched by key. A skill listed in one arm and quarantined
+in the other is matched by its folder and keyed by its name:
+
+- **Listed in the baseline, quarantined in the candidate:** the host would stop showing a skill
+  it shows today. The verdict is `regression` (exit `1`) whatever the routers would answer, so
+  the run reads no key, sends no call and writes nothing to `--out`; the report names the skill
+  and `quarantined in candidate`.
+- **Quarantined in the baseline, listed in the candidate:** reported as `listed in candidate`
+  and scored as a skill whose row changed; not a failure by itself.
+
+Any other skill in one arm only exits `2`. The report lists each quarantined skill per arm, by
+its folder path, and each of these changes.
 
 Three more rules keep the run's view equal to the host's:
 
@@ -750,15 +761,16 @@ not add to these counts. The defaults have not been checked across repositories.
 ### Outputs and exit codes
 
 - `trigger.json` in `--out`: a versioned document with the manifest, the per-router metrics, the
-  paired result, the per-skill table, each request's hits per arm, the quarantined skills, the
-  verdicts and the accounting. `--format json` prints the same document.
+  paired result, the per-skill table, each request's hits per arm, the quarantined skills and
+  the skills quarantined in one arm only, the verdicts and the accounting. `--format json`
+  prints the same document.
 - `--format text`: one table per router, the paired line with `D`, the verdict, the per-skill
   table, and the should-load requests the candidate lost.
 
 | Code | Meaning |
 |---|---|
 | `0` | Verdict `pass` or `no visible change`, or `inconclusive` without `--fail-on-inconclusive`. |
-| `1` | Verdict `regression`, or `inconclusive` with `--fail-on-inconclusive`. |
+| `1` | Verdict `regression`, a listed skill quarantined in the candidate included, or `inconclusive` with `--fail-on-inconclusive`. |
 | `2` | Error: bad input, an arm root outside the trusted root, a Hermes checkout that is missing or not at the pin, a scan error, an unknown host or endpoint, a URL or proxy that breaks the transport rules, a missing or empty key variable, a manifest mismatch on resume, the request ceiling or the run deadline, or a call left unanswered. |
 
 A run that exits `2` after its first call still writes `trigger.json`, marked incomplete: it

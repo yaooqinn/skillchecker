@@ -327,23 +327,100 @@ def _check_requests(requests: list[Request], skills: set[str], always_on: set[st
 
 
 @dataclass(frozen=True)
+class Listed:
+    """A skill the index lists, keyed by its name."""
+    folder: str  # below the arm root, '.' for the root
+    category: str
+    description: str
+
+
+@dataclass(frozen=True)
+class Quarantined:
+    """A skill Hermes's scan hides, keyed by its folder path: Hermes never reads its name."""
+    folder: str
+
+
+@dataclass(frozen=True)
 class Arm:
     index: str  # the rendered index
-    # skill key: (category, description), or None for a quarantined skill
-    rows: dict[str, tuple[str, str] | None]
-    quarantined: tuple[str, ...]  # folder paths below the arm root
+    rows: dict[str, Listed | Quarantined]  # by key
+
+    @property
+    def quarantined(self) -> list[str]:
+        return sorted(row.folder for row in self.rows.values() if isinstance(row, Quarantined))
 
 
-def _render_arm(root: Path, hermes: HermesSource, python: str) -> Arm:
-    """The index Hermes shows for `root`. A listed skill is keyed by its name. A quarantined
-    one, whose name Hermes never reads, by its folder path below the root."""
+def _render_arm(arm: str, root: Path, hermes: HermesSource, python: str) -> Arm:
+    """The index Hermes shows for `root`, and its skills by key."""
     with snapshot(root) as snap:
         scan = quarantined(snap, hermes, python)
         skills = read_skills(scan)
-    hidden = sorted(path.rpartition("/")[0] or "." for path in scan.hidden)
-    rows: dict[str, tuple[str, str] | None] = {s.name: (s.category, s.description) for s in skills}
-    rows.update(dict.fromkeys(hidden))
-    return Arm(render_index(skills), rows, tuple(hidden))
+    rows: dict[str, Listed | Quarantined] = {
+        s.name: Listed(s.path.rpartition("/")[0] or ".", s.category, s.description) for s in skills}
+    for path in scan.hidden:
+        folder = path.rpartition("/")[0] or "."
+        if folder in rows:
+            raise TriggerError(f"in the {arm}, {folder!r} is the folder of a quarantined skill and "
+                               f"the name of the skill in {rows[folder].folder}; a request could "
+                               "not tell them apart")
+        rows[folder] = Quarantined(folder)
+    return Arm(render_index(skills), rows)
+
+
+@dataclass(frozen=True)
+class Skill:
+    """A skill as both arms hold it, under one key."""
+    key: str
+    baseline: Listed | Quarantined
+    candidate: Listed | Quarantined
+
+    @property
+    def changed(self) -> bool:
+        """Whether its index row changed: a description, a category, or whether it is shown."""
+        return _shown(self.baseline) != _shown(self.candidate)
+
+    @property
+    def quarantine_change(self) -> str | None:
+        if isinstance(self.baseline, Listed) and isinstance(self.candidate, Quarantined):
+            return "quarantined in candidate"
+        if isinstance(self.baseline, Quarantined) and isinstance(self.candidate, Listed):
+            return "listed in candidate"
+        return None
+
+
+def _shown(row: Listed | Quarantined) -> tuple[str, str] | None:
+    return (row.category, row.description) if isinstance(row, Listed) else None
+
+
+def _pair(base: Arm, cand: Arm) -> dict[str, Skill]:
+    """The skills of the two arms, matched by key. A skill listed in one arm and quarantined in
+    the other is matched by its folder and keyed by its name. A key that names a listed skill
+    in one arm and a quarantined folder elsewhere in the other is refused: it is ambiguous."""
+    skills: dict[str, Skill] = {}
+    for key in base.rows.keys() & cand.rows.keys():
+        b, c = base.rows[key], cand.rows[key]
+        if b.folder != c.folder and isinstance(b, Quarantined) != isinstance(c, Quarantined):
+            listed, hidden = (("baseline", b), ("candidate", c)) if isinstance(b, Listed) else (
+                ("candidate", c), ("baseline", b))
+            raise TriggerError(f"{key!r} is the name of the skill in {listed[1].folder} in the "
+                               f"{listed[0]} and the folder of a quarantined skill in the "
+                               f"{hidden[0]}; a request could not tell them apart")
+        skills[key] = Skill(key, b, c)
+    only = {arm: {k: r for k, r in rows.items() if k not in skills}
+            for arm, rows in (("baseline", base.rows), ("candidate", cand.rows))}
+    by_folder = {row.folder: key for key, row in only["candidate"].items()}
+    for key, b in list(only["baseline"].items()):
+        ckey = by_folder.get(b.folder)
+        c = only["candidate"].get(ckey) if ckey is not None else None
+        if c is not None and isinstance(b, Listed) != isinstance(c, Listed):
+            name = key if isinstance(b, Listed) else ckey
+            skills[name] = Skill(name, b, c)
+            del only["baseline"][key], only["candidate"][ckey]
+    if only["baseline"] or only["candidate"]:
+        raise TriggerError(f"the arms do not hold the same skills: only in the baseline: "
+                           f"{sorted(only['baseline'])}; only in the candidate: "
+                           f"{sorted(only['candidate'])}")
+    return skills
 
 
 # -- calls -----------------------------------------------------------------------------------
@@ -653,10 +730,12 @@ def _rate(value: float | None) -> str:
 
 
 def _text_report(doc: dict) -> list[str]:
-    lines = [f"Hermes commit: {doc.get('manifest', doc)['hermes_commit']}"]
+    lines = [f"Hermes commit: {doc['hermes_commit']}"]
     for arm in ARMS:
         if doc["quarantined"][arm]:
             lines.append(f"quarantined in the {arm}: {', '.join(doc['quarantined'][arm])}")
+    lines += [f"skill {c['skill']} ({c['folder']}): {c['change']}"
+              for c in doc["quarantine_changes"]]
     for r in doc.get("routers", []):
         lines.append(f"router {r['router']}: verdict {r['verdict']}")
         for arm in ARMS:
@@ -705,18 +784,14 @@ def _emit(doc: dict, fmt: str, keyring: Keyring) -> None:
 # -- the run ---------------------------------------------------------------------------------
 
 
-def _render(args, requests: list[Request]) -> tuple[dict[str, Arm], dict[str, bool]]:
-    """Each arm's index, after Hermes's scan; the arms must hold the same skills, and the
-    requests must name them. Returns the arms and, per skill, whether its row changed."""
+def _render(args, requests: list[Request]) -> tuple[dict[str, Arm], dict[str, Skill]]:
+    """Each arm's index, after Hermes's scan, and the skills of both arms, which the requests
+    must name."""
     hermes = HermesSource.at_pin(args.hermes_src)
-    arms = {"baseline": _render_arm(args.baseline, hermes, args.hermes_python),
-            "candidate": _render_arm(args.candidate, hermes, args.hermes_python)}
-    base, cand = (set(arms[arm].rows) for arm in ARMS)
-    if base != cand:
-        raise TriggerError(f"the arms do not hold the same skills: only in the baseline: "
-                           f"{sorted(base - cand)}; only in the candidate: {sorted(cand - base)}")
-    _check_requests(requests, base, set(args.always_on))
-    return arms, {key: arms["baseline"].rows[key] != arms["candidate"].rows[key] for key in base}
+    arms = {arm: _render_arm(arm, getattr(args, arm), hermes, args.hermes_python) for arm in ARMS}
+    skills = _pair(arms["baseline"], arms["candidate"])
+    _check_requests(requests, set(skills), set(args.always_on))
+    return arms, skills
 
 
 def _clients(args, routers: list[Router], keyring: Keyring, policy: Policy,
@@ -774,12 +849,23 @@ def _trigger(args, keyring: Keyring, started: float) -> int:
     except OSError as exc:
         raise TriggerError(f"--requests {args.requests}: {exc.strerror}") from None
     requests = _parse_requests(request_bytes)
-    arms, changed = _render(args, requests)
-    quarantine = {arm: list(arms[arm].quarantined) for arm in ARMS}
+    arms, skills = _render(args, requests)
+    changed = {key: skill.changed for key, skill in skills.items()}
+    head = {"format": FORMAT, "hermes_commit": hermes_source.HERMES_COMMIT,
+            "quarantined": {arm: arms[arm].quarantined for arm in ARMS},
+            "quarantine_changes": [
+                {"skill": key, "folder": skills[key].baseline.folder,
+                 "change": skills[key].quarantine_change}
+                for key in sorted(skills) if skills[key].quarantine_change is not None]}
+    # Neither shortcut reads a key or sends a call.
+    if any(c["change"] == "quarantined in candidate" for c in head["quarantine_changes"]):
+        # The host would hide a skill it lists today, whatever the routers answer.
+        _emit({**head, "complete": True, "verdict": "regression",
+               "skills": [{"skill": key, "changed": changed[key]} for key in sorted(changed)]},
+              args.format, keyring)
+        return 1
     if arms["baseline"].index == arms["candidate"].index:
-        # Nothing the router sees differs: no key is read and no call is sent.
-        _emit({"format": FORMAT, "complete": True, "verdict": "no visible change",
-               "hermes_commit": hermes_source.HERMES_COMMIT, "quarantined": quarantine,
+        _emit({**head, "complete": True, "verdict": "no visible change",
                "skills": [{"skill": key, "changed": False} for key in sorted(changed)]},
               args.format, keyring)
         return 0
@@ -822,8 +908,8 @@ def _trigger(args, keyring: Keyring, started: float) -> int:
     _say(_accounting_lines(accounting), keyring, sys.stderr)
     if errors:
         _write(args.out / "trigger.json", _json({
-            "format": FORMAT, "complete": False, "verdict": None, "manifest": manifest,
-            "quarantined": quarantine, "accounting": accounting}, keyring))
+            **head, "complete": False, "verdict": None, "manifest": manifest,
+            "accounting": accounting}, keyring))
         call, exc = errors[0]
         raise TriggerError(f"router {routers.index(call.router) + 1}: {exc}; {len(records)} of "
                            f"{len(plan)} calls stored; continue with --resume")
@@ -831,8 +917,8 @@ def _trigger(args, keyring: Keyring, started: float) -> int:
     results = [_score(r, requests, args.repeats, records, always_on, changed, gate)
                for r in routers]
     verdict = min((r["verdict"] for r in results), key=VERDICTS.index)
-    doc = {"format": FORMAT, "complete": True, "verdict": verdict, "manifest": manifest,
-           "quarantined": quarantine, "routers": results, "accounting": accounting}
+    doc = {**head, "complete": True, "verdict": verdict, "manifest": manifest,
+           "routers": results, "accounting": accounting}
     _write(args.out / "trigger.json", _json(doc, keyring))
     _emit(doc, args.format, keyring)
     if verdict == "regression" or (verdict == "inconclusive" and gate.fail_on_inconclusive):

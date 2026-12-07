@@ -277,15 +277,55 @@ def test_a_quarantined_skill_is_keyed_by_its_folder_path(world, capsys):
     assert {"id": "q1", "baseline": False, "candidate": False} in r["requests"]
 
 
-def test_a_skill_quarantined_in_one_arm_only_changes_its_key_and_exits_2(world, capsys):
-    # Listed by its name in the baseline; quarantined, so keyed by its folder path, in the
-    # candidate. The two arms then do not hold the same skills.
+def test_a_listed_skill_the_candidate_quarantines_is_a_regression_before_any_call(world, capsys, monkeypatch):
     write_tree(world.base, {"ops/ship/SKILL.md": skill("ship", "Ship it")})
     write_tree(world.cand, {"ops/ship/SKILL.md": skill("ship", "Ship it", body=f"{QUARANTINE}\n")})
+    world.requests.write_text(rows(SHOULD + NONE + [{"id": "s1", "text": "Ship it now", "expected": ["ship"]}]),
+                              encoding="utf-8")
+    monkeypatch.delenv("TRIGGER_KEY")  # no key is read
+    with router(wins) as server:
+        code, out, err = run(capsys, world.argv(server.url))
+        assert code == 1, err
+        assert "skill ship (ops/ship): quarantined in candidate" in out and "verdict: regression" in out
+        code, out, err = run(capsys, world.argv(server.url, "--format", "json"))
+    assert code == 1, err
+    doc = json.loads(out)
+    assert doc["verdict"] == "regression"
+    assert doc["quarantine_changes"] == [{"skill": "ship", "folder": "ops/ship", "change": "quarantined in candidate"}]
+    assert server.requests == []
+    assert not world.out.exists()
+
+
+def test_a_quarantined_skill_the_candidate_lists_is_reported_and_scored(world, capsys):
+    write_tree(world.base, {"ops/ship/SKILL.md": skill("ship", "Ship it", body=f"{QUARANTINE}\n")})
+    write_tree(world.cand, {"ops/ship/SKILL.md": skill("ship", "Ship it")})
+    world.requests.write_text(rows(SHOULD + NONE + [{"id": "s1", "text": "Ship it now", "expected": ["ship"]}]),
+                              encoding="utf-8")
+
+    def decide(arm, user):
+        return wins(arm, user) + (["ship"] if arm == "candidate" and user.startswith("Ship") else [])
+
+    code, doc = verdict(world, capsys, decide)
+    assert code == 0 and doc["verdict"] == "pass"
+    assert doc["quarantined"] == {"baseline": ["ops/ship"], "candidate": []}
+    assert doc["quarantine_changes"] == [{"skill": "ship", "folder": "ops/ship", "change": "listed in candidate"}]
+    table = {row["skill"]: row for row in doc["routers"][0]["skills"]}
+    assert table["ship"]["changed"] is True and table["ship"]["wins"] == 1
+
+
+@pytest.mark.parametrize("arms", ["both", "candidate"])
+def test_a_quarantined_folder_named_like_a_listed_skill_exits_2(world, capsys, arms):
+    # The folder path of a quarantined skill is its key; here it equals a listed skill's name.
+    hidden = {"csv-clean/SKILL.md": skill("anything", "Hidden", body=f"{QUARANTINE}\n")}
+    write_tree(world.cand, hidden)
+    if arms == "both":
+        write_tree(world.base, hidden)
+    else:  # listed from data/csv in the baseline, quarantined there in the candidate
+        write_tree(world.cand, {"data/csv/SKILL.md": skill("csv-clean", "Clean a CSV file", body=f"{QUARANTINE}\n")})
     with router(wins) as server:
         code, _, err = run(capsys, world.argv(server.url))
-    assert code == 2
-    assert "ship" in err and "ops/ship" in err
+    assert code == 2, err
+    assert "'csv-clean'" in err and "data/csv" in err
     assert server.requests == []
 
 
