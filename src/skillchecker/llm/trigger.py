@@ -1,19 +1,6 @@
 """`skillchecker eval trigger`: how often a router model loads the right skill, with the
 baseline skill descriptions and with the candidate ones, from the index Hermes Agent shows.
-
-The contract is docs/llm-layer.md, "The `eval trigger` command". In order, a run:
-
-1. checks its settings, endpoints and routers, and that both arm roots resolve inside the
-   trusted root and the run files outside it;
-2. renders each arm's index from a private copy, after Hermes's own quarantine scan, which runs
-   under --hermes-python; the arms must hold the same skills, a quarantined skill keyed by its
-   folder path, since Hermes never reads its name;
-3. checks the request file against those skills; byte-identical indexes stop here, with the
-   verdict "no visible change", before any key is read;
-4. loads every key, sets up one client per router, and binds the run directory to a manifest
-   of its inputs, written before the first call and compared on --resume;
-5. sends each call not yet stored, both arms back to back, and stores each answer;
-6. scores the stored calls and applies the gate.
+The contract is docs/llm-layer.md, "The `eval trigger` command".
 
 Every string written to a file or the output passes the keyring's scrubber.
 """
@@ -826,7 +813,7 @@ def _clients(args, routers: list[Router], keyring: Keyring, policy: Policy,
                 keyring.load(router.endpoint.key_variable)
             except SetupError as exc:
                 raise TriggerError(f"router {n}: {exc}") from None
-    attempts = Attempts(args.max_requests, log=files.attempt)  # --max-requests is checked
+    attempts = Attempts(args.max_requests, log=files.attempt)
     clients = {}
     for n, router in enumerate(routers, 1):
         try:

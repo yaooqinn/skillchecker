@@ -863,7 +863,9 @@ def test_the_p_value_is_the_exact_one_sided_sign_test(world, capsys):
 
 
 def test_inconclusive_fails_only_when_asked(world, capsys):
-    ties = lambda arm, user: ["deploy"] if user.startswith("Deploy") else []  # noqa: E731
+    def ties(arm, user):
+        return ["deploy"] if user.startswith("Deploy") else []
+
     code, doc = verdict(world, capsys, ties)
     assert code == 0 and doc["verdict"] == "inconclusive"
     assert doc["routers"][0]["paired"]["d"] == 0
@@ -914,7 +916,9 @@ def test_the_unexpected_load_rise_is_compared_exactly(world, capsys, candidate_e
 
 
 def test_an_always_on_skill_is_not_an_unexpected_load(world, capsys):
-    load = lambda arm, user: wins(arm, user) + (["sql-lint"] if arm == "candidate" else [])  # noqa: E731
+    def load(arm, user):
+        return wins(arm, user) + (["sql-lint"] if arm == "candidate" else [])
+
     code, doc = verdict(world, capsys, load, "--always-on", "sql-lint")
     assert code == 0 and doc["verdict"] == "pass"
 
