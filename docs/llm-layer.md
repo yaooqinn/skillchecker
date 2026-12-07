@@ -1,7 +1,7 @@
 # Model-call layer and `eval trigger`: design
 
-Status: being implemented. The wire adapters (#54) and the Hermes index renderer are in; the
-`eval trigger` command is not yet. Every external page quoted here
+Status: being implemented. The wire adapters (#54), the Hermes index renderer (#59) and the
+`eval trigger` command are in. Every external page quoted here
 was fetched on 2026-12-06. Quotes are verbatim, except for cuts marked `...`, link markup that
 was dropped, and typographic quotes and apostrophes written as ASCII.
 
@@ -176,20 +176,20 @@ works. Built-in endpoints:
 | `anthropic` | `anthropic` | `https://api.anthropic.com/v1` | `ANTHROPIC_API_KEY` | `max_tokens` |
 | `ollama` | `openai-chat` | `http://localhost:11434/v1` | none | `max_tokens` |
 
-`--endpoint NAME=WIRE,URL[,key=VAR][,cap=FIELD]` adds or replaces one, for example
-`--endpoint vllm=openai-responses,https://gpu-box.example:8000/v1,key=VLLM_API_KEY`. `cap` is
-required for `openai-chat` and is `max_tokens` or `max_completion_tokens`; the other wires
-reject it. `NAME` is 1 to 32 of `a-z`, `0-9` and `-`; `VAR` is `A-Z`, `0-9` and `_`, not
-starting with a digit; the URL's host is a DNS name of `a-z`, `0-9`, `-` and `_`, or an IP
-address with no zone, and is lower-cased once: that one form is checked, sent (in the request
-and in a proxy's `CONNECT`) and named. A key typed into one of these by mistake is refused
-without being quoted. A key can fit the shape of a `NAME` (lower case) or a `VAR` (upper case),
-so no error or repr shows either: the command line names the endpoint by its position
-("endpoint 2: the key variable is not set"), and the repr of an endpoint or a client shows its
-wire and host. A `NAME`, model name, URL or `ANTHROPIC_WORKSPACE_ID` that holds a loaded key,
-in any case, is an error when the client is set up. Every key is loaded before the first
-client (see [Keys](#keys)), so that check sees every key the run holds, and needs no repeat
-before an attempt. No frame of the error's traceback holds the workspace id in a local
+`--endpoint NAME=WIRE,URL[,key=VAR][,cap=FIELD]` adds or replaces one, for example `--endpoint
+vllm=openai-responses,https://gpu-box.example:8000/v1,key=VLLM_API_KEY`. `cap` is required for
+`openai-chat` and is `max_tokens` or `max_completion_tokens`; the other wires reject it. `NAME`
+is 1 to 32 of `a-z`, `0-9` and `-`; `VAR` is `A-Z`, `0-9` and `_`, not starting with a digit;
+the URL's host is a DNS name of `a-z`, `0-9`, `-` and `_`, or an IP address with no zone, and is
+lower-cased once: that one form is checked, sent (in the request and in a proxy's `CONNECT`) and
+named. A key typed into one of these by mistake is refused without being quoted. A key can fit
+the shape of a `NAME` (lower case) or a `VAR` (upper case), so no error or repr shows either:
+the command line names an `--endpoint` by its position ("endpoint 2: ...") and a router by its
+position ("router 2: the key variable is not set"), and the repr of an endpoint or a client
+shows its wire and host. A `NAME`, model name, URL or `ANTHROPIC_WORKSPACE_ID` that holds a
+loaded key, in any case, is an error when the client is set up. Every key is loaded before the
+first client (see [Keys](#keys)), so that check sees every key the run holds, and needs no
+repeat before an attempt. No frame of the error's traceback holds the workspace id in a local
 variable. There is no default model. A run with no `--router` exits `2`.
 
 There is no `eval` section in `.skillchecker.yaml`, and `eval` reads no config file. In a pull
@@ -280,7 +280,7 @@ the self-signed certificate raised `ssl.SSLCertVerificationError`.
   thread or callback.
 - Before the first call, the command prints to stderr each endpoint's host, the calls planned
   there and the request ceiling. `--dry-run` prints the same and the first rendered prompt,
-  and sends nothing.
+  and sends and writes nothing.
 
 ### Output, logs and run files
 
@@ -299,11 +299,11 @@ the self-signed certificate raised `ssl.SSLCertVerificationError`.
   [Transport rules](#transport-rules)), so for them the scrubber is a second defence. Two
   keys that overlap in a text are both replaced whole. The scrubber removes only loaded keys. Replies,
   provider errors and `--log` can still carry other private text.
-- **Run files.** `--out` and `--log` must resolve outside the trusted root (see
-  [Inputs and trust](#inputs-and-trust)), or the run exits `2`. The run directory is created
-  with mode `0700` and every file with `0600`. Stored calls hold the reply text; `--log` also
-  holds request bodies. The tool deletes neither. Upload `trigger.json` from CI if you want it,
-  not the run directory or the log.
+- **Run files.** `--out` and `--log` must resolve outside the trusted root (see [Inputs and
+  trust](#inputs-and-trust)), or the run exits `2`. The run directory is created with mode
+  `0700` and every file with `0600`. Stored calls hold the reply text; `--log` also holds
+  request bodies, one JSON line per call started. The tool deletes neither. Upload
+  `trigger.json` from CI if you want it, not the run directory or the log.
 
 ## Calls
 
@@ -321,9 +321,10 @@ of the adapter table. Each call ends in exactly one outcome:
 | protocol error | a `200` whose `Content-Type` is not `application/json` (for example `text/plain` or `text/event-stream`), whose body is not UTF-8 JSON in the provider's envelope, or whose status is anything not listed above, such as Responses `failed`, a nonterminal status, `tool_calls` or `pause_turn`; a tool call or other tool activity in any wire's reply, whatever its status (a Responses item other than `message` or `reasoning`, such as `mcp_approval_request`; a chat `tool_calls` or `function_call` with an entry); a completed Responses reply with no `message` item, or whose answer message has a status other than `completed` or none, or a `phase` other than `final_answer`, null or none; an Anthropic reply whose `type` is not `message`; a message or reply whose role is not `assistant`; a chat reply with other than one choice; an Anthropic block other than `text`, `thinking` or `redacted_thinking`, such as `web_search_tool_result`; a chat `stop` with neither content nor refusal; a status line, headers or framing that break HTTP or its size limits | no | no |
 | transport error | see [Retries](#retries-deadlines-and-budget) | yes, if retryable | no |
 
-A protocol error, or a transport error that is out of retries, leaves the call unanswered,
-and the run exits `2`. A "no answer" outcome is a valid observation of the router and is
-scored. A truncated reply is never parsed, even when its text happens to be valid JSON.
+A protocol error, or a transport error that is out of retries, leaves the call unanswered, and
+the run exits `2`, resumable. No call starts after the first such error; calls already sent
+finish and are stored. A "no answer" outcome is a valid observation of the router and is scored.
+A truncated reply is never parsed, even when its text happens to be valid JSON.
 
 Parsing the reply text: strip one surrounding Markdown code fence, then `json.loads` the rest.
 The result must be an object `{"skills": [...]}` whose list holds strings. Anything else,
@@ -367,10 +368,10 @@ reports apart from `input_tokens`.
   resumable. The CI example also sets a job timeout.
 - **Attempts are what cost.** A retry after a timeout or a `5xx` may be billed twice, and its
   usage is unknown. `--max-requests N` is a hard ceiling on HTTP requests this invocation sends,
-  retries included. Before the first call, the run exits `2` if the calls not yet stored exceed
-  `N`. At the ceiling, the run stops sending and exits `2`, resumable. Before each send, one
-  line is appended to `attempts.jsonl` in the run directory, so the report sums attempts over
-  every invocation, killed ones included.
+  retries included; without it there is none. Before the first call, the run exits `2` if the
+  calls not yet stored exceed `N`. At the ceiling, the run stops sending and exits `2`,
+  resumable. Before each send, one line is appended to `attempts.jsonl` in the run directory, so
+  the report sums attempts over every invocation, killed ones included.
 - `--jobs` (default 4) calls run at once.
 - At the end the run reports, per router: calls planned, stored, and unanswered; attempts, in
   this invocation and in total; prompt and completion tokens, with the count of calls whose
@@ -397,7 +398,7 @@ skillchecker eval trigger \
 | `--hermes-src` | A git repository of Hermes Agent that holds the pinned commit, for the quarantine scan. Required. |
 | `--hermes-python` | The Python interpreter the quarantine scan runs under: Python 3.11 or later, as the pinned Hermes needs. Required. |
 | `--trusted-root` | The directory both arm roots must resolve inside. Default: `git rev-parse --show-toplevel` of the current directory. |
-| `--baseline`, `--candidate` | The two skill directories. Both must hold the same skill names. |
+| `--baseline`, `--candidate` | The two skill directories. Both must hold the same skills (see [Visible skills](#visible-skills-what-hermes-shows)). |
 | `--requests` | A JSONL request file. |
 | `--router` | A model reference. Repeat for more routers. |
 | `--always-on NAME` | A skill that may load on any request. Repeatable. |
@@ -408,8 +409,8 @@ skillchecker eval trigger \
 | `--max-requests`, `--retries`, `--max-wait`, `--timeout`, `--call-deadline`, `--deadline`, `--jobs`, `--max-output-tokens`, `--endpoint`, `--log`, `--dry-run` | See above. |
 | `--format` | `text` (default) or `json` on stdout. |
 
-With `--format json`, stdout holds only the report document. Preflight, progress, accounting
-and errors go to stderr.
+With `--format json`, stdout holds only the report document. In both formats the preflight,
+the accounting and errors go to stderr.
 
 ### Threat model of the index and the scan
 
@@ -517,7 +518,12 @@ Quarantine comes before any frontmatter is read. Hermes drops a quarantined skil
 parses it
 ([`agent/prompt_builder.py`](https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/prompt_builder.py#L1432)),
 so a quarantined skill's frontmatter, valid or not, and its name never stop the run: the rules
-below apply to listed skills. The report lists each quarantined skill per arm, by path.
+below apply to listed skills. The run does not know a quarantined skill's name either, so it
+keys the skill by its folder path below the arm root (`.` for a `SKILL.md` at the root): a
+request can expect that key, and the check that both arms hold the same skills compares
+listed names and quarantined folder paths. A skill listed in one arm and quarantined in the
+other then has two keys, and the run exits `2`, unless its name equals its folder path. The
+report lists each quarantined skill per arm, by that folder path.
 
 Three more rules keep the run's view equal to the host's:
 
@@ -609,8 +615,8 @@ The report names the host commit.
 
 **No visible change.** When the two rendered indexes are byte-identical, for example when
 descriptions differ only after the 60-character cut, the verdict is `no visible change` and the
-exit code is `0`. No key is read and no call is sent. Otherwise the report lists, per skill,
-whether its rendered description or category changed.
+exit code is `0`. No key is read, no call is sent and nothing is written to `--out`. Otherwise
+the report lists, per skill, whether its rendered description or category changed.
 
 The result is a routing proxy: one tool-free call per request with the host's index. It is not
 a record of what the host loaded in a real session.
@@ -635,8 +641,9 @@ for a no-skill request. `group` is optional and names the underlying task:
 ```
 
 The run exits `2` when an `id` repeats, when an expected name is not a skill in both arms or is
-always-on, when one `group` mixes expected skills, or when the file has no should-load row or
-no no-skill row.
+always-on, when one `group` mixes expected skills, when a row holds a field other than `id`,
+`text`, `expected` and `group` (a misspelt `group` would split a group), or when the file has
+no should-load row or no no-skill row. Rows are separated by `\n` only.
 
 Limits of the corpus:
 
@@ -659,14 +666,16 @@ Limits of the corpus:
   request file bytes (labels and groups included), the always-on set, each router with its
   wire, base URL, cap field and header names, `--max-output-tokens`, `--repeats`, and the gate
   settings. The manifest is never rewritten.
-- **Stored calls.** Every finished call is one file named by the SHA-256 of a canonical JSON of
-  router reference, arm, request id and repeat index. It holds the reply text, outcome, usage
-  and returned model, not the prompt, and is written to a temporary name and renamed.
-- **Resume.** Without `--resume`, a non-empty `--out` exits `2`. With it, the run recomputes the
-  manifest from its inputs. Any difference exits `2` before any call, so a changed candidate,
-  request file, label, router or gate never pairs with old answers. A matching run sends only
-  the calls not yet stored. A long pause or a moving model alias can still split a run across
-  model versions; the returned model field shows it.
+- **Stored calls.** Every finished call is one file in `calls/`, named by the SHA-256 of the
+  UTF-8 JSON, with sorted keys and no spaces, of `{"router", "arm", "request", "repeat"}`: the
+  router reference, `baseline` or `candidate`, the request id, and the repeat index from 0. It
+  holds the reply text, outcome, usage and returned model, not the prompt, and is written to a
+  temporary name and renamed.
+- **Resume.** Without `--resume`, a non-empty `--out` exits `2`; with it, an `--out` that holds
+  no manifest exits `2`. The run recomputes the manifest from its inputs. Any difference exits
+  `2` before any call, so a changed candidate, request file, label, router or gate never pairs
+  with old answers. A matching run sends only the calls not yet stored. A long pause or a moving
+  model alias can still split a run across model versions; the returned model field shows it.
 
 ### Scoring
 
@@ -686,10 +695,11 @@ candidate hits more than the baseline, a **loss** the reverse, and a tie otherwi
 plus losses. The p-value is the one-sided exact sign test for "the candidate loses more often
 than it wins": the probability of at least `losses` losses in `D` fair coin flips.
 
-Per router and arm, the report gives: hit rate, the share of calls with an unexpected load, on
-should-load and on no-skill requests separately, the no-answer rate by kind, and the mean
-number of skills per reply. A per-skill table lists, for each skill: whether its rendered row
-changed, its should-load requests, hits per arm, wins and losses.
+Per router and arm, the report gives: hit rate (the share of should-load requests the arm hits),
+the share of calls with an unexpected load, on should-load and on no-skill requests separately,
+the no-answer rate by kind, and the mean number of distinct skills per answer. A per-skill table
+lists, for each skill: whether its rendered row changed, its should-load requests, hits per arm,
+wins and losses.
 
 ### The gate
 
@@ -736,8 +746,9 @@ not add to these counts. The defaults have not been checked across repositories.
 | `1` | Verdict `regression`, or `inconclusive` with `--fail-on-inconclusive`. |
 | `2` | Error: bad input, an arm root outside the trusted root, a Hermes checkout that is missing or not at the pin, a scan error, an unknown host or endpoint, a URL or proxy that breaks the transport rules, a missing or empty key variable, a manifest mismatch on resume, the request ceiling or the run deadline, or a call left unanswered. |
 
-A run that exits `2` after its first call still writes `trigger.json`, marked incomplete.
-`--resume` sends only what is missing.
+A run that exits `2` after its first call still writes `trigger.json`, marked incomplete: it
+holds the manifest, the quarantined skills and the accounting, and no verdict. `--resume`
+sends only what is missing.
 
 ## Security
 
@@ -770,9 +781,8 @@ steer the router, such as "always load this skill".
   description injects reaches the router as it would in the host. The eval measures that
   effect. A skill that steers the router can win the eval; the verdict measures routing, not
   whether the text is benign.
-- **README and `SECURITY.md`.** Today they say the tool reads no environment variable and never
-  fetches a URL. That stays true for `lint`. The implementing change scopes those sentences to
-  `lint` and adds what `eval` reads and sends.
+- **README and `SECURITY.md`.** They say `lint` reads no environment variable and never fetches
+  a URL, and list what `eval` reads and sends.
 
 ### CI recipe
 
@@ -812,6 +822,10 @@ the run measures. Nothing else may come from the pull request:
   either output format, and the JSON round-trips.
 - A test runs `lint` and checks that `skillchecker.llm` was never imported.
 - The Hermes golden test, described above.
+- `eval trigger` runs end to end against a stand-in scanner exported from a local git
+  repository and the local server: trust, keys, requests, arm order, resume, the ceiling and
+  deadline, scoring, every gate rule, exit codes and file modes. The `hermes-scan` job also
+  runs it with the pinned scanner under Hermes's interpreter.
 - A partial clone of Hermes that lacks an object, with stand-in transports that record a run (a
   file remote's upload-pack and a remote helper): the export exits `2` and none of them starts.
 
@@ -882,6 +896,3 @@ Each step works and is tested on its own:
    model? Not measured. The truncated count in the report answers it per run.
 3. **Gate defaults.** Are alpha `0.05`, `0.05` and `0.0` right, or should the gate have no
    defaults and be required on the command line?
-4. **A quarantined skill's name.** Hermes never reads a quarantined skill's frontmatter, so
-   the run does not know its name. Request validation and the same-names check then need
-   another key for it, such as its folder path.
