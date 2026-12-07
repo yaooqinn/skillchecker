@@ -18,7 +18,6 @@ from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
 
-from ..files import SKIP_DIRS
 from . import run
 from .client import Client
 from .run import (Exchange, Model, RunError, RunFiles, add_call_options, call_policy,
@@ -77,24 +76,24 @@ def _parser() -> argparse.ArgumentParser:
     add("--out", type=Path, help="the run directory, outside the trusted root (required)")
     add("--resume", action="store_true", help="continue the run in --out")
     add_call_options(add)
+    # One PATH, checked by the command, so that a second one names the rule.
     add("paths", nargs="*", type=Path, metavar="PATH",
-        help="a directory to search for SKILL.md files")
+        help="the directory to search for SKILL.md files")
     return parser
 
 
 # -- inputs and trust ------------------------------------------------------------------------
 
 
-def _check_paths(args, root: str) -> None:
-    """Before anything is read: each PATH is a path below the trusted root without links, and
-    the run files resolve outside the trusted root."""
-    for path in args.paths:
-        if not inside(os.path.realpath(path), root):
-            raise JudgeError(f"PATH {path} resolves outside the trusted root {root}")
-        link = link_below(path, root)
-        if link is not None:
-            raise JudgeError(f"PATH {path}: {link} is a symlink; a PATH must be a path below the "
-                             f"trusted root {root} without links")
+def _check_paths(path: Path, args, root: str) -> None:
+    """Before anything is read: PATH is a path below the trusted root without links, and the
+    run files resolve outside the trusted root."""
+    if not inside(os.path.realpath(path), root):
+        raise JudgeError(f"PATH {path} resolves outside the trusted root {root}")
+    link = link_below(path, root)
+    if link is not None:
+        raise JudgeError(f"PATH {path}: {link} is a symlink; PATH must be a path below the "
+                         f"trusted root {root} without links")
     check_run_files(args.out, args.log, args.resume, root)
 
 
@@ -107,15 +106,12 @@ class Skill:
     files_not_judged: int  # the other files in its folder, not in a nested skill's
 
 
-def _discover(paths: list[Path], root: str) -> list[Skill]:
-    """Each SKILL.md below each PATH, read once, sorted by path. Directory links that stay in
-    their PATH are followed, and a directory met twice is walked once."""
+def _discover(path: Path, root: str) -> list[Skill]:
+    """Each SKILL.md below PATH, read once, sorted by path."""
     found: dict[str, tuple[str, bytes | None]] = {}  # path: (SHA-256, bytes or None)
     others: dict[str, int] = {}
-    seen: set[str] = set()
-    for path in paths:
-        top = os.path.realpath(path)
-        _walk(top, top, _shown(top, root), str(path), None, seen, found, others)
+    top = os.path.realpath(path)
+    _walk(top, _shown(top, root), None, found, others)
     skills = []
     for shown, (sha, data) in sorted(found.items()):
         text, unread = None, None
@@ -139,43 +135,41 @@ def _join(shown: str, name: str) -> str:
     return f"{shown}/{name}" if shown else name
 
 
-def _walk(directory: str, top: str, shown: str, given: str, owner: str | None, seen: set[str],
-          found: dict, others: dict[str, int]) -> None:
-    """Walk `directory`, shown as `shown`, below `top`, the real path of the PATH `given`.
-    `owner` is the SKILL.md whose folder holds the directory; it counts every other file."""
-    real = os.path.realpath(directory)
-    if real in seen:
-        return
-    seen.add(real)
+def _walk(directory: str, shown: str, owner: str | None, found: dict,
+          others: dict[str, int]) -> None:
+    """Walk `directory`, shown as `shown`. `owner` is the SKILL.md of the nearest folder above
+    it that holds one, which counts every other file. Any link exits 2, so the walk is the
+    tree on disk: each directory is reached once, by its one path, and its owner follows from
+    that path alone."""
     try:
         with os.scandir(directory) as it:
             entries = sorted(it, key=lambda e: e.name)
     except OSError as exc:
         raise JudgeError(f"cannot list {shown or '.'}: {exc.strerror}") from None
     for entry in entries:
-        if not inside(os.path.realpath(entry.path), top):
-            raise JudgeError(f"{_join(shown, entry.name)}: the link leads out of {given}")
-    dirs = [e for e in entries if _is_dir(e)]
-    files = [e for e in entries if not _is_dir(e)]
-    if any(e.name == "SKILL.md" for e in files):
-        owner = _join(shown, "SKILL.md")
-        skill_md = os.path.realpath(os.path.join(directory, "SKILL.md"))
-        if os.path.dirname(skill_md) != real:
-            raise JudgeError(f"{owner}: its real path is not in the folder it was found in")
-        found[owner] = _read(skill_md, owner)
-        others[owner] = 0
-    if owner is not None:
-        others[owner] += sum(e.name != "SKILL.md" for e in files)
-    for entry in dirs:
-        if entry.name not in SKIP_DIRS:
-            _walk(entry.path, top, _join(shown, entry.name), given, owner, seen, found, others)
+        if _is_link(entry):
+            raise JudgeError(f"{_join(shown, entry.name)} is a symlink; nothing below PATH may "
+                             "be a link")
+    for entry in entries:
+        if entry.name == "SKILL.md":
+            owner = _join(shown, "SKILL.md")
+            if not entry.is_file(follow_symlinks=False):
+                raise JudgeError(f"{owner}: cannot be read: not a regular file")
+            found[owner] = _read(entry.path, owner)
+            others[owner] = 0
+    for entry in entries:
+        if entry.is_dir(follow_symlinks=False):
+            if entry.name != ".git":
+                _walk(entry.path, _join(shown, entry.name), owner, found, others)
+        elif owner is not None and entry.name != "SKILL.md":
+            others[owner] += 1
 
 
-def _is_dir(entry: os.DirEntry) -> bool:
-    try:
-        return entry.is_dir()  # follows a link
-    except OSError:
-        return False
+def _is_link(entry: os.DirEntry) -> bool:
+    """A symlink, or on Windows any reparse point, such as a junction, by its lstat."""
+    st = entry.stat(follow_symlinks=False)
+    return stat.S_ISLNK(st.st_mode) or bool(
+        getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
 def _read(path: str, shown: str) -> tuple[str, bytes | None]:
@@ -321,8 +315,9 @@ def _text_report(doc: dict) -> list[str]:
 def _judge(args, keyring: Keyring, started: float) -> int:
     if args.judge is None:
         raise JudgeError(f"security needs --judge ENDPOINT:MODEL; {LINT}")
-    if args.out is None or not args.paths:
-        raise JudgeError("security --judge needs --out and at least one PATH")
+    if args.out is None or len(args.paths) != 1:
+        raise JudgeError("security --judge needs --out and exactly one PATH")
+    [path] = args.paths
     policy = call_policy(args)
     [judge] = read_models([args.judge], endpoints(args.endpoint), "judge")
     host = judge.endpoint.base_url.host
@@ -330,8 +325,8 @@ def _judge(args, keyring: Keyring, started: float) -> int:
         raise JudgeError(f"the judge's endpoint host {host} is not loopback, and every judged "
                          "SKILL.md would be sent there; pass --allow-remote to allow it")
     root = trusted_root(args.trusted_root)
-    _check_paths(args, root)
-    skills = _discover(args.paths, root)
+    _check_paths(path, args, root)
+    skills = _discover(path, root)
     deadline_at = None if args.deadline is None else started + args.deadline
     files = RunFiles(args.out, keyring, deadline_at, args.log)
     clients = run.clients([judge], "judge", args, keyring, policy, files)

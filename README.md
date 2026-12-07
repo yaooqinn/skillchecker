@@ -105,7 +105,7 @@ requirements file and a request file. Each rule it follows, and why, is in the
 
 ## Judge skills with a model (preview)
 
-`skillchecker security --judge` asks one model whether each `SKILL.md` under the given paths is
+`skillchecker security --judge` asks one model whether each `SKILL.md` under one directory is
 malicious or benign. It is a preview: the judge has not been measured yet, so a verdict is a
 hint for a reviewer, not a result. It judges `SKILL.md` only, up to 64 KiB, and the report
 counts the other files of each skill as not judged. It exits `0` whatever the verdicts are and
@@ -119,8 +119,8 @@ Every judged `SKILL.md` is sent whole to the judge's endpoint, and the provider'
 what it keeps. An endpoint whose host is not loopback needs `--allow-remote`. A loopback URL
 means local transport, not local inference: a local server can pass the text on to a hosted
 model. For skills that must not leave the machine, run a server you control that runs the
-model itself. Each path must be below `--trusted-root` without links, `--out` and `--log` must
-be outside it, and a `SKILL.md` that holds a loaded key stops the run before any call.
+model itself. The directory must be below `--trusted-root` and hold no link, nor sit below one;
+`--out` and `--log` must be outside it, and a `SKILL.md` that holds a loaded key stops the run before any call.
 `security-judge.json` in `--out` holds paths, digests, verdicts and counts, and no model text;
 the run directory and the `--log` file hold replies and skill text. Without `--judge`, the
 command exits `2`: the deterministic rules run under `lint` (see

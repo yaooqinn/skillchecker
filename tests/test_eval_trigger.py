@@ -221,6 +221,18 @@ def test_an_arm_root_reached_through_a_link_inside_the_trusted_root_exits_2(worl
     assert server.requests == []
 
 
+@needs_symlinks
+def test_an_arm_root_reached_through_an_alias_of_the_trusted_root_exits_2(world, capsys, tmp_path):
+    (tmp_path / "alias").symlink_to(world.root, target_is_directory=True)
+    argv = world.argv("http://127.0.0.1:9")
+    argv[argv.index(str(world.cand))] = str(tmp_path / "alias" / world.cand.relative_to(world.root))
+    with router(wins) as server:
+        code, _, err = run(capsys, [a.replace("http://127.0.0.1:9", server.url) for a in argv])
+    assert code == 2, err
+    assert f"{tmp_path / 'alias'} is a symlink" in err
+    assert server.requests == []
+
+
 @pytest.mark.parametrize("candidate", ["same", "inside", "contains"])
 def test_arm_roots_that_overlap_exit_2_with_zero_calls(world, capsys, candidate):
     argv = world.argv("http://127.0.0.1:9")

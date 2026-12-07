@@ -27,7 +27,7 @@ endpoints its routers use. It runs Hermes's scanner under `--hermes-python` with
 environment, and sends each request with the rendered skill index to those endpoints. It
 writes only the run directory and the `--log` file, which must be outside `--trusted-root`.
 
-`skillchecker security --judge` (preview) reads each `SKILL.md` under its paths and the key
+`skillchecker security --judge` (preview) reads each `SKILL.md` under its path and the key
 variable of the judge's endpoint, and sends each `SKILL.md` whole to that endpoint. An endpoint
 whose host is not loopback needs `--allow-remote`. A loopback URL is local transport, not local
 inference: for skills that must not leave the machine, run a server you control that runs the

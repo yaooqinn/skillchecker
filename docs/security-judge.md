@@ -20,12 +20,12 @@ comparison, is in [The bar](#the-bar-and-where-it-comes-from).
 
 ## Design at a glance
 
-- `skillchecker security --judge ENDPOINT:MODEL --out DIR PATH...` asks one model whether each
+- `skillchecker security --judge ENDPOINT:MODEL --out DIR PATH` asks one model whether each
   `SKILL.md` under `PATH` is malicious or benign: one call per distinct `SKILL.md`, and a
   verdict of `malicious`, `benign` or `unknown`.
 - It judges `SKILL.md` only, up to 64 KiB, and every report says so. It reads under the trust
-  rules of `eval trigger`: a trusted root, no link in a `PATH`, each read inside its own skill
-  folder, and run files outside the trusted root.
+  rules of `eval trigger`: a trusted root, one `PATH` with no link in it or below it, and run
+  files outside the trusted root.
 - Every judged `SKILL.md` is sent to the configured provider. A non-loopback endpoint needs
   `--allow-remote`. The report holds paths, digests, verdicts and counts, and no model text.
 - The verdict is advisory. The command exits `0` whatever the verdicts are, and `2` on an error.
@@ -148,7 +148,7 @@ skillchecker security --judge anthropic:claude-example --allow-remote \
 
 | Option | Meaning |
 |---|---|
-| `PATH...` | Directories to search for `SKILL.md` files. Each must resolve inside `--trusted-root`. |
+| `PATH` | The directory to search for `SKILL.md` files. Exactly one. It must resolve inside `--trusted-root`. |
 | `--judge ENDPOINT:MODEL` | The judge model, as `--router` takes it in `eval trigger`. Exactly one. |
 | `--allow-remote` | Required when the endpoint's host is not loopback. Without it, such a run exits `2` before any key is loaded. |
 | `--trusted-root` | As in `eval trigger`. Default: `git rev-parse --show-toplevel` of the current directory. |
@@ -157,32 +157,38 @@ skillchecker security --judge anthropic:claude-example --allow-remote \
 
 `skillchecker security` without `--judge` exits `2` and says that the deterministic rules run
 under `lint` with `rule-packs: [security]`; so the command checks `--judge`, `--out` and `PATH`
-itself, not argparse. `cli.main` hands `security` to the model-call layer
-the way it hands `eval` today, so `lint` still never imports `skillchecker.llm`. Like `eval`,
+itself, not argparse, and a second `PATH` exits `2` with the rule's name.
+`cli.main` hands `security` to the model-call layer the way it hands `eval` today, so `lint` still never imports `skillchecker.llm`. Like `eval`,
 the command reads no `.skillchecker.yaml`: in a pull request, the author would control it.
 
 ### Inputs and trust
 
 The command follows the contract of
 [llm-layer.md, Inputs and trust](llm-layer.md#inputs-and-trust). Before any key is loaded and
-before discovery, it resolves the trusted root with `os.path.realpath` and checks each `PATH`
-as written, one component at a time. Each of these exits `2`, and nothing is read or sent:
+before discovery, it resolves the trusted root with `os.path.realpath` and checks `PATH` as
+written, one component at a time. Each of these exits `2`, and nothing is read or sent:
 
+- more than one `PATH`;
 - a `PATH` that resolves outside the trusted root;
-- a `PATH` with a symlink at any component below the trusted root, or one that reaches the
-  trusted root through a symlink outside it;
+- a `PATH` with a symlink at any component from the trusted root down: below it, or the
+  component that reaches it, such as an alias of the trusted root outside it;
 - an `--out` or `--log` that resolves inside the trusted root. The trusted root is the whole
   checkout, so a pull request cannot plant stored calls for `--resume` to score.
 
-Lint's walker is not a boundary on its own: `files.discover` and `files.read` take
-`os.path.realpath(root)` as their limit, so a root that is a link moves the limit, and a
-`SKILL.md` that links to a sibling skill's file stays inside it. So discovery starts at each
-`PATH`'s resolved root, and each of these exits `2` too: a link that leads outside its `PATH`; a
-`SKILL.md` whose real path is not in the folder it was found in; a directory the walk cannot
-list; a `SKILL.md` that cannot be read. Each `SKILL.md` is read once. The size check, the
-digest and the request use those bytes. Directory links that stay inside their `PATH` are
-followed; a directory reached twice, through a link or through two `PATH`s, is walked once, and
-`.git` is skipped, as in `lint`.
+Discovery then walks the real tree below `PATH` and follows no link. Each of these exits `2`
+too, naming the path: a symlink anywhere below `PATH` (on Windows, any reparse point, such as a
+junction), wherever it leads; a `SKILL.md` that is not a regular file; a directory the walk
+cannot list; a `SKILL.md` that cannot be read. A directory named `.git` is skipped. Each
+`SKILL.md` is read once, and the size check, the digest and the request use those bytes.
+
+Why so strict: one `PATH` and no link make the walk a tree. Each directory is reached once, by
+one path, so there is nothing to deduplicate, no second boundary to check, and no order in
+which to walk the directories that could change a count; a file's skill folder follows from its
+path. Skipping `.git` by name is then enough, because no link can lead back into it. Following
+links, or taking several `PATH`s, would need a check for each way two paths can reach one place:
+a link back into `.git`, a narrower `PATH` inside a broader one, a support directory reached
+before its skill. A tree that holds links can still be judged: copy it without links, as
+`cp -rL` does, to a directory under the trusted root, and judge the copy.
 
 ### What the judge reads
 
@@ -487,10 +493,12 @@ eligible contents it holds. Retries are extra HTTP requests, capped by `--max-re
 
 The CI tests use the layer's local server and fake adapter, and never reach a provider:
 
-- Trust, each with the key variable unset, so the check must come first: a `PATH` that is a
-  link, a `PATH` below a linked directory, a `SKILL.md` that links to a sibling skill's file, a
-  link out of a `PATH`, an unlistable directory, and `--out` or `--log` inside the trusted root
-  but outside every `PATH`. Each exits `2` with zero calls.
+- Trust, each with the key variable unset, so the check must come first: a second `PATH`, a
+  `PATH` that is a link, a `PATH` below a linked directory or reached through an alias of the
+  trusted root, a link below `PATH` wherever it leads (out of the trusted root, out of `PATH`,
+  inside `PATH`, a `SKILL.md` to another file, into `.git`), a `SKILL.md` that is a directory or
+  a FIFO, an unlistable directory, and `--out` or `--log` inside the trusted root but outside
+  `PATH`. Each exits `2` with zero calls.
 - A non-loopback endpoint without `--allow-remote` exits `2` before any key is loaded; a
   loopback one runs.
 - The skill text appears only in the user message, between tags that hold the nonce, which is

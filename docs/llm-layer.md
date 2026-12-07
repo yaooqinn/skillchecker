@@ -468,7 +468,8 @@ these exits `2`, and nothing is read or sent:
 
 - an arm root that resolves outside the trusted root;
 - an arm root with a symlink at any component below the trusted root, the arm directory
-  included, or one that reaches the trusted root through a symlink outside it. Components are
+  included, or at the component that reaches the trusted root, such as an alias of the trusted
+  root outside it, or one that leads below the trusted root from outside it. Components are
   taken as written, so `pr/../base` checks `pr`;
 - two arm roots that overlap: the resolved roots are equal, or one is inside the other.
 

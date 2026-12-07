@@ -8,9 +8,9 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
-- `skillchecker security --judge` (preview): one model judges whether each `SKILL.md` under the
-  given paths is malicious or benign, with the trust rules, run directory and resume of `eval
-  trigger`. It judges `SKILL.md` only, up to 64 KiB, sends it between tags that hold a nonce
+- `skillchecker security --judge` (preview): one model judges whether each `SKILL.md` under one
+  directory is malicious or benign, with the trust rules, run directory and resume of `eval
+  trigger`. Nothing below the directory, or on its path from the trusted root, may be a link. It judges `SKILL.md` only, up to 64 KiB, sends it between tags that hold a nonce
   drawn for each call, and reads only an exact `{"verdict": ...}` reply; anything else is
   `unknown`. An endpoint whose host is not loopback needs `--allow-remote`. It exits `0`
   whatever the verdicts are; `lint`, the Action and the Azure template never run it. The judge
@@ -18,6 +18,9 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- `eval trigger` refuses an arm root reached through a symlink to the trusted root itself, such
+  as an alias of the checkout outside it; only links below the trusted root, or leading below
+  it, were refused.
 - A reply parser that raises is now a protocol error with fixed text, so its message cannot
   carry reply text past the output's key check; a prompt that cannot be built stops the run
   like a failed call. No shipped parser or prompt raised.

@@ -187,15 +187,16 @@ def trusted_root(given: Path | None) -> str:
 
 
 def link_below(path: Path, root: str) -> str | None:
-    """The first component of `path` that is a symlink below `root`, or that leads into `root`
-    from outside it. Components are taken as written, so `pr/../base` checks `pr`."""
+    """The first component of `path` that is a symlink at or below `root`, such as an alias of
+    `root` outside it, or that leads below `root` from outside it. Components are taken as
+    written, so `pr/../base` checks `pr`."""
     walked, below = Path(), False
     for part in (Path.cwd() / path).parts:
         walked /= part
         real = os.path.realpath(walked)
-        if os.path.islink(walked) if below else (real != root and inside(real, root)):
-            return str(walked)
         below = below or real == root
+        if os.path.islink(walked) if below else inside(real, root):
+            return str(walked)
     return None
 
 

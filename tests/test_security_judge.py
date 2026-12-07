@@ -192,24 +192,80 @@ def test_a_path_outside_the_trusted_root_exits_2(ws, capsys, monkeypatch, tmp_pa
 
 
 @needs_symlinks
-def test_a_skill_md_that_links_to_a_sibling_skills_file_exits_2(ws, capsys, monkeypatch):
+def test_a_path_reached_through_an_alias_of_the_trusted_root_exits_2(ws, capsys, monkeypatch,
+                                                                     tmp_path):
     _unset_key(monkeypatch)
-    (ws.skills / "good" / "SKILL.md").unlink()
-    (ws.skills / "good" / "SKILL.md").symlink_to("../evil/SKILL.md")
-    err = _refused(ws, capsys)
-    assert "pr/skills/good/SKILL.md: its real path is not in the folder it was found in" in err
+    (tmp_path / "alias").symlink_to(ws.root, target_is_directory=True)
+    err = _refused(ws, capsys, paths=(str(tmp_path / "alias" / "pr" / "skills"),))
+    assert f"{tmp_path / 'alias'} is a symlink" in err
+
+
+def test_more_than_one_path_exits_2(ws, capsys, monkeypatch):
+    _unset_key(monkeypatch)
+    err = _refused(ws, capsys, paths=(str(ws.skills), str(ws.skills / "evil")))
+    assert "exactly one PATH" in err
+
+
+# Each link below PATH, wherever it leads: out of the trusted root, out of PATH, inside PATH, to
+# another skill's SKILL.md or into the checkout's Git metadata.
+LINKS = {
+    "out of the trusted root": ("good/notes", "../../../../outside", True),
+    "out of PATH, to a file": ("good/notes", "../../../base/secret.md", False),
+    "out of PATH, to a directory": ("good/notes", "../../../base/secrets", True),
+    "inside PATH, to a directory": ("aliases/evil", "../evil", True),
+    "inside PATH, to a file": ("good/notes.md", "../evil/references/notes.md", False),
+    "a SKILL.md, to a sibling skill's": ("good/SKILL.md", "../evil/SKILL.md", False),
+    "a SKILL.md, to a file in its folder": ("good/SKILL.md", "notes.md", False),
+    "into the Git metadata": ("good/meta", "../../../.git", True),
+}
 
 
 @needs_symlinks
-@pytest.mark.parametrize("target", ["file", "directory"])
-def test_a_link_out_of_a_path_exits_2(ws, capsys, monkeypatch, target):
+@pytest.mark.parametrize("where", LINKS)
+def test_a_link_below_the_path_exits_2_and_names_it(ws, capsys, monkeypatch, tmp_path, where):
     _unset_key(monkeypatch)
-    # Inside the trusted root, but outside the PATH.
-    outside = ws.root / "base" / ("secret.md" if target == "file" else "secrets")
-    write_tree(ws.root / "base", {"secret.md": "secret\n", "secrets/key.md": "secret\n"})
-    (ws.skills / "good" / "notes").symlink_to(outside, target_is_directory=target == "directory")
+    write_tree(tmp_path, {"outside/SKILL.md": skill("outside")})
+    write_tree(ws.root, {"base/secret.md": "secret\n", "base/secrets/key.md": "secret\n",
+                         ".git/hooks/SKILL.md": skill("hook"), "pr/skills/good/notes.md": "n\n"})
+    rel, target, is_dir = LINKS[where]
+    (ws.skills / rel).parent.mkdir(parents=True, exist_ok=True)
+    (ws.skills / rel).unlink(missing_ok=True)
+    (ws.skills / rel).symlink_to(target, target_is_directory=is_dir)
+    assert (ws.skills / rel).exists()  # the link resolves
     err = _refused(ws, capsys)
-    assert f"pr/skills/good/notes: the link leads out of {ws.skills}" in err
+    assert f"pr/skills/{rel} is a symlink" in err
+
+
+@pytest.mark.parametrize("kind", ["directory", "fifo"])
+def test_a_skill_md_that_is_not_a_regular_file_exits_2(ws, capsys, monkeypatch, kind):
+    _unset_key(monkeypatch)
+    odd = ws.skills / "odd" / "SKILL.md"
+    if kind == "directory":
+        write_tree(odd, {"SKILL.md": skill("inner")})
+    elif hasattr(os, "mkfifo"):
+        odd.parent.mkdir()
+        os.mkfifo(odd)
+    else:
+        pytest.skip("Windows has no FIFOs")
+    err = _refused(ws, capsys)
+    assert "pr/skills/odd/SKILL.md: cannot be read: not a regular file" in err
+
+
+def test_each_file_counts_for_the_nearest_folder_above_it_that_holds_a_skill_md(ws, capsys):
+    write_tree(ws.skills, {
+        "0_common/shared.sh": "x\n",  # in no skill folder, and walked before every skill
+        "outer/SKILL.md": skill("outer"), "outer/0/a": "x\n", "outer/z/b": "x\n",
+        "outer/inner/SKILL.md": skill("inner"), "outer/inner/c": "x\n",
+        "outer/inner/deep/d": "x\n", "outer/inner/deep/e": "x\n",
+        "outer/.git/config": "x\n", ".git/hooks/SKILL.md": skill("hook")})  # skipped by name
+    with judge_server() as server:
+        code, _, err = run(capsys, ws.argv(server.url, "--format", "json"))
+    assert code == 0, err
+    doc = report(ws)
+    assert {s["path"]: s["files_not_judged"] for s in doc["skills"]} == {
+        "pr/skills/evil/SKILL.md": 2, "pr/skills/good/SKILL.md": 0,
+        "pr/skills/outer/SKILL.md": 2, "pr/skills/outer/inner/SKILL.md": 3}
+    assert doc["totals"]["files_not_judged"] == 7
 
 
 @pytest.mark.parametrize("kind", ["missing", "file"])
