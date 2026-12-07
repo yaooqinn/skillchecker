@@ -179,10 +179,13 @@ starting with a digit; the URL's host is a DNS name of `a-z`, `0-9`, `-` and `_`
 address with no zone, and is lower-cased once: that one form is checked, sent (in the request
 and in a proxy's `CONNECT`) and named. A key typed into one of these by mistake is refused
 without being quoted. A key can fit the shape of a `NAME` (lower case) or a `VAR` (upper case),
-so no error or repr shows either: the adapter's setup errors name neither (such as "the key
-variable is not set"), the command line names the endpoint by its position ("endpoint 2: the
-key variable is not set"), and the repr of an endpoint or a client shows its wire and host. A `NAME`, model name or host that holds a loaded key, in any case, is an error before any
-connection. There is no default model. A run with no `--router` exits `2`.
+so no error or repr shows either: the command line names the endpoint by its position
+("endpoint 2: the key variable is not set"), and the repr of an endpoint or a client shows its
+wire and host. A `NAME`, model name, URL or `ANTHROPIC_WORKSPACE_ID` that holds a loaded key,
+in any case, is an error when the client is set up, and again before each attempt is logged
+and sent, against every key loaded by then: a key that another endpoint loads later, typed
+here as the model, is never logged or sent. There is no default model. A run with no
+`--router` exits `2`.
 
 There is no `eval` section in `.skillchecker.yaml`, and `eval` reads no config file. In a pull
 request the config would come from the author, who could switch routers, raise the call count
@@ -241,10 +244,14 @@ or relax the bar.
   (see [Retries](#retries-deadlines-and-budget)), and the message would not quote it. A status
   line or header that breaks HTTP or `http.client`'s limits (a line over 64 KiB, over 100
   headers) is a protocol error. So is bad framing, which `http.client` would read as a body
-  that ends at the close or as a connection cut short: a `Content-Length` that is not one
-  whole number (or two that differ), a `Content-Length` with a `Transfer-Encoding`, checked
-  before the body is read; and a complete chunk-size line that is not hexadecimal. A
-  connection that closes before a chunk or a chunk-size line ends is a connection error.
+  that ends at the close or as a connection cut short. Checked before the body is read: a
+  `Content-Length` that is not one whole number (or two that differ), or that `http.client`
+  did not take as the length (its `int()` refuses one past the digit limit, 4300 by default,
+  and it then reads to the close); a `Transfer-Encoding` other than one field holding exactly
+  `chunked` (`http.client` reads only the first field, and any other value to the close); and
+  both together. Checked as the body is read: a complete chunk-size line that is not
+  hexadecimal or does not end in CRLF, and chunk data not followed by CRLF. A connection that closes before a
+  chunk, its CRLF or a chunk-size line ends is a connection error.
 
 Our own CPython 3.14.3 run against a local `http.server` pair and `self-signed.badssl.com`
 confirmed the redirect, proxy and TLS rules: the subclass opener raised `HTTPError 302` and
