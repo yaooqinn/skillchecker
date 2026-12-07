@@ -702,12 +702,17 @@ def _head_then_wait(head: bytes):
     return serve
 
 
+# Python 3.10 before 3.10.7 has no digit limit for int().
+HAS_DIGIT_LIMIT = hasattr(sys, "set_int_max_str_digits")
+
+
 @pytest.fixture
 def default_int_digit_limit():
     """int()'s digit limit is a process-wide setting (PYTHONINTMAXSTRDIGITS); a case above
     assumes the default."""
-    if not hasattr(sys, "set_int_max_str_digits"):  # Python 3.10 before 3.10.7: no limit
-        pytest.skip("this Python's int() has no digit limit")
+    if not HAS_DIGIT_LIMIT:
+        yield
+        return
     before = sys.get_int_max_str_digits()
     sys.set_int_max_str_digits(sys.int_info.default_max_str_digits)
     yield
@@ -715,7 +720,9 @@ def default_int_digit_limit():
 
 
 @pytest.mark.parametrize("wire", list(Wire))
-@pytest.mark.parametrize("framing", sorted(FRAMING))
+@pytest.mark.parametrize("framing", [pytest.param(name, marks=pytest.mark.skipif(
+    name == "length-past-int-digits" and not HAS_DIGIT_LIMIT,
+    reason="this Python's int() has no digit limit")) for name in sorted(FRAMING)])
 def test_a_reply_with_bad_framing_headers_is_a_protocol_error_before_its_body_is_read(
         monkeypatch, wire, framing, default_int_digit_limit):
     attempts = Attempts()
@@ -780,6 +787,17 @@ def test_the_call_deadline_bounds_the_whole_attempt_by_wall_clock(monkeypatch, s
                  call_deadline=1.0, timeout=5)
     assert time.monotonic() - started < 3.5
     assert (attempts.sent, waits) == (2, [1])
+
+
+def test_a_socket_timeout_shorter_than_the_time_left_is_not_the_deadline(monkeypatch,
+                                                                         socket_waits):
+    # The read was given the per-operation timeout, not the time left before the deadline, so
+    # its timeout is a connection error, also when the wait ends early.
+    with RawServer(_head_then_wait(b"")) as server:
+        with pytest.raises(TransportError) as err:
+            call(server.url + "/v1", monkeypatch, retries=0, call_deadline=5, timeout=0.05)
+    assert "connection error: TimeoutError" in str(err.value)
+    assert "deadline" not in str(err.value)
 
 
 @pytest.mark.parametrize("head, match", [

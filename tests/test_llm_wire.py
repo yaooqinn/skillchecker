@@ -144,8 +144,6 @@ def test_an_answer_is_parsed_with_usage_and_the_returned_model(monkeypatch, fixt
     ({}, 20),
 ], ids=["both", "one-null", "absent"])
 def test_anthropic_prompt_tokens_include_cache_tokens(monkeypatch, cache, prompt):
-    # The Messages reference: total input tokens are the sum of input_tokens,
-    # cache_creation_input_tokens and cache_read_input_tokens.
     envelope = recorded("anthropic/answer")
     envelope["usage"] = {"input_tokens": 20, "output_tokens": 7, **cache}
     outcome, _ = call_with(Wire.ANTHROPIC, Reply(body=envelope), monkeypatch)
