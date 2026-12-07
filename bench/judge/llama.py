@@ -32,7 +32,14 @@ import urllib.request
 from pathlib import Path
 
 HOST = "127.0.0.1"
-CTX_SIZE = 65536
+# The context holds the largest eligible call, so the server refuses none for its size: at most
+# one token per byte of the prompt (Gemma's tokenizer falls back to bytes), and the output cap.
+# README.md, "The context size", has the arithmetic; measure.py checks it before each run.
+CTX_SIZE = 67584
+# The chat template's markup around the system and user text, 88 bytes in Gemma 4's template
+# (SHA-256 6a1015c47ccfcfa67c3b772385bccee357a4d37c3cda37bd202e9047f391ab82), and one token for a
+# BOS the server may add again.
+TEMPLATE_TOKENS = 89
 # The model name replies return: the server's default is the model's path on this host.
 ALIAS = "gemma-4-26b-a4b"
 
@@ -73,7 +80,6 @@ def _healthy(url: str) -> bool:
 
 def start(binary: Path, model: Path, model_sha256: str, port: int, threads: int, record: Path,
           log: Path, wait: float = 600.0) -> dict:
-    """Start the server and write its record; returns the record."""
     binary, model = Path(os.path.abspath(binary)), Path(os.path.realpath(model))
     got = sha256_file(model)
     if got != model_sha256:
@@ -96,17 +102,26 @@ def start(binary: Path, model: Path, model_sha256: str, port: int, threads: int,
     with log.open("ab") as out:
         proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=out,
                                 stderr=subprocess.STDOUT, start_new_session=True)
-    until = time.monotonic() + wait
-    while not _healthy(url):
-        if proc.poll() is not None:
-            raise LlamaError(f"llama-server exited with {proc.returncode}; see {log}")
-        if time.monotonic() > until:
-            proc.terminate()
-            raise LlamaError(f"llama-server did not answer /health in {wait:g} s; see {log}")
-        time.sleep(0.5)
-    doc = {"url": url, "pid": proc.pid, "argv": argv, "version": version}
-    doc["identity"] = _identity(doc)
-    record.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+    # Until the record is written, nothing else can stop the server: any failure stops it here.
+    try:
+        until = time.monotonic() + wait
+        while not _healthy(url):
+            if proc.poll() is not None:
+                raise LlamaError(f"llama-server exited with {proc.returncode}; see {log}")
+            if time.monotonic() > until:
+                raise LlamaError(f"llama-server did not answer /health in {wait:g} s; see {log}")
+            time.sleep(0.5)
+        doc = {"url": url, "pid": proc.pid, "argv": argv, "version": version}
+        doc["identity"] = _identity(doc)
+        record.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+    except BaseException:
+        proc.terminate()
+        try:
+            proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        raise
     return doc
 
 

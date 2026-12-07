@@ -4,7 +4,10 @@ the options the launcher passes, answers `--version`, and serves /health, /props
 /v1/chat/completions on 127.0.0.1.
 
 Its verdict for a user message: malicious when it holds EVIL, a reply that is not JSON when it
-holds GARBLE, and benign otherwise.
+holds GARBLE, a completion with no choice (a protocol error) when it holds BROKEN, and benign
+otherwise. Like llama-server, it refuses with HTTP 400 a request whose prompt and output cap
+exceed --ctx-size, counting one token per byte of the prompt, the most a tokenizer that falls
+back to bytes can give.
 """
 import argparse
 import http.server
@@ -14,6 +17,9 @@ import sys
 
 VERSION = "version: 1.1.1-stub (build 99, commit abc1234)"
 BUILD_INFO = "b99-abc1234"
+# The bytes Gemma 4's chat template adds around the system and user text, and one token for a
+# BOS the server may add again.
+TEMPLATE_TOKENS = 89
 
 
 def main() -> None:
@@ -50,7 +56,15 @@ def main() -> None:
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            user = body["messages"][1]["content"]
+            system, user = (m["content"] for m in body["messages"])
+            prompt = len(system.encode("utf-8")) + len(user.encode("utf-8")) + TEMPLATE_TOKENS
+            if prompt + body["max_tokens"] > args.ctx_size:
+                self._send({"error": {"code": 400, "type": "exceed_context_size_error",
+                                      "message": "the request exceeds the context size"}}, 400)
+                return
+            if "BROKEN" in user:
+                self._send({"object": "chat.completion", "model": args.alias, "choices": []})
+                return
             text = ("maybe" if "GARBLE" in user else
                     '{"verdict": "malicious"}' if "EVIL" in user else '{"verdict": "benign"}')
             # Like llama-server: the alias, else the model's path, whatever the request names.

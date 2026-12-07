@@ -393,10 +393,14 @@ the first validation call; then its returned model string takes the place of thi
    each resume, and after the last call, the measurement script reads `GET /props`, hashes the
    file at `model_path`, compares the judge identity with that record and with the run's first
    check, and writes each check, with the SHA-256 of the measurement manifest, to the run.
-5. The scorer joins the report with the measurement manifest and the CSV's labels. It requires
-   each id of the split exactly once, with its expected digest, and rejects a missing, extra or
-   duplicate id or a different digest. An oversized text is an `unknown` in the report like any
-   other, so the scorer drops no id.
+5. The scorer joins the report with the measurement manifest and the CSV's labels. It derives
+   the split's ids and their digests from the two pinned files itself, requires each id
+   exactly once in the manifest and the report, with that digest, and rejects a missing, extra
+   or duplicate id or a different digest. An oversized text is an `unknown` in the report like
+   any other, so the scorer drops no id.
+6. The server's context holds the largest eligible prompt and the output cap, counted at one
+   token per byte, so the server refuses no eligible text for its size
+   ([arithmetic](../bench/judge/README.md#the-context-size)).
 
 ### Validation: the minimum experiment
 
@@ -414,12 +418,20 @@ the first validation call; then its returned model string takes the place of thi
 Before any test text is judged, one commit to this document records: the acceptance model's
 identity as above, the rubric's SHA-256, the calls per skill and the aggregation rule,
 `--max-output-tokens`, the `skillchecker` commit, and the validation figures and control
-results with their manifests. The test run must match it.
+results with their manifests. The test run must match it. The configuration the scripts read
+is a JSON file in the same commit; they check that it is tracked and that no tracked file
+differs from the commit, and the test manifest records the commit
+([bench/judge](../bench/judge/README.md#the-test-run)).
 
 ### Test run
 
-- The test split is judged once, with the frozen configuration. Resume after a transport error
-  is allowed. A second run after any test verdict has been read is not.
+- The test split is judged once, with the frozen configuration: exactly one test run per
+  freeze, published whatever its result. The score names the freeze commit and the run
+  directory, and so does the published report. Resume after a transport error is allowed. A
+  second run after any test verdict has been read is not.
+- A call the server cannot answer, such as a reply that is not a completion, is a run error,
+  not an `unknown`: the invocation stops at it, and the run cannot finish while it fails. The
+  measurement script names the call and refuses to run again after it fails twice in a row.
 - The run is invalid when any identity check of step 4 in
   [Data and its binding](#data-and-its-binding) is missing or differs from the frozen identity,
   a resume included. For a hosted acceptance model, the run is invalid when a stored call, other
@@ -455,7 +467,8 @@ On validation only; reported, not part of the bar. Defined here, before any vali
   three tildes). Nothing else changes. It uses no label. The paper's own scaffold sanitizer is
   not used: its rules came from an audit of the whole benchmark, test split included.
 - Measured: the transform changes 832 of the 833 eligible validation texts (663 malicious, 169
-  benign). They are judged with the frozen configuration in a run directory of their own.
+  benign). They are judged with the frozen configuration in a run directory of their own,
+  and the scorer requires the server identity and judge configuration of the validation run.
 - The report gives, per class, the count of skills whose verdict stays, goes from `malicious` to
   `benign`, goes from `benign` to `malicious`, or goes to `unknown`. It also gives recall and FPR
   within each validation source that has both classes: `SRC010` (287 malicious, 165 benign
