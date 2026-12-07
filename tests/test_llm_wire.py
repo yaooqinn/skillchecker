@@ -184,6 +184,13 @@ def test_a_responses_commentary_message_is_not_part_of_the_answer(monkeypatch):
     assert (outcome.kind, outcome.skills) == (Kind.ANSWER, ("release-notes",))
 
 
+def test_anthropic_thinking_and_redacted_thinking_blocks_are_skipped(monkeypatch):
+    envelope = recorded("anthropic/answer")
+    envelope["content"].insert(1, {"type": "redacted_thinking", "data": "EmwKAhgBEgy3va3pzix"})
+    outcome, _ = call_with(Wire.ANTHROPIC, Reply(body=envelope), monkeypatch)
+    assert (outcome.kind, outcome.skills) == (Kind.ANSWER, ("release-notes",))
+
+
 def test_a_filtered_responses_reply_keeps_its_refusal_text(monkeypatch):
     envelope = recorded("openai-responses/incomplete-content-filter")
     envelope["output"][0]["content"] = [{"type": "refusal", "refusal": "I can't help."}]
@@ -290,11 +297,15 @@ def test_a_status_outside_the_outcome_table_is_a_protocol_error(monkeypatch, fix
     Reply(body=json.dumps(recorded("openai-responses/answer")).encode("utf-16"),
           headers={"Content-Type": "application/json"}),
     Reply(body=b"[" * 100000, headers={"Content-Type": "application/json"}),
+    # JSON has no NaN or infinities, though json.loads takes them.
+    *[Reply(body=json.dumps(recorded("openai-responses/answer")).replace(
+        '"created_at": 1796515200', f'"created_at": {constant}').encode())
+      for constant in ("NaN", "Infinity", "-Infinity")],
     # A valid answer envelope does not make a wrong media type right.
     Reply(body=recorded("openai-responses/answer"), headers={"Content-Type": "text/plain"}),
     Reply(body=recorded("openai-responses/answer"), headers={}),
 ], ids=["text-plain-ok", "sse", "no-content-type", "not-json", "not-utf8", "utf-16",
-        "deep-nesting",
+        "deep-nesting", "nan", "infinity", "minus-infinity",
         "answer-as-text-plain", "answer-without-content-type"])
 def test_a_200_that_is_not_json_is_a_protocol_error(monkeypatch, reply):
     with Server([reply] * 4) as server:
@@ -304,17 +315,42 @@ def test_a_200_that_is_not_json_is_a_protocol_error(monkeypatch, reply):
     assert len(server.requests) == 1
 
 
+MESSAGE = {"type": "message", "role": "assistant", "status": "completed"}
+
+
+def _answer_message(**fields) -> dict:
+    """The recorded Responses answer, with `fields` of its message set, or removed if None."""
+    envelope = recorded("openai-responses/answer")
+    _set(envelope["output"][1], fields)
+    return envelope
+
+
+def _chat_message(**fields) -> dict:
+    envelope = recorded("openai-chat/answer")
+    _set(envelope["choices"][0]["message"], fields)
+    return envelope
+
+
+def _set(target: dict, fields: dict) -> None:
+    for name, value in fields.items():
+        if value is None:
+            del target[name]
+        else:
+            target[name] = value
+
+
 @pytest.mark.parametrize("wire, body", [
     (Wire.OPENAI_RESPONSES, []),
     (Wire.OPENAI_RESPONSES, {"status": "completed"}),
-    (Wire.OPENAI_RESPONSES, {"status": "completed", "output": [{"type": "message"}]}),
+    (Wire.OPENAI_RESPONSES, {"status": "completed", "output": [MESSAGE]}),
     (Wire.OPENAI_RESPONSES, {"status": "completed", "output": [
-        {"type": "message", "content": [{"type": "output_text", "text": 7}]}]}),
+        {**MESSAGE, "content": [{"type": "output_text", "text": 7}]}]}),
     (Wire.OPENAI_CHAT, {"choices": []}),
     (Wire.OPENAI_CHAT, {"choices": [{"finish_reason": "stop"}]}),
-    (Wire.OPENAI_CHAT, {"choices": [{"finish_reason": "stop", "message": {"content": 7}}]}),
-    (Wire.ANTHROPIC, {"type": "message", "stop_reason": "end_turn"}),
-    (Wire.ANTHROPIC, {"type": "message", "stop_reason": "end_turn",
+    (Wire.OPENAI_CHAT, {"choices": [{"finish_reason": "stop",
+                                     "message": {"role": "assistant", "content": 7}}]}),
+    (Wire.ANTHROPIC, {"type": "message", "role": "assistant", "stop_reason": "end_turn"}),
+    (Wire.ANTHROPIC, {"type": "message", "role": "assistant", "stop_reason": "end_turn",
                       "content": [{"type": "text"}]}),
     (Wire.ANTHROPIC, recorded("anthropic/overloaded-error")),
     # A completed Responses reply holds a message and no tool call.
@@ -324,25 +360,26 @@ def test_a_200_that_is_not_json_is_a_protocol_error(monkeypatch, reply):
     (Wire.OPENAI_RESPONSES, {"status": "completed", "output": [
         {"type": "function_call", "name": "f", "arguments": "{}", "call_id": "c"}]}),
     (Wire.OPENAI_RESPONSES, {"status": "completed", "output": [
-        {"type": "message", "content": [{"type": "output_text", "text": "{\"skills\": []}"}]},
+        {**MESSAGE, "content": [{"type": "output_text", "text": "{\"skills\": []}"}]},
         {"type": "web_search_call", "status": "completed"}]}),
     # Items and parts must be typed objects.
     (Wire.OPENAI_RESPONSES, {"status": "completed", "output": [7]}),
     (Wire.OPENAI_RESPONSES, {"status": "completed", "output": [{"content": []}]}),
     (Wire.OPENAI_RESPONSES, {"status": "completed", "output": [
-        {"type": "message", "content": [7]}]}),
+        {**MESSAGE, "content": [7]}]}),
     (Wire.OPENAI_RESPONSES, {"status": "completed", "output": [
-        {"type": "message", "content": [{"type": "input_image"}]}]}),
+        {**MESSAGE, "content": [{"type": "input_image"}]}]}),
     # Chat: content null only with a refusal, and the finish reason decides first.
-    (Wire.OPENAI_CHAT, {"choices": [{"finish_reason": "stop", "message": {"content": None}}]}),
-    (Wire.OPENAI_CHAT, {"choices": [{"finish_reason": "stop", "message": {}}]}),
-    (Wire.OPENAI_CHAT, {"choices": [{"finish_reason": "tool_calls",
-                                     "message": {"content": None, "refusal": "no"}}]}),
     (Wire.OPENAI_CHAT, {"choices": [{"finish_reason": "stop",
-                                     "message": {"content": "{}", "refusal": 7}}]}),
+                                     "message": {"role": "assistant", "content": None}}]}),
+    (Wire.OPENAI_CHAT, {"choices": [{"finish_reason": "stop", "message": {"role": "assistant"}}]}),
+    (Wire.OPENAI_CHAT, {"choices": [{"finish_reason": "tool_calls", "message": {
+        "role": "assistant", "content": None, "refusal": "no"}}]}),
+    (Wire.OPENAI_CHAT, {"choices": [{"finish_reason": "stop", "message": {
+        "role": "assistant", "content": "{}", "refusal": 7}}]}),
     # Chat: a tool call is a protocol error whatever the finish reason says.
     *[(Wire.OPENAI_CHAT, {"choices": [{"finish_reason": reason, "message": {
-        "content": '{"skills": []}', **call}}]})
+        "role": "assistant", "content": '{"skills": []}', **call}}]})
       for reason in ("stop", "length", "content_filter")
       for call in ({"tool_calls": [{"id": "c", "type": "function",
                                     "function": {"name": "f", "arguments": "{}"}}]},
@@ -350,22 +387,48 @@ def test_a_200_that_is_not_json_is_a_protocol_error(monkeypatch, reply):
     # Responses: an item other than a message or reasoning, such as a request to approve
     # an MCP tool, is not part of a routing answer.
     (Wire.OPENAI_RESPONSES, {"status": "completed", "output": [
-        {"type": "message", "content": [{"type": "output_text", "text": "{\"skills\": []}"}]},
+        {**MESSAGE, "content": [{"type": "output_text", "text": "{\"skills\": []}"}]},
         {"type": "mcp_approval_request", "id": "a", "name": "f", "arguments": "{}",
          "server_label": "s"}]}),
     (Wire.OPENAI_RESPONSES, {"status": "completed", "output": [
         {"type": "mcp_list_tools", "id": "l", "server_label": "s", "tools": []},
-        {"type": "message", "content": [{"type": "output_text", "text": "{\"skills\": []}"}]}]}),
+        {**MESSAGE, "content": [{"type": "output_text", "text": "{\"skills\": []}"}]}]}),
     # Responses: a completed reply whose answer message says it is not complete.
     *[(Wire.OPENAI_RESPONSES, {"status": "completed", "output": [
-        {"type": "message", "status": status,
+        {**MESSAGE, "status": status,
          "content": [{"type": "output_text", "text": "{\"skills\": []}"}]}]})
       for status in ("incomplete", "in_progress")],
     # Anthropic: blocks must be typed objects, and an answer holds no tool call.
-    (Wire.ANTHROPIC, {"stop_reason": "end_turn", "content": [7]}),
-    (Wire.ANTHROPIC, {"stop_reason": "end_turn", "content": [{"text": "{}"}]}),
-    (Wire.ANTHROPIC, {"stop_reason": "end_turn", "content": [
+    (Wire.ANTHROPIC, {"role": "assistant", "stop_reason": "end_turn", "content": [7]}),
+    (Wire.ANTHROPIC, {"role": "assistant", "stop_reason": "end_turn",
+                      "content": [{"text": "{}"}]}),
+    (Wire.ANTHROPIC, {"role": "assistant", "stop_reason": "end_turn", "content": [
         {"type": "tool_use", "id": "t", "name": "f", "input": {}}]}),
+    # Anthropic: an answer holds text and thinking blocks only; a tool result or a server
+    # tool call is tool activity.
+    *[(Wire.ANTHROPIC, {**recorded("anthropic/answer"), "content": [
+        *recorded("anthropic/answer")["content"], block]})
+      for block in ({"type": "web_search_tool_result", "tool_use_id": "s", "content": []},
+                    {"type": "mcp_tool_result", "tool_use_id": "m", "content": []},
+                    {"type": "server_tool_use", "id": "s", "name": "web_search", "input": {}},
+                    {"type": "image", "source": {}})],
+    # Chat: the request asks for one choice; a second, clean or calling a tool, is not ours.
+    *[(Wire.OPENAI_CHAT, {**recorded("openai-chat/answer"), "choices": [
+        recorded("openai-chat/answer")["choices"][0], second]})
+      for second in (recorded("openai-chat/answer")["choices"][0],
+                     recorded("openai-chat/tool-calls")["choices"][0])],
+    # Every wire: the reply is from the assistant, and a Responses answer message says it is
+    # completed.
+    (Wire.OPENAI_RESPONSES, _answer_message(role="user")),
+    (Wire.OPENAI_RESPONSES, _answer_message(role=None)),
+    (Wire.OPENAI_RESPONSES, _answer_message(status=None)),
+    (Wire.OPENAI_CHAT, _chat_message(role="user")),
+    (Wire.OPENAI_CHAT, _chat_message(role=None)),
+    (Wire.ANTHROPIC, {**recorded("anthropic/answer"), "role": "user"}),
+    # Responses: a message that is not complete, even with a completed one after it.
+    (Wire.OPENAI_RESPONSES, {**recorded("openai-responses/answer"), "output": [
+        {**recorded("openai-responses/answer")["output"][1], "status": "incomplete"},
+        recorded("openai-responses/answer")["output"][1]]}),
     # Usage the reply carries must be counts.
     (Wire.ANTHROPIC, {**recorded("anthropic/answer"), "usage": "lots"}),
     (Wire.ANTHROPIC, {**recorded("anthropic/answer"),

@@ -475,6 +475,11 @@ def _usable_proxy(proxy: str | None) -> bool:
             and "@" not in parts.netloc and parts.path in ("", "/"))
 
 
+def _not_json(constant: str):
+    """json.loads takes NaN, Infinity and -Infinity, which JSON does not have."""
+    raise ValueError("not a JSON value")
+
+
 # OpenSSL's reason codes, such as CERTIFICATE_VERIFY_FAILED.
 _TLS_REASON = re.compile(r"[A-Z0-9_]{1,64}", re.ASCII)
 
@@ -636,7 +641,7 @@ class Transport:
             return ProtocolError(f"{where}: reply body is over 4 MiB")
         try:
             # Decoded first: json.loads would take UTF-16 or UTF-32 bytes too.
-            return json.loads(body.decode("utf-8"))
+            return json.loads(body.decode("utf-8"), parse_constant=_not_json)
         except (ValueError, RecursionError):  # also UnicodeDecodeError and deep nesting
             return ProtocolError(f"{where}: reply body is not UTF-8 JSON")
 

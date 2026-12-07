@@ -192,8 +192,8 @@ def _responses_text(env: dict) -> tuple[int, bool, str | None, str]:
     """(message items, whether one has a status other than completed, refusal text or None,
     joined output_text) over every output item of type message that is not intermediate
     commentary (phase "commentary"). Reasoning items are skipped. Any other item, such as a
-    tool call (function_call, web_search_call, ...) or a request to approve an MCP tool, is a
-    ProtocolError."""
+    tool call (function_call, web_search_call, ...) or a request to approve an MCP tool, or a
+    message not from the assistant, is a ProtocolError."""
     messages, unfinished, texts, refusals = 0, False, [], []
     for item in _field(env, "output", list):
         kind = _type(item)
@@ -201,10 +201,12 @@ def _responses_text(env: dict) -> tuple[int, bool, str | None, str]:
             continue
         if kind != "message":
             raise _unexpected("Responses output item type", kind)
+        if item.get("role") != "assistant":
+            raise ProtocolError("Responses reply holds a message not from the assistant")
         if item.get("phase") == "commentary":
             continue
         messages += 1
-        unfinished |= item.get("status") not in (None, "completed")
+        unfinished |= item.get("status") != "completed"
         for part in _field(item, "content", list):
             kind = _type(part)
             if kind == "output_text":
@@ -218,10 +220,13 @@ def _responses_text(env: dict) -> tuple[int, bool, str | None, str]:
 
 def _chat(env: dict) -> tuple[Kind, str]:
     choices = _field(env, "choices", list)
-    if not choices or not isinstance(choices[0], dict):
-        raise ProtocolError("chat reply has no choices")
+    # The request asks for one choice (n is 1 by default): any other count is not its reply.
+    if len(choices) != 1 or not isinstance(choices[0], dict):
+        raise ProtocolError("chat reply does not hold exactly one choice")
     choice = choices[0]
     message = _field(choice, "message", dict)
+    if message.get("role") != "assistant":
+        raise ProtocolError("chat reply message is not from the assistant")
     content = message.get("content")  # null when the model refused
     if content is not None and not isinstance(content, str):
         raise ProtocolError("chat reply content is not a string")
@@ -248,15 +253,19 @@ def _chat(env: dict) -> tuple[Kind, str]:
 
 
 def _anthropic(env: dict) -> tuple[Kind, str]:
+    if env.get("role") != "assistant":
+        raise ProtocolError("Messages reply is not from the assistant")
     reason = env.get("stop_reason")
     texts = []
     for block in _field(env, "content", list):
         kind = _type(block)
-        if kind.endswith("tool_use"):  # tool_use, server_tool_use
-            raise ProtocolError("Messages reply holds a tool call block")
         if kind == "text":
             texts.append(_field(block, "text", str))
-    text = "".join(texts)  # thinking, redacted_thinking and other blocks are skipped
+        elif kind not in ("thinking", "redacted_thinking"):
+            # Such as tool_use, server_tool_use or web_search_tool_result: tool activity, or
+            # content this request does not ask for.
+            raise _unexpected("Messages content block type", kind)
+    text = "".join(texts)  # thinking blocks are skipped
     if reason == "end_turn":
         return Kind.ANSWER, text
     if reason in ("max_tokens", "model_context_window_exceeded"):
