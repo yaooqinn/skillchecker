@@ -397,8 +397,10 @@ def _write(path: Path, text: str) -> None:
 
 
 def _append(path: Path, value: dict, keyring: Keyring) -> None:
-    """One line of scrubbed JSON, appended to `path`, made with mode 0600."""
+    """One line of scrubbed JSON, appended to `path`, which is made or set to mode 0600."""
     with open(os.open(path, _APPEND, 0o600), "a", encoding="utf-8", newline="\n") as f:
+        if os.name == "posix":  # the mode of os.open applies only to a file it creates
+            os.fchmod(f.fileno(), 0o600)
         f.write(json.dumps(_scrub(value, keyring), ensure_ascii=True) + "\n")
 
 

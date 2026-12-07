@@ -441,6 +441,17 @@ def test_run_files_are_private(world, capsys, tmp_path):
     assert stat.S_IMODE((world.out / "calls").stat().st_mode) == 0o700
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+def test_an_existing_log_is_made_private(world, capsys, tmp_path):
+    log = tmp_path / "trigger.log"
+    log.write_text("")
+    log.chmod(0o644)
+    with router(wins) as server:
+        code, _, err = run(capsys, world.argv(server.url, "--log", str(log)))
+    assert code == 0, err
+    assert stat.S_IMODE(log.stat().st_mode) == 0o600
+
+
 def test_the_log_holds_the_request_bodies(world, capsys, tmp_path):
     log = tmp_path / "trigger.log"
     with router(wins) as server:
