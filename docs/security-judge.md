@@ -332,8 +332,9 @@ prompt construction and typed results from storage and transport:
    text, so its message cannot carry the reply.
 
 `eval trigger`'s stored call names, record fields, log lines, manifest and resume stay the same,
-byte for byte. Its tests pass unchanged, and a new test resumes a run directory that 0.6.0
-wrote.
+byte for byte, and a test resumes a run directory that 0.6.0 wrote. Its report's accounting
+counts how each returned model compares with the configured one, where 0.6.0 listed the names
+([llm-layer.md](llm-layer.md#retries-deadlines-and-budget)).
 
 No new dependency. The measurement scripts need `pyarrow`; they live outside the package and are
 not part of CI.

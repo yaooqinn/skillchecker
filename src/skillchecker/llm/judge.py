@@ -110,7 +110,7 @@ class Skill:
 
 def _discover(path: Path, root: str) -> list[Skill]:
     """Each SKILL.md below PATH, read once, sorted by path."""
-    found: dict[str, bytes] = {}  # path: bytes
+    found: dict[str, bytes] = {}
     others: dict[str, int] = {}
     top = os.path.realpath(path)
     _walk(top, _shown(top, root), None, found, others)
