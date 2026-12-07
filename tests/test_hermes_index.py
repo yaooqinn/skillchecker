@@ -5,7 +5,8 @@ and are compared on every run. Tests that run Hermes's scanner or regenerate the
 need a git repository of Hermes that holds the pinned commit, named by SKILLCHECKER_HERMES_SRC;
 without it they are skipped (CI's hermes-scan job sets it). Regenerating, and reading YAML with
 Hermes's parser, also need an interpreter with Hermes's dependencies, named by
-SKILLCHECKER_HERMES_PYTHON.
+SKILLCHECKER_HERMES_PYTHON; when it is set, the scans run under it too, as the command runs them
+under --hermes-python.
 """
 import importlib.util
 import json
@@ -33,10 +34,10 @@ HERMES_PYTHON = os.environ.get("SKILLCHECKER_HERMES_PYTHON", "")
 PROFILE = Path(hermes_index.__file__).parent.parent / "data" / "hosts" / "hermes" / "profile.yaml"
 
 needs_hermes = pytest.mark.skipif(
-    not HERMES_SRC or sys.version_info < (3, 11),
-    reason="needs SKILLCHECKER_HERMES_SRC (a Hermes repository holding the pin) and Python 3.11+")
+    not HERMES_SRC or (not HERMES_PYTHON and sys.version_info < (3, 11)),
+    reason="needs SKILLCHECKER_HERMES_SRC (a Hermes repository holding the pin) and, below Python 3.11, "
+           "SKILLCHECKER_HERMES_PYTHON")
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
-needs_311 = pytest.mark.skipif(sys.version_info < (3, 11), reason="the scan needs Python 3.11+")
 
 
 # Prints what Hermes's YAML loader, exported to argv[1], reads from stdin, or the error's name.
@@ -91,9 +92,13 @@ def listed(root: Path, hidden: frozenset[str] = frozenset()) -> list[hermes_inde
         return hermes_index.read_skills(Scan(snap, {p: "dangerous" if p in hidden else "safe" for p in snap.files}))
 
 
-def scanned(root: Path, hermes: HermesSource) -> frozenset[str]:
+# The interpreter the scans run under: Hermes's own when it is set, as the command takes it.
+SCAN_PYTHON = HERMES_PYTHON or sys.executable
+
+
+def scanned(root: Path, hermes: HermesSource, python: str = SCAN_PYTHON) -> frozenset[str]:
     with hermes_index.snapshot(root) as snap:
-        return hermes_index.quarantined(snap, hermes).hidden
+        return hermes_index.quarantined(snap, hermes, python).hidden
 
 
 def test_the_port_and_the_golden_files_are_pinned_to_the_profile_commit():
@@ -493,7 +498,6 @@ def _scanner(verdict: str, before: str = "") -> str:
 
 
 @needs_git
-@needs_311
 def test_the_index_shows_the_tree_the_scan_read(tmp_path, monkeypatch):
     # The scanner writes a new skill and edits a listed one in the directory while it runs.
     root = make(tmp_path, _TWO)
@@ -503,13 +507,12 @@ def test_the_index_shows_the_tree_the_scan_read(tmp_path, monkeypatch):
         f"Path({str(late)!r}).parent.mkdir(exist_ok=True); Path({str(late)!r}).write_text({skill('late', 'L')!r}); "
         f"Path({str(ok)!r}).write_text({skill('ok', 'Edited while the scan ran')!r})"))
     with hermes_index.snapshot(root) as snap:
-        visible = hermes_index.read_skills(hermes_index.quarantined(snap, HermesSource.at_pin(src)))
+        visible = hermes_index.read_skills(hermes_index.quarantined(snap, HermesSource.at_pin(src), SCAN_PYTHON))
     assert late.exists()
     assert visible == [hermes_index.Skill("ok/SKILL.md", "ok", "ok", "A")]
 
 
 @needs_git
-@needs_311
 @pytest.mark.skipif(os.name == "nt", reason="no executable bit")
 def test_the_scan_sees_the_permission_bits(tmp_path, monkeypatch):
     # Hermes's scanner reports an executable file that is not a script.
@@ -521,7 +524,6 @@ def test_the_scan_sees_the_permission_bits(tmp_path, monkeypatch):
 
 
 @needs_git
-@needs_311
 def test_the_scan_reads_a_file_a_skill_links_to_elsewhere_in_the_tree(tmp_path, monkeypatch):
     root = make(tmp_path, {**_TWO, "shared/x.md": "shared", "ok/notes.md": Link("../shared/x.md")})
     src = _fake_hermes(tmp_path, monkeypatch, _scanner(
@@ -538,15 +540,41 @@ def test_a_file_that_is_not_regular_in_a_skill_folder_is_refused(tmp_path):
             pass
 
 
+@needs_git
 @pytest.mark.skipif(sys.version_info >= (3, 11), reason="checks the refusal below Python 3.11")
-def test_the_scan_needs_python_311(tmp_path):
-    root = make(tmp_path, {"a/SKILL.md": skill("a", "A")})
+def test_the_scan_needs_python_311(tmp_path, monkeypatch):
+    # The scanner at the pin imports datetime.UTC, new in Python 3.11.
+    src = _fake_hermes(tmp_path, monkeypatch, "from datetime import UTC\n" + _BY_NAME)
     with pytest.raises(HermesIndexError, match="3.11"):
-        scanned(root, HermesSource(tmp_path))
+        scanned(make(tmp_path, {"a/SKILL.md": skill("a", "A")}), HermesSource.at_pin(src), sys.executable)
 
 
 @needs_git
-@needs_311
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in interpreter is a shell script")
+def test_the_scan_runs_under_the_given_interpreter(tmp_path, monkeypatch):
+    ran, python = tmp_path / "python-ran", tmp_path / "python"
+    python.write_text(f'#!/bin/sh\necho ran >> "{ran}"\nexec "{sys.executable}" "$@"\n')
+    python.chmod(0o755)
+    src = _fake_hermes(tmp_path, monkeypatch, _BY_NAME)
+    assert scanned(make(tmp_path, _TWO), HermesSource.at_pin(src), str(python)) == {"bad/SKILL.md"}
+    assert ran.read_text() == "ran\n"
+
+
+@needs_git
+def test_an_interpreter_that_cannot_run_is_an_error(tmp_path, monkeypatch):
+    src = _fake_hermes(tmp_path, monkeypatch, _BY_NAME)
+    with pytest.raises(HermesIndexError, match="interpreter"):
+        scanned(make(tmp_path, _TWO), HermesSource.at_pin(src), str(tmp_path / "no-such-python"))
+
+
+@needs_hermes
+def test_the_pinned_scanner_version(tmp_path):
+    with HermesSource.at_pin(Path(HERMES_SRC)).exported(lambda path: path == "tools/skills_guard.py") as src:
+        guard = (src / "tools" / "skills_guard.py").read_text(encoding="utf-8")
+    assert f'\nSCANNER_VERSION = "{hermes_source.HERMES_SCANNER_VERSION}"\n' in guard
+
+
+@needs_git
 def test_the_scan_child_sees_no_environment_variable(tmp_path, monkeypatch):
     src = _fake_hermes(tmp_path, monkeypatch, (
         "import os\n"
@@ -561,7 +589,6 @@ def test_the_scan_child_sees_no_environment_variable(tmp_path, monkeypatch):
 
 
 @needs_git
-@needs_311
 @pytest.mark.parametrize("body", [
     "raise RuntimeError('broken scanner')\n",
     "def scan_skill_cached(path, source, cache_dir):\n    raise ValueError('scan failed')\n",
@@ -574,7 +601,6 @@ def test_a_scan_error_is_an_error(tmp_path, monkeypatch, body):
 
 
 @needs_git
-@needs_311
 def test_the_scan_runs_the_committed_code_not_the_working_tree(tmp_path, monkeypatch):
     src = _fake_hermes(tmp_path, monkeypatch, _BY_NAME)
     guard = src / "tools" / "skills_guard.py"
@@ -597,7 +623,6 @@ def _blob(src: Path, text: str) -> str:
 
 
 @needs_git
-@needs_311
 def test_the_scan_ignores_replacement_objects(tmp_path, monkeypatch):
     src = _fake_hermes(tmp_path, monkeypatch, _BY_NAME)
     all_safe = _blob(src, _BY_NAME.replace("'dangerous' if path.name == 'bad' else 'safe'", "'safe'"))
@@ -606,7 +631,6 @@ def test_the_scan_ignores_replacement_objects(tmp_path, monkeypatch):
 
 
 @needs_git
-@needs_311
 def test_an_object_whose_bytes_do_not_match_its_name_is_refused(tmp_path, monkeypatch):
     # Git does not hash an object it reads, so a stored object can hold other bytes than its
     # name says. The export hashes each object itself.
@@ -621,7 +645,6 @@ def test_an_object_whose_bytes_do_not_match_its_name_is_refused(tmp_path, monkey
 
 
 @needs_git
-@needs_311
 @pytest.mark.skipif(os.name == "nt", reason="the stand-in git is a shell script")
 def test_git_sees_no_key_and_no_repository_selection(tmp_path, monkeypatch):
     src = _fake_hermes(tmp_path, monkeypatch, _BY_NAME)
@@ -636,7 +659,6 @@ def test_git_sees_no_key_and_no_repository_selection(tmp_path, monkeypatch):
 
 
 @needs_git
-@needs_311
 @pytest.mark.skipif(os.name == "nt", reason="the helpers are shell commands")
 def test_git_runs_no_helper_the_repository_configures(tmp_path, monkeypatch):
     src = _fake_hermes(tmp_path, monkeypatch, _BY_NAME)
@@ -655,7 +677,8 @@ def test_git_runs_no_helper_the_repository_configures(tmp_path, monkeypatch):
 def test_the_index_from_hermes_scanner_matches_hermes(case, tmp_path):
     expected = golden(case)
     with hermes_index.snapshot(make(tmp_path, CASES[case])) as snap:
-        visible = hermes_index.read_skills(hermes_index.quarantined(snap, HermesSource.at_pin(Path(HERMES_SRC))))
+        visible = hermes_index.read_skills(hermes_index.quarantined(snap, HermesSource.at_pin(Path(HERMES_SRC)),
+                                                                    SCAN_PYTHON))
     assert [s.path for s in visible] == expected["project_files"]
     assert hermes_index.render_index(visible) == expected["prompt"]
 

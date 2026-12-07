@@ -383,6 +383,7 @@ reports apart from `input_tokens`.
 ```bash
 skillchecker eval trigger \
 	--host hermes --hermes-src "$RUNNER_TEMP/hermes" \
+	--hermes-python "$RUNNER_TEMP/hermes-python/bin/python" \
 	--trusted-root "$GITHUB_WORKSPACE" \
 	--baseline base/.agents/skills --candidate pr/.agents/skills \
 	--requests base/eval/requests.jsonl \
@@ -394,6 +395,7 @@ skillchecker eval trigger \
 |---|---|
 | `--host` | The host whose index is rendered. Only `hermes` in the first version. |
 | `--hermes-src` | A git repository of Hermes Agent that holds the pinned commit, for the quarantine scan. Required. |
+| `--hermes-python` | The Python interpreter the quarantine scan runs under: Python 3.11 or later, as the pinned Hermes needs. Required. |
 | `--trusted-root` | The directory both arm roots must resolve inside. Default: `git rev-parse --show-toplevel` of the current directory. |
 | `--baseline`, `--candidate` | The two skill directories. Both must hold the same skill names. |
 | `--requests` | A JSONL request file. |
@@ -504,11 +506,12 @@ yields it. That function applies two filters, and the run applies both:
    commit id through every tree to every exported file, and compares the hash with the
    object's name. A repository without the pinned commit, an object that is missing or does
    not match its name, or no `--hermes-src` exits `2`.
-   The scan runs in a child process, with no key variable in its environment, before any key
-   is read. A scan error exits `2`, including a
-   folder whose files the scanner cannot all read or whose names are not UTF-8. Hermes
-   quarantines on a scanner error (fail closed), but an error in this run says nothing about the
-   host's environment.
+   The scan runs in a child process, under the interpreter `--hermes-python` names (as the
+   golden generator runs under Hermes's interpreter), with no key variable in its environment,
+   before any key is read. A `--hermes-python` that cannot be started exits `2`. A scan error
+   exits `2`, including a folder whose files the scanner cannot all read or whose names are not
+   UTF-8. Hermes quarantines on a scanner error (fail closed), but an error in this run says
+   nothing about the host's environment.
 
 Quarantine comes before any frontmatter is read. Hermes drops a quarantined skill before it
 parses it
@@ -534,8 +537,8 @@ Three more rules keep the run's view equal to the host's:
   Hermes to its fallback. Any of these exits `2`, and so does YAML that PyYAML cannot read even
   where Hermes can, such as a tab inside a plain value. A quoted value reads the same in both.
 - **The scan needs Python 3.11 or later.** At the pin `tools/skills_guard.py` imports
-  `datetime.UTC`, and Hermes requires Python `>=3.11,<3.15`. On Python 3.10 the scan step exits
-  `2` with that reason.
+  `datetime.UTC`, and Hermes requires Python `>=3.11,<3.15`. A `--hermes-python` of Python 3.10
+  exits `2` with that reason. `skillchecker` itself still runs on 3.10.
 
 Running the pinned Hermes functions on a tree with `a/`, `a/nested/`, `a/references/x/`,
 `a/scripts/y/`, `node_modules/b/`, `.github/d/`, `scripts/c/` and a skill `evil/` whose body
@@ -781,7 +784,8 @@ the run measures. Nothing else may come from the pull request:
    per run. Never use `pull_request` for this job: the workflow file would come from the pull
    request.
 2. Install a pinned `skillchecker` with hashes before any pull-request checkout. Check out
-   Hermes at the pinned commit to `$RUNNER_TEMP/hermes`.
+   Hermes at the pinned commit to `$RUNNER_TEMP/hermes`, and make a Python 3.11 or later
+   virtual environment at `$RUNNER_TEMP/hermes-python` for `--hermes-python`.
 3. Check out the base branch to `base/` and the pull-request head to `pr/` with
    `persist-credentials: false`. Run nothing from `pr/`; read it as data only. Run the command
    from `$GITHUB_WORKSPACE`, with `--trusted-root "$GITHUB_WORKSPACE"`.

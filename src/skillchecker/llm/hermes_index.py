@@ -32,7 +32,6 @@ import os
 import re
 import stat
 import subprocess
-import sys
 import tempfile
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
@@ -511,18 +510,24 @@ def render_index(skills: Iterable[Skill]) -> str:
     )
 
 
-# Runs in the child: reads {"root", "dirs"} from stdin, the skill folders in Hermes's order,
-# and prints {dir: verdict}. The module must come from the export, not from an installed copy of
-# Hermes. The loop is agent/skill_utils.py is_quarantined_project_skill: one verdict per resolved
-# folder, from scan_skill_cached, whose cache, keyed by the folder's content, a later folder with
-# the same files reuses. Its digest reads every file and encodes every name, so a folder Hermes
+# Runs in the child, under Hermes's interpreter: reads {"root", "dirs"} from stdin, the skill
+# folders in Hermes's order, and prints {dir: verdict}. The module must come from the export, not
+# from an installed copy of Hermes; at the pin it imports datetime.UTC, new in Python 3.11. The
+# loop is agent/skill_utils.py is_quarantined_project_skill: one verdict per resolved folder,
+# from scan_skill_cached, whose cache, keyed by the folder's content, a later folder with the
+# same files reuses. Its digest reads every file and encodes every name, so a folder Hermes
 # cannot read fails here too; Hermes would then hide the skill, and the run exits 2.
 _SCAN = r"""
 import json, os, sys
 from pathlib import Path
 src, cache = os.path.realpath(sys.argv[1]), Path(sys.argv[2])
 sys.path.insert(0, src)
-from tools import skills_guard
+try:
+    from tools import skills_guard
+except ImportError:
+    if sys.version_info < (3, 11):
+        sys.exit("the Hermes scanner at the pin needs Python 3.11 or later")
+    raise
 if not os.path.realpath(skills_guard.__file__).startswith(src + os.sep):
     raise ImportError("tools.skills_guard does not come from the export")
 job = json.load(sys.stdin)
@@ -550,20 +555,22 @@ def _scanner_code(path: str) -> bool:
     return path.endswith(".py") and not path.startswith("tests/")
 
 
-def quarantined(snap: Snapshot, hermes: HermesSource) -> Scan:
+def quarantined(snap: Snapshot, hermes: HermesSource, python: str) -> Scan:
     """The verdict of Hermes's scanner on each skill of `snap`, as Hermes's
-    `is_quarantined_project_skill` takes it. The scanner runs from a fresh export of the
-    pinned commit, in a child process with an empty environment, so it sees no key."""
-    if sys.version_info < (3, 11):
-        raise HermesIndexError("the Hermes scanner at the pin needs Python 3.11 or later")
+    `is_quarantined_project_skill` takes it. The scanner runs under `python`, an interpreter
+    for Hermes, from a fresh export of the pinned commit, in a child process with an empty
+    environment, so it sees no key."""
     dirs = {path: path.rpartition("/")[0] or "." for path in snap.files}
     env = {"PYTHONDONTWRITEBYTECODE": "1"}
     if os.name == "nt":
         env["SYSTEMROOT"] = os.environ.get("SYSTEMROOT", "")
     job = json.dumps({"root": os.path.realpath(snap.root), "dirs": list(dirs.values())})
     with hermes.exported(_scanner_code) as src, tempfile.TemporaryDirectory(prefix="hermes-scan-") as cache:
-        done = subprocess.run([sys.executable, "-I", "-B", "-c", _SCAN, str(src), cache], input=job,
-                              capture_output=True, text=True, encoding="utf-8", env=env, cwd=cache)
+        try:
+            done = subprocess.run([python, "-I", "-B", "-c", _SCAN, str(src), cache], input=job,
+                                  capture_output=True, text=True, encoding="utf-8", env=env, cwd=cache)
+        except OSError as exc:
+            raise HermesIndexError(f"cannot run the Hermes interpreter: {type(exc).__name__}") from None
     if done.returncode != 0:
         last = (done.stderr.strip().splitlines() or ["no error output"])[-1]
         raise HermesIndexError(f"the Hermes scan failed: {last[:300]}")
