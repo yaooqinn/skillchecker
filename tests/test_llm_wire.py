@@ -136,6 +136,27 @@ def test_an_answer_is_parsed_with_usage_and_the_returned_model(monkeypatch, fixt
     assert len(requests) == 1
 
 
+@pytest.mark.parametrize("cache, prompt", [
+    ({"cache_creation_input_tokens": 30, "cache_read_input_tokens": 50}, 100),
+    ({"cache_creation_input_tokens": None, "cache_read_input_tokens": 50}, 70),
+    ({}, 20),
+], ids=["both", "one-null", "absent"])
+def test_anthropic_prompt_tokens_include_cache_tokens(monkeypatch, cache, prompt):
+    # The Messages reference: total input tokens are the sum of input_tokens,
+    # cache_creation_input_tokens and cache_read_input_tokens.
+    envelope = recorded("anthropic/answer")
+    envelope["usage"] = {"input_tokens": 20, "output_tokens": 7, **cache}
+    outcome, _ = call_with(Wire.ANTHROPIC, Reply(body=envelope), monkeypatch)
+    assert outcome.usage == Usage(prompt, 7)
+
+
+def test_anthropic_cache_tokens_without_input_tokens_are_unknown(monkeypatch):
+    envelope = recorded("anthropic/answer")
+    envelope["usage"] = {"output_tokens": 7, "cache_read_input_tokens": 50}
+    outcome, _ = call_with(Wire.ANTHROPIC, Reply(body=envelope), monkeypatch)
+    assert outcome.usage == Usage(None, 7)
+
+
 def test_usage_the_reply_does_not_carry_is_unknown_not_zero(monkeypatch):
     outcome, _ = call_with(Wire.OPENAI_CHAT, Reply(body=recorded("openai-chat/no-usage")),
                            monkeypatch)
@@ -181,6 +202,22 @@ def test_a_responses_commentary_message_is_not_part_of_the_answer(monkeypatch):
         {"type": "refusal", "refusal": "Not this one."}]}
     envelope["output"].insert(1, commentary)
     outcome, _ = call_with(Wire.OPENAI_RESPONSES, Reply(body=envelope), monkeypatch)
+    assert (outcome.kind, outcome.skills) == (Kind.ANSWER, ("release-notes",))
+
+
+@pytest.mark.parametrize("phase", ["final_answer", None, "absent"])
+def test_a_responses_answer_message_phase_is_final_answer_null_or_absent(monkeypatch, phase):
+    envelope = recorded("openai-responses/answer")
+    if phase != "absent":
+        envelope["output"][1]["phase"] = phase
+    outcome, _ = call_with(Wire.OPENAI_RESPONSES, Reply(body=envelope), monkeypatch)
+    assert (outcome.kind, outcome.skills) == (Kind.ANSWER, ("release-notes",))
+
+
+def test_an_anthropic_reply_without_a_type_is_read(monkeypatch):
+    envelope = recorded("anthropic/answer")
+    del envelope["type"]
+    outcome, _ = call_with(Wire.ANTHROPIC, Reply(body=envelope), monkeypatch)
     assert (outcome.kind, outcome.skills) == (Kind.ANSWER, ("release-notes",))
 
 
@@ -429,8 +466,18 @@ def _set(target: dict, fields: dict) -> None:
     (Wire.OPENAI_RESPONSES, {**recorded("openai-responses/answer"), "output": [
         {**recorded("openai-responses/answer")["output"][1], "status": "incomplete"},
         recorded("openai-responses/answer")["output"][1]]}),
+    # A discriminator the wire does not define: a Responses message phase other than
+    # commentary, final_answer or none, and an Anthropic envelope type other than message.
+    *[(Wire.OPENAI_RESPONSES, _answer_message(phase=phase))
+      for phase in ("final", "FINAL_ANSWER", "", 7)],
+    *[(Wire.ANTHROPIC, {**recorded("anthropic/answer"), "type": kind})
+      for kind in ("error", "completion", None, 7)],
     # Usage the reply carries must be counts.
     (Wire.ANTHROPIC, {**recorded("anthropic/answer"), "usage": "lots"}),
+    *[(Wire.ANTHROPIC, {**recorded("anthropic/answer"), "usage": {
+        "input_tokens": 1, "output_tokens": 1, field: value}})
+      for field in ("cache_creation_input_tokens", "cache_read_input_tokens")
+      for value in (-1, "5", True)],
     (Wire.ANTHROPIC, {**recorded("anthropic/answer"),
                       "usage": {"input_tokens": -5, "output_tokens": 1}}),
     (Wire.ANTHROPIC, {**recorded("anthropic/answer"),

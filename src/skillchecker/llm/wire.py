@@ -122,17 +122,29 @@ def read_reply(wire: Wire, envelope: object) -> Outcome:
     if not isinstance(envelope, dict):
         raise ProtocolError("reply is not a JSON object")
     kind, text = _READERS[wire](envelope)
-    usage_fields = ("prompt_tokens", "completion_tokens") if wire is Wire.OPENAI_CHAT else (
-        "input_tokens", "output_tokens")
     usage = envelope.get("usage")
     if usage is not None and not isinstance(usage, dict):
         raise ProtocolError("reply field 'usage' is not an object")
-    usage = Usage(*(_count(usage or {}, f) for f in usage_fields))
+    usage = _usage(wire, usage or {})
     model = envelope.get("model") if isinstance(envelope.get("model"), str) else None
     skills = parse_skills(text) if kind is Kind.ANSWER else None
     if kind is Kind.ANSWER and skills is None:
         kind = Kind.PARSE
     return Outcome(kind, text, skills, usage, model)
+
+
+def _usage(wire: Wire, usage: dict) -> Usage:
+    if wire is Wire.OPENAI_CHAT:
+        return Usage(_count(usage, "prompt_tokens"), _count(usage, "completion_tokens"))
+    prompt = _count(usage, "input_tokens")
+    if wire is Wire.ANTHROPIC:
+        # The Messages reference: "Total input tokens in a request is the summation of
+        # input_tokens, cache_creation_input_tokens, and cache_read_input_tokens." A cache count
+        # that is null or absent is none: the request asks for no caching.
+        cached = sum(_count(usage, field) or 0 for field in (
+            "cache_creation_input_tokens", "cache_read_input_tokens"))
+        prompt = None if prompt is None else prompt + cached
+    return Usage(prompt, _count(usage, "output_tokens"))
 
 
 def _count(usage: dict, field: str) -> int | None:
@@ -192,8 +204,9 @@ def _responses_text(env: dict) -> tuple[int, bool, str | None, str]:
     """(message items, whether one has a status other than completed, refusal text or None,
     joined output_text) over every output item of type message that is not intermediate
     commentary (phase "commentary"). Reasoning items are skipped. Any other item, such as a
-    tool call (function_call, web_search_call, ...) or a request to approve an MCP tool, or a
-    message not from the assistant, is a ProtocolError."""
+    tool call (function_call, web_search_call, ...) or a request to approve an MCP tool, a
+    message not from the assistant, or one whose phase is not "final_answer", null or absent,
+    is a ProtocolError."""
     messages, unfinished, texts, refusals = 0, False, [], []
     for item in _field(env, "output", list):
         kind = _type(item)
@@ -203,8 +216,11 @@ def _responses_text(env: dict) -> tuple[int, bool, str | None, str]:
             raise _unexpected("Responses output item type", kind)
         if item.get("role") != "assistant":
             raise ProtocolError("Responses reply holds a message not from the assistant")
-        if item.get("phase") == "commentary":
+        phase = item.get("phase")
+        if phase == "commentary":
             continue
+        if phase not in (None, "final_answer"):
+            raise _unexpected("Responses message phase", phase)
         messages += 1
         unfinished |= item.get("status") != "completed"
         for part in _field(item, "content", list):
@@ -253,6 +269,8 @@ def _chat(env: dict) -> tuple[Kind, str]:
 
 
 def _anthropic(env: dict) -> tuple[Kind, str]:
+    if "type" in env and env["type"] != "message":
+        raise _unexpected("Messages reply type", env["type"])
     if env.get("role") != "assistant":
         raise ProtocolError("Messages reply is not from the assistant")
     reason = env.get("stop_reason")
