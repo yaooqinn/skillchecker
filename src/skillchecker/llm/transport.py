@@ -1,14 +1,17 @@
 """HTTP for model calls, on the standard library only.
 
 Rules: a base URL is https, or http to a loopback address, with no user name, password,
-query or fragment. TLS checks the certificate and the host name. A redirect fails the call,
-because urllib would copy the Authorization header to the new host. A remote endpoint uses
+query or fragment. The host is lower-cased once, and that one form is checked, sent and
+named. TLS checks the certificate and the host name. A redirect fails the call, because
+urllib would copy the Authorization header to the new host. A remote endpoint uses
 the https proxy from the environment, which must be an http:// URL with no user name or
-password, unless NO_PROXY exempts the host; a loopback endpoint uses none. Only connection
-errors, timeouts and HTTP 408, 429, 500, 502, 503, 504 and 529, from the endpoint or from a
-proxy refusing the tunnel, are retried, after the reply's Retry-After if it has one. A TLS
-error never is, nor another status, nor a reply whose status line or headers break HTTP or
-http.client's size limits. Every attempt is counted and logged before it is sent.
+password, unless NO_PROXY exempts the host; a loopback endpoint uses none. Any 2xx opens the
+tunnel. Only connection errors, timeouts and HTTP 408, 429, 500, 502, 503, 504 and 529, from
+the endpoint or from a proxy refusing the tunnel, are retried, after the reply's Retry-After if
+it has one. A TLS error never is, nor another status, nor a reply whose status line, headers or
+framing break HTTP or http.client's size limits: a Content-Length that is not one whole number,
+a Content-Length with a Transfer-Encoding, or a chunk-size line that is not hexadecimal. Every
+attempt is counted and logged before it is sent.
 
 Deadlines: each socket operation has a timeout, and each attempt a wall-clock deadline.
 Every connect, write, TLS handshake and read of the attempt waits at most until the
@@ -74,9 +77,12 @@ class RequestCeiling(LLMError):
 
 @dataclass(frozen=True)
 class BaseURL:
+    """An endpoint URL rebuilt from its parts with the host lower-cased: the request, the
+    proxy's CONNECT and the check for a key in the host all use that one form."""
     url: str = field(repr=False)  # without a trailing '/'; its path can be private
     host: str
     loopback: bool
+    authority: str = field(repr=False)  # host[:port], as sent
 
     @classmethod
     def parse(cls, text: str) -> "BaseURL":
@@ -101,7 +107,11 @@ class BaseURL:
         if parts.scheme == "http" and not loopback:
             raise SetupError("an endpoint URL is http:// only for localhost, 127.0.0.0/8 and "
                              "::1; use https://")
-        return cls(text.rstrip("/"), parts.hostname, loopback)
+        # urlsplit lower-cases the scheme and hostname, but not the netloc, which holds no
+        # user name or password here.
+        authority = parts.netloc.lower()
+        return cls(f"{parts.scheme}://{authority}{parts.path}".rstrip("/"), parts.hostname,
+                   loopback, authority)
 
 
 def _visible_ascii(text: str) -> bool:
@@ -167,8 +177,7 @@ class Secret:
         raise TypeError("a Secret cannot be pickled")
 
 
-# Variable names are shown in errors and reprs: upper case, so that a key typed in by mistake,
-# which holds lower case, is refused rather than shown.
+# A variable name a user chose is never shown: a key typed in by mistake can have this shape.
 _VARIABLE = re.compile(r"[A-Z_][A-Z0-9_]{0,63}", re.ASCII)
 
 
@@ -178,26 +187,26 @@ def check_variable_name(variable: str) -> None:
                          "a digit")
 
 
-def header_variable(variable: str) -> str:
-    """The value of an environment variable that goes into an HTTP header. The error never
-    quotes the value, which may be a key, and the frame that raises it does not hold it."""
+def header_variable(variable: str, shown: str) -> str:
+    """The value of an environment variable that goes into an HTTP header. The error calls the
+    variable `shown`, so a name the user chose need not appear; it never quotes the value,
+    which may be a key, and the frame that raises it does not hold it."""
     check_variable_name(variable)
-    error = _header_variable_error(variable)
+    error = _header_variable_error(variable, shown)
     if error is not None:
         raise SetupError(error)
     return os.environ[variable]
 
 
-def _header_variable_error(variable: str) -> str | None:
+def _header_variable_error(variable: str, shown: str) -> str | None:
     value = os.environ.get(variable)
     if value is None:
-        return f"environment variable {variable} is not set"
+        return f"{shown} is not set"
     if not value:
-        return f"environment variable {variable} is empty"
+        return f"{shown} is empty"
     # Visible ASCII only: http.client quotes a bad header value in its error.
     if not _visible_ascii(value):
-        return (f"environment variable {variable} holds a character that an HTTP header "
-                "cannot carry")
+        return f"{shown} holds a character that an HTTP header cannot carry"
     return None
 
 
@@ -209,11 +218,15 @@ class Keyring:
         self._lock = threading.Lock()
 
     def load(self, variable: str) -> Secret:
-        value = header_variable(variable)
+        value = header_variable(variable, "the key variable")
         with self._lock:
             if value not in self._values:
                 self._values += (value,)
         return Secret(value)
+
+    def holds_key(self, text: str) -> bool:
+        """Whether `text` holds a loaded key, in any case."""
+        return any(value.lower() in text.lower() for value in self._values)
 
     def scrub(self, text: str) -> str:
         """`text` with every loaded key replaced by '***'. Two keys can overlap in a text, one
@@ -396,7 +409,35 @@ def _connect(address, timeout, source_address=None) -> socket.socket:
     raise error
 
 
+_MAX_LINE = 65536  # http.client's limit on a line
+
+
+class _BadChunkSize(http.client.HTTPException):
+    """A complete chunk-size line that is not hexadecimal. Holds no text of the line."""
+
+
+# A chunk size, then any chunk extension, and the line end (RFC 9112, section 7.1).
+_CHUNK_SIZE = re.compile(rb"[0-9A-Fa-f]+[ \t]*(?:;[^\r\n]*)?\r?\n")
+
+
+class _Response(http.client.HTTPResponse):
+    def _read_next_chunk_size(self):
+        """http.client reads a bad chunk size and a connection closed before one alike, as
+        IncompleteRead, and its int(line, 16) takes '-5', '0x5' and '1_0'. The first is
+        answered the same way if sent again; the second may not be."""
+        line = self.fp.readline(_MAX_LINE + 1)
+        if len(line) > _MAX_LINE:
+            raise http.client.LineTooLong("chunk size")
+        if not line.endswith(b"\n"):
+            raise http.client.IncompleteRead(b"")  # the connection closed inside the line
+        if not _CHUNK_SIZE.fullmatch(line):
+            raise _BadChunkSize("the chunk-size line is not hexadecimal")
+        return int(line.split(b";")[0], 16)
+
+
 class _HTTPConnection(http.client.HTTPConnection):
+    response_class = _Response
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         # http.client opens every socket, the proxy's included, through this attribute.
@@ -414,6 +455,8 @@ class _TunnelRefused(OSError):
 
 
 class _HTTPSConnection(http.client.HTTPSConnection):
+    response_class = _Response
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._create_connection = _connect
@@ -432,7 +475,7 @@ class _HTTPSConnection(http.client.HTTPSConnection):
             response.begin()
         finally:
             response.close()  # its file only: TLS runs over the socket next
-        if response.status != 200:
+        if not 200 <= response.status < 300:  # RFC 9110, section 9.3.6: any 2xx opens it
             self.close()
             raise _TunnelRefused(response.status, response.headers.get("Retry-After"))
 
@@ -460,7 +503,7 @@ def _proxy_handler(base: BaseURL) -> urllib.request.ProxyHandler:
     """No proxy for a loopback endpoint, or for a host NO_PROXY exempts, whatever the proxy
     setting holds; otherwise urllib's handler, once the https proxy is known to be an
     http:// URL with a host. The error never quotes the proxy URL: it can hold a password."""
-    if base.loopback or urllib.request.proxy_bypass(urlsplit(base.url).netloc):
+    if base.loopback or urllib.request.proxy_bypass(base.authority):
         return urllib.request.ProxyHandler({})
     if not _usable_proxy(urllib.request.getproxies().get("https")):
         raise SetupError("the https proxy setting must be an http://HOST[:PORT] URL")
@@ -477,6 +520,16 @@ def _usable_proxy(proxy: str | None) -> bool:
     # A user name or password would go to the proxy in plain text, before the TLS tunnel.
     return (parts is not None and parts.scheme == "http" and bool(parts.hostname)
             and "@" not in parts.netloc and parts.path in ("", "/"))
+
+
+def _framed(headers) -> bool:
+    """Whether the body's length is known from the head: http.client reads a Content-Length
+    that is not a whole number as none, and then the body as ending at the close."""
+    lengths = [value.strip(" \t") for value in headers.get_all("Content-Length", [])]
+    if lengths and "Transfer-Encoding" in headers:
+        return False
+    return all(value.isascii() and value.isdigit() for value in lengths) and len(
+        set(lengths)) <= 1
 
 
 def _not_json(constant: str):
@@ -643,6 +696,10 @@ class Transport:
             if kind != "application/json":
                 # A text/event-stream (SSE) reply is never read: it may not end.
                 return ProtocolError(f"{where}: reply Content-Type is not application/json")
+            if not _framed(response.headers):
+                return ProtocolError(f"{where}: reply framing headers break HTTP: a "
+                                     "Content-Length that is not one whole number, or with a "
+                                     "Transfer-Encoding")
             body = self._read(response, MAX_REPLY_BYTES)
         if isinstance(body, Exception):
             return body
