@@ -15,7 +15,7 @@ import os
 import re
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -266,7 +266,7 @@ class RunFiles:
             text = serialize(KEY_RECORD, self.keyring, "record")
         write(self.calls / call.name, text)
 
-    def records(self, calls: list[Call]) -> dict[str, dict]:
+    def records(self, calls: Iterable[Call]) -> dict[str, dict]:
         stored = self.stored()
         return {c.name: json.loads((self.calls / c.name).read_text(encoding="utf-8"))
                 for c in calls if c.name in stored}
