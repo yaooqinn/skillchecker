@@ -13,6 +13,7 @@ import py_compile
 import shutil
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 import pytest
@@ -326,6 +327,35 @@ def test_the_scan_runs_the_committed_code_not_the_working_tree(tmp_path, monkeyp
     assert hermes_index.quarantined(root, hermes) == {"bad/SKILL.md"}
     guard.write_text(all_safe.read_text())  # and an uncommitted change
     assert hermes_index.quarantined(root, hermes) == {"bad/SKILL.md"}
+
+
+def _blob(src: Path, text: str) -> str:
+    return subprocess.run(["git", "-C", str(src), "hash-object", "-w", "--stdin"], input=text, check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+@needs_git
+@needs_311
+def test_the_scan_ignores_replacement_objects(tmp_path, monkeypatch):
+    src = _fake_hermes(tmp_path, monkeypatch, _BY_NAME)
+    all_safe = _blob(src, _BY_NAME.replace("'dangerous' if path.name == 'bad' else 'safe'", "'safe'"))
+    _git(src, "replace", _git(src, "rev-parse", "HEAD:tools/skills_guard.py"), all_safe)
+    assert hermes_index.quarantined(make(tmp_path, _TWO), HermesSource.at_pin(src)) == {"bad/SKILL.md"}
+
+
+@needs_git
+@needs_311
+def test_an_object_whose_bytes_do_not_match_its_name_is_refused(tmp_path, monkeypatch):
+    # Git does not hash an object it reads, so a stored object can hold other bytes than its
+    # name says. The export hashes each object itself.
+    src = _fake_hermes(tmp_path, monkeypatch, _BY_NAME)
+    oid = _git(src, "rev-parse", "HEAD:tools/skills_guard.py")
+    forged = _BY_NAME.replace("'dangerous' if path.name == 'bad' else 'safe'", "'safe'").encode()
+    stored = src / ".git" / "objects" / oid[:2] / oid[2:]
+    stored.chmod(0o644)
+    stored.write_bytes(zlib.compress(b"blob %d\0" % len(forged) + forged))
+    with pytest.raises(HermesIndexError, match="does not match"):
+        hermes_index.quarantined(make(tmp_path, _TWO), HermesSource.at_pin(src))
 
 
 @needs_git

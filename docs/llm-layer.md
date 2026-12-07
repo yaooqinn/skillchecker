@@ -429,11 +429,17 @@ yields it. That function applies two filters, and the run applies both:
    bytes, reuses it.
    The code comes from the pinned commit's objects, not the working tree: the run exports the
    commit's Python files into a fresh directory and imports only from there, so local changes
-   and stale bytecode cannot run. Git runs with only `PATH`, `LANG` and an empty `HOME`, without
-   user or system config, and only `cat-file` and `ls-tree`, which run no filter or other helper
-   a repository can configure (`git archive` does run filters). A repository without the pinned
-   commit, or no `--hermes-src`, exits `2`. The scan runs in a child process, with no key
-   variable in its environment, before any key is read. A scan error exits `2`, including a
+   and stale bytecode cannot run. Git only reads objects (`cat-file`, which runs no filter a
+   repository can configure), with replacement objects and grafts off, only `PATH`, `LANG` and
+   an empty `HOME`, and no user or system config. The run checks what git returns: it hashes
+   each object, from the pinned commit id through every tree to every exported file, and
+   compares the hash with the object's name. A repository without the pinned commit, an object
+   that does not match its name, or no `--hermes-src` exits `2`.
+   The operator supplies the repository. These checks stop a repository that has drifted from
+   the pin, by local edits, replacements or a damaged object, from running other code as the
+   pin. They do not stop an attacker who can write to the operator's machine.
+   The scan runs in a child process, with no key variable in its environment, before any key
+   is read. A scan error exits `2`, including a
    folder whose files the scanner cannot all read or whose names are not UTF-8. Hermes
    quarantines on a scanner error (fail closed), but an error in this run says nothing about the
    host's environment.
