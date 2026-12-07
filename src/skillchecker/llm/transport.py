@@ -189,18 +189,19 @@ def check_variable_name(variable: str) -> None:
                          "a digit")
 
 
-def header_variable(variable: str, shown: str, min_chars: int = 1) -> str:
+def header_variable(variable: str, shown: str, key: bool = False) -> str:
     """The value of an environment variable that goes into an HTTP header. The error calls the
     variable `shown`, so a name the user chose need not appear; it never quotes the value,
-    which may be a key, and the frame that raises it does not hold it."""
+    which may be a key, and the frame that raises it does not hold it. A `key` also meets the
+    rules for keys."""
     check_variable_name(variable)
-    error = _header_variable_error(variable, shown, min_chars)
+    error = _header_variable_error(variable, shown, key)
     if error is not None:
         raise SetupError(error)
     return os.environ[variable]
 
 
-def _header_variable_error(variable: str, shown: str, min_chars: int) -> str | None:
+def _header_variable_error(variable: str, shown: str, key: bool) -> str | None:
     value = os.environ.get(variable)
     if value is None:
         return f"{shown} is not set"
@@ -209,12 +210,15 @@ def _header_variable_error(variable: str, shown: str, min_chars: int) -> str | N
     # Visible ASCII only: http.client quotes a bad header value in its error.
     if not _visible_ascii(value):
         return f"{shown} holds a character that an HTTP header cannot carry"
-    if len(value) < min_chars:
-        return f"{shown} holds fewer than {min_chars} characters"
+    if key and len(value) < MIN_KEY_CHARS:
+        return f"{shown} holds fewer than {MIN_KEY_CHARS} characters"
+    if key and not any(c.isalpha() for c in value):  # visible ASCII, so an ASCII letter
+        return f"{shown} holds no ASCII letter"
     return None
 
 
-# Keys are high-entropy secrets: one this long is in no ordinary host name, label or model.
+# Keys are high-entropy secrets: one this long is in no ordinary host name, label or model,
+# and one with a letter is in no number.
 MIN_KEY_CHARS = 16
 
 
@@ -235,7 +239,7 @@ class Keyring:
             if self._frozen:
                 raise SetupError("keys are loaded before the first client is set up")
             if variable not in self._keys:
-                value = header_variable(variable, "the key variable", MIN_KEY_CHARS)
+                value = header_variable(variable, "the key variable", key=True)
                 self._keys[variable] = Secret(value)
                 if value not in self._values:
                     self._values += (value,)

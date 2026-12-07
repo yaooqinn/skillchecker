@@ -1,4 +1,5 @@
-"""Command line: skillchecker lint PATH... [--hosts h1,h2] [--format FORMAT] [--fail-on LEVEL]."""
+"""Command line: skillchecker lint PATH... [--hosts h1,h2] [--format FORMAT] [--fail-on LEVEL],
+and skillchecker eval trigger ... (see skillchecker eval trigger --help)."""
 import argparse
 import itertools
 import os
@@ -62,8 +63,20 @@ def _under(root: Path, finding: Finding) -> Finding:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    for stream in (sys.stdout, sys.stderr):
+        # CI logs are UTF-8 whatever the code page; a byte of a non-UTF-8 file name prints
+        # as an escape.
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+    if argv[:1] == ["eval"]:
+        # Imported only here: lint never loads the model-call layer, reads no key, calls no model.
+        from .llm.trigger import main as eval_main
+        return eval_main(argv[1:])
     parser = argparse.ArgumentParser(prog="skillchecker", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("eval", help="evaluate skills with a model; see skillchecker eval "
+                                     "trigger --help")
     cmd = commands.add_parser("lint", help="lint one or more directory trees")
     cmd.add_argument("paths", nargs="+", type=Path, metavar="PATH",
                      help=f"directory to lint; each one is a root with its own {CONFIG_NAME}")
@@ -75,11 +88,6 @@ def main(argv: list[str] | None = None) -> int:
                      help="exit 1 when a finding has this severity or a higher one "
                           "(default: error)")
     args = parser.parse_args(argv)
-    for stream in (sys.stdout, sys.stderr):
-        # CI logs are UTF-8 whatever the code page; a byte of a non-UTF-8 file name prints
-        # as an escape.
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     hosts = [h.strip() for h in args.hosts.split(",") if h.strip()] if args.hosts else None
     findings: list[Finding] = []
     try:

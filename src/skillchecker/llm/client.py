@@ -76,6 +76,12 @@ class Client:
         # The host only: the URL's path can be private, and the label can be a key.
         return f"Client({self.endpoint.wire.value},{self.endpoint.base_url.host})"
 
+    @property
+    def header_names(self) -> tuple[str, ...]:
+        """The names of the headers each request sends, sorted; their values stay here."""
+        auth = ("Authorization",) if self._key is not None else ()
+        return tuple(sorted({"Content-Type", *auth, *self._headers}))
+
     def call(self, system: str, user: str) -> Outcome:
         """One call: an Outcome, or ProtocolError, TransportError or RequestCeiling. The
         Outcome holds the reply as received; see the transport module on scrubbing."""

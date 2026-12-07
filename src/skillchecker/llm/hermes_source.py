@@ -25,6 +25,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 HERMES_COMMIT = "caafe5389ae585ef77387a962aee05b1bcf17029"
+# SCANNER_VERSION in tools/skills_guard.py at HERMES_COMMIT.
+HERMES_SCANNER_VERSION = "skills-guard-v16"
 
 _DIRECTORY, _FILE_MODES = b"40000", (b"100644", b"100755")
 

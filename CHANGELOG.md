@@ -8,6 +8,11 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- `skillchecker eval trigger` (preview): compares how often router models load the expected
+  skill from the Hermes Agent skill index of a baseline and a candidate skills directory, with a
+  manifest-bound, resumable run directory, a paired sign test and a gate; exit `1` on a
+  regression. Keys come only from environment variables; `lint` still never imports the
+  model-call layer. Design: `docs/llm-layer.md`.
 - Internal: the model-call layer `skillchecker.llm`, on the standard library only, from
   `docs/llm-layer.md`: the `openai-responses`, `openai-chat` and `anthropic` wire formats and
   their call outcomes, and the transport rules (HTTPS except on loopback, verified TLS, no

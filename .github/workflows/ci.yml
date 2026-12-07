@@ -27,8 +27,9 @@ jobs:
       - run: python -m pytest -q -rs
 
   # The test job has no Hermes repository, so it compares the index with the golden files only.
-  # This job also runs Hermes's own scanner from the pinned commit and renders from its verdicts,
-  # and regenerates the golden files with Hermes's own code and YAML parser to compare them.
+  # This job also runs Hermes's own scanner from the pinned commit, under Hermes's interpreter,
+  # renders from its verdicts (in eval trigger too), and regenerates the golden files with
+  # Hermes's own code and YAML parser to compare them.
   hermes-scan:
     runs-on: ubuntu-latest
     steps:
@@ -53,7 +54,7 @@ jobs:
           pin=$(python -c "from skillchecker.llm.hermes_source import HERMES_COMMIT; print(HERMES_COMMIT)")
           git init -q "$RUNNER_TEMP/hermes-agent"
           git -C "$RUNNER_TEMP/hermes-agent" fetch -q --depth 1 https://github.com/NousResearch/hermes-agent "$pin:refs/heads/pin"
-      - run: python -m pytest -q -rs tests/test_hermes_index.py
+      - run: python -m pytest -q -rs tests/test_hermes_index.py tests/test_eval_trigger.py
         env:
           SKILLCHECKER_HERMES_SRC: ${{ runner.temp }}/hermes-agent
           SKILLCHECKER_HERMES_PYTHON: ${{ runner.temp }}/hermes-python/bin/python
