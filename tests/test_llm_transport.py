@@ -1,9 +1,11 @@
 """Transport rules: URLs, TLS, redirects, proxies, retries, deadlines, size caps, the request
 ceiling, keys, and secrets kept out of every error."""
 import dataclasses
+import datetime
 import email.utils
 import errno
 import json
+import math
 import os
 import pickle
 import socket
@@ -296,9 +298,10 @@ def test_another_status_is_not_retried(monkeypatch, status):
     assert waits == []
 
 
-def test_retry_after_in_seconds_replaces_the_backoff(monkeypatch):
+@pytest.mark.parametrize("value", ["7", "7 \t"])  # HTTP's optional whitespace is SP and HTAB
+def test_retry_after_in_seconds_replaces_the_backoff(monkeypatch, value):
     waits = []
-    busy = Reply(429, b"{}", headers={"Content-Type": "application/json", "Retry-After": "7"})
+    busy = Reply(429, b"{}", headers={"Content-Type": "application/json", "Retry-After": value})
     with Server([busy, ANSWER]) as server:
         assert call(server.url + "/v1", monkeypatch, waits=waits).kind is Kind.ANSWER
     assert waits == [7]
@@ -353,8 +356,21 @@ def test_retry_after_as_an_rfc_850_date_replaces_the_backoff(monkeypatch):
     assert 27 <= wait <= 30
 
 
+def test_an_rfc_850_date_over_50_years_ahead_is_in_the_past_century(monkeypatch):
+    # RFC 9110 compares the whole timestamp: an hour past 50 years ahead, in the same year.
+    ahead = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
+    if (ahead.month, ahead.day) == (2, 29):  # no such day 50 years on
+        ahead += datetime.timedelta(days=1)
+    when = ahead.strftime(f"Monday, %d-%b-{(ahead.year + 50) % 100:02d} %H:%M:%S GMT")
+    waits = []
+    busy = Reply(429, b"{}", headers={"Content-Type": "application/json", "Retry-After": when})
+    with Server([busy, ANSWER]) as server:
+        assert call(server.url + "/v1", monkeypatch, waits=waits).kind is Kind.ANSWER
+    assert waits == [0]
+
+
 @pytest.mark.parametrize("value", [
-    "\u00b2", "\u0663", "1.5", "-1", "soon", "",
+    "\u00b2", "\u0663", "1.5", "-1", "soon", "", "\u00a03\u00a0",
     # Not one of the three HTTP date formats: no weekday or zone, a numeric zone, a bad day.
     "01 Jan 2050 01:00:00", "Sat, 01 Jan 2050 01:00:00 +0000", "Mon, 31 Feb 2050 01:00:00 GMT",
     "Sat, 01 Jan 2050 01:00:00 GMT trailing"])
@@ -983,7 +999,9 @@ def test_a_secret_cannot_be_pickled(monkeypatch):
 
 
 @pytest.mark.parametrize("policy", [
-    {"timeout": 0}, {"timeout": -1}, {"call_deadline": 0}, {"max_wait": -1}, {"retries": -1}])
+    {"timeout": 0}, {"timeout": -1}, {"call_deadline": 0}, {"max_wait": -1}, {"retries": -1},
+    *[{field: value} for field in ("timeout", "call_deadline", "max_wait")
+      for value in (math.nan, math.inf)]])
 def test_a_policy_out_of_range_is_an_error(policy):
     with pytest.raises(SetupError):
         Policy(**policy)

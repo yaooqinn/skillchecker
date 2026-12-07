@@ -31,6 +31,7 @@ import errno
 import http.client
 import ipaddress
 import json
+import math
 import os
 import re
 import socket
@@ -293,6 +294,9 @@ class Policy:
     max_wait: float = 120.0  # the longest Retry-After that is honoured
 
     def __post_init__(self):
+        # NaN compares false with everything, so it would pass the checks below unnoticed.
+        if not all(map(math.isfinite, (self.timeout, self.call_deadline, self.max_wait))):
+            raise SetupError("timeouts, deadlines and the longest wait must be finite")
         if self.timeout <= 0 or self.call_deadline <= 0 or self.max_wait < 0:
             raise SetupError("timeouts and deadlines must be positive")
         if self.retries < 0:
@@ -517,30 +521,35 @@ _ASCTIME_DATE = re.compile(rf"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) {_MONTH} ([ \d]\d)
 
 def _http_date(value: str) -> datetime.datetime | None:
     """An HTTP date in one of its three forms, as UTC; None for anything else."""
+    two_digit_year = False
     if match := _IMF_DATE.fullmatch(value):
         day, month, year, *clock = match.groups()
     elif match := _RFC850_DATE.fullmatch(value):
         day, month, year, *clock = match.groups()
-        # A two-digit year more than 50 years ahead is in the past century (RFC 9110).
-        year = 2000 + int(year)
-        if year > datetime.datetime.now(datetime.timezone.utc).year + 50:
-            year -= 100
+        year, two_digit_year = 2000 + int(year), True
     elif match := _ASCTIME_DATE.fullmatch(value):
         month, day, *clock, year = match.groups()
     else:
         return None
     try:
-        return datetime.datetime(int(year), _MONTHS.index(month) + 1, int(day),
+        when = datetime.datetime(int(year), _MONTHS.index(month) + 1, int(day),
                                  *map(int, clock), tzinfo=datetime.timezone.utc)
     except ValueError:  # such as 31 Feb, or hour 25
         return None
+    # RFC 9110: a two-digit year whose timestamp is more than 50 years ahead is in the past
+    # century. The whole timestamp counts, not only the year; compared as fields, since 50
+    # years on from 29 Feb may have no such day.
+    now = datetime.datetime.now(datetime.timezone.utc)
+    if two_digit_year and (when.year - 50, *when.timetuple()[1:6]) > now.timetuple()[:6]:
+        when = when.replace(year=when.year - 100)  # 19yy and 20yy agree on leap years here
+    return when
 
 
 def _retry_after(value: str | None) -> float | None:
     """Seconds to wait from a Retry-After header, in ASCII digits or as an HTTP date."""
     if value is None:
         return None
-    value = value.strip()
+    value = value.strip(" \t")  # HTTP's optional whitespace; str.strip takes Unicode spaces too
     if value.isascii() and value.isdigit():  # isdigit alone takes '\u00b2', which float rejects
         return float(value)
     when = _http_date(value)
