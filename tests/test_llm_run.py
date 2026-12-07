@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from llm_server import Server
 from skillchecker.llm.client import Client, Endpoint
-from skillchecker.llm.run import Exchange, RunFiles, send
+from skillchecker.llm.run import Exchange, Model, RunFiles, accounting, send
 from skillchecker.llm.transport import Attempts, BaseURL, Keyring
 from skillchecker.llm.wire import Wire
 from test_eval_trigger import chat
@@ -42,3 +42,18 @@ def test_a_prompt_that_raises_stops_the_run_like_a_failed_call(tmp_path):
     assert [(call.n, getattr(exc, "errno", None)) for call, exc in errors] == [(0, errno.ENOENT)]
     assert server.requests == []  # no call starts after the first error
     assert files.stored() == set()
+
+
+def test_the_accounting_counts_each_models_own_calls(tmp_path):
+    endpoint = Endpoint("local", Wire.OPENAI_CHAT, BaseURL.parse("http://127.0.0.1:9/v1"), None,
+                        "max_tokens")
+    models = [Model("local:a", endpoint, "a"), Model("local:b", endpoint, "b")]
+    plan = [Probe(0, "local:a"), Probe(1, "local:a"), Probe(2, "local:b")]
+    records = {"0.json": {"outcome": "answer", "usage": {"input_tokens": 10, "output_tokens": 2},
+                          "model": "a-1"},
+               "2.json": {"outcome": "no answer: key", "reason": "reply holds a key"}}
+    rows = accounting(models, "judge", plan, records, [Probe(1, "local:a")],
+                      RunFiles(tmp_path, Keyring(), None, None))
+    assert [(r["judge"], r["planned"], r["stored"], r["unanswered"], r["prompt_tokens"],
+             r["usage_unknown"], r["models"]) for r in rows] == [
+        ("local:a", 2, 1, 1, 10, 0, ["a-1"]), ("local:b", 1, 1, 0, 0, 1, [])]
