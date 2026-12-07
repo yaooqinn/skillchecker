@@ -192,6 +192,47 @@ def test_an_arm_root_that_resolves_outside_the_trusted_root_exits_2_with_zero_ca
     assert not world.out.exists()
 
 
+@needs_symlinks
+@pytest.mark.parametrize("link", ["arm", "parent"])
+def test_a_candidate_root_that_links_into_the_baseline_exits_2_with_zero_calls(world, capsys, link):
+    # Both resolve inside the trusted root, and the candidate would read the baseline's skills.
+    link_path, target = (world.cand, world.base) if link == "arm" else (world.cand.parent, world.base.parent)
+    shutil.rmtree(link_path)
+    link_path.symlink_to(target, target_is_directory=True)
+    with router(wins) as server:
+        code, _, err = run(capsys, world.argv(server.url))
+    assert code == 2, err
+    assert f"{link_path} is a symlink" in err
+    assert server.requests == []
+    assert not world.out.exists()
+
+
+@needs_symlinks
+def test_an_arm_root_reached_through_a_link_inside_the_trusted_root_exits_2(world, capsys):
+    (world.root / "skills-link").symlink_to(world.cand, target_is_directory=True)
+    argv = world.argv("http://127.0.0.1:9")
+    argv[argv.index(str(world.cand))] = str(world.root / "skills-link")
+    with router(wins) as server:
+        code, _, err = run(capsys, [a.replace("http://127.0.0.1:9", server.url) for a in argv])
+    assert code == 2, err
+    assert "skills-link is a symlink" in err
+    assert server.requests == []
+
+
+@pytest.mark.parametrize("candidate", ["same", "inside", "contains"])
+def test_arm_roots_that_overlap_exit_2_with_zero_calls(world, capsys, candidate):
+    argv = world.argv("http://127.0.0.1:9")
+    base, cand = {"same": (world.base, world.base), "inside": (world.base.parent, world.base),
+                  "contains": (world.base, world.base.parent)}[candidate]
+    argv[argv.index(str(world.base))] = str(base)
+    argv[argv.index(str(world.cand))] = str(cand)
+    with router(wins) as server:
+        code, _, err = run(capsys, [a.replace("http://127.0.0.1:9", server.url) for a in argv])
+    assert code == 2, err
+    assert "the baseline and the candidate overlap" in err
+    assert server.requests == []
+
+
 def test_the_default_trusted_root_is_the_git_top_level(world, capsys, monkeypatch, tmp_path):
     from test_hermes_index import _git
     _git(world.root, "init", "-q")
@@ -285,16 +326,19 @@ def test_a_listed_skill_the_candidate_quarantines_is_a_regression_before_any_cal
                               encoding="utf-8")
     monkeypatch.delenv("TRIGGER_KEY")  # no key is read
     with router(wins) as server:
-        code, out, err = run(capsys, world.argv(server.url))
-        assert code == 1, err
-        assert "skill ship (ops/ship): quarantined in candidate" in out and "verdict: regression" in out
         code, out, err = run(capsys, world.argv(server.url, "--format", "json"))
+        assert code == 1, err
+        doc = json.loads(out)
+        assert doc == report(world)
+        assert sorted(p.name for p in world.out.iterdir()) == ["trigger.json"]
+        shutil.rmtree(world.out)
+        code, out, err = run(capsys, world.argv(server.url, "--dry-run"))
     assert code == 1, err
-    doc = json.loads(out)
-    assert doc["verdict"] == "regression"
+    assert "skill ship (ops/ship): quarantined in candidate" in out and "verdict: regression" in out
+    assert not world.out.exists()
+    assert doc["verdict"] == "regression" and doc["reason"] == "a listed skill is quarantined in the candidate"
     assert doc["quarantine_changes"] == [{"skill": "ship", "folder": "ops/ship", "change": "quarantined in candidate"}]
     assert server.requests == []
-    assert not world.out.exists()
 
 
 def test_a_quarantined_skill_the_candidate_lists_is_reported_and_scored(world, capsys):
@@ -396,11 +440,18 @@ def test_no_visible_change_exits_0_without_reading_a_key_or_calling(world, capsy
     write_tree(world.cand, {"deploy/SKILL.md": skill("deploy", long + " B")})
     monkeypatch.delenv("TRIGGER_KEY")
     with router(wins) as server:
-        code, out, err = run(capsys, world.argv(server.url))
+        code, out, err = run(capsys, world.argv(server.url, "--format", "json"))
+        assert code == 0, err
+        doc = json.loads(out)
+        assert doc == report(world)
+        assert sorted(p.name for p in world.out.iterdir()) == ["trigger.json"]
+        shutil.rmtree(world.out)
+        code, out, err = run(capsys, world.argv(server.url, "--dry-run"))
     assert code == 0, err
     assert "no visible change" in out
-    assert server.requests == []
     assert not world.out.exists()
+    assert doc["verdict"] == "no visible change" and doc["reason"] == "the rendered indexes are identical"
+    assert server.requests == []
 
 
 # -- calls ------------------------------------------------------------------------------------
