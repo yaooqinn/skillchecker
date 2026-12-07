@@ -123,7 +123,8 @@ def _unique_keys(pairs: list) -> dict:
 
 def read_reply(wire: Wire, envelope: object, parse: Callable[[str], T | None]) -> Outcome[T]:
     """The outcome of one provider reply envelope (parsed JSON). `parse` reads the text of an
-    answer; text it returns None for is no answer: parse."""
+    answer; text it returns None for is no answer: parse. A parser that raises is a
+    ProtocolError with fixed text: its message, such as int()'s, can quote the reply."""
     if not isinstance(envelope, dict):
         raise ProtocolError("reply is not a JSON object")
     kind, text = _READERS[wire](envelope)
@@ -132,7 +133,14 @@ def read_reply(wire: Wire, envelope: object, parse: Callable[[str], T | None]) -
         raise ProtocolError("reply field 'usage' is not an object")
     usage = _usage(wire, usage or {})
     model = envelope.get("model") if isinstance(envelope.get("model"), str) else None
-    value = parse(text) if kind is Kind.ANSWER else None
+    value, failed = None, False
+    if kind is Kind.ANSWER:
+        try:
+            value = parse(text)
+        except Exception:
+            failed = True
+    if failed:  # raised outside the except block, so it does not chain to the parser's error
+        raise ProtocolError("the reply parser failed")
     if kind is Kind.ANSWER and value is None:
         kind = Kind.PARSE
     return Outcome(kind, text, value, usage, model)
