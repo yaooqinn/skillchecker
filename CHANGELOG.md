@@ -6,19 +6,23 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-07
+
 ### Added
 
 - `skillchecker eval trigger` (preview): compares how often router models load the expected
   skill from the Hermes Agent skill index of a baseline and a candidate skills directory, with a
   manifest-bound, resumable run directory, a paired sign test and a gate; exit `1` on a
   regression. Keys come only from environment variables; `lint` still never imports the
-  model-call layer. Design: `docs/llm-layer.md`.
-- An example workflow that runs `eval trigger` on pull requests,
+  model-call layer. Each arm root must be a path below `--trusted-root` without links, and the
+  two arms must not overlap. `trigger.json` holds every verdict, including those reached before
+  any call. Design: `docs/llm-layer.md`.
+- An example workflow that runs `eval trigger` on pull requests into the default branch,
   `docs/examples/eval-trigger.yml`, following the CI recipe in `docs/llm-layer.md`: keys in an
-  environment with required reviewers, hash-pinned installs of `skillchecker` and of the pinned
-  Hermes's locked dependencies before the pull request is checked out, and the pull request's
-  skills read as data only. A test checks each rule of the recipe on
-  it, and a CI job runs its commands against a local server.
+  environment with required reviewers, hash-pinned, wheel-only installs of `skillchecker` and of
+  the pinned Hermes's locked dependencies before the pull request is checked out, and the pull
+  request's skills, a fork's included, read as data only. A test checks each rule of the recipe
+  on it, and a CI job runs its commands against a local server.
 - Internal: the model-call layer `skillchecker.llm`, on the standard library only, from
   `docs/llm-layer.md`: the `openai-responses`, `openai-chat` and `anthropic` wire formats and
   their call outcomes, and the transport rules (HTTPS except on loopback, verified TLS, no
@@ -153,7 +157,8 @@ First preview release.
 [Unreleased]: https://github.com/yaooqinn/skillchecker/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/yaooqinn/skillchecker/releases/tag/v0.1.0
 
-[Unreleased]: https://github.com/yaooqinn/skillchecker/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/yaooqinn/skillchecker/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/yaooqinn/skillchecker/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/yaooqinn/skillchecker/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/yaooqinn/skillchecker/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/yaooqinn/skillchecker/compare/v0.2.0...v0.3.0

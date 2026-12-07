@@ -17,8 +17,9 @@ import urllib.parse
 
 import pytest
 
+from helpers import needs_openssl
 from llm_server import (Certs, RawServer, RefusingProxy, Reply, Server, TunnelProxy, drip,
-                        make_certs, needs_openssl, recorded)
+                        make_certs, recorded)
 from skillchecker.llm.client import Client, Endpoint
 from skillchecker.llm.transport import (Attempts, BaseURL, Keyring, LLMError, Policy,
                                         ProtocolError, RequestCeiling, Secret, SetupError,

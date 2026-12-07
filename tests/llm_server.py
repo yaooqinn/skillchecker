@@ -3,7 +3,6 @@ request and plays scripted replies, CONNECT proxies that refuse or open every tu
 certificates made with the openssl command."""
 import http.server
 import json
-import shutil
 import socket
 import ssl
 import subprocess
@@ -13,13 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable
 
-import pytest
-
 REPLIES = Path(__file__).resolve().parent / "fixtures" / "llm"
-
-needs_openssl = pytest.mark.skipif(shutil.which("openssl") is None,
-                                   reason="making test certificates needs the openssl command")
-
 
 def recorded(name: str) -> dict:
     """A recorded provider reply from tests/fixtures/llm, such as 'anthropic/answer'."""
