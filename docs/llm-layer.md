@@ -386,6 +386,36 @@ skillchecker eval trigger \
 With `--format json`, stdout holds only the report document. Preflight, progress, accounting
 and errors go to stderr.
 
+### Threat model of the index and the scan
+
+The run trusts:
+
+- the operator, who runs the command and chooses its flags;
+- the Hermes repository the operator passes with `--hermes-src`;
+- this process and its interpreter;
+- the host machine and its file system for the length of the run.
+
+It does not trust:
+
+- the content of the arms: the skill files of a pull-request head, with their names, links,
+  YAML and file types;
+- the provider's responses.
+
+An attack through content is inside the model: a link that leads out of an arm, into a cycle
+or to nothing; a name another skill answers to; YAML that Hermes's parser and PyYAML read
+differently; a FIFO or another special file. The run refuses each with exit `2` or renders it
+as Hermes does. A live attacker who changes an arm's files while the run reads them, a race
+between a check and a use, is outside the model, because the file system is trusted during the
+run. The copy described below still reads each file one directory at a time from a directory
+it holds open, refusing a link at each step, so a directory replaced by a link after the
+survey is refused, not followed. Windows has no such call, and there the copy opens the path.
+
+The Hermes repository is trusted not to be hostile, but the run uses it only as a store of
+objects. Git reads objects with no transport, filter, hook or fsmonitor, and the run checks
+every object's hash. So a repository that has drifted from the pin, by local edits,
+replacements, a damaged object or a missing one, cannot run other code as the pin or make the
+run fetch. These checks do not stop an attacker who can write to the operator's machine.
+
 ### Inputs and trust
 
 Before any discovery, the run resolves the trusted root and both arm roots with
@@ -399,6 +429,10 @@ Discovery then starts at each arm's resolved root. A link that leads outside it 
 whether the walk meets it or it lies anywhere in a skill's folder, which the quarantine scan
 reads in full, support and excluded directories included. So does a directory link whose real
 path is already on the path walked down to it, a cycle; two links to one directory are fine.
+So does a link the OS cannot follow, to a missing file or through a missing directory as in
+`absent/../notes.md`: a path computed from its text would reach `notes.md`, which Hermes cannot
+read through the link. A directory the walk cannot list exits `2` too, the arm root included,
+so a missing arm is not read as an empty one.
 
 After these checks the run copies each arm once into a private temporary directory: the
 directories the walk visits, each `SKILL.md` it finds, and every file and link in those
@@ -439,13 +473,14 @@ yields it. That function applies two filters, and the run applies both:
    commit's Python files into a fresh directory and imports only from there, so local changes
    and stale bytecode cannot run. Git only reads objects (`cat-file`, which runs no filter a
    repository can configure), with replacement objects and grafts off, only `PATH`, `LANG` and
-   an empty `HOME`, and no user or system config. The run checks what git returns: it hashes
-   each object, from the pinned commit id through every tree to every exported file, and
-   compares the hash with the object's name. A repository without the pinned commit, an object
-   that does not match its name, or no `--hermes-src` exits `2`.
-   The operator supplies the repository. These checks stop a repository that has drifted from
-   the pin, by local edits, replacements or a damaged object, from running other code as the
-   pin. They do not stop an attacker who can write to the operator's machine.
+   an empty `HOME`, and no user or system config. No transport is allowed: an empty
+   `GIT_ALLOW_PROTOCOL`, which overrides the repository's own protocol settings, and
+   `protocol.allow=never`. `GIT_NO_LAZY_FETCH` stops a partial clone from fetching a missing
+   object only from Git 2.44; on older Git the fetch then fails before any transport or remote
+   helper starts. The run checks what git returns: it hashes each object, from the pinned
+   commit id through every tree to every exported file, and compares the hash with the
+   object's name. A repository without the pinned commit, an object that is missing or does
+   not match its name, or no `--hermes-src` exits `2`.
    The scan runs in a child process, with no key variable in its environment, before any key
    is read. A scan error exits `2`, including a
    folder whose files the scanner cannot all read or whose names are not UTF-8. Hermes
@@ -454,7 +489,7 @@ yields it. That function applies two filters, and the run applies both:
 
 Quarantine comes before any frontmatter is read. Hermes drops a quarantined skill before it
 parses it
-([`agent/prompt_builder.py` L1432](https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/prompt_builder.py#L1432)),
+([`agent/prompt_builder.py`](https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/prompt_builder.py#L1432)),
 so a quarantined skill's frontmatter, valid or not, and its name never stop the run: the rules
 below apply to listed skills. The report lists each quarantined skill per arm, by path.
 
@@ -469,9 +504,12 @@ Three more rules keep the run's view equal to the host's:
   merged mappings, explicit tags other than `!!str`, timestamps with more than 6 digits of a
   second (ruamel rounds, PyYAML cuts), a plain key in a flow collection followed by `:` and a
   flow indicator (`{tags:[release]}`: ruamel keeps the `:` in the key, or fails) and any value
-  that sends Hermes to its fallback (such as a plain description that holds `: `). Any of these exits `2`, and so does YAML that PyYAML
-  cannot read even where Hermes can, such as a tab inside a plain value. A quoted value reads
-  the same in both.
+  that sends Hermes to its fallback (such as a plain description that holds `: `). Hermes tries
+  ruamel's C parser first and its pure-Python parser when that fails, and the two differ too:
+  a Unicode line break (U+0085, U+2028 or U+2029) reads differently in each and in PyYAML, and
+  after a flow value that only the pure parser accepts, a literal block that holds one sends
+  Hermes to its fallback. Any of these exits `2`, and so does YAML that PyYAML cannot read even
+  where Hermes can, such as a tab inside a plain value. A quoted value reads the same in both.
 - **The scan needs Python 3.11 or later.** At the pin `tools/skills_guard.py` imports
   `datetime.UTC`, and Hermes requires Python `>=3.11,<3.15`. On Python 3.10 the scan step exits
   `2` with that reason.
@@ -537,9 +575,11 @@ one skill that the scanner marks `dangerous`, the run's visible set must equal
 `iter_project_skill_files` and its prompt bytes must equal `build_skills_system_prompt`, both
 captured from Hermes at the pinned commit. Two more trees check the order and the cache of the
 quarantine: quarantined skills with frontmatter the run would refuse, and a `SKILL.md` that
-links to another skill's. CI compares the index with the golden files on every run; its
+links to another skill's. CI compares the index with the golden files on every run. Its
 `hermes-scan` job also fetches the pinned commit, runs Hermes's scanner on each case and
-renders from those verdicts. The report names the host commit.
+renders from those verdicts, and regenerates the golden files with Hermes's own code on
+Python 3.14 with the pinned `ruamel.yaml` and its C parser, then compares them byte for byte.
+The report names the host commit.
 
 **No visible change.** When the two rendered indexes are byte-identical, for example when
 descriptions differ only after the 60-character cut, the verdict is `no visible change` and the
@@ -726,6 +766,8 @@ the run measures. Nothing else may come from the pull request:
   either output format, and the JSON round-trips.
 - A test runs `lint` and checks that `skillchecker.llm` was never imported.
 - The Hermes golden test, described above.
+- A partial clone of Hermes that lacks an object, with stand-in transports that record a run (a
+  file remote's upload-pack and a remote helper): the export exits `2` and none of them starts.
 
 ## Later
 

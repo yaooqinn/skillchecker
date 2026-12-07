@@ -22,8 +22,9 @@ frontmatter is not a YAML mapping (Hermes then falls back to its own error handl
 (ruamel.yaml 0.18.16 in YAML 1.1 mode) reads differently from PyYAML, as far as known, or that
 PyYAML cannot read; a listed skill that sets `platforms`, `environments`, `requires_apps` or a
 Hermes condition key, which make the index depend on the machine or the session; a name another
-listed skill also answers to; a link that leads out of the tree or into a cycle; and a file in a
-skill's folder that is not a regular file, directory or link.
+listed skill also answers to; a link that leads out of the tree, into a cycle or to nothing; a
+directory the walk cannot list, the root included; and a file in a skill's folder that is not a
+regular file, directory or link.
 """
 import datetime
 import json
@@ -63,6 +64,9 @@ SKILL_PROMPT_DESC_LIMIT = 60
 _LAST_WHITESPACE_RE = re.compile(r"\s\S*$")
 _CLIP_TRAIL_RE = re.compile(r"[\s.,;:\-\u2013\u2014(/]+$")
 _FENCE_END_RE = re.compile(r"\n---\s*\n")
+# YAML 1.1 line breaks besides \n and \r: Hermes's C parser, its pure-Python parser and PyYAML
+# each read them differently, and a failure of both of Hermes's sends it to splitting lines.
+_LINE_BREAKS = ("\x85", "\u2028", "\u2029")
 _GATE_KEYS = ("platforms", "environments", "requires_apps")
 _CONDITION_KEYS = ("fallback_for_toolsets", "requires_toolsets", "fallback_for_tools", "requires_tools",
                    "session_platforms")
@@ -94,6 +98,11 @@ class _Survey:
         for name in [*dirs, *files]:
             path = os.path.join(current, name)
             if os.path.islink(path):
+                # Asked of the OS: realpath reads absent/../x as x even where absent does not
+                # exist, and the copy would then make a link Hermes cannot read readable.
+                if not os.path.exists(path):
+                    raise HermesIndexError(f"{_rel(real_root, os.path.join(here, name))}: cannot be read: "
+                                           "the link leads to nothing")
                 target = os.path.realpath(path)
                 self.links[_rel(real_root, os.path.join(here, name))] = _rel(real_root, target)
                 if name not in dirs and os.path.isfile(target):
@@ -126,7 +135,7 @@ def _walk(real_root: str, top: str, prune: bool) -> Iterator[tuple[str, list[str
     refuses a directory outside `real_root`, and one whose real path is already on the path
     walked down to it, which would repeat forever; two links to one directory are fine."""
     above = {top: frozenset([os.path.realpath(top)])}
-    for current, dirs, files in os.walk(top, followlinks=True):
+    for current, dirs, files in os.walk(top, onerror=_unlisted, followlinks=True):
         if prune:
             has_skill_md = "SKILL.md" in files
             dirs[:] = [d for d in dirs if d not in EXCLUDED_SKILL_DIRS
@@ -141,6 +150,10 @@ def _walk(real_root: str, top: str, prune: bool) -> Iterator[tuple[str, list[str
                 raise HermesIndexError(f"{_rel(real_root, path)}: the link leads into its own path, a cycle")
             above[path] = on_path | {real}
         yield current, dirs, files
+
+
+def _unlisted(exc: OSError) -> None:
+    raise HermesIndexError(f"cannot list {exc.filename}: {exc.strerror}")
 
 
 def _check_file(real_root: str, path: str) -> None:
@@ -189,9 +202,28 @@ def snapshot(root: Path) -> Iterator[Snapshot]:
 _OPEN_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
 
 
+def _open_below(real_root: str, rel: str) -> int:
+    """Open the file `rel` below `real_root` one directory at a time, each directory opened
+    from the one before it and refused when it is a link: every directory on a surveyed path
+    is real, so one replaced since the survey cannot lead the read elsewhere. Windows has no
+    such call, and opens the path."""
+    if os.open not in os.supports_dir_fd:
+        return os.open(os.path.join(real_root, rel), _OPEN_FLAGS)
+    *parents, name = rel.split("/")
+    fd = os.open(real_root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for parent in parents:
+            child = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        return os.open(name, _OPEN_FLAGS, dir_fd=fd)
+    finally:
+        os.close(fd)
+
+
 def _copy(real_root: str, rel: str, to: str) -> None:
     try:
-        fd = os.open(os.path.join(real_root, rel), _OPEN_FLAGS)
+        fd = _open_below(real_root, rel)
         with open(fd, "rb") as source:
             mode = os.fstat(fd).st_mode
             if not stat.S_ISREG(mode):
@@ -252,7 +284,7 @@ def _read_skill(root: Path, path: str) -> Skill:
         text = (root / path).read_bytes().decode("utf-8-sig")
     except UnicodeDecodeError:
         raise HermesIndexError("not UTF-8 text") from None
-    except OSError as exc:  # a link to a missing file: Hermes lists it with no description
+    except OSError as exc:
         raise HermesIndexError(f"cannot be read: {exc.strerror}") from None
     # Path.read_text, which Hermes uses, reads with universal newlines.
     text = text.replace("\r\n", "\n").replace("\r", "\n")
@@ -283,6 +315,9 @@ def _frontmatter(text: str) -> dict:
     if end is None:
         raise HermesIndexError("has no frontmatter")
     block = text[3:end.start() + 3]
+    if any(line_break in block for line_break in _LINE_BREAKS):
+        raise HermesIndexError("frontmatter has a Unicode line break (U+0085, U+2028 or U+2029), which "
+                               "Hermes's parsers read differently")
     try:
         # Before PyYAML builds a value: some explicit tags make its constructors crash.
         _check_flow_colons(block)

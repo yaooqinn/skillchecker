@@ -4,8 +4,8 @@ Running Hermes's own code needs that code and nothing else: a working tree can h
 changes, and ignored files such as stale bytecode, that Python would run instead. So the code
 is exported from the commit's objects into a fresh directory. `git archive` is not used: it
 applies the repository's attributes and filter drivers, which can run commands and change the
-bytes. Git runs with a minimal environment, so no key reaches it, and without the user's or
-the system's git configuration.
+bytes. Git runs with a minimal environment, so no key reaches it, without the user's or the
+system's git configuration, and with no transport allowed, so it reads only local objects.
 
 The export trusts nothing git returns. Git only reads objects; this module hashes each one and
 compares it with its name, starting from the pinned commit id, and reads the trees itself. So
@@ -114,17 +114,24 @@ def _git(path: Path, *args: str, failure: str, stdin: bytes | None = None) -> by
     """Run git on the repository at `path` with nothing but PATH, LANG and an empty HOME from
     the caller: no key, no GIT_DIR or other repository selection, no user or system config.
     The command-line settings disable what a repository's own config could run, and
-    replacement objects and grafts, which make git return other objects than those named."""
+    replacement objects and grafts, which make git return other objects than those named.
+
+    Git stays local. A partial clone fetches a missing object from its promisor remote when
+    the object is read; GIT_NO_LAZY_FETCH stops that only from Git 2.44, and older versions
+    ignore it. So no transport is allowed either: protocol.allow=never, and the empty
+    GIT_ALLOW_PROTOCOL list, which also overrides any protocol setting in the repository's
+    config. The lazy fetch of an older git then fails before it starts a transport or a remote
+    helper, and a missing object is an error."""
     with tempfile.TemporaryDirectory(prefix="hermes-git-home-") as home:
         env = {"PATH": os.environ.get("PATH", ""), "HOME": home, "GIT_CONFIG_NOSYSTEM": "1",
-               "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0", "GIT_NO_REPLACE_OBJECTS": "1",
-               "GIT_GRAFT_FILE": os.path.join(home, "no-grafts")}
+               "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "", "GIT_TERMINAL_PROMPT": "0",
+               "GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": os.path.join(home, "no-grafts")}
         if "LANG" in os.environ:
             env["LANG"] = os.environ["LANG"]
         if os.name == "nt":
             env["SYSTEMROOT"] = os.environ.get("SYSTEMROOT", "")
         command = ["git", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}",
-                   "-C", os.path.abspath(path), *args]
+                   "-c", "protocol.allow=never", "-C", os.path.abspath(path), *args]
         try:
             done = subprocess.run(command, input=stdin, capture_output=True, env=env, cwd=home)
         except OSError as exc:

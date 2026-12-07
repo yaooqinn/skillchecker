@@ -27,11 +27,23 @@ jobs:
       - run: python -m pytest -q -rs
 
   # The test job has no Hermes repository, so it compares the index with the golden files only.
-  # This job also runs Hermes's own scanner from the pinned commit and renders from its verdicts.
+  # This job also runs Hermes's own scanner from the pinned commit and renders from its verdicts,
+  # and regenerates the golden files with Hermes's own code and YAML parser to compare them.
   hermes-scan:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # Hermes's interpreter first: the setup-python after it makes 3.13 the default python.
+      - uses: actions/setup-python@v7
+        id: hermes-python
+        with:
+          python-version: "3.14"
+      # The versions the pinned commit's pyproject.toml pins on Python 3.14. The code that
+      # renders the index imports no other package.
+      - name: Install Hermes's YAML parser for its interpreter
+        run: |
+          "${{ steps.hermes-python.outputs.python-path }}" -m venv "$RUNNER_TEMP/hermes-python"
+          "$RUNNER_TEMP/hermes-python/bin/python" -m pip install -q ruamel.yaml==0.18.16 ruamel.yaml.clib==0.2.15
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
@@ -44,6 +56,7 @@ jobs:
       - run: python -m pytest -q -rs tests/test_hermes_index.py
         env:
           SKILLCHECKER_HERMES_SRC: ${{ runner.temp }}/hermes-agent
+          SKILLCHECKER_HERMES_PYTHON: ${{ runner.temp }}/hermes-python/bin/python
 
   action:
     name: action${{ matrix.os != 'ubuntu-latest' && format(' ({0})', matrix.os) || '' }}

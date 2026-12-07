@@ -14,12 +14,14 @@ import py_compile
 import shutil
 import subprocess
 import sys
+import tempfile
 import zlib
 from pathlib import Path
 
 import pytest
 import yaml
 
+import hermes_golden
 from conftest import FIXTURES
 from hermes_cases import CASES, EXFIL, HERMES_COMMIT, ROOT_NAME, Link, build, skill
 from skillchecker.llm import hermes_index, hermes_source
@@ -59,6 +61,14 @@ def _minimal_env() -> dict:
 
 # Flow collections that PyYAML and Hermes's parser read differently.
 _FLOW_COLONS = ("{tags:[release]}", "{a:}", "[a:]", "{a:, b: c}", "[{a:}]")
+# Line breaks beyond \n and \r, which Hermes's two parsers and PyYAML each read differently.
+_LINE_BREAKS = ("\x85", "\u2028", "\u2029")
+
+
+def _literal_after_flow(line_break: str) -> str:
+    """A SKILL.md whose flow value sends Hermes to its pure-Python parser, which rejects the
+    line break in the literal description: Hermes then splits lines."""
+    return f"---\nname: x\nmetadata: {{url: http://h}}\ndescription: |\n  first{line_break}  second\n---\n"
 
 
 def golden(case: str) -> dict:
@@ -117,8 +127,8 @@ def test_the_golden_cases_cover_what_the_design_lists():
     layout = golden("layout")
     hidden = set(layout["index_files"]) - set(layout["project_files"])
     assert hidden == {"evil/SKILL.md"}  # quarantined by the scanner
-    assert "  data:\n    - csv-clean: [project] Clean a CSV file\n" in layout["prompt"]  # nested category
-    assert "\n  - deploy: [project] Deploy the service to staging\n" in layout["prompt"]  # one-skill category
+    assert "  data:\n    - csv-clean: [project] Clean a CSV file\n" in layout["prompt"]
+    assert "\n  - deploy: [project] Deploy the service to staging\n" in layout["prompt"]
     assert "  lang/py:\n" in layout["prompt"]
     assert "scripts/bump/SKILL.md" in layout["index_files"]
     assert not any("/references/" in p or "/scripts/" in p or "hidden" in p for p in layout["index_files"])
@@ -169,6 +179,8 @@ def test_no_skills_render_no_index(tmp_path):
     # In a flow collection PyYAML ends a plain key at a ':' that a flow indicator follows;
     # Hermes's parser keeps the ':' in the key, or fails and falls back to splitting lines.
     *((f"---\nname: x\ndescription: >\n  Folded\nmetadata: {flow}\n---\n", "flow") for flow in _FLOW_COLONS),
+    *((_literal_after_flow(line_break), "line break") for line_break in _LINE_BREAKS),
+    ("---\nname: x\ndescription: first\u2028second\n---\n", "line break"),
     ("---\nname: x\ndescription: [a, b]\n---\n", "description"),
     ("---\nname: {a: 1}\ndescription: x\n---\n", "name"),
     ("---\nname: x\nplatforms: [linux]\n---\n", "platforms"),
@@ -192,6 +204,47 @@ def test_a_skill_md_link_to_a_missing_file_is_refused(tmp_path):
         listed(root)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="checks POSIX path lookup, where a missing directory before '..' fails")
+@pytest.mark.parametrize("link", ["demo/SKILL.md", "demo/extra.md"])
+def test_a_link_through_a_missing_directory_is_refused(tmp_path, link):
+    # The OS cannot open absent/../notes.md, so Hermes cannot read the link; a copy that makes
+    # it again to notes.md could.
+    files = {"demo/SKILL.md": skill("demo", "Demo"), "demo/notes.md": skill("restored", "Hello")}
+    root = make(tmp_path, {**files, link: Link("absent/../notes.md")})
+    with pytest.raises(HermesIndexError, match=f"{link}: cannot be read"):
+        listed(root)
+
+
+@pytest.mark.parametrize("kind", ["missing", "file"])
+def test_a_skills_directory_that_cannot_be_listed_is_refused(tmp_path, kind):
+    root = tmp_path / "skills"
+    if kind == "file":
+        root.write_text("x")
+    with pytest.raises(HermesIndexError, match="cannot list"):
+        with hermes_index.snapshot(root):
+            pass
+
+
+@pytest.mark.skipif(os.name == "nt", reason="opening below a directory handle needs POSIX")
+def test_a_directory_replaced_after_the_survey_is_not_read_through(tmp_path, monkeypatch):
+    # Outside the threat model, which trusts the file system during the run; hardened anyway.
+    root = make(tmp_path, {"a/SKILL.md": skill("a", "A")})
+    elsewhere = make(tmp_path / "elsewhere", {"SKILL.md": skill("a", "Read from outside the arm")})
+    survey = hermes_index._survey
+
+    def survey_then_replace(real_root: str):
+        monkeypatch.setattr(hermes_index, "_survey", survey)
+        found = survey(real_root)
+        (root / "a").rename(tmp_path / "moved")
+        _symlink(root / "a", elsewhere)
+        return found
+
+    monkeypatch.setattr(hermes_index, "_survey", survey_then_replace)
+    with pytest.raises(HermesIndexError, match="a/SKILL.md: cannot be read"):
+        with hermes_index.snapshot(root):
+            pass
+
+
 @needs_hermes
 @pytest.mark.skipif(not HERMES_PYTHON, reason="needs SKILLCHECKER_HERMES_PYTHON")
 @pytest.mark.parametrize("flow", _FLOW_COLONS)
@@ -201,6 +254,27 @@ def test_hermes_reads_the_refused_flow_values_differently(flow, tmp_path):
         done = subprocess.run([HERMES_PYTHON, "-I", "-c", _HERMES_LOAD, str(src)], input=block, env=_minimal_env(),
                               capture_output=True, text=True, check=True)
     assert json.loads(done.stdout) != yaml.safe_load(block)
+
+
+# Prints the description Hermes's index shows for the SKILL.md on stdin, read with the
+# functions exported to argv[1].
+_HERMES_DESCRIPTION = (
+    "import json, sys\n"
+    "sys.path.insert(0, sys.argv[1])\n"
+    "from agent.skill_utils import extract_skill_description, parse_frontmatter\n"
+    "text = sys.stdin.buffer.read().decode('utf-8')\n"
+    "print(json.dumps(extract_skill_description(parse_frontmatter(text)[0])))\n")
+
+
+@needs_hermes
+@pytest.mark.skipif(not HERMES_PYTHON, reason="needs SKILLCHECKER_HERMES_PYTHON")
+@pytest.mark.parametrize("line_break", _LINE_BREAKS)
+def test_hermes_reads_the_refused_line_breaks_differently(line_break):
+    text = _literal_after_flow(line_break)
+    with HermesSource.at_pin(Path(HERMES_SRC)).exported(hermes_index._scanner_code) as src:
+        done = subprocess.run([HERMES_PYTHON, "-I", "-c", _HERMES_DESCRIPTION, str(src)], input=text.encode(),
+                              env=_minimal_env(), capture_output=True, check=True)
+    assert json.loads(done.stdout) != yaml.safe_load(text.split("---\n")[1])["description"].strip()
 
 
 def test_a_file_that_is_not_utf8_is_refused(tmp_path):
@@ -298,9 +372,73 @@ def test_hermes_source_must_exist(tmp_path):
         HermesSource.at_pin(tmp_path / "missing")
 
 
-def _git(repo: Path, *args: str) -> str:
+# An empty home for the tests' own git commands, so no user config reaches them.
+_GIT_HOME = tempfile.TemporaryDirectory(prefix="git-home-")
+
+
+def _git(repo: Path, *args: str, stdin: str | None = None) -> str:
+    env = {**_minimal_env(), "HOME": _GIT_HOME.name, "GIT_CONFIG_NOSYSTEM": "1"}
     return subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
-                          check=True, capture_output=True, text=True).stdout.strip()
+                          input=stdin, check=True, capture_output=True, text=True, env=env).stdout.strip()
+
+
+def _recording_git(tmp_path: Path, monkeypatch) -> Path:
+    """Put a git first on PATH that appends its environment to the returned file."""
+    seen, bin_dir = tmp_path / "git-env", tmp_path / "git-bin"
+    bin_dir.mkdir()
+    (bin_dir / "git").write_text(f'#!/bin/sh\nenv >> "{seen}"\nexec "{shutil.which("git")}" "$@"\n')
+    (bin_dir / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    return seen
+
+
+@needs_git
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in git is a shell script")
+def test_the_tests_git_commands_see_no_key(tmp_path, monkeypatch):
+    seen = _recording_git(tmp_path, monkeypatch)
+    monkeypatch.setenv("SOME_API_KEY", "not-a-real-key")
+    _git(tmp_path, "init", "-q")
+    _blob(tmp_path, "x")
+    env = seen.read_text().splitlines()
+    assert env, "git did not run"
+    assert not [line for line in env if line.startswith("SOME_API_KEY=")]
+
+
+def _partial_clone(tmp_path: Path, src: Path) -> Path:
+    """A clone of `src` without its blobs, which a git that fetches lazily would fetch from `src`."""
+    _git(src, "config", "uploadpack.allowFilter", "true")
+    clone = tmp_path / "partial"
+    _git(tmp_path, "clone", "-q", "--no-checkout", "--filter=blob:none", src.as_uri(), str(clone))
+    assert any(line.startswith("?") for line in _git(clone, "rev-list", "--objects", "--missing=print",
+                                                    "HEAD").splitlines()), "the clone holds every blob"
+    return clone
+
+
+@needs_git
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in transports are shell scripts")
+@pytest.mark.parametrize("remote", ["file", "helper-url", "helper-vcs"])
+def test_git_fetches_no_missing_object(tmp_path, monkeypatch, remote):
+    # Each stand-in transport records that it ran. The repository's own config also allows the
+    # file transport, which only the environment can overrule.
+    src = _fake_hermes(tmp_path, monkeypatch, _BY_NAME)
+    clone = _partial_clone(tmp_path, src)
+    ran, bin_dir = tmp_path / "transport-ran", tmp_path / "transport-bin"
+    bin_dir.mkdir()
+    for name in ("upload-pack", "git-remote-probe"):
+        (bin_dir / name).write_text(f'#!/bin/sh\necho "$0" >> "{ran}"\nexit 1\n')
+        (bin_dir / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    if remote == "file":
+        _git(clone, "config", "remote.origin.uploadpack", str(bin_dir / "upload-pack"))
+        _git(clone, "config", "protocol.file.allow", "always")
+    elif remote == "helper-url":
+        _git(clone, "config", "remote.origin.url", "probe::x")
+    else:
+        _git(clone, "config", "remote.origin.vcs", "probe")
+    with pytest.raises(HermesIndexError):
+        with HermesSource.at_pin(clone).exported(lambda path: True):
+            pass
+    assert not ran.exists()
 
 
 @needs_git
@@ -455,8 +593,7 @@ def test_the_scan_runs_the_committed_code_not_the_working_tree(tmp_path, monkeyp
 
 
 def _blob(src: Path, text: str) -> str:
-    return subprocess.run(["git", "-C", str(src), "hash-object", "-w", "--stdin"], input=text, check=True,
-                          capture_output=True, text=True).stdout.strip()
+    return _git(src, "hash-object", "-w", "--stdin", stdin=text)
 
 
 @needs_git
@@ -488,11 +625,7 @@ def test_an_object_whose_bytes_do_not_match_its_name_is_refused(tmp_path, monkey
 @pytest.mark.skipif(os.name == "nt", reason="the stand-in git is a shell script")
 def test_git_sees_no_key_and_no_repository_selection(tmp_path, monkeypatch):
     src = _fake_hermes(tmp_path, monkeypatch, _BY_NAME)
-    seen, bin_dir = tmp_path / "git-env", tmp_path / "bin"
-    bin_dir.mkdir()
-    (bin_dir / "git").write_text(f'#!/bin/sh\nenv >> "{seen}"\nexec "{shutil.which("git")}" "$@"\n')
-    (bin_dir / "git").chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    seen = _recording_git(tmp_path, monkeypatch)
     monkeypatch.setenv("SOME_API_KEY", "not-a-real-key")
     monkeypatch.setenv("GIT_DIR", str(tmp_path / "elsewhere"))
     assert scanned(make(tmp_path, _TWO), HermesSource.at_pin(src)) == {"bad/SKILL.md"}
@@ -543,7 +676,7 @@ def test_a_skill_folder_hermes_cannot_read_is_an_error(tmp_path):
 @needs_hermes
 def test_the_working_tree_and_filters_of_the_repository_do_not_reach_the_scan(tmp_path):
     copy, ran = tmp_path / "hermes", tmp_path / "helper-ran"
-    subprocess.run(["git", "clone", "-q", "--shared", "--no-checkout", HERMES_SRC, str(copy)], check=True)
+    _git(tmp_path, "clone", "-q", "--shared", "--no-checkout", HERMES_SRC, str(copy))
     (copy / "tools").mkdir()
     (copy / "tools" / "skills_guard.py").write_text("raise ImportError('the working tree')\n")
     _git(copy, "config", "filter.probe.smudge", f'touch "{ran}"; cat')
@@ -561,7 +694,7 @@ def record_golden(python: str, out: Path) -> None:
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the stand-in interpreter is a shell script")
-def test_the_golden_generator_sees_no_key(tmp_path, monkeypatch):
+def test_the_golden_generator_interpreter_sees_no_key(tmp_path, monkeypatch):
     seen, python = tmp_path / "env", tmp_path / "python"
     python.write_text(f'#!/bin/sh\nenv > "{seen}"\n')
     python.chmod(0o755)
@@ -578,3 +711,24 @@ def test_the_golden_files_are_what_hermes_renders_today(tmp_path):
     record_golden(HERMES_PYTHON, tmp_path)
     for case in CASES:
         assert (tmp_path / f"{case}.json").read_bytes() == (GOLDEN / f"{case}.json").read_bytes()
+
+
+# A stand-in for the export of Hermes that the golden generator's child imports: its prompt is
+# the names of the child's environment variables.
+_ENV_HERMES = {
+    "agent/__init__.py": "",
+    "agent/prompt_builder.py": "import json, os\ndef build_skills_system_prompt():\n    return json.dumps(sorted(os.environ))\n",
+    "agent/skill_utils.py": ("from pathlib import Path\n"
+                             "def get_project_skills_dirs():\n    return [Path.cwd() / '.agents' / 'skills']\n"
+                             "def iter_project_skill_files(root):\n    return []\n"
+                             "def iter_skill_index_files(root, name):\n    return []\n"),
+    "tools/__init__.py": "",
+    "tools/skills_guard.py": "",
+}
+
+
+def test_the_hermes_child_of_the_golden_generator_sees_no_key(tmp_path, monkeypatch):
+    monkeypatch.setenv("SOME_API_KEY", "not-a-real-key")
+    names = json.loads(hermes_golden.record(build(_ENV_HERMES, tmp_path / "export"), {})["prompt"])
+    assert "PATH" in names
+    assert "SOME_API_KEY" not in names
