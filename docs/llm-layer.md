@@ -681,10 +681,11 @@ Limits of the corpus:
   arm alternates with request index plus repeat, so provider drift hits both arms alike.
 - **Manifest.** Before the first call, the run writes `manifest.json` to `--out`, atomically
   (temporary name, then rename). It holds the format and `skillchecker` versions, the Hermes
-  commit and scanner version, the SHA-256 of each arm's rendered index, the SHA-256 of the
-  request file bytes (labels and groups included), the always-on set, each router with its
-  wire, base URL, cap field and header names, `--max-output-tokens`, `--repeats`, and the gate
-  settings. The manifest is never rewritten.
+  commit and scanner version, the SHA-256 of each arm's rendered index, each skill's key with
+  its row in each arm (folder, category and description, or quarantined) and whether that row
+  changed, the SHA-256 of the request file bytes (labels and groups included), the always-on
+  set, each router with its wire, base URL, cap field and header names, `--max-output-tokens`,
+  `--repeats`, and the gate settings. The manifest is never rewritten.
 - **Stored calls.** Every finished call is one file in `calls/`, named by the SHA-256 of the
   UTF-8 JSON, with sorted keys and no spaces, of `{"router", "arm", "request", "repeat"}`: the
   router reference, `baseline` or `candidate`, the request id, and the repeat index from 0. It
@@ -694,7 +695,9 @@ Limits of the corpus:
 - **Resume.** Without `--resume`, a non-empty `--out` exits `2`; with it, an `--out` that holds
   no manifest exits `2`. The run recomputes the manifest from its inputs. Any difference exits
   `2` before any call, so a changed candidate, request file, label, router or gate never pairs
-  with old answers. A matching run sends only the calls not yet stored. A long pause or a moving
+  with old answers; so does a category change the index does not print, which still decides
+  whether a skill changed. A resumed run takes neither shortcut of a fresh run (no visible
+  change, a listed skill quarantined in the candidate): its manifest is compared first. A matching run sends only the calls not yet stored. A long pause or a moving
   model alias can still split a run across model versions; the returned model field shows it.
 
 ### Scoring

@@ -814,14 +814,21 @@ def _clients(args, routers: list[Router], keyring: Keyring, policy: Policy,
     return clients
 
 
-def _manifest(args, gate: Gate, arms: dict[str, Arm], request_bytes: bytes,
-              routers: list[Router], clients: dict[str, Client]) -> dict:
-    """Everything that decides a call or the verdict: a run resumes only with all of it equal."""
+def _manifest(args, gate: Gate, arms: dict[str, Arm], skills: dict[str, Skill],
+              request_bytes: bytes, routers: list[Router], clients: dict[str, Client]) -> dict:
+    """Everything that decides a call or the verdict: a run resumes only with all of it equal.
+    The skill rows count, not only the prompts: a category the index does not print still
+    decides whether a skill changed."""
     return {
         "format": FORMAT, "skillchecker": version("skillchecker"),
         "hermes_commit": hermes_source.HERMES_COMMIT,
         "scanner_version": hermes_source.HERMES_SCANNER_VERSION,
         "index_sha256": {arm: _sha256(arms[arm].index.encode("utf-8")) for arm in ARMS},
+        "skills": [{"skill": key, "changed": skills[key].changed,
+                    **{arm: {"quarantined": isinstance(row, Quarantined), **vars(row)}
+                       for arm, row in (("baseline", skills[key].baseline),
+                                        ("candidate", skills[key].candidate))}}
+                   for key in sorted(skills)],
         "requests_sha256": _sha256(request_bytes),
         "always_on": sorted(set(args.always_on)),
         "routers": [{"router": r.ref, "wire": r.endpoint.wire.value,
@@ -857,14 +864,16 @@ def _trigger(args, keyring: Keyring, started: float) -> int:
                 {"skill": key, "folder": skills[key].baseline.folder,
                  "change": skills[key].quarantine_change}
                 for key in sorted(skills) if skills[key].quarantine_change is not None]}
-    # Neither shortcut reads a key or sends a call.
-    if any(c["change"] == "quarantined in candidate" for c in head["quarantine_changes"]):
+    # Neither shortcut reads a key or sends a call. A resumed run takes neither: its manifest
+    # must match first, and a mismatch exits 2.
+    if not args.resume and any(c["change"] == "quarantined in candidate"
+                               for c in head["quarantine_changes"]):
         # The host would hide a skill it lists today, whatever the routers answer.
         _emit({**head, "complete": True, "verdict": "regression",
                "skills": [{"skill": key, "changed": changed[key]} for key in sorted(changed)]},
               args.format, keyring)
         return 1
-    if arms["baseline"].index == arms["candidate"].index:
+    if not args.resume and arms["baseline"].index == arms["candidate"].index:
         _emit({**head, "complete": True, "verdict": "no visible change",
                "skills": [{"skill": key, "changed": False} for key in sorted(changed)]},
               args.format, keyring)
@@ -873,7 +882,7 @@ def _trigger(args, keyring: Keyring, started: float) -> int:
     deadline_at = None if args.deadline is None else started + args.deadline
     files = RunFiles(args.out, keyring, deadline_at, args.log)
     clients = _clients(args, routers, keyring, policy, files)
-    manifest = _manifest(args, gate, arms, request_bytes, routers, clients)
+    manifest = _manifest(args, gate, arms, skills, request_bytes, routers, clients)
     if args.resume:
         stored = json.loads((args.out / "manifest.json").read_text(encoding="utf-8"))
         if stored != json.loads(_json(manifest, keyring)):

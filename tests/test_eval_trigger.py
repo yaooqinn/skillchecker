@@ -542,6 +542,35 @@ def test_resume_after_a_change_exits_2_with_zero_calls(world, capsys, change):
         assert len(server.requests) == before
 
 
+def test_resume_after_the_candidate_became_the_baseline_exits_2(world, capsys):
+    # The arms now render byte-identical indexes: a fresh run would stop at "no visible change".
+    with router(lambda arm, user: wins("candidate" if arm == "baseline" else "baseline", user)) as server:
+        code, _, err = run(capsys, world.argv(server.url))
+        assert code == 1, err
+        first = report(world)
+        write_tree(world.cand, BASE)
+        code, _, err = run(capsys, world.argv(server.url, "--resume"))
+    assert code == 2 and "manifest" in err, err
+    assert len(server.requests) == 12
+    assert report(world) == first
+
+
+def test_resume_after_a_category_change_the_index_does_not_show_exits_2(world, capsys):
+    # A one-skill category is not printed, so only the bound skill rows tell the runs apart.
+    write_tree(world.base, {"aa/solo/SKILL.md": skill("solo", "Solo skill")})
+    write_tree(world.cand, {"ab/solo/SKILL.md": skill("solo", "Solo skill")})
+    with router(wins) as server:
+        code, _, err = run(capsys, world.argv(server.url, "--fail-on-inconclusive"))
+        assert code == 1, err
+        first = report(world)
+        assert first["verdict"] == "inconclusive"
+        shutil.move(world.cand / "ab", world.cand / "aa")
+        code, _, err = run(capsys, world.argv(server.url, "--resume", "--fail-on-inconclusive"))
+    assert code == 2 and "manifest" in err, err
+    assert len(server.requests) == 12
+    assert report(world) == first
+
+
 def test_resume_with_the_same_inputs_sends_nothing_more(world, capsys):
     with router(wins) as server:
         code, _, err = run(capsys, world.argv(server.url))
