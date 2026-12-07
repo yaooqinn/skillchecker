@@ -316,7 +316,9 @@ the self-signed certificate raised `ssl.SSLCertVerificationError`.
     rules](#transport-rules)). Replies, provider errors and `--log` can still carry other
     private text.
 - **Run files.** `--out` and `--log` must resolve outside the trusted root (see [Inputs and
-  trust](#inputs-and-trust)), or the run exits `2`. The run directory is created with mode
+  trust](#inputs-and-trust)), and `--log` outside `--out`, or the run exits `2` before any
+  call. A `--log` in the run directory could be one of its files, such as `attempts.jsonl`, or
+  be replaced by one. The run directory is created with mode
   `0700` and every file with `0600`; on POSIX an existing `--log` is set to `0600` before the
   run appends to it. Stored calls hold the reply text; `--log` also holds
   request bodies, one JSON line per call started. The tool deletes neither. Upload
@@ -336,7 +338,7 @@ of the adapter table. Each call ends in exactly one outcome:
 | no answer: truncated | `status: "incomplete"` with reason `max_output_tokens` (Responses), `finish_reason: "length"` (chat), or `stop_reason` `"max_tokens"` or `"model_context_window_exceeded"` (Anthropic) | no | yes |
 | no answer: refusal | a `refusal` part in a message (Responses), incomplete reason `content_filter` (Responses), `message.refusal` set, even to `""`, or `finish_reason: "content_filter"` (chat), `stop_reason: "refusal"` (Anthropic) | no | yes |
 | no answer: key | any outcome above whose stored call would hold a loaded key (see [Output, logs and run files](#output-logs-and-run-files)) | no | yes, as its outcome and reason only |
-| protocol error | a `200` whose `Content-Type` is not `application/json` (for example `text/plain` or `text/event-stream`), whose body is not UTF-8 JSON in the provider's envelope, or whose status is anything not listed above, such as Responses `failed`, a nonterminal status, `tool_calls` or `pause_turn`; a tool call or other tool activity in any wire's reply, whatever its status (a Responses item other than `message` or `reasoning`, such as `mcp_approval_request`; a chat `tool_calls` or `function_call` with an entry); a completed Responses reply with no `message` item, or whose answer message has a status other than `completed` or none, or a `phase` other than `final_answer`, null or none; an Anthropic reply whose `type` is not `message`; a message or reply whose role is not `assistant`; a chat reply with other than one choice; an Anthropic block other than `text`, `thinking` or `redacted_thinking`, such as `web_search_tool_result`; a chat `stop` with neither content nor refusal; a status line, headers or framing that break HTTP or its size limits | no | no |
+| protocol error | a `200` whose `Content-Type` is not `application/json` (for example `text/plain` or `text/event-stream`), whose body is not UTF-8 JSON in the provider's envelope, or whose status is anything not listed above, such as Responses `failed`, a nonterminal status, `tool_calls` or `pause_turn`; a tool call or other tool activity in any wire's reply, whatever its status (a Responses item other than `message` or `reasoning`, such as `mcp_approval_request`; a chat `tool_calls` or `function_call` with an entry); a completed Responses reply with no `message` item, or whose answer message has a status other than `completed` or none, or a `phase` other than `final_answer`, null or none; an Anthropic reply whose `type` is not `message`; a message or reply whose role is not `assistant`; a chat reply with other than one choice; an Anthropic block other than `text`, `thinking` or `redacted_thinking`, such as `web_search_tool_result`; a chat `stop` with neither content nor refusal; a status line, headers or framing that break HTTP or its size limits; a command's reply parser that raises, reported with fixed text, since a parser's own message can quote the reply | no | no |
 | transport error | see [Retries](#retries-deadlines-and-budget) | yes, if retryable | no |
 
 A protocol error, or a transport error that is out of retries, leaves the call unanswered, and
@@ -393,7 +395,14 @@ reports apart from `input_tokens`.
 - `--jobs` (default 4) calls run at once.
 - At the end the run reports, per router: calls planned, stored, and unanswered; attempts, in
   this invocation and in total; prompt and completion tokens, with the count of calls whose
-  usage is unknown. No money figure: prices change and differ by account.
+  usage is unknown. A count above 10^9 tokens is unknown usage: no context window holds that
+  many, and a sum of counts of thousands of digits could not be written to the report. No
+  money figure: prices change and differ by account. It also counts the stored calls whose
+  reply named the configured model (`matched`), another one (`changed`), or none, or was stored
+  without its reply (`missing`). The returned string itself stays in the stored calls: the
+  server chooses it, so it could be any text, a skill's included, and no report or output line
+  holds it. The report reads each stored call alone and keeps only its outcome, value, usage and
+  that comparison, so a long run's reply texts are never in memory at once.
 
 ## The `eval trigger` command
 
@@ -468,7 +477,8 @@ these exits `2`, and nothing is read or sent:
 
 - an arm root that resolves outside the trusted root;
 - an arm root with a symlink at any component below the trusted root, the arm directory
-  included, or one that reaches the trusted root through a symlink outside it. Components are
+  included, or at the component that reaches the trusted root, such as an alias of the trusted
+  root outside it, or one that leads below the trusted root from outside it. Components are
   taken as written, so `pr/../base` checks `pr`;
 - two arm roots that overlap: the resolved roots are equal, or one is inside the other.
 
@@ -724,7 +734,8 @@ Limits of the corpus:
   change, a listed skill quarantined in the candidate): its manifest is compared first. A
   matching run sends only the calls not yet stored. A call whose answer could not be stored is
   sent again on resume; the provider may bill it twice. A long pause or a moving model alias can
-  still split a run across model versions; the returned model field shows it.
+  still split a run across model versions; the stored calls' returned model field shows it, and
+  the accounting counts the calls whose model is not the configured one.
 - **Lock.** From planning the calls to writing the report, an invocation holds the file `lock`
   in the run directory, made with `O_CREAT | O_EXCL` and removed on exit. Two invocations that
   planned from the same stored calls would both send the missing ones, so a second invocation
@@ -998,7 +1009,8 @@ Each item needs its own design change before it ships.
   [published results](https://github.com/cisco-ai-defense/skill-scanner/blob/863c097d63e23f487390ee707b674cfc59caa606/docs/reference/measured-results.md)
   on MaliciousSkillBench's source-disjoint split (839 malicious, 545 benign) are a reference
   for a different system: "Rules + judge, `balanced`" at "66.7% / 15.4%" and "Judge alone" at
-  "65.9% / 12.5%" (MEDIUM+ recall / false-positive rate).
+  "65.9% / 12.5%" (MEDIUM+ recall / false-positive rate). A preview of the command now ships;
+  [security-judge.md](security-judge.md) holds its design and the measurement it awaits.
 - **Azure OpenAI** (v1 with a fixed auth mode per endpoint, and classic deployment routes),
   Amazon Bedrock, Google Vertex AI.
 

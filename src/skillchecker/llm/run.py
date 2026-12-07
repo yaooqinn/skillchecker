@@ -1,7 +1,8 @@
-"""The run machinery of the commands that call models: the trusted-root path checks, the one
-way to a run file or a stream, the run directory, and sending a run's calls. The contract is
-docs/llm-layer.md, "Inputs and trust", "Output, logs and run files" and "Run directory,
-manifest and resume".
+"""The run machinery of the commands that call models: the options and settings of their
+calls, the endpoints and model references, the trusted-root path checks, the one way to a run
+file or a stream, the run directory, sending a run's calls, and their accounting. The contract
+is docs/llm-layer.md, "Endpoints, keys and transport", "Inputs and trust", "Output, logs and
+run files" and "Run directory, manifest and resume".
 
 A command brings its own calls, which name their stored files and their --log lines (Call),
 and its own Exchange: the prompt of a call, and how an answer's text is parsed and stored.
@@ -11,21 +12,22 @@ loaded key.
 """
 import contextlib
 import json
+import math
 import os
 import re
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Generic, Literal, Protocol, TypeVar
+from typing import Generic, Literal, Protocol, TextIO, TypeVar
 
 from ..emit import plain
 from . import hermes_source
-from .client import Client
-from .transport import Attempt, Keyring, LLMError
-from .wire import Outcome
+from .client import DEFAULT_MAX_OUTPUT_TOKENS, Client, Endpoint
+from .transport import Attempt, Attempts, BaseURL, Keyring, LLMError, Policy, SetupError
+from .wire import Outcome, Wire
 
 KEY_IN_REPLY = "no answer: key"  # a reply that holds a loaded key, stored without its text
 KEY_RECORD = {"outcome": KEY_IN_REPLY, "reason": "reply holds a key"}
@@ -37,6 +39,131 @@ class RunError(Exception):
 
 class RunDeadline(LLMError):
     """--deadline has passed: no attempt starts."""
+
+
+# -- the command line ------------------------------------------------------------------------
+
+
+# name: (wire, base URL, key variable, cap field)
+BUILT_IN_ENDPOINTS = {
+    "openai": (Wire.OPENAI_RESPONSES, "https://api.openai.com/v1", "OPENAI_API_KEY", None),
+    "anthropic": (Wire.ANTHROPIC, "https://api.anthropic.com/v1", "ANTHROPIC_API_KEY", None),
+    "ollama": (Wire.OPENAI_CHAT, "http://localhost:11434/v1", None, "max_tokens"),
+}
+
+
+def add_call_options(add: Callable) -> None:
+    """The options of a command's calls, its --log, --dry-run and --format, given to `add`, a
+    parser's add_argument."""
+    add("--max-requests", type=int,
+        help="a ceiling on the HTTP requests this run sends, retries included")
+    add("--retries", type=int, default=3)
+    add("--max-wait", type=float, default=120.0, help="the longest wait before a retry, in seconds")
+    add("--timeout", type=float, default=300.0, help="seconds for each socket operation")
+    add("--call-deadline", type=float, default=600.0, help="seconds for each attempt")
+    add("--deadline", type=float, help="seconds for the run: no attempt starts after it")
+    add("--jobs", type=int, default=4, help="calls at once (default: 4)")
+    add("--max-output-tokens", type=int, default=DEFAULT_MAX_OUTPUT_TOKENS)
+    add("--endpoint", action="append", default=[], metavar="NAME=WIRE,URL[,key=VAR][,cap=FIELD]",
+        help="add or replace an endpoint")
+    add("--log", type=Path,
+        help="a file for the request body of each call, outside the trusted root")
+    add("--dry-run", action="store_true", help="print the plan and the first prompt; send nothing")
+    add("--format", choices=["text", "json"], default="text", help="the report on stdout")
+
+
+def call_policy(args) -> Policy:
+    """The settings of add_call_options, checked; NaN fails every comparison, so each check is
+    written to pass only in range."""
+    checks = [
+        ("--jobs", args.jobs >= 1, "is at least 1"),
+        ("--max-requests", args.max_requests is None or args.max_requests >= 0, "is at least 0"),
+        ("--max-output-tokens", args.max_output_tokens >= 1, "is at least 1"),
+        ("--deadline", args.deadline is None or 0 < args.deadline < math.inf,
+         "is a number of seconds above 0"),
+    ]
+    for option, ok, rule in checks:
+        if not ok:
+            raise RunError(f"{option} {rule}")
+    try:
+        return Policy(args.timeout, args.call_deadline, args.retries, args.max_wait)
+    except SetupError as exc:
+        raise RunError(f"--timeout, --call-deadline, --max-wait, --retries: {exc}") from None
+
+
+def endpoints(options: list[str]) -> dict[str, Endpoint]:
+    """The built-in endpoints, then each --endpoint. An error names an --endpoint by its
+    position and quotes none of it: a key typed in by mistake would show."""
+    found = {name: Endpoint(name, wire, BaseURL.parse(url), key, cap)
+             for name, (wire, url, key, cap) in BUILT_IN_ENDPOINTS.items()}
+    for n, option in enumerate(options, 1):
+        try:
+            endpoint = _endpoint(option)
+        except SetupError as exc:
+            raise RunError(f"endpoint {n}: {exc}") from None
+        found[endpoint.name] = endpoint
+    return found
+
+
+def _endpoint(option: str) -> Endpoint:
+    name, eq, rest = option.partition("=")
+    wire, _, rest = rest.partition(",")
+    url, *extras = rest.split(",")
+    if not eq or not url:
+        raise SetupError("an --endpoint is NAME=WIRE,URL[,key=VAR][,cap=FIELD]")
+    if wire not in {w.value for w in Wire}:
+        raise SetupError(f"the wire is one of {', '.join(w.value for w in Wire)}")
+    given: dict[str, str] = {}
+    for extra in extras:
+        field, eq, value = extra.partition("=")
+        if not eq or field not in ("key", "cap") or field in given:
+            raise SetupError("after the URL come key=VAR and cap=FIELD, each at most once")
+        given[field] = value
+    return Endpoint(name, Wire(wire), BaseURL.parse(url), given.get("key"), given.get("cap"))
+
+
+@dataclass(frozen=True)
+class Model:
+    ref: str  # ENDPOINT:MODEL, as given
+    endpoint: Endpoint
+    model: str
+
+
+def read_models(refs: list[str], known: dict[str, Endpoint], label: str) -> list[Model]:
+    """The model of each reference. An error names a reference by `label` and its position."""
+    found: list[Model] = []
+    for n, ref in enumerate(refs, 1):
+        name, colon, model = ref.partition(":")  # the first ':' only: ollama:llama3:8b
+        if not colon or not model:
+            raise RunError(f"{label} {n}: a {label} is ENDPOINT:MODEL")
+        if name not in known:
+            raise RunError(f"{label} {n}: unknown endpoint; known: "
+                           f"{', '.join(sorted(BUILT_IN_ENDPOINTS))} and those --endpoint adds")
+        if any(m.ref == ref for m in found):
+            raise RunError(f"{label} {n} repeats an earlier {label}")
+        found.append(Model(ref, known[name], model))
+    return found
+
+
+def clients(models: list[Model], label: str, args, keyring: Keyring, policy: Policy,
+            files: "RunFiles") -> dict[str, Client]:
+    """One client per model, by its reference. Every key is loaded first: the first client
+    freezes the keyring."""
+    for n, m in enumerate(models, 1):
+        if m.endpoint.key_variable is not None:
+            try:
+                keyring.load(m.endpoint.key_variable)
+            except SetupError as exc:
+                raise RunError(f"{label} {n}: {exc}") from None
+    attempts = Attempts(args.max_requests, log=files.attempt)
+    made = {}
+    for n, m in enumerate(models, 1):
+        try:
+            made[m.ref] = Client(m.endpoint, m.model, keyring, attempts, policy,
+                                 args.max_output_tokens)
+        except SetupError as exc:
+            raise RunError(f"{label} {n}: {exc}") from None
+    return made
 
 
 # -- inputs and trust ------------------------------------------------------------------------
@@ -60,24 +187,28 @@ def trusted_root(given: Path | None) -> str:
 
 
 def link_below(path: Path, root: str) -> str | None:
-    """The first component of `path` that is a symlink below `root`, or that leads into `root`
-    from outside it. Components are taken as written, so `pr/../base` checks `pr`."""
+    """The first component of `path` that is a symlink at or below `root`, such as an alias of
+    `root` outside it, or that leads below `root` from outside it. Components are taken as
+    written, so `pr/../base` checks `pr`."""
     walked, below = Path(), False
     for part in (Path.cwd() / path).parts:
         walked /= part
         real = os.path.realpath(walked)
-        if os.path.islink(walked) if below else (real != root and inside(real, root)):
-            return str(walked)
         below = below or real == root
+        if os.path.islink(walked) if below else inside(real, root):
+            return str(walked)
     return None
 
 
 def check_run_files(out: Path, log: Path | None, resume: bool, root: str) -> None:
-    """Before anything is read: the run files resolve outside the trusted root, and --out holds
-    a run exactly when the run resumes."""
+    """Before anything is read: the run files resolve outside the trusted root, --log outside
+    --out, where it could be or replace a run file, and --out holds a run exactly when the run
+    resumes."""
     for option, path in (("--out", out), ("--log", log)):
         if path is not None and inside(os.path.realpath(path), root):
             raise RunError(f"{option} {path} must be outside the trusted root {root}")
+    if log is not None and inside(os.path.realpath(log), os.path.realpath(out)):
+        raise RunError(f"--log {log} must be outside --out {out}")
     try:
         held = out.exists() and any(out.iterdir())
     except OSError as exc:
@@ -163,6 +294,12 @@ def serialize(value, keyring: Keyring, form: Literal["line", "record", "document
     if holds_key(text, keyring) or form == "line" and holds_key(value, keyring):
         raise KeyInOutput(f"a {form} about to be written holds a loaded key")
     return text
+
+
+def say(lines: list[str], keyring: Keyring, stream: TextIO) -> None:
+    """The lines, each through serialize, all of them before the first is written. Every line
+    starts with fixed text, so none starts with '::'."""
+    stream.write("".join([serialize(line, keyring, "line") for line in lines]))
 
 
 # Windows: no newline translation below Python's own.
@@ -266,10 +403,23 @@ class RunFiles:
             text = serialize(KEY_RECORD, self.keyring, "record")
         write(self.calls / call.name, text)
 
-    def records(self, calls: list[Call]) -> dict[str, dict]:
-        stored = self.stored()
-        return {c.name: json.loads((self.calls / c.name).read_text(encoding="utf-8"))
-                for c in calls if c.name in stored}
+    def records(self, calls: Iterable[Call], field: str, models: list[Model]) -> dict[str, dict]:
+        """Each stored call of `calls`, by name, with only what a report reads: its outcome,
+        its value (`field`), its usage, and whether the model its reply named matched the
+        configured one, changed from it or is missing (RETURNED_MODEL). Each file is read
+        alone and the rest dropped: the reply text and the model string are the provider's,
+        and a long run's replies need not fit in memory at once."""
+        configured = {m.ref: m.model for m in models}
+        stored, kept = self.stored(), {}
+        for c in calls:
+            if c.name in stored:
+                r = json.loads((self.calls / c.name).read_text(encoding="utf-8"))
+                returned = r.get("model")
+                kept[c.name] = {
+                    "outcome": r["outcome"], field: r.get(field), "usage": r.get("usage"),
+                    "model": ("missing" if returned is None else
+                              "matched" if returned == configured[c.ref] else "changed")}
+        return kept
 
 
 def _record(outcome: Outcome[T], exchange: Exchange[C, T]) -> dict:
@@ -292,8 +442,9 @@ def send(calls: list[C], clients: dict[str, Client], exchange: Exchange[C, T], f
     def work(call: C) -> None:
         if stop.is_set():
             return
-        client, (system, user) = clients[call.ref], exchange.prompt(call)
+        client = clients[call.ref]
         try:
+            system, user = exchange.prompt(call)
             files.log(call, client.body(system, user))
             files.store(call, _record(client.call(system, user, exchange.parse), exchange))
         except (LLMError, OSError) as exc:
@@ -304,3 +455,46 @@ def send(calls: list[C], clients: dict[str, Client], exchange: Exchange[C, T], f
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         list(pool.map(work, calls))
     return errors
+
+
+# How the model a stored call's reply named compares with the configured one. The report
+# counts these, never the string: the server chooses it, and it could be any text.
+RETURNED_MODEL = ("matched", "changed", "missing")
+
+
+def accounting(models: list[Model], label: str, plan: list[C], records: dict[str, dict],
+               unanswered: list[C], files: RunFiles) -> list[dict]:
+    """Per model: the calls planned, stored and left unanswered, the attempts in this
+    invocation and in all, the tokens the replies count, and how the models they name compare
+    with the configured one. `records` is RunFiles.records."""
+    total = files.attempts_total()
+    rows = []
+    for m in models:
+        mine = [records[c.name] for c in plan if c.ref == m.ref and c.name in records]
+        # A call stored without its reply (KEY_IN_REPLY) has unknown usage.
+        usage = [r["usage"] or {"input_tokens": None, "output_tokens": None} for r in mine]
+        rows.append({
+            label: m.ref,
+            "planned": sum(c.ref == m.ref for c in plan), "stored": len(mine),
+            "unanswered": sum(c.ref == m.ref for c in unanswered),
+            "attempts": {"this_run": files.sent.get(m.ref, 0), "total": total.get(m.ref, 0)},
+            "prompt_tokens": sum(u["input_tokens"] or 0 for u in usage),
+            "completion_tokens": sum(u["output_tokens"] or 0 for u in usage),
+            "usage_unknown": sum(None in (u["input_tokens"], u["output_tokens"]) for u in usage),
+            "returned_model": {kind: sum(r["model"] == kind for r in mine)
+                               for kind in RETURNED_MODEL},
+        })
+    return rows
+
+
+def accounting_lines(rows: list[dict], label: str) -> list[str]:
+    lines = []
+    for a in rows:
+        lines.append(f"{label} {a[label]}: {a['planned']} calls planned, {a['stored']} stored, "
+                     f"{a['unanswered']} unanswered; {a['attempts']['this_run']} attempts in this "
+                     f"run, {a['attempts']['total']} in all; {a['prompt_tokens']} prompt and "
+                     f"{a['completion_tokens']} completion tokens, {a['usage_unknown']} calls with "
+                     "unknown usage")
+        lines.append(f"{label} {a[label]}: returned model: " + ", ".join(
+            f"{a['returned_model'][kind]} {kind}" for kind in RETURNED_MODEL))
+    return lines

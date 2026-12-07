@@ -6,6 +6,38 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `skillchecker security --judge` (preview): one model judges whether each `SKILL.md` under one
+  directory is malicious or benign, with the trust rules, run directory and resume of `eval
+  trigger`. Nothing below the directory, or on its path from the trusted root, may be a link. It judges `SKILL.md` only, up to 64 KiB, sends it between tags that hold a nonce
+  drawn for each call, and reads only an exact `{"verdict": ...}` reply; anything else is
+  `unknown`. An endpoint whose host is not loopback needs `--allow-remote`. It exits `0`
+  whatever the verdicts are; `lint`, the Action and the Azure template never run it. The judge
+  is not measured yet. Design: `docs/security-judge.md`.
+
+### Changed
+
+- `eval trigger`'s accounting no longer lists the model names the replies returned (`models`,
+  and the text line `returned models ...`). The server chooses that string, so it could carry
+  any text, a skill's included, into a report meant for upload. The accounting now counts, as
+  `returned_model`, the calls whose reply named the configured model (`matched`), another one
+  (`changed`) or none (`missing`); each stored call still holds the string.
+
+### Fixed
+
+- `eval trigger` refuses an arm root reached through a symlink to the trusted root itself, such
+  as an alias of the checkout outside it; only links below the trusted root, or leading below
+  it, were refused.
+- `eval trigger` refuses a `--log` inside `--out` before any call. Such a log could be a run
+  file: as `attempts.jsonl`, its prompt lines were counted as attempts.
+- A token count above 10^9 in a reply is unknown usage. Two counts of 4,300 digits each, valid
+  JSON alone, summed to a total that `json.dumps` refuses, so `eval trigger` lost its report
+  after every call was stored, as did the resume.
+- A reply parser that raises is now a protocol error with fixed text, so its message cannot
+  carry reply text past the output's key check; a prompt that cannot be built stops the run
+  like a failed call. No shipped parser or prompt raised.
+
 ## [0.6.0] - 2026-12-07
 
 ### Added

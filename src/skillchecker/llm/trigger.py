@@ -18,15 +18,15 @@ from fractions import Fraction
 from importlib.metadata import version
 from pathlib import Path
 
-from . import hermes_source
-from .client import DEFAULT_MAX_OUTPUT_TOKENS, Client, Endpoint
+from . import hermes_source, run
+from .client import Client
 from .hermes_index import (HermesIndexError, HermesSource, quarantined, read_skills, render_index,
                            snapshot)
-from .run import (KEY_IN_REPLY, Exchange, RunError, RunFiles, check_run_files, holds_key, inside,
-                  link_below, send, serialize, trusted_root, write)
-from .transport import (Attempts, BaseURL, Keyring, LLMError, Policy, ProtocolError, SetupError,
-                        TransportError)
-from .wire import Kind, Wire, parse_skills
+from .run import (KEY_IN_REPLY, Exchange, Model, RunError, RunFiles, add_call_options, call_policy,
+                  check_run_files, endpoints, holds_key, inside, link_below, read_models, say,
+                  send, serialize, trusted_root, write)
+from .transport import Keyring, LLMError, Policy, ProtocolError, TransportError
+from .wire import Kind, parse_skills
 
 FORMAT = 1
 ARMS = ("baseline", "candidate")
@@ -37,14 +37,6 @@ INSTRUCTION = (
     "List the skills you would load before replying to the user's message. Do not answer the "
     "message. Reply with JSON only: {\"skills\": [\"<skill-name>\", ...]}, or {\"skills\": []} "
     "when no skill applies.")
-
-# name: (wire, base URL, key variable, cap field)
-BUILT_IN_ENDPOINTS = {
-    "openai": (Wire.OPENAI_RESPONSES, "https://api.openai.com/v1", "OPENAI_API_KEY", None),
-    "anthropic": (Wire.ANTHROPIC, "https://api.anthropic.com/v1", "ANTHROPIC_API_KEY", None),
-    "ollama": (Wire.OPENAI_CHAT, "http://localhost:11434/v1", None, "max_tokens"),
-}
-
 
 class TriggerError(RunError):
     """Bad input to eval trigger: the command exits 2."""
@@ -84,21 +76,7 @@ def _parser() -> argparse.ArgumentParser:
     add("--max-no-answer", type=_decimal, default="0",
         help="the largest no-answer rate of an arm (default: 0)")
     add("--fail-on-inconclusive", action="store_true", help="exit 1 on an inconclusive verdict")
-    add("--max-requests", type=int,
-        help="a ceiling on the HTTP requests this run sends, retries included")
-    add("--retries", type=int, default=3)
-    add("--max-wait", type=float, default=120.0, help="the longest wait before a retry, in seconds")
-    add("--timeout", type=float, default=300.0, help="seconds for each socket operation")
-    add("--call-deadline", type=float, default=600.0, help="seconds for each attempt")
-    add("--deadline", type=float, help="seconds for the run: no attempt starts after it")
-    add("--jobs", type=int, default=4, help="calls at once (default: 4)")
-    add("--max-output-tokens", type=int, default=DEFAULT_MAX_OUTPUT_TOKENS)
-    add("--endpoint", action="append", default=[], metavar="NAME=WIRE,URL[,key=VAR][,cap=FIELD]",
-        help="add or replace an endpoint")
-    add("--log", type=Path,
-        help="a file for the request body of each call, outside the trusted root")
-    add("--dry-run", action="store_true", help="print the plan and the first prompt; send nothing")
-    add("--format", choices=["text", "json"], default="text", help="the report on stdout")
+    add_call_options(add)
     return parser
 
 
@@ -130,74 +108,12 @@ def _settings(args) -> tuple[Policy, Gate]:
         ("--max-unexpected-load-increase", 0 <= args.max_unexpected_load_increase <= 1,
          "is from 0 to 1"),
         ("--max-no-answer", 0 <= args.max_no_answer <= 1, "is from 0 to 1"),
-        ("--jobs", args.jobs >= 1, "is at least 1"),
-        ("--max-requests", args.max_requests is None or args.max_requests >= 0, "is at least 0"),
-        ("--max-output-tokens", args.max_output_tokens >= 1, "is at least 1"),
-        ("--deadline", args.deadline is None or 0 < args.deadline < math.inf,
-         "is a number of seconds above 0"),
     ]
     for option, ok, rule in checks:
         if not ok:
             raise TriggerError(f"{option} {rule}")
-    try:
-        policy = Policy(args.timeout, args.call_deadline, args.retries, args.max_wait)
-    except SetupError as exc:
-        raise TriggerError(f"--timeout, --call-deadline, --max-wait, --retries: {exc}") from None
-    return policy, Gate(args.alpha, args.max_unexpected_load_increase, args.max_no_answer,
-                        args.fail_on_inconclusive)
-
-
-def _endpoints(options: list[str]) -> dict[str, Endpoint]:
-    """The built-in endpoints, then each --endpoint. An error names an --endpoint by its
-    position and quotes none of it: a key typed in by mistake would show."""
-    endpoints = {name: Endpoint(name, wire, BaseURL.parse(url), key, cap)
-                 for name, (wire, url, key, cap) in BUILT_IN_ENDPOINTS.items()}
-    for n, option in enumerate(options, 1):
-        try:
-            endpoint = _endpoint(option)
-        except SetupError as exc:
-            raise TriggerError(f"endpoint {n}: {exc}") from None
-        endpoints[endpoint.name] = endpoint
-    return endpoints
-
-
-def _endpoint(option: str) -> Endpoint:
-    name, eq, rest = option.partition("=")
-    wire, _, rest = rest.partition(",")
-    url, *extras = rest.split(",")
-    if not eq or not url:
-        raise SetupError("an --endpoint is NAME=WIRE,URL[,key=VAR][,cap=FIELD]")
-    if wire not in {w.value for w in Wire}:
-        raise SetupError(f"the wire is one of {', '.join(w.value for w in Wire)}")
-    given: dict[str, str] = {}
-    for extra in extras:
-        field, eq, value = extra.partition("=")
-        if not eq or field not in ("key", "cap") or field in given:
-            raise SetupError("after the URL come key=VAR and cap=FIELD, each at most once")
-        given[field] = value
-    return Endpoint(name, Wire(wire), BaseURL.parse(url), given.get("key"), given.get("cap"))
-
-
-@dataclass(frozen=True)
-class Router:
-    ref: str  # ENDPOINT:MODEL, as given
-    endpoint: Endpoint
-    model: str
-
-
-def _routers(refs: list[str], endpoints: dict[str, Endpoint]) -> list[Router]:
-    routers: list[Router] = []
-    for n, ref in enumerate(refs, 1):
-        label, colon, model = ref.partition(":")  # the first ':' only: ollama:llama3:8b
-        if not colon or not model:
-            raise TriggerError(f"router {n}: a router is ENDPOINT:MODEL")
-        if label not in endpoints:
-            raise TriggerError(f"router {n}: unknown endpoint; known: "
-                               f"{', '.join(sorted(BUILT_IN_ENDPOINTS))} and those --endpoint adds")
-        if any(r.ref == ref for r in routers):
-            raise TriggerError(f"router {n} repeats an earlier router")
-        routers.append(Router(ref, endpoints[label], model))
-    return routers
+    return call_policy(args), Gate(args.alpha, args.max_unexpected_load_increase,
+                                   args.max_no_answer, args.fail_on_inconclusive)
 
 
 # -- inputs and trust ------------------------------------------------------------------------
@@ -407,7 +323,7 @@ def _pair(base: Arm, cand: Arm) -> dict[str, Skill]:
 
 @dataclass(frozen=True)
 class Call:
-    router: Router
+    router: Model
     arm: str
     request: Request
     repeat: int  # from 0
@@ -430,7 +346,7 @@ class Call:
                 "repeat": self.repeat}
 
 
-def _plan(requests: list[Request], routers: list[Router], repeats: int) -> list[Call]:
+def _plan(requests: list[Request], routers: list[Model], repeats: int) -> list[Call]:
     """Each (request, repeat, router) runs both arms back to back; the first arm alternates with
     the request's index plus the repeat, so drift at the provider hits both arms alike."""
     calls = []
@@ -452,7 +368,7 @@ def sign_test(wins: int, losses: int) -> Fraction:
     return Fraction(sum(math.comb(d, j) for j in range(losses, d + 1)), 2 ** d)
 
 
-def _score(router: Router, requests: list[Request], repeats: int, records: dict[str, dict],
+def _score(router: Model, requests: list[Request], repeats: int, records: dict[str, dict],
            always_on: set[str], changed: dict[str, bool], gate: Gate) -> dict:
     should = [(r, r.expected) for r in requests if r.expected is not None]  # (request, its skill)
     hit: dict[str, dict[str, bool]] = {arm: {} for arm in ARMS}
@@ -532,35 +448,7 @@ def _score(router: Router, requests: list[Request], repeats: int, records: dict[
     }
 
 
-def _accounting(routers: list[Router], plan: list[Call], records: dict[str, dict],
-                unanswered: list[Call], files: RunFiles) -> list[dict]:
-    total = files.attempts_total()
-    rows = []
-    for router in routers:
-        mine = [records[c.name] for c in plan if c.router == router and c.name in records]
-        # A call stored without its reply (KEY_IN_REPLY) has unknown usage.
-        usage = [r.get("usage", {"input_tokens": None, "output_tokens": None}) for r in mine]
-        rows.append({
-            "router": router.ref,
-            "planned": sum(c.router == router for c in plan), "stored": len(mine),
-            "unanswered": sum(c.router == router for c in unanswered),
-            "attempts": {"this_run": files.sent.get(router.ref, 0),
-                         "total": total.get(router.ref, 0)},
-            "prompt_tokens": sum(u["input_tokens"] or 0 for u in usage),
-            "completion_tokens": sum(u["output_tokens"] or 0 for u in usage),
-            "usage_unknown": sum(None in (u["input_tokens"], u["output_tokens"]) for u in usage),
-            "models": sorted({r["model"] for r in mine if r.get("model") is not None}),
-        })
-    return rows
-
-
 # -- output ----------------------------------------------------------------------------------
-
-
-def _say(lines: list[str], keyring: Keyring, stream) -> None:
-    """The lines, each through serialize, all of them before the first is written. Every line
-    starts with fixed text, so none starts with '::'."""
-    stream.write("".join([serialize(line, keyring, "line") for line in lines]))
 
 
 def _rate(value: float | None) -> str:
@@ -598,25 +486,11 @@ def _text_report(doc: dict) -> list[str]:
     return lines
 
 
-def _accounting_lines(rows: list[dict]) -> list[str]:
-    lines = []
-    for a in rows:
-        lines.append(f"router {a['router']}: {a['planned']} calls planned, {a['stored']} stored, "
-                     f"{a['unanswered']} unanswered; {a['attempts']['this_run']} attempts in this "
-                     f"run, {a['attempts']['total']} in all; {a['prompt_tokens']} prompt and "
-                     f"{a['completion_tokens']} completion tokens, {a['usage_unknown']} calls with "
-                     "unknown usage")
-        if a["models"]:
-            changed = " (changed during the run)" if len(a["models"]) > 1 else ""
-            lines.append(f"router {a['router']}: returned models {', '.join(a['models'])}{changed}")
-    return lines
-
-
 def _emit(doc: dict, fmt: str, keyring: Keyring) -> None:
     if fmt == "json":
         sys.stdout.write(serialize(doc, keyring, "document"))
     else:
-        _say(_text_report(doc), keyring, sys.stdout)
+        say(_text_report(doc), keyring, sys.stdout)
 
 
 # -- the run ---------------------------------------------------------------------------------
@@ -630,26 +504,6 @@ def _render(args, requests: list[Request]) -> tuple[dict[str, Arm], dict[str, Sk
     skills = _pair(arms["baseline"], arms["candidate"])
     _check_requests(requests, set(skills), set(args.always_on))
     return arms, skills
-
-
-def _clients(args, routers: list[Router], keyring: Keyring, policy: Policy,
-             files: RunFiles) -> dict[str, Client]:
-    """One client per router. Every key is loaded first: the first client freezes the keyring."""
-    for n, router in enumerate(routers, 1):
-        if router.endpoint.key_variable is not None:
-            try:
-                keyring.load(router.endpoint.key_variable)
-            except SetupError as exc:
-                raise TriggerError(f"router {n}: {exc}") from None
-    attempts = Attempts(args.max_requests, log=files.attempt)
-    clients = {}
-    for n, router in enumerate(routers, 1):
-        try:
-            clients[router.ref] = Client(router.endpoint, router.model, keyring, attempts, policy,
-                                         args.max_output_tokens)
-        except SetupError as exc:
-            raise TriggerError(f"router {n}: {exc}") from None
-    return clients
 
 
 def _check_inputs(args, requests: list[Request], arms: dict[str, Arm], keyring: Keyring) -> None:
@@ -666,7 +520,7 @@ def _check_inputs(args, requests: list[Request], arms: dict[str, Arm], keyring: 
 
 
 def _manifest(args, gate: Gate, arms: dict[str, Arm], skills: dict[str, Skill],
-              request_bytes: bytes, routers: list[Router], clients: dict[str, Client]) -> dict:
+              request_bytes: bytes, routers: list[Model], clients: dict[str, Client]) -> dict:
     """Everything that decides a call or the verdict: a run resumes only with all of it equal.
     The skill rows count, not only the prompts: a category the index does not print still
     decides whether a skill changed."""
@@ -707,7 +561,7 @@ def _finish_early(args, files: RunFiles, doc: dict) -> None:
 
 def _trigger(args, keyring: Keyring, started: float) -> int:
     policy, gate = _settings(args)
-    routers = _routers(args.router, _endpoints(args.endpoint))
+    routers = read_models(args.router, endpoints(args.endpoint), "router")
     root = trusted_root(args.trusted_root)
     _check_paths(args, root)
     try:
@@ -742,7 +596,7 @@ def _trigger(args, keyring: Keyring, started: float) -> int:
             "skills": [{"skill": key, "changed": False} for key in sorted(changed)]})
         return 0
 
-    clients = _clients(args, routers, keyring, policy, files)
+    clients = run.clients(routers, "router", args, keyring, policy, files)
     _check_inputs(args, requests, arms, keyring)
     manifest = _manifest(args, gate, arms, skills, request_bytes, routers, clients)
     if args.resume:
@@ -764,11 +618,11 @@ def _trigger(args, keyring: Keyring, started: float) -> int:
         for c in to_send:
             hosts[c.router.endpoint.base_url.host] += 1
         ceiling = "none" if args.max_requests is None else args.max_requests
-        _say([f"{host}: {n} calls planned" for host, n in hosts.items()]
+        say([f"{host}: {n} calls planned" for host, n in hosts.items()]
              + [f"request ceiling: {ceiling}"], keyring, sys.stderr)
         if args.dry_run:
             first = (to_send or plan)[0]
-            _say([f"first call: router {first.router.ref}, {first.arm}"]
+            say([f"first call: router {first.router.ref}, {first.arm}"]
                  + [f"system | {line}" for line in system[first.arm].split("\n")]
                  + [f"user | {line}" for line in first.request.text.split("\n")],
                  keyring, sys.stderr)
@@ -778,10 +632,10 @@ def _trigger(args, keyring: Keyring, started: float) -> int:
             files.create(manifest)
         exchange = Exchange(lambda c: (system[c.arm], c.request.text), parse_skills, "skills")
         errors = send(to_send, clients, exchange, files, args.jobs)
-        records = files.records(plan)
+        records = files.records(plan, exchange.field, routers)
         unanswered = [c for c, exc in errors if isinstance(exc, (ProtocolError, TransportError))]
-        accounting = _accounting(routers, plan, records, unanswered, files)
-        _say(_accounting_lines(accounting), keyring, sys.stderr)
+        accounting = run.accounting(routers, "router", plan, records, unanswered, files)
+        say(run.accounting_lines(accounting, "router"), keyring, sys.stderr)
         if errors:
             write(args.out / "trigger.json", serialize({
                 **head, "complete": False, "verdict": None, "manifest": manifest,
@@ -812,5 +666,5 @@ def main(argv: list[str]) -> int:
     except (RunError, LLMError, HermesIndexError, OSError) as exc:  # OSError: a run file
         message = keyring.clean(exc)
     # Outside the except block: a KeyInOutput raised here does not chain to the error.
-    _say([f"skillchecker: {message}"], keyring, sys.stderr)
+    say([f"skillchecker: {message}"], keyring, sys.stderr)
     return 2

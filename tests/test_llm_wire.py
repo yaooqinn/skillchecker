@@ -9,6 +9,7 @@ from skillchecker.llm.client import Client, Endpoint
 from skillchecker.llm.transport import (Attempts, BaseURL, Keyring, Policy, ProtocolError,
                                         SetupError)
 from skillchecker.llm.wire import Kind, Usage, Wire, parse_skills
+from test_llm_transport import _everything_about
 
 KEY = "sk-test-key-0123456789abcdef"
 SYSTEM = "## Skills\n<available_skills>\n  - release-notes: Draft notes\n</available_skills>"
@@ -28,9 +29,9 @@ def make_client(server: Server, wire: Wire, monkeypatch, *, cap=None, key_var="T
                   sleep=(waits if waits is not None else []).append)
 
 
-def call_with(wire: Wire, reply: Reply, monkeypatch, **kwargs):
+def call_with(wire: Wire, reply: Reply, monkeypatch, parse=parse_skills, **kwargs):
     with Server([reply]) as server:
-        outcome = make_client(server, wire, monkeypatch, **kwargs).call(SYSTEM, USER, parse_skills)
+        outcome = make_client(server, wire, monkeypatch, **kwargs).call(SYSTEM, USER, parse)
     return outcome, server.requests
 
 
@@ -272,6 +273,42 @@ def test_a_reply_text_that_does_not_parse_is_a_no_answer(monkeypatch):
     assert outcome.kind is Kind.PARSE
     assert outcome.value is None
     assert outcome.text == 'Sure! {"skills": ["release-notes"]}'
+
+
+def test_an_answer_is_read_by_the_parser_the_caller_gives(monkeypatch):
+    envelope = recorded("openai-chat/answer")
+    envelope["choices"][0]["message"]["content"] = '{"verdict": "benign"}'
+    read = []
+
+    def verdict(text: str) -> str:
+        read.append(text)
+        return json.loads(text)["verdict"]
+
+    outcome, _ = call_with(Wire.OPENAI_CHAT, Reply(body=envelope), monkeypatch, parse=verdict)
+    assert (outcome.kind, outcome.value) == (Kind.ANSWER, "benign")
+    assert read == ['{"verdict": "benign"}']
+
+
+@pytest.mark.parametrize("fixture", ["openai-chat/refusal", "openai-chat/length"])
+def test_the_callers_parser_reads_no_refusal_or_truncated_reply(monkeypatch, fixture):
+    read = []
+    outcome, _ = call_with(Wire.OPENAI_CHAT, Reply(body=recorded(fixture)), monkeypatch,
+                           parse=read.append)
+    assert outcome.kind in (Kind.REFUSAL, Kind.TRUNCATED)
+    assert read == []
+
+
+def test_a_parser_that_raises_is_a_protocol_error_that_holds_no_reply_text(monkeypatch):
+    # int() quotes the text it cannot read; here the text is a loaded key.
+    envelope = recorded("openai-chat/answer")
+    envelope["choices"][0]["message"]["content"] = KEY
+    with Server([Reply(body=envelope)] * 2) as server:
+        client = make_client(server, Wire.OPENAI_CHAT, monkeypatch)
+        with pytest.raises(ProtocolError) as err:
+            client.call(SYSTEM, USER, int)
+    assert str(err.value) == "the reply parser failed"
+    assert KEY not in _everything_about(err.value)
+    assert len(server.requests) == 1  # not retried
 
 
 @pytest.mark.parametrize("text, skills", [

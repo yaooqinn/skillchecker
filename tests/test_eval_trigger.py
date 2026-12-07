@@ -17,7 +17,7 @@ from helpers import needs_symlinks
 from llm_server import Reply, Server
 from skillchecker.cli import main
 from skillchecker.llm import hermes_index, trigger
-from skillchecker.llm.run import KeyInOutput
+from skillchecker.llm.run import KeyInOutput, say
 from skillchecker.llm.transport import Keyring
 from hermes_cases import EXFIL
 from test_hermes_index import HERMES_SRC, SCAN_PYTHON, _fake_hermes, _scanner, needs_git, needs_hermes
@@ -88,7 +88,7 @@ def world(tmp_path, monkeypatch) -> World:
         f"'dangerous' if {QUARANTINE!r} in (path / 'SKILL.md').read_text() else 'safe'")))
 
 
-def chat(text: str, model: str = "m-1") -> Reply:
+def chat(text: str, model: str | None = "m-1") -> Reply:
     return Reply(body={"choices": [{"index": 0, "message": {"role": "assistant", "content": text},
                                     "finish_reason": "stop"}],
                        "model": model, "usage": {"prompt_tokens": 10, "completion_tokens": 2}})
@@ -221,6 +221,18 @@ def test_an_arm_root_reached_through_a_link_inside_the_trusted_root_exits_2(worl
     assert server.requests == []
 
 
+@needs_symlinks
+def test_an_arm_root_reached_through_an_alias_of_the_trusted_root_exits_2(world, capsys, tmp_path):
+    (tmp_path / "alias").symlink_to(world.root, target_is_directory=True)
+    argv = world.argv("http://127.0.0.1:9")
+    argv[argv.index(str(world.cand))] = str(tmp_path / "alias" / world.cand.relative_to(world.root))
+    with router(wins) as server:
+        code, _, err = run(capsys, [a.replace("http://127.0.0.1:9", server.url) for a in argv])
+    assert code == 2, err
+    assert f"{tmp_path / 'alias'} is a symlink" in err
+    assert server.requests == []
+
+
 @pytest.mark.parametrize("candidate", ["same", "inside", "contains"])
 def test_arm_roots_that_overlap_exit_2_with_zero_calls(world, capsys, candidate):
     argv = world.argv("http://127.0.0.1:9")
@@ -264,6 +276,15 @@ def test_run_files_inside_the_trusted_root_exit_2(world, capsys, flag):
         code, _, err = run(capsys, [a.replace("http://127.0.0.1:9", server.url) for a in argv])
     assert code == 2 and "outside the trusted root" in err
     assert server.requests == []
+
+
+def test_a_log_inside_the_run_directory_exits_2_with_zero_calls(world, capsys):
+    with router(wins) as server:
+        code, _, err = run(capsys, world.argv(server.url, "--log", str(world.out / "attempts.jsonl")))
+    assert code == 2, err
+    assert f"--log {world.out / 'attempts.jsonl'} must be outside --out" in err
+    assert server.requests == []
+    assert not world.out.exists()
 
 
 def test_a_non_empty_out_without_resume_exits_2(world, capsys):
@@ -938,7 +959,9 @@ def test_a_returned_model_spelled_like_an_escape_of_the_key_is_stored_as_given(w
         code, out, err = run(capsys, world.argv(server.url, "--format", "json"))
     assert code == 0, err
     doc = json.loads(out)
-    assert doc["verdict"] == "pass" and doc["accounting"][0]["models"] == [model]
+    assert doc["verdict"] == "pass" and doc["accounting"][0]["returned_model"]["changed"] == 12
+    stored = [json.loads(p.read_text(encoding="utf-8")) for p in (world.out / "calls").iterdir()]
+    assert {r["model"] for r in stored} == {model}
 
 
 def test_output_that_holds_a_key_raises_before_anything_is_written(monkeypatch, capsys):
@@ -947,7 +970,7 @@ def test_output_that_holds_a_key_raises_before_anything_is_written(monkeypatch, 
     keyring.load("TRIGGER_KEY")
     nested = json.dumps({"detail": json.dumps({"k": ODD_KEY})})
     with pytest.raises(KeyInOutput):
-        trigger._say(["a line before it", nested], keyring, sys.stderr)
+        say(["a line before it", nested], keyring, sys.stderr)
     with pytest.raises(KeyInOutput):
         trigger._emit({"verdict": "pass", "note": nested}, "json", keyring)
     assert capsys.readouterr() == ("", "")
@@ -1096,7 +1119,7 @@ def test_the_arm_metrics(world, capsys):
     assert arms["candidate"]["mean_skills"] == pytest.approx(5 / 6)
     acct = doc["accounting"][0]
     assert (acct["prompt_tokens"], acct["completion_tokens"], acct["usage_unknown"]) == (120, 24, 0)
-    assert acct["models"] == ["m-1"]
+    assert acct["returned_model"] == {"matched": 0, "changed": 12, "missing": 0}
 
 
 # -- output -----------------------------------------------------------------------------------
@@ -1168,9 +1191,12 @@ def test_the_text_report_shows_the_verdict_the_pairs_and_the_skills(world, capsy
     assert "deploy" in out
 
 
-def test_a_changed_returned_model_is_reported(world, capsys):
-    models = iter(["m-1", "m-2"] * 6)
+def test_how_each_returned_model_compares_with_the_configured_one_is_reported(world, capsys):
+    # The router is local:m. The model strings are the server's, so only their counts are shown.
+    models = iter(["m", "m-2", None] * 4)
     with router(lambda arm, user: chat(json.dumps({"skills": wins(arm, user)}), model=next(models))) as server:
         code, out, err = run(capsys, world.argv(server.url))
     assert code == 0
-    assert "returned models m-1, m-2 (changed during the run)" in err  # accounting goes to stderr
+    # Accounting goes to stderr.
+    assert "router local:m: returned model: 4 matched, 4 changed, 4 missing" in err
+    assert "m-2" not in out + err

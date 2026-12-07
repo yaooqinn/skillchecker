@@ -55,6 +55,11 @@ class Usage:
     output_tokens: int | None
 
 
+# Context windows hold millions of tokens, not billions; and a run's sum of such counts stays far
+# below what json.dumps writes. A reply that counts more gives unknown usage.
+MAX_TOKENS = 10**9
+
+
 T = TypeVar("T")
 
 
@@ -92,9 +97,9 @@ def request_body(wire: Wire, model: str, system: str, user: str, cap_field: str,
     return body
 
 
-def parse_skills(text: str) -> tuple[str, ...] | None:
-    """The skill names in a reply of exactly {"skills": [...]}, optionally inside one Markdown
-    code fence; None for anything else."""
+def json_reply(text: str) -> object | None:
+    """The JSON value of a reply text, optionally inside one Markdown code fence, with no name
+    repeated in an object; None for anything else."""
     text = text.strip()
     if text.startswith("```") and text.endswith("```"):
         # The opening line may carry an info string such as json; the closing fence is on a
@@ -104,9 +109,15 @@ def parse_skills(text: str) -> tuple[str, ...] | None:
             return None
         text = rest.strip()
     try:
-        value = json.loads(text, object_pairs_hook=_unique_keys)
+        return json.loads(text, object_pairs_hook=_unique_keys)
     except (ValueError, RecursionError):
         return None
+
+
+def parse_skills(text: str) -> tuple[str, ...] | None:
+    """The skill names in a reply of exactly {"skills": [...]}, optionally inside one Markdown
+    code fence; None for anything else."""
+    value = json_reply(text)
     if not isinstance(value, dict) or list(value) != ["skills"]:
         return None
     skills = value["skills"]
@@ -123,7 +134,8 @@ def _unique_keys(pairs: list) -> dict:
 
 def read_reply(wire: Wire, envelope: object, parse: Callable[[str], T | None]) -> Outcome[T]:
     """The outcome of one provider reply envelope (parsed JSON). `parse` reads the text of an
-    answer; text it returns None for is no answer: parse."""
+    answer; text it returns None for is no answer: parse. A parser that raises is a
+    ProtocolError with fixed text: its message, such as int()'s, can quote the reply."""
     if not isinstance(envelope, dict):
         raise ProtocolError("reply is not a JSON object")
     kind, text = _READERS[wire](envelope)
@@ -132,7 +144,14 @@ def read_reply(wire: Wire, envelope: object, parse: Callable[[str], T | None]) -
         raise ProtocolError("reply field 'usage' is not an object")
     usage = _usage(wire, usage or {})
     model = envelope.get("model") if isinstance(envelope.get("model"), str) else None
-    value = parse(text) if kind is Kind.ANSWER else None
+    value, failed = None, False
+    if kind is Kind.ANSWER:
+        try:
+            value = parse(text)
+        except Exception:
+            failed = True
+    if failed:  # raised outside the except block, so it does not chain to the parser's error
+        raise ProtocolError("the reply parser failed")
     if kind is Kind.ANSWER and value is None:
         kind = Kind.PARSE
     return Outcome(kind, text, value, usage, model)
@@ -153,12 +172,14 @@ def _usage(wire: Wire, usage: dict) -> Usage:
 
 
 def _count(usage: dict, field: str) -> int | None:
+    """The count, or None when the reply gives none or one above MAX_TOKENS: a sum of such
+    counts could exceed what json.dumps writes, and the report would be lost."""
     value = usage.get(field)
     if value is None:
         return None
     if not isinstance(value, int) or isinstance(value, bool) or value < 0:
         raise ProtocolError(f"reply usage field {field!r} is not a count")
-    return value
+    return value if value <= MAX_TOKENS else None
 
 
 def _unexpected(what: str, value: object) -> ProtocolError:
