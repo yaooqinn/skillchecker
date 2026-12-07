@@ -100,6 +100,7 @@ def _check_paths(path: Path, args, root: str) -> None:
 @dataclass(frozen=True)
 class Skill:
     path: str  # its SKILL.md below the trusted root, '/'-separated
+    data: bytes  # the SKILL.md, as read
     sha256: str  # of the SKILL.md bytes
     text: str | None  # the decoded SKILL.md; None when it is not judged
     unread: str | None  # why it is not judged, or None
@@ -108,21 +109,21 @@ class Skill:
 
 def _discover(path: Path, root: str) -> list[Skill]:
     """Each SKILL.md below PATH, read once, sorted by path."""
-    found: dict[str, tuple[str, bytes | None]] = {}  # path: (SHA-256, bytes or None)
+    found: dict[str, bytes] = {}  # path: bytes
     others: dict[str, int] = {}
     top = os.path.realpath(path)
     _walk(top, _shown(top, root), None, found, others)
     skills = []
-    for shown, (sha, data) in sorted(found.items()):
+    for shown, data in sorted(found.items()):
         text, unread = None, None
-        if data is None:
+        if len(data) > MAX_BYTES:
             unread = "over 64 KiB"
         else:
             try:
                 text = data.decode("utf-8")
             except UnicodeDecodeError:
                 unread = "not UTF-8"
-        skills.append(Skill(shown, sha, text, unread, others[shown]))
+        skills.append(Skill(shown, data, _sha256(data), text, unread, others[shown]))
     return skills
 
 
@@ -172,34 +173,31 @@ def _is_link(entry: os.DirEntry) -> bool:
         getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
-def _read(path: str, shown: str) -> tuple[str, bytes | None]:
-    """The SHA-256 of the regular file `path`, and its bytes, or None if they are over
-    MAX_BYTES. The file is read once."""
-    digest, kept, size = hashlib.sha256(), bytearray(), 0
+def _read(path: str, shown: str) -> bytes:
+    """The bytes of the regular file `path`, read once: the key check reads all of them, and
+    the size check, the digest and the request the same ones."""
     try:
         # Non-blocking, so a FIFO opens at once, to be refused.
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
         with os.fdopen(fd, "rb") as f:
             if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
                 raise JudgeError(f"{shown}: cannot be read: not a regular file")
-            while chunk := f.read(1 << 16):
-                digest.update(chunk)
-                size += len(chunk)
-                if size <= MAX_BYTES:
-                    kept += chunk
+            return f.read()
     except OSError as exc:
         raise JudgeError(f"{shown}: cannot be read: {exc.strerror}") from None
-    return digest.hexdigest(), bytes(kept) if size <= MAX_BYTES else None
 
 
 def _check_inputs(args, skills: list[Skill], keyring: Keyring) -> None:
     """Before the run is created, no setting and no SKILL.md holds a loaded key: a SKILL.md
-    that holds one would send it to the provider. Errors name the input, never its text."""
+    that holds one would send it to the provider. Every SKILL.md is checked, a judged one or
+    not, so a key stops the run however the file is made. Errors name the input, never its
+    text."""
     for name, value in vars(args).items():
         if holds_key(json.dumps(value, ensure_ascii=True, default=str), keyring):
             raise JudgeError(f"--{name.replace('_', '-')} holds a loaded key")
     for s in skills:
-        if holds_key(json.dumps([s.path, s.text or ""], ensure_ascii=True), keyring):
+        text = s.data.decode("utf-8", errors="replace")
+        if holds_key(json.dumps([s.path, text], ensure_ascii=True), keyring):
             raise JudgeError(f"{s.path} holds a loaded key; it is not sent")
 
 

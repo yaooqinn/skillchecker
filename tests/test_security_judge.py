@@ -435,6 +435,21 @@ def test_a_skill_md_that_holds_a_loaded_key_exits_2_before_any_call(ws, capsys):
     assert not ws.out.exists()
 
 
+@pytest.mark.parametrize("kind", ["over 64 KiB", "not UTF-8"])
+def test_a_skill_md_that_is_not_judged_and_holds_a_loaded_key_exits_2_before_any_call(
+        ws, capsys, kind):
+    head = skill("leak", body="# Leak\n").encode("utf-8")
+    data = (head + b"x" * 65536 + KEY.encode("ascii") if kind == "over 64 KiB"
+            else head + b"caf\xe9 " + KEY.encode("ascii") + b"\n")
+    write_tree(ws.skills, {"leak/SKILL.md": data})
+    with judge_server() as server:
+        code, _, err = run(capsys, ws.argv(server.url))
+    assert code == 2, err
+    assert "pr/skills/leak/SKILL.md holds a loaded key" in err and KEY not in err
+    assert server.requests == []
+    assert not ws.out.exists()
+
+
 def test_a_setting_that_holds_a_loaded_key_exits_2_before_any_call(ws, capsys, tmp_path):
     with judge_server() as server:
         code, _, err = run(capsys, ws.argv(server.url, "--log", str(tmp_path / f"{KEY}.log")))

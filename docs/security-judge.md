@@ -292,7 +292,9 @@ As in [llm-layer.md, Threat model](llm-layer.md#threat-model), with these additi
   check where a server sends text. For skills that must not leave the
   machine, run a server you control that runs the model itself. README and `SECURITY.md` say so.
 - **Keys are a separate control.** A `SKILL.md` that holds a loaded key exits `2` before any
-  call, naming its path, not its text. This check knows only the keys the run loaded: any other
+  call, naming its path, not its text. Every `SKILL.md` is checked, whole, including one that
+  is not judged because it is over 64 KiB or not UTF-8 (its bytes are decoded with
+  replacement characters for the check only). This check knows only the keys the run loaded: any other
   credential in a skill is sent unchanged.
 
 ### CI
