@@ -3,8 +3,9 @@
 The golden files in tests/fixtures/hermes-index/ come from Hermes itself (tests/hermes_golden.py)
 and are compared on every run. Tests that run Hermes's scanner or regenerate the golden files
 need a git repository of Hermes that holds the pinned commit, named by SKILLCHECKER_HERMES_SRC;
-without it they are skipped. Regenerating also needs an interpreter with Hermes's dependencies,
-named by SKILLCHECKER_HERMES_PYTHON.
+without it they are skipped (CI's hermes-scan job sets it). Regenerating, and reading YAML with
+Hermes's parser, also need an interpreter with Hermes's dependencies, named by
+SKILLCHECKER_HERMES_PYTHON.
 """
 import importlib.util
 import json
@@ -34,6 +35,30 @@ needs_hermes = pytest.mark.skipif(
     reason="needs SKILLCHECKER_HERMES_SRC (a Hermes repository holding the pin) and Python 3.11+")
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 needs_311 = pytest.mark.skipif(sys.version_info < (3, 11), reason="the scan needs Python 3.11+")
+
+
+# Prints what Hermes's YAML loader, exported to argv[1], reads from stdin, or the error's name.
+_HERMES_LOAD = (
+    "import json, sys\n"
+    "sys.path.insert(0, sys.argv[1])\n"
+    "from hermes_yaml import safe_load\n"
+    "try:\n"
+    "    print(json.dumps(safe_load(sys.stdin.read())))\n"
+    "except Exception as exc:\n"
+    "    print(json.dumps(type(exc).__name__))\n")
+
+
+def _minimal_env() -> dict:
+    """What a Hermes interpreter needs from this environment: no key."""
+    env = {"PATH": os.environ.get("PATH", "")}
+    for name in ("SYSTEMROOT", "TMPDIR", "TEMP", "TMP"):
+        if name in os.environ:
+            env[name] = os.environ[name]
+    return env
+
+
+# Flow collections that PyYAML and Hermes's parser read differently.
+_FLOW_COLONS = ("{tags:[release]}", "{a:}", "[a:]", "{a:, b: c}", "[{a:}]")
 
 
 def golden(case: str) -> dict:
@@ -141,6 +166,9 @@ def test_no_skills_render_no_index(tmp_path):
     ("---\nname: x\ndescription: !!set {a, b}\n---\n", "tags"),
     # Hermes's parser reads a tab inside a plain value; PyYAML cannot.
     ("---\nname: x\ndescription: hello\tworld\n---\n", "YAML"),
+    # In a flow collection PyYAML ends a plain key at a ':' that a flow indicator follows;
+    # Hermes's parser keeps the ':' in the key, or fails and falls back to splitting lines.
+    *((f"---\nname: x\ndescription: >\n  Folded\nmetadata: {flow}\n---\n", "flow") for flow in _FLOW_COLONS),
     ("---\nname: x\ndescription: [a, b]\n---\n", "description"),
     ("---\nname: {a: 1}\ndescription: x\n---\n", "name"),
     ("---\nname: x\nplatforms: [linux]\n---\n", "platforms"),
@@ -154,6 +182,25 @@ def test_input_hermes_would_not_render_the_same_way_is_refused(tmp_path, text, p
     with pytest.raises(HermesIndexError, match=problem) as error:
         listed(root)
     assert "a/SKILL.md" in str(error.value)
+
+
+def test_a_skill_md_link_to_a_missing_file_is_refused(tmp_path):
+    # Hermes lists it with no description (prompt_builder.py _parse_skill_file catches the
+    # read error), as it does a SKILL.md that is not UTF-8.
+    root = make(tmp_path, {"deploy/SKILL.md": Link("not-present.md")})
+    with pytest.raises(HermesIndexError, match="deploy/SKILL.md: cannot be read"):
+        listed(root)
+
+
+@needs_hermes
+@pytest.mark.skipif(not HERMES_PYTHON, reason="needs SKILLCHECKER_HERMES_PYTHON")
+@pytest.mark.parametrize("flow", _FLOW_COLONS)
+def test_hermes_reads_the_refused_flow_values_differently(flow, tmp_path):
+    block = f"metadata: {flow}\n"
+    with HermesSource.at_pin(Path(HERMES_SRC)).exported(lambda path: path == "hermes_yaml.py") as src:
+        done = subprocess.run([HERMES_PYTHON, "-I", "-c", _HERMES_LOAD, str(src)], input=block, env=_minimal_env(),
+                              capture_output=True, text=True, check=True)
+    assert json.loads(done.stdout) != yaml.safe_load(block)
 
 
 def test_a_file_that_is_not_utf8_is_refused(tmp_path):
@@ -507,10 +554,27 @@ def test_the_working_tree_and_filters_of_the_repository_do_not_reach_the_scan(tm
     assert not ran.exists()
 
 
+def record_golden(python: str, out: Path) -> None:
+    """Run tests/hermes_golden.py with `python`, writing the golden files to `out`."""
+    subprocess.run([python, str(Path(__file__).parent / "hermes_golden.py"), "--hermes-src", HERMES_SRC,
+                    "--out", str(out)], check=True, env=_minimal_env())
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in interpreter is a shell script")
+def test_the_golden_generator_sees_no_key(tmp_path, monkeypatch):
+    seen, python = tmp_path / "env", tmp_path / "python"
+    python.write_text(f'#!/bin/sh\nenv > "{seen}"\n')
+    python.chmod(0o755)
+    monkeypatch.setenv("SOME_API_KEY", "not-a-real-key")
+    record_golden(str(python), tmp_path / "out")
+    env = seen.read_text().splitlines()
+    assert any(line.startswith("PATH=") for line in env)
+    assert not [line for line in env if line.startswith("SOME_API_KEY=")]
+
+
 @needs_hermes
 @pytest.mark.skipif(not HERMES_PYTHON, reason="needs SKILLCHECKER_HERMES_PYTHON")
 def test_the_golden_files_are_what_hermes_renders_today(tmp_path):
-    subprocess.run([HERMES_PYTHON, str(Path(__file__).parent / "hermes_golden.py"),
-                    "--hermes-src", HERMES_SRC, "--out", str(tmp_path)], check=True)
+    record_golden(HERMES_PYTHON, tmp_path)
     for case in CASES:
         assert (tmp_path / f"{case}.json").read_bytes() == (GOLDEN / f"{case}.json").read_bytes()

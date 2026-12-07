@@ -43,7 +43,6 @@ LAYOUT = {
     # Two skills in folders of the same name, listed by their names.
     "docs/lint/SKILL.md": skill("doc-lint", "Lint the docs"),
     "web/lint/SKILL.md": skill("web-lint", "Lint the web assets"),
-    # A deeper category path.
     "lang/py/typing/SKILL.md": skill("typing", "Add type hints to Python code"),
     "lang/py/packaging/SKILL.md": skill("packaging", "Build and publish a Python wheel"),
     # Top-level skills are each their own one-skill category.
@@ -110,6 +109,8 @@ YAML = {
     "str-tag/SKILL.md": "---\nname: str-tag\ndescription: !!str y\n---\n",
     # Six digits of a second: the most both parsers build alike.
     "usec/SKILL.md": "---\nname: usec\ndescription: 2024-01-31T12:30:00.123456Z\n---\n",
+    # Flow collections with a space after each ':', which both parsers read alike.
+    "flow/SKILL.md": "---\nname: flow\ndescription: Flow values\nmetadata: {tags: [release], home: {url: http://h}}\n---\n",
 }
 
 # Hermes drops a quarantined skill before it reads its frontmatter, so none of these is
@@ -130,10 +131,10 @@ LINKS = {
     "plain/SKILL.md": skill("plain", "A skill with no link"),
 }
 
-# A SKILL.md directly in the skills root: Hermes names it after the root directory, puts it
-# in the "general" category, and prunes the support directories at the root.
+# A SKILL.md directly in the skills root, with no name: Hermes names it after the root
+# directory, puts it in the "general" category, and prunes the support directories at the root.
 ROOT_SKILL = {
-    "SKILL.md": skill(ROOT_NAME, "A skill at the root of the tree"),
+    "SKILL.md": "---\ndescription: A skill at the root of the tree\n---\n\nSteps.\n",
     "child/SKILL.md": skill("child", "A skill below the root skill"),
     "scripts/tool/SKILL.md": skill("tool", "Not listed: under the root skill's scripts"),
 }

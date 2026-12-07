@@ -467,8 +467,9 @@ Three more rules keep the run's view equal to the host's:
   YAML 1.1 mode and, on a parser error, falls back to splitting lines at the first `:`. The run
   reads with PyYAML, which differs on plain `y`/`n`, `1e3`, repeated keys, `%YAML` directives,
   merged mappings, explicit tags other than `!!str`, timestamps with more than 6 digits of a
-  second (ruamel rounds, PyYAML cuts) and any value that sends Hermes to its fallback (such as
-  a plain description that holds `: `). Any of these exits `2`, and so does YAML that PyYAML
+  second (ruamel rounds, PyYAML cuts), a plain key in a flow collection followed by `:` and a
+  flow indicator (`{tags:[release]}`: ruamel keeps the `:` in the key, or fails) and any value
+  that sends Hermes to its fallback (such as a plain description that holds `: `). Any of these exits `2`, and so does YAML that PyYAML
   cannot read even where Hermes can, such as a tab inside a plain value. A quoted value reads
   the same in both.
 - **The scan needs Python 3.11 or later.** At the pin `tools/skills_guard.py` imports
@@ -522,8 +523,9 @@ Running these Hermes functions at the pinned commit on a three-skill tree gave:
 The renderer covers the index of a Hermes session that is not one-shot, has no other skills
 installed, no tool filter (the text then names "web_search or terminal"), no compact
 categories and no disabled skills. The run exits `2` on input it cannot render exactly: two
-skills with one name, a `SKILL.md` that is not UTF-8 or whose frontmatter is not a YAML
-mapping (Hermes then falls back to its own error handling), and any listed skill whose frontmatter sets `platforms`, `environments`, `requires_apps` or
+skills with one name, a `SKILL.md` that cannot be read (a link to a missing file) or is not
+UTF-8, or whose frontmatter is not a YAML mapping (Hermes then falls back to its own error
+handling), and any listed skill whose frontmatter sets `platforms`, `environments`, `requires_apps` or
 a Hermes condition key (`requires_tools`, `requires_toolsets`, `fallback_for_tools`,
 `fallback_for_toolsets`, `session_platforms`), because those make the index depend on the
 machine or session.
@@ -535,7 +537,9 @@ one skill that the scanner marks `dangerous`, the run's visible set must equal
 `iter_project_skill_files` and its prompt bytes must equal `build_skills_system_prompt`, both
 captured from Hermes at the pinned commit. Two more trees check the order and the cache of the
 quarantine: quarantined skills with frontmatter the run would refuse, and a `SKILL.md` that
-links to another skill's. The report names the host commit.
+links to another skill's. CI compares the index with the golden files on every run; its
+`hermes-scan` job also fetches the pinned commit, runs Hermes's scanner on each case and
+renders from those verdicts. The report names the host commit.
 
 **No visible change.** When the two rendered indexes are byte-identical, for example when
 descriptions differ only after the 60-character cut, the verdict is `no visible change` and the

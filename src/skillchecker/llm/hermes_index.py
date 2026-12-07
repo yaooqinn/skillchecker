@@ -17,8 +17,8 @@ The scan and the index read one private copy of the skills directory, made by `s
 change to the directory while they run cannot list a skill the scan did not see.
 
 Input this port cannot render exactly as Hermes does raises HermesIndexError, and the command
-exits 2: a listed SKILL.md that is not UTF-8, has no frontmatter, or whose frontmatter is not a
-YAML mapping (Hermes then falls back to its own error handling); YAML that Hermes's parser
+exits 2: a listed SKILL.md that cannot be read or is not UTF-8, has no frontmatter, or whose
+frontmatter is not a YAML mapping (Hermes then falls back to its own error handling); YAML that Hermes's parser
 (ruamel.yaml 0.18.16 in YAML 1.1 mode) reads differently from PyYAML, as far as known, or that
 PyYAML cannot read; a listed skill that sets `platforms`, `environments`, `requires_apps` or a
 Hermes condition key, which make the index depend on the machine or the session; a name another
@@ -252,6 +252,8 @@ def _read_skill(root: Path, path: str) -> Skill:
         text = (root / path).read_bytes().decode("utf-8-sig")
     except UnicodeDecodeError:
         raise HermesIndexError("not UTF-8 text") from None
+    except OSError as exc:  # a link to a missing file: Hermes lists it with no description
+        raise HermesIndexError(f"cannot be read: {exc.strerror}") from None
     # Path.read_text, which Hermes uses, reads with universal newlines.
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     frontmatter = _frontmatter(text)
@@ -283,6 +285,7 @@ def _frontmatter(text: str) -> dict:
     block = text[3:end.start() + 3]
     try:
         # Before PyYAML builds a value: some explicit tags make its constructors crash.
+        _check_flow_colons(block)
         _check_scalars(yaml.parse(block, Loader=yaml.SafeLoader))
         value, _, repeats = _load(block, "pyyaml")
         loader = yaml.SafeLoader(block)
@@ -382,6 +385,25 @@ def _check_merges(node: yaml.Node | None) -> None:
             pending += n.value
 
 
+_FLOW_STARTS = (yaml.FlowMappingStartToken, yaml.FlowSequenceStartToken)
+_FLOW_ENDS = (yaml.FlowMappingEndToken, yaml.FlowSequenceEndToken)
+
+
+def _check_flow_colons(block: str) -> None:
+    """Refuse a plain scalar in a flow collection followed by ':' and a flow indicator, as in
+    `{tags:[release]}`. PyYAML reads the ':' as the value indicator; ruamel keeps it in the
+    scalar, and then reads another value or fails."""
+    depth, previous = 0, None
+    for token in yaml.scan(block, Loader=yaml.SafeLoader):
+        depth += isinstance(token, _FLOW_STARTS) - isinstance(token, _FLOW_ENDS)
+        after = block[token.end_mark.index:token.end_mark.index + 1]
+        if (depth and isinstance(token, yaml.ValueToken) and isinstance(previous, yaml.ScalarToken)
+                and previous.plain and after and after in ",[]{}"):
+            raise HermesIndexError(f"frontmatter has a ':' on line {token.start_mark.line + 1} that a flow "
+                                   "indicator follows, which Hermes's parser reads differently; add a space")
+        previous = token
+
+
 # Values whose str() both parsers build alike once their tags agree.
 _SCALARS = (str, int, float, bool, type(None), datetime.date)
 
@@ -431,7 +453,7 @@ def render_index(skills: Iterable[Skill]) -> str:
         indent = "  " if len(rows) == 1 else "    "
         if len(rows) > 1:
             lines.append(f"  {category}:")
-        lines.extend(f"{indent}- {name}: {desc}" if desc else f"{indent}- {name}" for name, desc in rows)
+        lines.extend(f"{indent}- {name}: {desc}" for name, desc in rows)
     return (
         "## Skills\n"
         "Before replying, scan the skills below. If a skill matches or is even partially relevant to your "
