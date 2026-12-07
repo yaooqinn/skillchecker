@@ -850,6 +850,36 @@ def test_the_call_deadline_bounds_a_slow_proxy_tunnel(monkeypatch, socket_waits)
     assert proxy.connections == 1
 
 
+@pytest.mark.parametrize("call_deadline, timeout, outcome, connects", [
+    (0.2, 5, "deadline", 1), (5, 0.2, "answer", 2)], ids=["to-the-deadline", "per-operation"])
+def test_a_connect_timeout_tries_the_next_address_only_before_the_deadline(
+        monkeypatch, call_deadline, timeout, outcome, connects):
+    # The first connect times out at once, as a wait can end before the time it was given. If
+    # that wait was to the deadline, the deadline has passed: a second address would get only
+    # what the early end left over.
+    tried = []
+    real_getaddrinfo, real_connect = socket.getaddrinfo, socket.socket.connect
+
+    def first_times_out(self, address):
+        tried.append(address)
+        if len(tried) == 1:
+            raise TimeoutError("timed out")
+        return real_connect(self, address)
+
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *args, **kwargs: real_getaddrinfo(
+        *args, **kwargs) * 2)
+    monkeypatch.setattr(socket.socket, "connect", first_times_out)
+    with Server([ANSWER]) as server:
+        if outcome == "deadline":
+            with pytest.raises(TransportError, match="deadline"):
+                call(server.url + "/v1", monkeypatch, retries=0, call_deadline=call_deadline,
+                     timeout=timeout)
+        else:
+            assert call(server.url + "/v1", monkeypatch, retries=0, call_deadline=call_deadline,
+                        timeout=timeout).kind is Kind.ANSWER
+    assert len(tried) == connects
+
+
 # Attempts: counted, logged before the send, and capped
 
 def test_each_attempt_is_logged_before_it_is_sent(monkeypatch):

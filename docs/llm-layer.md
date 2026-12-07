@@ -358,10 +358,11 @@ reports apart from `input_tokens`.
   times out is the deadline, whatever the clock reads after it: Windows ends a wait by its
   clock tick, up to one tick early
   ([Timer accuracy](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/timer-accuracy)),
-  and CPython raises `TimeoutError` then without reading the clock. The name lookup is bounded
-  by the system resolver. `--deadline`
-  bounds the run: no attempt starts after it, and the run then exits `2`, resumable. The CI
-  example also sets a job timeout.
+  and CPython raises `TimeoutError` then without reading the clock. Such a connect timeout
+  ends the attempt; the next address the name resolves to is tried only after a connect
+  error or a timeout of `--timeout`. The name lookup is bounded by the system resolver.
+  `--deadline` bounds the run: no attempt starts after it, and the run then exits `2`,
+  resumable. The CI example also sets a job timeout.
 - **Attempts are what cost.** A retry after a timeout or a `5xx` may be billed twice, and its
   usage is unknown. `--max-requests N` is a hard ceiling on HTTP requests this invocation sends,
   retries included. Before the first call, the run exits `2` if the calls not yet stored exceed

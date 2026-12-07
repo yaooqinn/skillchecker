@@ -443,6 +443,10 @@ def _connect(address, timeout, source_address=None) -> socket.socket:
         except OSError as exc:
             error = exc
             sock.close()
+            # A wait to the deadline that times out is the deadline, even if it ended early:
+            # the next address would get only what the early end left over.
+            if isinstance(exc, TimeoutError) and getattr(_current, "to_deadline", False):
+                break
     raise error
 
 
