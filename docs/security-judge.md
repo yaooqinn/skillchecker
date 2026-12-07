@@ -158,8 +158,9 @@ skillchecker security --judge anthropic:claude-example --allow-remote \
 `skillchecker security` without `--judge` exits `2` and says that the deterministic rules run
 under `lint` with `rule-packs: [security]`; so the command checks `--judge`, `--out` and `PATH`
 itself, not argparse, and a second `--judge` or `PATH` exits `2` with the rule's name.
-`cli.main` hands `security` to the model-call layer the way it hands `eval` today, so `lint` still never imports `skillchecker.llm`. Like `eval`,
-the command reads no `.skillchecker.yaml`: in a pull request, the author would control it.
+`cli.main` hands `security` to the model-call layer the way it hands `eval` today, so `lint`
+still never imports `skillchecker.llm`. Like `eval`, the command reads no `.skillchecker.yaml`:
+in a pull request, the author would control it.
 
 ### Inputs and trust
 
@@ -515,7 +516,9 @@ The CI tests use the layer's local server and fake adapter, and never reach a pr
   formats say that only `SKILL.md` was judged, and leave no `##[`, `##vso[` or leading `::`
   from hostile skill text.
 - Exit `0` with `malicious` verdicts; `2` without `--judge`, naming `lint`; `lint` never imports
-  `skillchecker.llm`.
+  `skillchecker.llm`; every step of the Action and the Azure Pipelines template is a script
+  that runs only `lint`, or the step that installs Python, and a step of any other type fails
+  the test.
 - The scoring script, on a synthetic labelled set: the exact table, `TP`, `FP`, rates and
   Wilson bounds; `unknown` counted against the judge on both sides; a missing, extra or
   duplicate id or a changed digest refused; a run with a missing or changed judge identity

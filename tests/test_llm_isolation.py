@@ -39,20 +39,38 @@ def test_lint_never_imports_the_model_call_layer(tmp_path, pack):
     assert out.splitlines()[-1] == ("1 []" if pack else "0 []")
 
 
-def _scripts() -> dict[str, str]:
-    """The shell script of each step of the action and of the Azure Pipelines template."""
+def _load() -> tuple[dict, dict]:
     action = yaml.safe_load((REPO / "action.yml").read_text(encoding="utf-8"))
     template = yaml.safe_load((REPO / "templates" / "azure-pipelines.yml").read_text(
         encoding="utf-8"))
-    scripts = {f"action: {s['name']}": s["run"] for s in action["runs"]["steps"] if "run" in s}
-    scripts.update({f"template: {s['displayName']}": s["bash"]
-                    for s in template["steps"] if "bash" in s})
+    return action, template
+
+
+# The keys of the steps whose value is a script, which are inspected, and of the one other step
+# each file may hold, which installs Python. Any other step, of a type the check does not
+# know included, fails the check.
+SCRIPTS = {"action": ("run",), "template": ("bash", "script", "pwsh", "powershell")}
+SETUP = {"action": ("uses", "actions/setup-python@"), "template": ("task", "UsePythonVersion@")}
+
+
+def _scripts(action: dict, template: dict) -> dict[str, str]:
+    """The script of each step of the action and of the Azure Pipelines template."""
+    scripts = {}
+    for where, steps in (("action", action["runs"]["steps"]), ("template", template["steps"])):
+        for n, step in enumerate(steps, 1):
+            [kind] = [key for key in (*SCRIPTS[where], SETUP[where][0]) if key in step] or [None]
+            if kind in SCRIPTS[where]:
+                scripts[f"{where} step {n}"] = step[kind]
+            else:
+                key, prefix = SETUP[where]
+                assert kind == key and step[key].startswith(prefix), (where, n, sorted(step))
     return scripts
 
 
-def test_the_action_and_the_azure_template_run_only_lint():
+def _check_only_lint(action: dict, template: dict) -> int:
+    """Asserts that every run of the package runs lint; returns the count of runs."""
     runs = 0
-    for name, script in _scripts().items():
+    for name, script in _scripts(action, template).items():
         # Each run of the package passes "${args[@]}", and every args array starts with lint.
         for line in script.splitlines():
             if re.search(r"-m skillchecker\b", line):
@@ -61,4 +79,36 @@ def test_the_action_and_the_azure_template_run_only_lint():
         for assigned in re.findall(r"\bargs=\(([^)]*)\)", script):
             assert assigned.split()[0] == "lint", (name, assigned)
         assert not re.search(r"\b(eval|security|judge)\b", script), name
-    assert runs == 3  # the action's two output modes and the template's one
+    return runs
+
+
+def test_the_action_and_the_azure_template_run_only_lint():
+    assert _check_only_lint(*_load()) == 3  # the action's two output modes and the template's one
+
+
+@pytest.mark.parametrize("kind", ["script", "pwsh", "powershell"])
+def test_a_step_of_another_script_type_is_inspected_not_refused(kind):
+    action, template = _load()
+    [script] = [s["bash"] for s in template["steps"] if "bash" in s]
+    template["steps"].append({kind: script, "displayName": "lint again"})
+    assert _check_only_lint(action, template) == 4
+
+
+JUDGE = "python -m skillchecker security --judge local:m --out ../run skills"
+
+
+# A step that runs the judge, of each kind a step can be.
+@pytest.mark.parametrize("where, step", [
+    ("action", {"name": "judge", "run": JUDGE, "shell": "pwsh"}),
+    ("action", {"uses": "./judge-action"}),
+    ("template", {"script": JUDGE, "displayName": "judge"}),
+    ("template", {"pwsh": JUDGE, "displayName": "judge"}),
+    ("template", {"powershell": JUDGE, "displayName": "judge"}),
+    ("template", {"task": "CmdLine@2", "inputs": {"script": JUDGE}, "displayName": "judge"}),
+    ("template", {"template": "judge.yml"}),
+], ids=lambda value: value if isinstance(value, str) else next(iter(value)))
+def test_a_step_that_could_run_the_judge_fails_the_check(where, step):
+    action, template = _load()
+    (action["runs"]["steps"] if where == "action" else template["steps"]).append(step)
+    with pytest.raises(AssertionError):
+        _check_only_lint(action, template)
