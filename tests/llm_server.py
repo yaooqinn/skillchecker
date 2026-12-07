@@ -11,6 +11,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable, Iterable
 
 import pytest
 
@@ -47,9 +48,11 @@ class Request:
 
 class Server:
     """Plays `replies` in order, one per request; a request with no reply left gets a 418,
-    which no client retries."""
+    which no client retries. With `answer`, each reply is `answer(request)` instead, for
+    requests that arrive in any order."""
 
-    def __init__(self, replies: list[Reply], tls: ssl.SSLContext | None = None):
+    def __init__(self, replies: Iterable[Reply] = (), tls: ssl.SSLContext | None = None,
+                 answer: Callable[[Request], Reply] | None = None):
         self.replies = list(replies)
         self.requests: list[Request] = []
         server = self
@@ -57,10 +60,14 @@ class Server:
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
                 length = int(self.headers.get("Content-Length") or 0)
-                server.requests.append(Request(
-                    self.command, self.path, {k.lower(): v for k, v in self.headers.items()},
-                    self.rfile.read(length)))
-                reply = server.replies.pop(0) if server.replies else Reply(418, b"unexpected")
+                request = Request(self.command, self.path,
+                                  {k.lower(): v for k, v in self.headers.items()},
+                                  self.rfile.read(length))
+                server.requests.append(request)
+                if answer is not None:
+                    reply = answer(request)
+                else:
+                    reply = server.replies.pop(0) if server.replies else Reply(418, b"unexpected")
                 body = reply.body if isinstance(reply.body, bytes) else json.dumps(
                     reply.body).encode()
                 self.send_response(reply.status, reply.reason)
