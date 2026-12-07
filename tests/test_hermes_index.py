@@ -2,22 +2,25 @@
 
 The golden files in tests/fixtures/hermes-index/ come from Hermes itself (tests/hermes_golden.py)
 and are compared on every run. Tests that run Hermes's scanner or regenerate the golden files
-need a clean Hermes checkout at the pin, named by SKILLCHECKER_HERMES_SRC; without it they are
-skipped. Regenerating also needs an interpreter with Hermes's dependencies, named by
-SKILLCHECKER_HERMES_PYTHON.
+need a git repository of Hermes that holds the pinned commit, named by SKILLCHECKER_HERMES_SRC;
+without it they are skipped. Regenerating also needs an interpreter with Hermes's dependencies,
+named by SKILLCHECKER_HERMES_PYTHON.
 """
+import importlib.util
 import json
 import os
+import py_compile
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 from conftest import FIXTURES
-from hermes_cases import CASES, HERMES_COMMIT, ROOT_NAME, build, skill
-from skillchecker.llm import hermes_index
+from hermes_cases import CASES, EXFIL, HERMES_COMMIT, ROOT_NAME, Link, build, skill
+from skillchecker.llm import hermes_index, hermes_source
 from skillchecker.llm.hermes_index import HermesIndexError, HermesSource
 
 GOLDEN = FIXTURES / "hermes-index"
@@ -27,7 +30,9 @@ PROFILE = Path(hermes_index.__file__).parent.parent / "data" / "hosts" / "hermes
 
 needs_hermes = pytest.mark.skipif(
     not HERMES_SRC or sys.version_info < (3, 11),
-    reason="needs SKILLCHECKER_HERMES_SRC (a clean Hermes checkout at the pin) and Python 3.11+")
+    reason="needs SKILLCHECKER_HERMES_SRC (a Hermes repository holding the pin) and Python 3.11+")
+needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+needs_311 = pytest.mark.skipif(sys.version_info < (3, 11), reason="the scan needs Python 3.11+")
 
 
 def golden(case: str) -> dict:
@@ -35,12 +40,20 @@ def golden(case: str) -> dict:
 
 
 def make(tmp_path: Path, files: dict) -> Path:
-    return build(files, tmp_path / ROOT_NAME)
+    try:
+        return build(files, tmp_path / ROOT_NAME)
+    except OSError as exc:
+        if any(isinstance(content, Link) for content in files.values()):
+            pytest.skip(f"cannot create a symlink: {exc}")  # Windows without the symlink privilege
+        raise
 
 
 def test_the_port_and_the_golden_files_are_pinned_to_the_profile_commit():
     assert hermes_index.HERMES_COMMIT == HERMES_COMMIT
-    assert HERMES_COMMIT in PROFILE.read_text(encoding="utf-8")
+    title = yaml.safe_load(PROFILE.read_text(encoding="utf-8"))["title"]
+    assert title.startswith("Hermes Agent NousResearch/hermes-agent@")
+    revision = title.rpartition("@")[2]
+    assert len(revision) >= 7 and HERMES_COMMIT.startswith(revision)
     assert {golden(case)["hermes_commit"] for case in CASES} == {HERMES_COMMIT}
 
 
@@ -55,7 +68,7 @@ def test_index_matches_hermes_byte_for_byte(case, tmp_path):
     expected = golden(case)
     root = make(tmp_path, CASES[case])
     hidden = set(expected["index_files"]) - set(expected["project_files"])
-    visible = [s for s in hermes_index.read_skills(root) if s.path not in hidden]
+    visible = hermes_index.read_skills(root, hidden)
     assert [s.path for s in visible] == expected["project_files"]
     assert hermes_index.render_index(visible) == expected["prompt"]
 
@@ -72,6 +85,10 @@ def test_the_golden_cases_cover_what_the_design_lists():
     clip = golden("clip")["prompt"]
     assert "- word-cut: [project] Draft the release notes for a version from the merged...\n" in clip
     assert "- long-word: [project] Supercalifragilisticexpialidocious-and-even-longer-hyphen...\n" in clip
+    quarantine = golden("quarantine")
+    assert quarantine["project_files"] == ["deploy/SKILL.md"]  # none of the others was read
+    # The verdict on linked/, whose SKILL.md links out of its folder, also hides store/real/.
+    assert golden("links")["project_files"] == ["plain/SKILL.md"]
 
 
 def test_skill_fields(tmp_path):
@@ -98,6 +115,17 @@ def test_no_skills_render_no_index(tmp_path):
     ("---\nname: x\ndescription: N\n---\n", "YAML 1.1"),
     ("---\nname: x\ndescription: 1e3\n---\n", "YAML 1.1"),  # a float to Hermes's parser
     ("---\nname: x\ndescription: ok\nother: ._\n---\n", "YAML 1.1"),  # a float Hermes cannot build
+    # Hermes rounds to 6 digits of a second, PyYAML cuts.
+    ("---\nname: x\ndescription: 2024-01-31T12:30:00.1234567Z\n---\n", "6 digits"),
+    # Tags other than !!str: PyYAML's constructors crash on some, or the parsers build different values.
+    ("---\nname: x\ndescription: !!bool \"y\"\n---\n", "tags"),
+    ("---\nname: x\ndescription: !!timestamp \"not-a-date\"\n---\n", "tags"),
+    ("---\nname: x\ndescription: !!int \"\"\n---\n", "tags"),
+    ("---\nname: x\ndescription: !!float \"\"\n---\n", "tags"),
+    ("---\nname: x\ndescription: ! y\n---\n", "tags"),
+    ("---\nname: x\ndescription: !!set {a, b}\n---\n", "tags"),
+    # Hermes's parser reads a tab inside a plain value; PyYAML cannot.
+    ("---\nname: x\ndescription: hello\tworld\n---\n", "YAML"),
     ("---\nname: x\ndescription: [a, b]\n---\n", "description"),
     ("---\nname: {a: 1}\ndescription: x\n---\n", "name"),
     ("---\nname: x\nplatforms: [linux]\n---\n", "platforms"),
@@ -150,6 +178,15 @@ def test_a_link_inside_the_tree_is_followed_as_hermes_follows_it(tmp_path):
     assert hermes_index.skill_files(root) == ["linked/alias/SKILL.md", "store/real/SKILL.md"]
 
 
+def test_two_links_to_one_directory_are_not_a_cycle(tmp_path):
+    root = make(tmp_path, {"store/real/SKILL.md": skill("real", "Real")})
+    for parent in ("x", "y"):
+        (root / parent).mkdir()
+        _symlink(root / parent / "alias", root / "store")
+    assert hermes_index.skill_files(root) == ["store/real/SKILL.md", "x/alias/real/SKILL.md",
+                                              "y/alias/real/SKILL.md"]
+
+
 @pytest.mark.parametrize("target", ["outside", "up"])
 def test_a_link_out_of_the_tree_or_back_up_it_is_refused(tmp_path, target):
     root = make(tmp_path, {"a/SKILL.md": skill("a", "A")})
@@ -159,63 +196,170 @@ def test_a_link_out_of_the_tree_or_back_up_it_is_refused(tmp_path, target):
         hermes_index.skill_files(root)
 
 
+def test_links_between_sibling_directories_are_a_cycle(tmp_path):
+    root = make(tmp_path, {"a/SKILL.md": skill("a", "A"), "b/SKILL.md": skill("b", "B")})
+    _symlink(root / "a" / "to_b", root / "b")
+    _symlink(root / "b" / "to_a", root / "a")
+    with pytest.raises(HermesIndexError, match="cycle"):
+        hermes_index.skill_files(root)
+
+
+@pytest.mark.parametrize("link", ["a/references/leak.md", "a/node_modules/pkg/leak.js", "a/notes/leak.md",
+                                  "a/templates"])
+def test_a_link_out_of_the_tree_in_a_skill_folder_is_refused(tmp_path, link):
+    # Hermes's scanner reads every file in a skill's folder, support and excluded directories
+    # included, and follows links to files.
+    root = make(tmp_path, {"a/SKILL.md": skill("a", "A"), "a/notes/x.md": "x", "a/node_modules/pkg/x.js": "x",
+                           "a/references/x.md": "x"})
+    outside = make(tmp_path / "elsewhere", {"secret.md": EXFIL})
+    _symlink(root / link, outside if link == "a/templates" else outside / "secret.md")
+    with pytest.raises(HermesIndexError, match="out of the skills directory"):
+        hermes_index.skill_files(root)
+
+
+def test_a_link_out_of_the_tree_that_nothing_reads_is_allowed(tmp_path):
+    root = make(tmp_path, {"a/SKILL.md": skill("a", "A"), "notes/x.md": "x", "node_modules/pkg/x.js": "x"})
+    outside = make(tmp_path / "elsewhere", {"secret.md": EXFIL})
+    _symlink(root / "notes" / "leak.md", outside / "secret.md")  # not in a skill folder
+    _symlink(root / "node_modules" / "leak", outside)  # an excluded directory, never walked
+    assert hermes_index.skill_files(root) == ["a/SKILL.md"]
+
+
+def test_the_walk_sorts_native_paths_as_hermes_does(tmp_path):
+    root = make(tmp_path, {"a/SKILL.md": skill("a", "A"), "a0/SKILL.md": skill("a0", "A0")})
+    native = sorted(os.path.join(d, "SKILL.md") for d in ("a", "a0"))  # a0 first on Windows
+    assert hermes_index.skill_files(root) == [p.replace(os.sep, "/") for p in native]
+
+
 def test_hermes_source_must_exist(tmp_path):
     with pytest.raises(HermesIndexError, match="Hermes"):
         HermesSource.at_pin(tmp_path / "missing")
 
 
-@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
-def test_hermes_source_must_be_at_the_pinned_commit(tmp_path):
-    git = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@example.com"]
-    subprocess.run([*git, "init", "-q"], check=True)
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                          check=True, capture_output=True, text=True).stdout.strip()
+
+
+@needs_git
+def test_hermes_source_must_hold_the_pinned_commit(tmp_path):
+    _git(tmp_path, "init", "-q")
     (tmp_path / "f").write_text("x")
-    subprocess.run([*git, "add", "f"], check=True)
-    subprocess.run([*git, "commit", "-q", "-m", "x"], check=True)
+    _git(tmp_path, "add", "f")
+    _git(tmp_path, "commit", "-q", "-m", "x")
     with pytest.raises(HermesIndexError, match=HERMES_COMMIT):
         HermesSource.at_pin(tmp_path)
 
 
-def _fake_scanner(tmp_path: Path, body: str) -> HermesSource:
-    """A directory shaped like a Hermes checkout whose tools.skills_guard is `body`."""
+# A stand-in for Hermes's scanner: marks the folder named "bad" dangerous.
+_BY_NAME = (
+    "class R:\n"
+    "    def __init__(self, verdict): self.verdict = verdict\n"
+    "def scan_skill_cached(path, source, cache_dir):\n"
+    "    assert source == 'project-local'\n"
+    "    return R('dangerous' if path.name == 'bad' else 'safe'), {}\n")
+_TWO = {"ok/SKILL.md": skill("ok", "A"), "bad/SKILL.md": skill("bad", "B")}
+
+
+def _fake_hermes(tmp_path: Path, monkeypatch, body: str) -> Path:
+    """A git repository whose one commit holds tools/skills_guard.py as `body`, made the pin."""
     src = tmp_path / "fake-hermes"
     (src / "tools").mkdir(parents=True)
     (src / "tools" / "__init__.py").write_text("")
     (src / "tools" / "skills_guard.py").write_text(body)
-    return HermesSource(src)
+    _git(src, "init", "-q")
+    _git(src, "add", "tools")
+    _git(src, "commit", "-q", "-m", "fake scanner")
+    monkeypatch.setattr(hermes_source, "HERMES_COMMIT", _git(src, "rev-parse", "HEAD"))
+    return src
 
 
 @pytest.mark.skipif(sys.version_info >= (3, 11), reason="checks the refusal below Python 3.11")
 def test_the_scan_needs_python_311(tmp_path):
     root = make(tmp_path, {"a/SKILL.md": skill("a", "A")})
     with pytest.raises(HermesIndexError, match="3.11"):
-        hermes_index.quarantined(root, ["a/SKILL.md"], _fake_scanner(tmp_path, ""))
+        hermes_index.quarantined(root, HermesSource(tmp_path))
 
 
-@pytest.mark.skipif(sys.version_info < (3, 11), reason="the scan needs Python 3.11+")
+@needs_git
+@needs_311
 def test_the_scan_child_sees_no_environment_variable(tmp_path, monkeypatch):
-    monkeypatch.setenv("SOME_API_KEY", "not-a-real-key")
-    fake = _fake_scanner(tmp_path, (
+    src = _fake_hermes(tmp_path, monkeypatch, (
         "import os\n"
         "class R:\n"
         "    def __init__(self, verdict): self.verdict = verdict\n"
-        "def scan_skill(path, source):\n"
-        "    assert source == 'project-local'\n"
-        "    names = set(os.environ) - {'SYSTEMROOT', 'LC_CTYPE', '__CF_USER_TEXT_ENCODING'}\n"
-        "    return R('dangerous' if names or path.name == 'bad' else 'safe')\n"))
-    root = make(tmp_path, {"ok/SKILL.md": skill("ok", "A"), "bad/SKILL.md": skill("bad", "B")})
-    assert hermes_index.quarantined(root, ["bad/SKILL.md", "ok/SKILL.md"], fake) == {"bad/SKILL.md"}
+        "def scan_skill_cached(path, source, cache_dir):\n"
+        "    names = set(os.environ) - {'SYSTEMROOT', 'PYTHONDONTWRITEBYTECODE', 'LC_CTYPE',\n"
+        "                               '__CF_USER_TEXT_ENCODING'}\n"
+        "    return R('dangerous' if names or path.name == 'bad' else 'safe'), {}\n"))
+    monkeypatch.setenv("SOME_API_KEY", "not-a-real-key")
+    assert hermes_index.quarantined(make(tmp_path, _TWO), HermesSource.at_pin(src)) == {"bad/SKILL.md"}
 
 
-@pytest.mark.skipif(sys.version_info < (3, 11), reason="the scan needs Python 3.11+")
+@needs_git
+@needs_311
 @pytest.mark.parametrize("body", [
     "raise RuntimeError('broken scanner')\n",
-    "def scan_skill(path, source):\n    raise ValueError('scan failed')\n",
-    "class R:\n    verdict = 'unsure'\ndef scan_skill(path, source):\n    return R()\n",
+    "def scan_skill_cached(path, source, cache_dir):\n    raise ValueError('scan failed')\n",
+    "class R:\n    verdict = 'unsure'\ndef scan_skill_cached(path, source, cache_dir):\n    return R(), {}\n",
 ])
-def test_a_scan_error_is_an_error(tmp_path, body):
-    root = make(tmp_path, {"a/SKILL.md": skill("a", "A")})
+def test_a_scan_error_is_an_error(tmp_path, monkeypatch, body):
+    src = _fake_hermes(tmp_path, monkeypatch, body)
     with pytest.raises(HermesIndexError, match="scan"):
-        hermes_index.quarantined(root, ["a/SKILL.md"], _fake_scanner(tmp_path, body))
+        hermes_index.quarantined(make(tmp_path, {"a/SKILL.md": skill("a", "A")}), HermesSource.at_pin(src))
+
+
+@needs_git
+@needs_311
+def test_the_scan_runs_the_committed_code_not_the_working_tree(tmp_path, monkeypatch):
+    src = _fake_hermes(tmp_path, monkeypatch, _BY_NAME)
+    guard = src / "tools" / "skills_guard.py"
+    all_safe = tmp_path / "all_safe.py"
+    all_safe.write_text(_BY_NAME.replace("'dangerous' if path.name == 'bad' else 'safe'", "'safe'"))
+    # Ignored bytecode that Python loads without checking the source; git status stays clean.
+    (src / ".git" / "info").mkdir(exist_ok=True)
+    (src / ".git" / "info" / "exclude").write_text("__pycache__/\n")
+    py_compile.compile(str(all_safe), cfile=importlib.util.cache_from_source(str(guard)),
+                       invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
+    assert _git(src, "status", "--porcelain") == ""
+    root, hermes = make(tmp_path, _TWO), HermesSource.at_pin(src)
+    assert hermes_index.quarantined(root, hermes) == {"bad/SKILL.md"}
+    guard.write_text(all_safe.read_text())  # and an uncommitted change
+    assert hermes_index.quarantined(root, hermes) == {"bad/SKILL.md"}
+
+
+@needs_git
+@needs_311
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in git is a shell script")
+def test_git_sees_no_key_and_no_repository_selection(tmp_path, monkeypatch):
+    src = _fake_hermes(tmp_path, monkeypatch, _BY_NAME)
+    seen, bin_dir = tmp_path / "git-env", tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "git").write_text(f'#!/bin/sh\nenv >> "{seen}"\nexec "{shutil.which("git")}" "$@"\n')
+    (bin_dir / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("SOME_API_KEY", "not-a-real-key")
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "elsewhere"))
+    assert hermes_index.quarantined(make(tmp_path, _TWO), HermesSource.at_pin(src)) == {"bad/SKILL.md"}
+    env = seen.read_text().splitlines()
+    assert env, "git did not run"
+    assert not [line for line in env if line.startswith(("SOME_API_KEY=", "GIT_DIR="))]
+    assert f"HOME={Path.home()}" not in env
+
+
+@needs_git
+@needs_311
+@pytest.mark.skipif(os.name == "nt", reason="the helpers are shell commands")
+def test_git_runs_no_helper_the_repository_configures(tmp_path, monkeypatch):
+    src = _fake_hermes(tmp_path, monkeypatch, _BY_NAME)
+    ran = tmp_path / "helper-ran"
+    _git(src, "config", "core.fsmonitor", f'touch "{ran}"; false')
+    for step in ("smudge", "clean"):
+        _git(src, "config", f"filter.probe.{step}", f'touch "{ran}"; cat')
+    (src / ".git" / "info").mkdir(exist_ok=True)
+    (src / ".git" / "info" / "attributes").write_text("* filter=probe\n")
+    assert hermes_index.quarantined(make(tmp_path, _TWO), HermesSource.at_pin(src)) == {"bad/SKILL.md"}
+    assert not ran.exists()
 
 
 @needs_hermes
@@ -223,19 +367,35 @@ def test_a_scan_error_is_an_error(tmp_path, body):
 def test_hermes_scanner_quarantines_what_hermes_hid(case, tmp_path):
     expected = golden(case)
     root = make(tmp_path, CASES[case])
-    hermes = HermesSource.at_pin(Path(HERMES_SRC))
-    hidden = hermes_index.quarantined(root, hermes_index.skill_files(root), hermes)
+    hidden = hermes_index.quarantined(root, HermesSource.at_pin(Path(HERMES_SRC)))
     assert hidden == set(expected["index_files"]) - set(expected["project_files"])
 
 
 @needs_hermes
-def test_a_checkout_with_local_changes_is_refused(tmp_path):
-    copy = tmp_path / "hermes"
-    subprocess.run(["git", "clone", "-q", "--shared", HERMES_SRC, str(copy)], check=True)
-    HermesSource.at_pin(copy)
-    (copy / "tools" / "skills_guard.py").write_text("# changed\n")
-    with pytest.raises(HermesIndexError, match="local changes"):
-        HermesSource.at_pin(copy)
+def test_a_skill_folder_hermes_cannot_read_is_an_error(tmp_path):
+    # Hermes hashes every file and name in the folder before it scans; when that fails it
+    # hides the skill. This run cannot tell such a failure from its own, so it exits 2.
+    root = make(tmp_path, {"a/SKILL.md": skill("a", "A")})
+    try:
+        (root / "a" / os.fsdecode(b"bad-\xff.md")).write_text("x")
+    except (OSError, UnicodeError) as exc:
+        pytest.skip(f"the file system refuses a name that is not UTF-8: {exc}")
+    with pytest.raises(HermesIndexError, match="a: UnicodeEncodeError"):
+        hermes_index.quarantined(root, HermesSource.at_pin(Path(HERMES_SRC)))
+
+
+@needs_hermes
+def test_the_working_tree_and_filters_of_the_repository_do_not_reach_the_scan(tmp_path):
+    copy, ran = tmp_path / "hermes", tmp_path / "helper-ran"
+    subprocess.run(["git", "clone", "-q", "--shared", "--no-checkout", HERMES_SRC, str(copy)], check=True)
+    (copy / "tools").mkdir()
+    (copy / "tools" / "skills_guard.py").write_text("raise ImportError('the working tree')\n")
+    _git(copy, "config", "filter.probe.smudge", f'touch "{ran}"; cat')
+    (copy / ".git" / "info").mkdir(exist_ok=True)
+    (copy / ".git" / "info" / "attributes").write_text("* filter=probe\n")
+    root = make(tmp_path, CASES["layout"])
+    assert hermes_index.quarantined(root, HermesSource.at_pin(copy)) == {"evil/SKILL.md"}
+    assert not ran.exists()
 
 
 @needs_hermes

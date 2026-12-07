@@ -9,17 +9,17 @@ pins:
   agent/skill_utils.py;
 - the index: `_label_visible_entries` and `_render_skills_index` in agent/prompt_builder.py.
 
-The quarantine is not ported: `quarantined` runs Hermes's own `scan_skill` from a clean checkout
-at the pin. The index is the one a session shows that is not one-shot, with no tool filter, no
+The quarantine is not ported: `quarantined` runs Hermes's own scanner, exported from the pinned
+commit. The index is the one a session shows that is not one-shot, with no tool filter, no
 compact categories, no disabled skills and no other skills installed.
 
 Input this port cannot render exactly as Hermes does raises HermesIndexError, and the command
-exits 2: a SKILL.md that is not UTF-8, has no frontmatter, or whose frontmatter is not a YAML
-mapping (Hermes then falls back to its own error handling); YAML that Hermes's parser
-(ruamel.yaml 0.18.16 in YAML 1.1 mode) reads differently from PyYAML, as far as known; a skill
-that sets `platforms`, `environments`, `requires_apps` or a Hermes condition key, which make
-the index depend on the machine or the session; a name another skill also answers to; and a
-link that leads out of the tree or back up it.
+exits 2: a listed SKILL.md that is not UTF-8, has no frontmatter, or whose frontmatter is not a
+YAML mapping (Hermes then falls back to its own error handling); YAML that Hermes's parser
+(ruamel.yaml 0.18.16 in YAML 1.1 mode) reads differently from PyYAML, as far as known, or that
+PyYAML cannot read; a listed skill that sets `platforms`, `environments`, `requires_apps` or a
+Hermes condition key, which make the index depend on the machine or the session; a name another
+listed skill also answers to; and a link that leads out of the tree or into a cycle.
 """
 import datetime
 import json
@@ -27,20 +27,15 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Iterable
+import tempfile
+from collections.abc import Iterable, Iterator, Set
 from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
 
 from ..frontmatter import _load
-
-HERMES_COMMIT = "caafe5389ae585ef77387a962aee05b1bcf17029"
-
-
-class HermesIndexError(Exception):
-    """Input the index cannot be rendered from exactly, or a Hermes checkout or scan that
-    failed. The command exits 2."""
+from .hermes_source import HERMES_COMMIT, HermesIndexError, HermesSource  # noqa: F401 (re-exported)
 
 
 @dataclass(frozen=True)
@@ -68,44 +63,69 @@ _CONDITION_KEYS = ("fallback_for_toolsets", "requires_toolsets", "fallback_for_t
 
 
 def skill_files(root: Path) -> list[str]:
-    """The SKILL.md files Hermes finds below `root`, '/'-separated, in Hermes's order on POSIX.
+    """The SKILL.md files Hermes finds below `root`, '/'-separated, in Hermes's order.
     Excluded directories are pruned, and so are support directories inside a skill. Links
-    are followed, as Hermes follows them, but one that leads out of the tree or back up it
-    raises HermesIndexError: the first would list files from elsewhere, the second never ends."""
+    are followed, as Hermes follows them. Then each skill's whole folder, which Hermes's
+    scanner reads, is walked too. A link that leads out of the tree, or a directory link into
+    its own path, raises HermesIndexError: the first would read files from elsewhere, the
+    second never ends."""
     real_root = os.path.realpath(root)
     found = []
-    for current, dirs, files in os.walk(real_root, followlinks=True):
-        has_skill_md = "SKILL.md" in files
-        dirs[:] = [d for d in dirs if d not in EXCLUDED_SKILL_DIRS
-                   and not (has_skill_md and d in SKILL_SUPPORT_DIRS)]
-        for name in [*dirs, *(["SKILL.md"] if has_skill_md else [])]:
+    for current, _, files in _walk(real_root, real_root, prune=True):
+        if "SKILL.md" in files:
+            _check_file(real_root, os.path.join(current, "SKILL.md"))
+            found.append(os.path.relpath(os.path.join(current, "SKILL.md"), real_root))
+    found.sort()  # Hermes sorts the native paths: on Windows, a0 then comes before a.
+    for path in found:
+        for current, _, files in _walk(real_root, os.path.join(real_root, os.path.dirname(path)), prune=False):
+            for name in files:
+                _check_file(real_root, os.path.join(current, name))
+    return [Path(path).as_posix() for path in found]
+
+
+def _walk(real_root: str, top: str, prune: bool) -> Iterator[tuple[str, list[str], list[str]]]:
+    """os.walk from `top`, following links, pruned as Hermes prunes when `prune` is set. It
+    refuses a directory outside `real_root`, and one whose real path is already on the path
+    walked down to it, which would repeat forever; two links to one directory are fine."""
+    above = {top: frozenset([os.path.realpath(top)])}
+    for current, dirs, files in os.walk(top, followlinks=True):
+        if prune:
+            has_skill_md = "SKILL.md" in files
+            dirs[:] = [d for d in dirs if d not in EXCLUDED_SKILL_DIRS
+                       and not (has_skill_md and d in SKILL_SUPPORT_DIRS)]
+        on_path = above.pop(current)
+        for name in dirs:
             path = os.path.join(current, name)
-            if os.path.islink(path):
-                _check_link(real_root, os.path.realpath(current), path)
-        rel = os.path.relpath(current, real_root)
-        if has_skill_md:
-            found.append("SKILL.md" if rel == "." else f"{Path(rel).as_posix()}/SKILL.md")
-    # Hermes sorts the joined paths, which on POSIX is this order.
-    return sorted(found)
+            real = os.path.realpath(path)
+            if not _inside(real, real_root):
+                raise HermesIndexError(f"{_rel(real_root, path)}: the link leads out of the skills directory")
+            if real in on_path:
+                raise HermesIndexError(f"{_rel(real_root, path)}: the link leads into its own path, a cycle")
+            above[path] = on_path | {real}
+        yield current, dirs, files
 
 
-def _check_link(real_root: str, real_current: str, link: str) -> None:
-    target = os.path.realpath(link)
-    shown = Path(os.path.relpath(link, real_root)).as_posix()
-    if not _inside(target, real_root):
-        raise HermesIndexError(f"{shown}: the link leads out of the skills directory")
-    if _inside(real_current, target):
-        raise HermesIndexError(f"{shown}: the link leads back up the skills directory")
+def _check_file(real_root: str, path: str) -> None:
+    if os.path.islink(path) and not _inside(os.path.realpath(path), real_root):
+        raise HermesIndexError(f"{_rel(real_root, path)}: the link leads out of the skills directory")
+
+
+def _rel(real_root: str, path: str) -> str:
+    return Path(os.path.relpath(path, real_root)).as_posix()
 
 
 def _inside(path: str, directory: str) -> bool:
     return os.path.commonpath([path, directory]) == directory
 
 
-def read_skills(root: Path) -> list[Skill]:
-    """Every skill below `root`, as the index would show it if none were quarantined."""
+def read_skills(root: Path, hidden: Set[str] = frozenset()) -> list[Skill]:
+    """The skills below `root` the index lists: all but the `hidden` (quarantined) SKILL.md
+    files, which are not read. Hermes drops a quarantined skill before it reads its
+    frontmatter, so its frontmatter and its name cannot stop the index."""
     skills = []
     for path in skill_files(root):
+        if path in hidden:
+            continue
         try:
             skills.append(_read_skill(Path(root), path))
         except HermesIndexError as exc:
@@ -149,6 +169,8 @@ def _frontmatter(text: str) -> dict:
         raise HermesIndexError("has no frontmatter")
     block = text[3:end.start() + 3]
     try:
+        # Before PyYAML builds a value: some explicit tags make its constructors crash.
+        _check_scalars(yaml.parse(block, Loader=yaml.SafeLoader))
         value, _, repeats = _load(block, "pyyaml")
         loader = yaml.SafeLoader(block)
         try:
@@ -166,7 +188,7 @@ def _frontmatter(text: str) -> dict:
                                "which Hermes's parser rejects")
     if directive is not None:
         raise HermesIndexError("frontmatter has a %YAML directive, which Hermes's parser does not follow")
-    _check_scalars(node)
+    _check_merges(node)
     return value
 
 
@@ -191,6 +213,7 @@ _RUAMEL_YAML11 = [(tag, re.compile(f"^(?:{pattern})$"), first) for tag, pattern,
     ("yaml", r"!|&|\*", "!&*"),
 )]
 _PYYAML = yaml.resolver.Resolver()
+_STR = "tag:yaml.org,2002:str"
 
 
 def _ruamel_tag(value: str) -> str:
@@ -198,12 +221,37 @@ def _ruamel_tag(value: str) -> str:
     for tag, pattern, firsts in _RUAMEL_YAML11:
         if first in firsts and pattern.match(value):
             return f"tag:yaml.org,2002:{tag}"
-    return "tag:yaml.org,2002:str"
+    return _STR
 
 
-def _check_scalars(node: yaml.Node | None) -> None:
-    """Refuse a plain scalar the two parsers type differently, and a merge of several mappings,
-    whose winner differs between PyYAML versions."""
+# A timestamp's fraction of a second: PyYAML keeps 6 digits, ruamel rounds to 6.
+_FRACTION_RE = re.compile(r":[0-9][0-9]\.([0-9]*)")
+
+
+def _check_scalars(events: Iterable[yaml.Event]) -> None:
+    """Refuse an explicit tag other than !!str, and a plain scalar the two parsers build
+    differently: one they type differently, or a timestamp with more than 6 digits of a
+    second."""
+    for event in events:
+        tag, line = getattr(event, "tag", None), event.start_mark.line + 1
+        is_scalar = isinstance(event, yaml.ScalarEvent)
+        if tag is not None and not (is_scalar and tag == _STR):
+            raise HermesIndexError(f"frontmatter tags a value on line {line}; only !!str reads the same "
+                                   "in Hermes's parser")
+        if not is_scalar or tag is not None or not event.implicit[0]:
+            continue  # tagged !!str or quoted: a string in both parsers
+        ruamel = _ruamel_tag(event.value)
+        if ruamel != _PYYAML.resolve(yaml.ScalarNode, event.value, (True, False)):
+            raise HermesIndexError(f"frontmatter has a plain scalar on line {line} that Hermes's YAML 1.1 "
+                                   "parser reads as another type; quote it")
+        fraction = _FRACTION_RE.search(event.value)
+        if ruamel.endswith(":timestamp") and fraction and len(fraction.group(1)) > 6:
+            raise HermesIndexError(f"frontmatter has a timestamp on line {line} with more than 6 digits of a "
+                                   "second, which Hermes's parser rounds; quote it")
+
+
+def _check_merges(node: yaml.Node | None) -> None:
+    """Refuse a merge of several mappings, whose winner differs between PyYAML versions."""
     seen: set[int] = set()
     pending = [node] if node is not None else []
     while pending:
@@ -211,11 +259,7 @@ def _check_scalars(node: yaml.Node | None) -> None:
         if id(n) in seen:
             continue
         seen.add(id(n))
-        if isinstance(n, yaml.ScalarNode):
-            if n.style is None and _ruamel_tag(n.value) != _PYYAML.resolve(yaml.ScalarNode, n.value, (True, False)):
-                raise HermesIndexError(f"frontmatter has a plain scalar on line {n.start_mark.line + 1} "
-                                       "that Hermes's YAML 1.1 parser reads as another type; quote it")
-        elif isinstance(n, yaml.MappingNode):
+        if isinstance(n, yaml.MappingNode):
             for key, value in n.value:
                 if key.tag == "tag:yaml.org,2002:merge" and isinstance(value, yaml.SequenceNode):
                     raise HermesIndexError(f"frontmatter merges several mappings on line "
@@ -297,68 +341,60 @@ def render_index(skills: Iterable[Skill]) -> str:
     )
 
 
-@dataclass(frozen=True)
-class HermesSource:
-    """A Hermes Agent checkout to run the quarantine scan from. Build it with `at_pin`."""
-    path: Path
-
-    @classmethod
-    def at_pin(cls, path: Path) -> "HermesSource":
-        """`path`, checked to be the top of a git checkout at HERMES_COMMIT with no local changes."""
-        path = Path(path)
-        if not path.is_dir():
-            raise HermesIndexError(f"no Hermes checkout at {path}")
-        top = _git(path, "rev-parse", "--show-toplevel")
-        if os.path.realpath(top) != os.path.realpath(path):
-            raise HermesIndexError(f"{path} is not the top of a Hermes checkout")
-        head = _git(path, "rev-parse", "HEAD")
-        if head != HERMES_COMMIT:
-            raise HermesIndexError(f"the Hermes checkout is at {head}, not at {HERMES_COMMIT}")
-        if _git(path, "status", "--porcelain"):
-            raise HermesIndexError("the Hermes checkout has local changes")
-        return cls(path)
-
-
-def _git(path: Path, *args: str) -> str:
-    # GIT_DIR and its kin would point git at another repository than `path`.
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    try:
-        done = subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True, env=env)
-    except OSError as exc:
-        raise HermesIndexError(f"cannot run git to check the Hermes checkout: {type(exc).__name__}") from None
-    if done.returncode != 0:
-        raise HermesIndexError(f"{path} is not a Hermes git checkout")
-    return done.stdout.strip()
-
-
-# Runs in the child: reads {"root", "dirs"} from stdin and prints {dir: verdict}. The module
-# must come from the checkout, not from an installed copy of Hermes.
+# Runs in the child: reads {"root", "dirs"} from stdin, the skill folders in Hermes's order,
+# and prints {dir: verdict}. The module must come from the export, not from an installed copy of
+# Hermes. The loop is agent/skill_utils.py is_quarantined_project_skill: one verdict per resolved
+# folder, from scan_skill_cached, whose cache, keyed by the folder's content, a later folder with
+# the same files reuses. Its digest reads every file and encodes every name, so a folder Hermes
+# cannot read fails here too; Hermes would then hide the skill, and the run exits 2.
 _SCAN = r"""
 import json, os, sys
 from pathlib import Path
-src = os.path.realpath(sys.argv[1])
+src, cache = os.path.realpath(sys.argv[1]), Path(sys.argv[2])
 sys.path.insert(0, src)
 from tools import skills_guard
 if not os.path.realpath(skills_guard.__file__).startswith(src + os.sep):
-    raise ImportError("tools.skills_guard does not come from the checkout")
+    raise ImportError("tools.skills_guard does not come from the export")
 job = json.load(sys.stdin)
-json.dump({d: skills_guard.scan_skill(Path(job["root"], d), source="project-local").verdict
-           for d in job["dirs"]}, sys.stdout)
+by_folder, verdicts = {}, {}
+for d in job["dirs"]:
+    skill_dir = Path(job["root"], d)
+    try:
+        key = str(skill_dir.resolve())
+    except OSError:
+        key = str(skill_dir)
+    if key not in by_folder:
+        try:
+            result, _ = skills_guard.scan_skill_cached(skill_dir, source="project-local", cache_dir=cache)
+        except Exception as exc:
+            sys.exit(f"{d}: {type(exc).__name__}: {exc}")
+        by_folder[key] = result.verdict
+    verdicts[d] = by_folder[key]
+json.dump(verdicts, sys.stdout)
 """
 _VERDICTS = frozenset({"safe", "caution", "dangerous"})
 
 
-def quarantined(root: Path, paths: Iterable[str], hermes: HermesSource) -> frozenset[str]:
-    """The SKILL.md files among `paths` (as `skill_files` gives them) whose folder Hermes's
-    scanner marks dangerous, as Hermes's `is_quarantined_project_skill` decides. The scanner runs
-    in a child process with an empty environment, so it sees no key."""
+def _scanner_code(path: str) -> bool:
+    """The files of the pinned commit the scan exports: its Python code, without the tests."""
+    return path.endswith(".py") and not path.startswith("tests/")
+
+
+def quarantined(root: Path, hermes: HermesSource) -> frozenset[str]:
+    """The SKILL.md files below `root` (as `skill_files` gives them) whose folder Hermes's
+    scanner marks dangerous, as Hermes's `is_quarantined_project_skill` decides. The scanner
+    runs from a fresh export of the pinned commit, in a child process with an empty
+    environment, so it sees no key."""
     if sys.version_info < (3, 11):
         raise HermesIndexError("the Hermes scanner at the pin needs Python 3.11 or later")
-    dirs = {path: path.rpartition("/")[0] or "." for path in paths}
-    env = {"SYSTEMROOT": os.environ.get("SYSTEMROOT", "")} if os.name == "nt" else {}
-    job = json.dumps({"root": os.path.realpath(root), "dirs": sorted(set(dirs.values()))})
-    done = subprocess.run([sys.executable, "-I", "-B", "-c", _SCAN, str(hermes.path)], input=job,
-                          capture_output=True, text=True, encoding="utf-8", env=env)
+    dirs = {path: path.rpartition("/")[0] or "." for path in skill_files(root)}
+    env = {"PYTHONDONTWRITEBYTECODE": "1"}
+    if os.name == "nt":
+        env["SYSTEMROOT"] = os.environ.get("SYSTEMROOT", "")
+    job = json.dumps({"root": os.path.realpath(root), "dirs": list(dirs.values())})
+    with hermes.exported(_scanner_code) as src, tempfile.TemporaryDirectory(prefix="hermes-scan-") as cache:
+        done = subprocess.run([sys.executable, "-I", "-B", "-c", _SCAN, str(src), cache], input=job,
+                              capture_output=True, text=True, encoding="utf-8", env=env, cwd=cache)
     if done.returncode != 0:
         last = (done.stderr.strip().splitlines() or ["no error output"])[-1]
         raise HermesIndexError(f"the Hermes scan failed: {last[:300]}")
