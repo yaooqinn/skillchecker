@@ -65,8 +65,9 @@ def _parser() -> argparse.ArgumentParser:
                     "(preview). The verdict is advisory, and every judged SKILL.md is sent to "
                     f"the judge's endpoint. Without --judge, nothing runs: {LINT}.")
     add = parser.add_argument
-    # Checked by the command, not by argparse, so that a run without it can name lint.
-    add("--judge", metavar="ENDPOINT:MODEL", help="the judge model")
+    # Checked by the command, not by argparse, so that a run without it can name lint and a
+    # second one is refused, not silently taken instead of the first.
+    add("--judge", action="append", metavar="ENDPOINT:MODEL", help="the judge model")
     add("--allow-remote", action="store_true",
         help="allow an endpoint whose host is not loopback, which every judged SKILL.md is sent "
              "to")
@@ -313,14 +314,16 @@ def _text_report(doc: dict) -> list[str]:
 def _judge(args, keyring: Keyring, started: float) -> int:
     if args.judge is None:
         raise JudgeError(f"security needs --judge ENDPOINT:MODEL; {LINT}")
+    if len(args.judge) > 1:
+        raise JudgeError("--judge is given once: the run has one judge")
     if args.out is None or len(args.paths) != 1:
         raise JudgeError("security --judge needs --out and exactly one PATH")
     [path] = args.paths
     policy = call_policy(args)
-    [judge] = read_models([args.judge], endpoints(args.endpoint), "judge")
-    host = judge.endpoint.base_url.host
+    [judge] = read_models(args.judge, endpoints(args.endpoint), "judge")
     if not judge.endpoint.base_url.loopback and not args.allow_remote:
-        raise JudgeError(f"the judge's endpoint host {host} is not loopback, and every judged "
+        # No key is loaded yet to scrub one typed into the host, so the host is not named.
+        raise JudgeError("judge 1: the endpoint's host is not loopback, and every judged "
                          "SKILL.md would be sent there; pass --allow-remote to allow it")
     root = trusted_root(args.trusted_root)
     _check_paths(path, args, root)
@@ -345,7 +348,7 @@ def _judge(args, keyring: Keyring, started: float) -> int:
             raise JudgeError(f"{len(to_send)} calls are not yet stored, more than "
                              f"--max-requests {args.max_requests}")
         ceiling = "none" if args.max_requests is None else args.max_requests
-        say([f"{host}: {len(to_send)} calls planned", f"request ceiling: {ceiling}"], keyring,
+        say([f"{judge.endpoint.base_url.host}: {len(to_send)} calls planned", f"request ceiling: {ceiling}"], keyring,
             sys.stderr)
         if args.dry_run:
             if plan:

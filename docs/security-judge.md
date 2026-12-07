@@ -150,14 +150,14 @@ skillchecker security --judge anthropic:claude-example --allow-remote \
 |---|---|
 | `PATH` | The directory to search for `SKILL.md` files. Exactly one. It must resolve inside `--trusted-root`. |
 | `--judge ENDPOINT:MODEL` | The judge model, as `--router` takes it in `eval trigger`. Exactly one. |
-| `--allow-remote` | Required when the endpoint's host is not loopback. Without it, such a run exits `2` before any key is loaded. |
+| `--allow-remote` | Required when the endpoint's host is not loopback. Without it, such a run exits `2` before any key is loaded; the error names the endpoint by position, not by its host, which no loaded key could yet scrub. |
 | `--trusted-root` | As in `eval trigger`. Default: `git rev-parse --show-toplevel` of the current directory. |
 | `--out` | The run directory. Required. It must resolve outside the trusted root. |
 | `--resume`, `--format`, `--max-requests`, `--retries`, `--max-wait`, `--timeout`, `--call-deadline`, `--deadline`, `--jobs`, `--max-output-tokens`, `--endpoint`, `--log`, `--dry-run` | As in `eval trigger` ([llm-layer.md](llm-layer.md#shape)). `--log` must resolve outside the trusted root. |
 
 `skillchecker security` without `--judge` exits `2` and says that the deterministic rules run
 under `lint` with `rule-packs: [security]`; so the command checks `--judge`, `--out` and `PATH`
-itself, not argparse, and a second `PATH` exits `2` with the rule's name.
+itself, not argparse, and a second `--judge` or `PATH` exits `2` with the rule's name.
 `cli.main` hands `security` to the model-call layer the way it hands `eval` today, so `lint` still never imports `skillchecker.llm`. Like `eval`,
 the command reads no `.skillchecker.yaml`: in a pull request, the author would control it.
 

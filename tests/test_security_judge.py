@@ -144,6 +144,15 @@ def test_without_a_judge_the_command_exits_2_and_names_lint(ws, capsys):
     assert not ws.out.exists()
 
 
+def test_a_second_judge_exits_2_with_zero_calls(ws, capsys):
+    with judge_server() as server:
+        code, _, err = run(capsys, ws.argv(server.url, "--judge", "local:second", judge="local:first"))
+    assert code == 2
+    assert "--judge is given once" in err
+    assert server.requests == []
+    assert not ws.out.exists()
+
+
 def test_the_command_alone_names_lint(capsys):
     code, _, err = run(capsys, ["security"])
     assert code == 2 and "skillchecker lint" in err
@@ -307,10 +316,12 @@ def test_run_files_inside_the_trusted_root_exit_2(ws, capsys, monkeypatch, optio
 def test_a_remote_endpoint_without_allow_remote_exits_2_before_any_key_is_loaded(ws, capsys,
                                                                                   monkeypatch):
     _unset_key(monkeypatch)
-    argv = ws.argv("https://judge.example.test/v1")
+    # A key pasted into the host by mistake: the error names the endpoint by position only.
+    argv = ws.argv(f"https://{KEY}.example.test/v1")
     code, _, err = run(capsys, argv)
     assert code == 2
-    assert "judge.example.test is not loopback" in err and "--allow-remote" in err
+    assert "judge 1: the endpoint's host is not loopback" in err and "--allow-remote" in err
+    assert KEY not in err and "example.test" not in err
     assert "key variable" not in err
     # With it, the run goes on to load the key, which is unset.
     code, _, err = run(capsys, argv[:-1] + ["--allow-remote", argv[-1]])
