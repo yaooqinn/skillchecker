@@ -92,9 +92,9 @@ def request_body(wire: Wire, model: str, system: str, user: str, cap_field: str,
     return body
 
 
-def parse_skills(text: str) -> tuple[str, ...] | None:
-    """The skill names in a reply of exactly {"skills": [...]}, optionally inside one Markdown
-    code fence; None for anything else."""
+def json_reply(text: str) -> object | None:
+    """The JSON value of a reply text, optionally inside one Markdown code fence, with no name
+    repeated in an object; None for anything else."""
     text = text.strip()
     if text.startswith("```") and text.endswith("```"):
         # The opening line may carry an info string such as json; the closing fence is on a
@@ -104,9 +104,15 @@ def parse_skills(text: str) -> tuple[str, ...] | None:
             return None
         text = rest.strip()
     try:
-        value = json.loads(text, object_pairs_hook=_unique_keys)
+        return json.loads(text, object_pairs_hook=_unique_keys)
     except (ValueError, RecursionError):
         return None
+
+
+def parse_skills(text: str) -> tuple[str, ...] | None:
+    """The skill names in a reply of exactly {"skills": [...]}, optionally inside one Markdown
+    code fence; None for anything else."""
+    value = json_reply(text)
     if not isinstance(value, dict) or list(value) != ["skills"]:
         return None
     skills = value["skills"]
