@@ -571,8 +571,10 @@ def test_a_chunked_reply_in_many_chunks_is_read_whole(monkeypatch):
     assert server.connections == 1
 
 
-@pytest.mark.parametrize("size_line", [b"zz\r\n", b"-5\r\n", b"0x10\r\n", b"1_0\r\n", b"\r\n"],
-                         ids=["not-hex", "negative", "0x-prefix", "underscore", "empty"])
+@pytest.mark.parametrize("size_line", [b"zz\r\n", b"-5\r\n", b"0x10\r\n", b"1_0\r\n", b"\r\n",
+                                       b"64\n"],
+                         ids=["not-hex", "negative", "0x-prefix", "underscore", "empty",
+                              "no-cr"])
 def test_a_chunk_size_that_is_not_hexadecimal_is_a_protocol_error_sent_once(monkeypatch,
                                                                             size_line):
     # The whole line arrived: sending the request again would be answered the same way.
@@ -581,13 +583,26 @@ def test_a_chunk_size_that_is_not_hexadecimal_is_a_protocol_error_sent_once(monk
     with RawServer(lambda connection: connection.sendall(
             CHUNKED_HEAD + body[:body.index(b"\r\n") + 2 + 100 + 2] + size_line)) as server:
         with pytest.raises(ProtocolError, match="breaks HTTP"):
-            call(server.url + "/v1", monkeypatch, attempts=attempts)  # the default 3 retries
+            call(server.url + "/v1", monkeypatch, attempts=attempts)
+    assert (attempts.sent, server.connections) == (1, 1)
+
+
+@pytest.mark.parametrize("end", [b"XX", b"\n\n", b"\r\r"])
+def test_chunk_data_not_ended_by_crlf_is_a_protocol_error_sent_once(monkeypatch, end):
+    body = _chunked(json.dumps(recorded("openai-responses/answer")).encode())
+    data_end = body.index(b"\r\n") + 2 + 100  # the end of the first chunk's data
+    attempts = Attempts()
+    with RawServer(lambda connection: connection.sendall(
+            CHUNKED_HEAD + body[:data_end] + end + body[data_end + 2:])) as server:
+        with pytest.raises(ProtocolError, match="breaks HTTP"):
+            call(server.url + "/v1", monkeypatch, attempts=attempts)
     assert (attempts.sent, server.connections) == (1, 1)
 
 
 @pytest.mark.parametrize("cut", [
-    b"64;ext=1\r\n" + b"x" * 10, b"64;ext=1\r\n" + b"x" * 100 + b"\r\n", b"6"],
-    ids=["in-a-chunk", "before-a-size-line", "in-a-size-line"])
+    b"64;ext=1\r\n" + b"x" * 10, b"64;ext=1\r\n" + b"x" * 100 + b"\r",
+    b"64;ext=1\r\n" + b"x" * 100 + b"\r\n", b"6"],
+    ids=["in-a-chunk", "in-a-chunk-end", "before-a-size-line", "in-a-size-line"])
 def test_a_chunked_reply_cut_short_is_a_connection_error_and_retried(monkeypatch, cut):
     attempts = Attempts()
     with RawServer(lambda connection: connection.sendall(CHUNKED_HEAD + cut)) as server:
@@ -597,27 +612,40 @@ def test_a_chunked_reply_cut_short_is_a_connection_error_and_retried(monkeypatch
 
 
 FRAMING = {
-    "length-not-a-number": lambda body: b"Content-Length: 12abc\r\n\r\n" + body,
-    "negative-length": lambda body: b"Content-Length: -1\r\n\r\n" + body,
-    "two-lengths": lambda body: b"Content-Length: %d\r\nContent-Length: %d\r\n\r\n" % (
-        len(body), len(body) + 1) + body,
-    "length-and-chunked": lambda body: b"Content-Length: %d\r\nTransfer-Encoding: chunked"
-                                       b"\r\n\r\n" % len(body) + _chunked(body),
+    "length-not-a-number": b"Content-Length: 12abc\r\n",
+    "negative-length": b"Content-Length: -1\r\n",
+    "two-lengths": b"Content-Length: 10\r\nContent-Length: 11\r\n",
+    # http.client's int() takes at most 4300 digits; past that it reads to the close.
+    "length-past-int-digits": b"Content-Length: " + b"1" * 5000 + b"\r\n",
+    "length-and-chunked": b"Content-Length: 10\r\nTransfer-Encoding: chunked\r\n",
+    # http.client looks only at the first Transfer-Encoding field, and only for 'chunked'.
+    "chunked-twice": b"Transfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n",
+    "chunked-then-identity": b"Transfer-Encoding: chunked\r\nTransfer-Encoding: identity\r\n",
+    "chunked-chunked": b"Transfer-Encoding: chunked, chunked\r\n",
+    "gzip": b"Transfer-Encoding: gzip\r\n",
+    "chunked-and-space": b"Transfer-Encoding: chunked \r\n",
 }
+
+
+def _head_then_wait(head: bytes):
+    """Serve `head` and no body until the client closes: a client that reads the body before
+    it rejects the head waits for its socket timeout instead."""
+    def serve(connection):
+        connection.sendall(head)
+        connection.recv(1)
+    return serve
 
 
 @pytest.mark.parametrize("wire", list(Wire))
 @pytest.mark.parametrize("framing", sorted(FRAMING))
-def test_a_reply_with_bad_framing_headers_is_a_protocol_error_even_if_its_body_parses(
+def test_a_reply_with_bad_framing_headers_is_a_protocol_error_before_its_body_is_read(
         monkeypatch, wire, framing):
-    fixture = {Wire.OPENAI_RESPONSES: "openai-responses", Wire.OPENAI_CHAT: "openai-chat",
-               Wire.ANTHROPIC: "anthropic"}[wire]
-    body = json.dumps(recorded(f"{fixture}/answer")).encode()
     attempts = Attempts()
-    with RawServer(lambda connection: connection.sendall(
-            _answer_head() + FRAMING[framing](body))) as server:
+    with RawServer(_head_then_wait(_answer_head() + FRAMING[framing] + b"\r\n")) as server:
+        started = time.monotonic()
         with pytest.raises(ProtocolError, match="framing"):
-            call(server.url + "/v1", monkeypatch, attempts=attempts, wire=wire)
+            call(server.url + "/v1", monkeypatch, attempts=attempts, wire=wire, timeout=5)
+        assert time.monotonic() - started < 2.5  # not after a read of the body timed out
     assert (attempts.sent, server.connections) == (1, 1)
 
 
@@ -1035,6 +1063,58 @@ def test_a_key_typed_as_a_label_never_shows(monkeypatch, capsys, caplog, field, 
         # Without locals: the caller's own frames hold the label it passed in.
         _check(found, key, _shown(client, logged, result, capsys, caplog, False), field)
     assert found == {}
+
+
+LATER_KEY = f"sk-{CANARY}-later-1"  # lower case, so it fits an endpoint label
+
+
+@pytest.mark.parametrize("field", ["label", "model", "url-path", "workspace-id"])
+def test_a_value_holding_the_clients_own_key_is_refused_at_setup(monkeypatch, field):
+    monkeypatch.setenv("TEST_LLM_KEY", LATER_KEY)
+    monkeypatch.setenv("ANTHROPIC_WORKSPACE_ID", LATER_KEY if field == "workspace-id" else "w")
+    endpoint = Endpoint(LATER_KEY if field == "label" else "local", Wire.ANTHROPIC,
+                        BaseURL.parse("http://127.0.0.1:1/v1" + (
+                            f"/{LATER_KEY}" if field == "url-path" else "")), "TEST_LLM_KEY")
+    with pytest.raises(SetupError, match="holds a key") as err:
+        Client(endpoint, LATER_KEY if field == "model" else "test-model", Keyring(), Attempts())
+    assert _leaks(_everything_about(err.value, with_locals=False), LATER_KEY) == []
+
+
+@pytest.mark.parametrize("when", ["before-the-call", "before-a-retry"])
+@pytest.mark.parametrize("field", ["label", "model", "url-path", "workspace-id"])
+def test_a_value_holding_a_key_another_client_loads_later_is_never_logged_or_sent(
+        monkeypatch, field, when):
+    # Client A is set up first, so its own check sees no key in the value; client B then
+    # loads that value as its key from the shared keyring.
+    keyring, logged = Keyring(), []
+    monkeypatch.setenv("TEST_LLM_KEY", KEY)
+    monkeypatch.setenv("LATER_LLM_KEY", LATER_KEY)
+    wire = Wire.ANTHROPIC if field == "workspace-id" else Wire.OPENAI_RESPONSES
+    if field == "workspace-id":
+        monkeypatch.setenv("ANTHROPIC_WORKSPACE_ID", LATER_KEY)
+    answer = Reply(body=recorded("anthropic/answer" if wire is Wire.ANTHROPIC
+                                 else "openai-responses/answer"))
+
+    def load_later(*_):
+        Client(Endpoint("other", Wire.OPENAI_RESPONSES,
+                        BaseURL.parse("https://api.example.test/v1"), "LATER_LLM_KEY"),
+               "other-model", keyring, Attempts())
+
+    with Server([Reply(500, b"{}"), answer]) as server:
+        path = f"/v1/{LATER_KEY}" if field == "url-path" else "/v1"
+        endpoint = Endpoint(LATER_KEY if field == "label" else "local", wire,
+                            BaseURL.parse(server.url + path), "TEST_LLM_KEY")
+        client = Client(endpoint, LATER_KEY if field == "model" else "test-model", keyring,
+                        Attempts(log=logged.append), sleep=load_later)
+        if when == "before-the-call":
+            load_later()
+        with pytest.raises(SetupError, match="holds a key") as err:
+            client.call("system", "user")
+        sent = len(server.requests)
+    expected = 0 if when == "before-the-call" else 1
+    assert (sent, [attempt.number for attempt in logged]) == (expected,
+                                                              list(range(1, expected + 1)))
+    assert _leaks(_everything_about(err.value, with_locals=False), LATER_KEY) == []
 
 
 PRIVATE_PATH = "/v1/private-tenant-7f3a"

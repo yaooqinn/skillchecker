@@ -10,8 +10,10 @@ tunnel. Only connection errors, timeouts and HTTP 408, 429, 500, 502, 503, 504 a
 the endpoint or from a proxy refusing the tunnel, are retried, after the reply's Retry-After if
 it has one. A TLS error never is, nor another status, nor a reply whose status line, headers or
 framing break HTTP or http.client's size limits: a Content-Length that is not one whole number,
-a Content-Length with a Transfer-Encoding, or a chunk-size line that is not hexadecimal. Every
-attempt is counted and logged before it is sent.
+a Transfer-Encoding other than one 'chunked', both together, a chunk-size line that is not
+hexadecimal, or chunk data not followed by CRLF. Before each attempt, the label, model, URL and
+headers the caller chose are checked for every key loaded by then; then the attempt is counted
+and logged, then sent.
 
 Deadlines: each socket operation has a timeout, and each attempt a wall-clock deadline.
 Every connect, write, TLS handshake and read of the attempt waits at most until the
@@ -58,7 +60,7 @@ class LLMError(Exception):
 
 
 class SetupError(LLMError):
-    """A bad endpoint URL, proxy or key, found before any call is sent."""
+    """A bad endpoint URL, proxy or key, found before a request is sent."""
 
 
 class ProtocolError(LLMError):
@@ -227,6 +229,13 @@ class Keyring:
     def holds_key(self, text: str) -> bool:
         """Whether `text` holds a loaded key, in any case."""
         return any(value.lower() in text.lower() for value in self._values)
+
+    def refuse_keys_in(self, *texts: str) -> None:
+        """SetupError if one of `texts`, which go into a request or an attempt record as they
+        are, holds a loaded key. The error does not say which: the caller's own frames hold
+        them."""
+        if any(map(self.holds_key, texts)):
+            raise SetupError("an endpoint label, model name, URL or header holds a key")
 
     def scrub(self, text: str) -> str:
         """`text` with every loaded key replaced by '***'. Two keys can overlap in a text, one
@@ -412,27 +421,37 @@ def _connect(address, timeout, source_address=None) -> socket.socket:
 _MAX_LINE = 65536  # http.client's limit on a line
 
 
-class _BadChunkSize(http.client.HTTPException):
-    """A complete chunk-size line that is not hexadecimal. Holds no text of the line."""
+class _BadChunk(http.client.HTTPException):
+    """A complete chunk-size line that is not hexadecimal, or chunk data not followed by CRLF.
+    Holds no text of the reply."""
 
 
-# A chunk size, then any chunk extension, and the line end (RFC 9112, section 7.1).
-_CHUNK_SIZE = re.compile(rb"[0-9A-Fa-f]+[ \t]*(?:;[^\r\n]*)?\r?\n")
+# A chunk size, then any chunk extension, and CRLF (RFC 9112, section 7.1).
+_CHUNK_SIZE = re.compile(rb"[0-9A-Fa-f]+[ \t]*(?:;[^\r\n]*)?\r\n")
 
 
 class _Response(http.client.HTTPResponse):
+    """http.client reads a broken chunk and a connection closed inside one alike, as
+    IncompleteRead: its int(line, 16) takes '-5', '0x5' and '1_0', and it drops the two bytes
+    after chunk data unread. A broken chunk is answered the same way if sent again; a
+    connection closed early may not be."""
+
     def _read_next_chunk_size(self):
-        """http.client reads a bad chunk size and a connection closed before one alike, as
-        IncompleteRead, and its int(line, 16) takes '-5', '0x5' and '1_0'. The first is
-        answered the same way if sent again; the second may not be."""
         line = self.fp.readline(_MAX_LINE + 1)
         if len(line) > _MAX_LINE:
             raise http.client.LineTooLong("chunk size")
         if not line.endswith(b"\n"):
             raise http.client.IncompleteRead(b"")  # the connection closed inside the line
         if not _CHUNK_SIZE.fullmatch(line):
-            raise _BadChunkSize("the chunk-size line is not hexadecimal")
+            raise _BadChunk("the chunk-size line is not hexadecimal")
         return int(line.split(b";")[0], 16)
+
+    def _get_chunk_left(self):
+        if self.chunk_left == 0:  # a chunk's data is read: its CRLF comes next
+            if self._safe_read(2) != b"\r\n":  # IncompleteRead if the connection closes
+                raise _BadChunk("chunk data is not followed by CRLF")
+            self.chunk_left = None  # so http.client reads the next chunk-size line
+        return super()._get_chunk_left()
 
 
 class _HTTPConnection(http.client.HTTPConnection):
@@ -522,14 +541,20 @@ def _usable_proxy(proxy: str | None) -> bool:
             and "@" not in parts.netloc and parts.path in ("", "/"))
 
 
-def _framed(headers) -> bool:
-    """Whether the body's length is known from the head: http.client reads a Content-Length
-    that is not a whole number as none, and then the body as ending at the close."""
-    lengths = [value.strip(" \t") for value in headers.get_all("Content-Length", [])]
-    if lengths and "Transfer-Encoding" in headers:
-        return False
-    return all(value.isascii() and value.isdigit() for value in lengths) and len(
-        set(lengths)) <= 1
+def _framed(response: http.client.HTTPResponse) -> bool:
+    """Whether http.client reads the body by the framing its head declares. It reads a body
+    whose Content-Length int() does not take (such as one past int()'s digit limit) as
+    ending at the close; and it looks only at the first Transfer-Encoding field, decoding
+    it only if it is exactly 'chunked', and reads any other body as ending at the close."""
+    lengths = [value.strip(" \t") for value in response.headers.get_all("Content-Length", [])]
+    codings = response.headers.get_all("Transfer-Encoding", [])
+    if codings:
+        return not lengths and len(codings) == 1 and response.chunked
+    if not lengths:
+        return True  # the body ends at the close, as HTTP/1.1 allows
+    value = lengths[0]
+    return (len(set(lengths)) == 1 and value.isascii() and value.isdigit()
+            and response.length is not None and response.length == int(value))
 
 
 def _not_json(constant: str):
@@ -634,11 +659,15 @@ class Transport:
         """Send `body` to base URL + `path` with `key` as the bearer token, retrying what may
         be retried."""
         url = self.base.url + path
+        chosen = (endpoint, model, url, *headers.values())
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         headers = {**headers, "Content-Type": "application/json"}
         policy, where = self.policy, self._where
         backoff = 1.0
         for number in range(1, policy.retries + 2):
+            # Another client may have loaded a key since setup, such as one typed here as
+            # the model, so the check runs again before each attempt is logged and sent.
+            self._keyring.refuse_keys_in(*chosen)
             self._attempts.claim(Attempt(endpoint, self.base.host, model, number))
             try:
                 return self._attempt(url, data, headers, key)
@@ -696,10 +725,10 @@ class Transport:
             if kind != "application/json":
                 # A text/event-stream (SSE) reply is never read: it may not end.
                 return ProtocolError(f"{where}: reply Content-Type is not application/json")
-            if not _framed(response.headers):
+            if not _framed(response):
                 return ProtocolError(f"{where}: reply framing headers break HTTP: a "
-                                     "Content-Length that is not one whole number, or with a "
-                                     "Transfer-Encoding")
+                                     "Content-Length that is not one whole number, a "
+                                     "Transfer-Encoding other than one 'chunked', or both")
             body = self._read(response, MAX_REPLY_BYTES)
         if isinstance(body, Exception):
             return body

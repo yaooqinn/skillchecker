@@ -56,17 +56,17 @@ class Client:
         self.max_output_tokens = max_output_tokens
         self._keyring = keyring
         self._key = None if endpoint.key_variable is None else keyring.load(endpoint.key_variable)
-        # These go into attempt records, and the host into errors and the proxy's CONNECT, as
-        # they are. The host is checked in the one form that is sent.
-        if any(keyring.holds_key(text) for text in (endpoint.name, model,
-                                                     endpoint.base_url.authority)):
-            raise SetupError("an endpoint label, model name or host holds a key")
         self._headers = {}
         if endpoint.wire is Wire.ANTHROPIC:
             self._headers["anthropic-version"] = ANTHROPIC_VERSION
             if "ANTHROPIC_WORKSPACE_ID" in os.environ:
                 self._headers["anthropic-workspace-id"] = header_variable(
                     "ANTHROPIC_WORKSPACE_ID", "environment variable ANTHROPIC_WORKSPACE_ID")
+        # These go into the request and attempt records, and the host into errors and the
+        # proxy's CONNECT, as they are; the URL is checked in the one form that is sent. The
+        # transport checks them again before each attempt, for keys loaded since.
+        keyring.refuse_keys_in(endpoint.name, model, endpoint.base_url.url,
+                               *self._headers.values())
         self._transport = Transport(endpoint.base_url, keyring, attempts, policy, sleep)
 
     def __repr__(self) -> str:
