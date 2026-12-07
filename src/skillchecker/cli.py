@@ -75,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
         from .llm.trigger import main as eval_main
         return eval_main(argv[1:])
     if argv[:1] == ["security"]:
-        from .llm.judge import main as security_main  # as for eval
+        from .llm.judge import main as security_main
         return security_main(argv[1:])
     parser = argparse.ArgumentParser(prog="skillchecker", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
