@@ -17,7 +17,7 @@ from helpers import needs_symlinks
 from llm_server import Reply, Server
 from skillchecker.cli import main
 from skillchecker.llm import hermes_index, trigger
-from skillchecker.llm.run import KeyInOutput
+from skillchecker.llm.run import KeyInOutput, say
 from skillchecker.llm.transport import Keyring
 from hermes_cases import EXFIL
 from test_hermes_index import HERMES_SRC, SCAN_PYTHON, _fake_hermes, _scanner, needs_git, needs_hermes
@@ -947,7 +947,7 @@ def test_output_that_holds_a_key_raises_before_anything_is_written(monkeypatch, 
     keyring.load("TRIGGER_KEY")
     nested = json.dumps({"detail": json.dumps({"k": ODD_KEY})})
     with pytest.raises(KeyInOutput):
-        trigger._say(["a line before it", nested], keyring, sys.stderr)
+        say(["a line before it", nested], keyring, sys.stderr)
     with pytest.raises(KeyInOutput):
         trigger._emit({"verdict": "pass", "note": nested}, "json", keyring)
     assert capsys.readouterr() == ("", "")
