@@ -400,6 +400,14 @@ whether the walk meets it or it lies anywhere in a skill's folder, which the qua
 reads in full, support and excluded directories included. So does a directory link whose real
 path is already on the path walked down to it, a cycle; two links to one directory are fine.
 
+After these checks the run copies each arm once into a private temporary directory: the
+directories the walk visits, each `SKILL.md` it finds, and every file and link in those
+skills' folders. Files keep their bytes and permission bits, which the scanner checks; links
+are made again, to the same place in the copy. Anything else, such as a FIFO, exits `2`. The
+quarantine scan and the renderer both read that copy, and the renderer takes the scan's
+result, which holds one verdict per listed `SKILL.md`. So an edit to an arm while the run
+reads it cannot show a skill the scan did not see.
+
 ### Visible skills: what Hermes shows
 
 The renderer is pinned to `NousResearch/hermes-agent@caafe5389ae585ef77387a962aee05b1bcf17029`,

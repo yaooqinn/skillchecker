@@ -13,23 +13,29 @@ The quarantine is not ported: `quarantined` runs Hermes's own scanner, exported 
 commit. The index is the one a session shows that is not one-shot, with no tool filter, no
 compact categories, no disabled skills and no other skills installed.
 
+The scan and the index read one private copy of the skills directory, made by `snapshot`, so a
+change to the directory while they run cannot list a skill the scan did not see.
+
 Input this port cannot render exactly as Hermes does raises HermesIndexError, and the command
 exits 2: a listed SKILL.md that is not UTF-8, has no frontmatter, or whose frontmatter is not a
 YAML mapping (Hermes then falls back to its own error handling); YAML that Hermes's parser
 (ruamel.yaml 0.18.16 in YAML 1.1 mode) reads differently from PyYAML, as far as known, or that
 PyYAML cannot read; a listed skill that sets `platforms`, `environments`, `requires_apps` or a
 Hermes condition key, which make the index depend on the machine or the session; a name another
-listed skill also answers to; and a link that leads out of the tree or into a cycle.
+listed skill also answers to; a link that leads out of the tree or into a cycle; and a file in a
+skill's folder that is not a regular file, directory or link.
 """
 import datetime
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterable, Iterator, Set
-from dataclasses import dataclass
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
@@ -69,18 +75,50 @@ def skill_files(root: Path) -> list[str]:
     scanner reads, is walked too. A link that leads out of the tree, or a directory link into
     its own path, raises HermesIndexError: the first would read files from elsewhere, the
     second never ends."""
-    real_root = os.path.realpath(root)
+    return _survey(os.path.realpath(root)).found
+
+
+@dataclass
+class _Survey:
+    """What Hermes reads below a root, each path relative to the root's real path: the
+    directories, the files and the links (location: target), by their real locations."""
+    found: list[str]
+    dirs: set[str] = field(default_factory=set)
+    files: set[str] = field(default_factory=set)
+    links: dict[str, str] = field(default_factory=dict)
+
+    def visit(self, real_root: str, current: str, dirs: list[str], files: Iterable[str]) -> None:
+        """Note the directory `current`, the links among `dirs`, and `files`, which are read."""
+        here = os.path.realpath(current)
+        self.dirs.add(_rel(real_root, here))
+        for name in [*dirs, *files]:
+            path = os.path.join(current, name)
+            if os.path.islink(path):
+                target = os.path.realpath(path)
+                self.links[_rel(real_root, os.path.join(here, name))] = _rel(real_root, target)
+                if name not in dirs and os.path.isfile(target):
+                    self.files.add(_rel(real_root, target))
+            elif name not in dirs:
+                self.files.add(_rel(real_root, os.path.join(here, name)))
+
+
+def _survey(real_root: str) -> _Survey:
     found = []
-    for current, _, files in _walk(real_root, real_root, prune=True):
-        if "SKILL.md" in files:
-            _check_file(real_root, os.path.join(current, "SKILL.md"))
-            found.append(os.path.relpath(os.path.join(current, "SKILL.md"), real_root))
+    survey = _Survey(found)
+    for current, dirs, files in _walk(real_root, real_root, prune=True):
+        skill_md = [name for name in files if name == "SKILL.md"]
+        for name in skill_md:
+            _check_file(real_root, os.path.join(current, name))
+            found.append(os.path.relpath(os.path.join(current, name), real_root))
+        survey.visit(real_root, current, dirs, skill_md)
     found.sort()  # Hermes sorts the native paths: on Windows, a0 then comes before a.
     for path in found:
-        for current, _, files in _walk(real_root, os.path.join(real_root, os.path.dirname(path)), prune=False):
+        for current, dirs, files in _walk(real_root, os.path.join(real_root, os.path.dirname(path)), prune=False):
             for name in files:
                 _check_file(real_root, os.path.join(current, name))
-    return [Path(path).as_posix() for path in found]
+            survey.visit(real_root, current, dirs, files)
+    found[:] = [Path(path).as_posix() for path in found]
+    return survey
 
 
 def _walk(real_root: str, top: str, prune: bool) -> Iterator[tuple[str, list[str], list[str]]]:
@@ -110,6 +148,63 @@ def _check_file(real_root: str, path: str) -> None:
         raise HermesIndexError(f"{_rel(real_root, path)}: the link leads out of the skills directory")
 
 
+@dataclass(frozen=True)
+class Snapshot:
+    """A private copy of a skills directory, made by `snapshot`."""
+    root: Path  # named as the directory copied: a SKILL.md at the root is named after it
+    files: tuple[str, ...]  # its SKILL.md files, as `skill_files` gives them
+
+
+@contextmanager
+def snapshot(root: Path) -> Iterator[Snapshot]:
+    """A private copy of what Hermes reads below `root`, removed on exit: the directories the
+    walk visits, each SKILL.md it finds, and every file and link in those skills' folders.
+    Files keep their bytes and permission bits, which the scanner checks; each link is made
+    again at its place in the copy, to the same place in the copy. A file that is not a
+    regular file, directory or link raises HermesIndexError, as do the walk's refusals and a
+    directory that changes while it is copied."""
+    real_root = os.path.realpath(root)
+    survey = _survey(real_root)
+    with tempfile.TemporaryDirectory(prefix="skillchecker-skills-") as tmp:
+        top = os.path.join(tmp, os.path.basename(real_root))
+        os.mkdir(top)
+        for d in survey.dirs:
+            os.makedirs(os.path.join(top, d), exist_ok=True)
+        for f in survey.files:
+            _copy(real_root, f, os.path.join(top, f))
+        for at, target in survey.links.items():
+            link, target = os.path.join(top, at), os.path.join(top, target)
+            try:
+                os.symlink(os.path.relpath(target, os.path.dirname(link)), link,
+                           target_is_directory=os.path.isdir(target))
+            except OSError as exc:
+                raise HermesIndexError(f"{at}: cannot copy the link: {exc.strerror}") from None
+        files = skill_files(Path(top))
+        if files != survey.found:
+            raise HermesIndexError("the skills directory changed while it was copied")
+        yield Snapshot(Path(top), tuple(files))
+
+
+# A FIFO opens at once, to be refused, instead of waiting for a writer.
+_OPEN_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+
+
+def _copy(real_root: str, rel: str, to: str) -> None:
+    try:
+        fd = os.open(os.path.join(real_root, rel), _OPEN_FLAGS)
+        with open(fd, "rb") as source:
+            mode = os.fstat(fd).st_mode
+            if not stat.S_ISREG(mode):
+                raise HermesIndexError(f"{rel}: not a regular file, directory or link")
+            data = source.read()
+        os.makedirs(os.path.dirname(to), exist_ok=True)
+        with open(to, "xb") as copy:
+            copy.write(data)
+        os.chmod(to, stat.S_IMODE(mode))
+    except OSError as exc:
+        raise HermesIndexError(f"{rel}: cannot be read: {exc.strerror}") from None
+
+
 def _rel(real_root: str, path: str) -> str:
     return Path(os.path.relpath(path, real_root)).as_posix()
 
@@ -118,16 +213,34 @@ def _inside(path: str, directory: str) -> bool:
     return os.path.commonpath([path, directory]) == directory
 
 
-def read_skills(root: Path, hidden: Set[str] = frozenset()) -> list[Skill]:
-    """The skills below `root` the index lists: all but the `hidden` (quarantined) SKILL.md
-    files, which are not read. Hermes drops a quarantined skill before it reads its
-    frontmatter, so its frontmatter and its name cannot stop the index."""
-    skills = []
-    for path in skill_files(root):
+@dataclass(frozen=True)
+class Scan:
+    """Hermes's verdict on each skill of a snapshot, made by `quarantined`: one of safe,
+    caution and dangerous for each SKILL.md path in `snapshot.files`."""
+    snapshot: Snapshot
+    verdicts: Mapping[str, str]
+
+    def __post_init__(self) -> None:
+        if set(self.verdicts) != set(self.snapshot.files) or not all(
+                isinstance(verdict, str) and verdict in _VERDICTS for verdict in self.verdicts.values()):
+            raise HermesIndexError("the scan does not give one known verdict for each skill")
+
+    @property
+    def hidden(self) -> frozenset[str]:
+        """The SKILL.md files Hermes quarantines: their folder's verdict is dangerous."""
+        return frozenset(path for path, verdict in self.verdicts.items() if verdict == "dangerous")
+
+
+def read_skills(scan: Scan) -> list[Skill]:
+    """The skills of the scanned snapshot the index lists: all but the quarantined, which are
+    not read. Hermes drops a quarantined skill before it reads its frontmatter, so its
+    frontmatter and its name cannot stop the index."""
+    root, hidden, skills = scan.snapshot.root, scan.hidden, []
+    for path in scan.snapshot.files:
         if path in hidden:
             continue
         try:
-            skills.append(_read_skill(Path(root), path))
+            skills.append(_read_skill(root, path))
         except HermesIndexError as exc:
             raise HermesIndexError(f"{path}: {exc}") from None
     _check_names(skills, Path(os.path.realpath(root)).name)
@@ -380,18 +493,17 @@ def _scanner_code(path: str) -> bool:
     return path.endswith(".py") and not path.startswith("tests/")
 
 
-def quarantined(root: Path, hermes: HermesSource) -> frozenset[str]:
-    """The SKILL.md files below `root` (as `skill_files` gives them) whose folder Hermes's
-    scanner marks dangerous, as Hermes's `is_quarantined_project_skill` decides. The scanner
-    runs from a fresh export of the pinned commit, in a child process with an empty
-    environment, so it sees no key."""
+def quarantined(snap: Snapshot, hermes: HermesSource) -> Scan:
+    """The verdict of Hermes's scanner on each skill of `snap`, as Hermes's
+    `is_quarantined_project_skill` takes it. The scanner runs from a fresh export of the
+    pinned commit, in a child process with an empty environment, so it sees no key."""
     if sys.version_info < (3, 11):
         raise HermesIndexError("the Hermes scanner at the pin needs Python 3.11 or later")
-    dirs = {path: path.rpartition("/")[0] or "." for path in skill_files(root)}
+    dirs = {path: path.rpartition("/")[0] or "." for path in snap.files}
     env = {"PYTHONDONTWRITEBYTECODE": "1"}
     if os.name == "nt":
         env["SYSTEMROOT"] = os.environ.get("SYSTEMROOT", "")
-    job = json.dumps({"root": os.path.realpath(root), "dirs": list(dirs.values())})
+    job = json.dumps({"root": os.path.realpath(snap.root), "dirs": list(dirs.values())})
     with hermes.exported(_scanner_code) as src, tempfile.TemporaryDirectory(prefix="hermes-scan-") as cache:
         done = subprocess.run([sys.executable, "-I", "-B", "-c", _SCAN, str(src), cache], input=job,
                               capture_output=True, text=True, encoding="utf-8", env=env, cwd=cache)
@@ -402,6 +514,6 @@ def quarantined(root: Path, hermes: HermesSource) -> frozenset[str]:
         verdicts = json.loads(done.stdout)
     except ValueError:
         raise HermesIndexError("the Hermes scan printed no verdicts") from None
-    if set(verdicts) != set(dirs.values()) or not set(verdicts.values()) <= _VERDICTS:
+    if not isinstance(verdicts, dict) or set(verdicts) != set(dirs.values()):
         raise HermesIndexError("the Hermes scan gave an unknown verdict")
-    return frozenset(path for path, d in dirs.items() if verdicts[d] == "dangerous")
+    return Scan(snap, {path: verdicts[d] for path, d in dirs.items()})
