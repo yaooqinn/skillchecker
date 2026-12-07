@@ -201,11 +201,14 @@ def link_below(path: Path, root: str) -> str | None:
 
 
 def check_run_files(out: Path, log: Path | None, resume: bool, root: str) -> None:
-    """Before anything is read: the run files resolve outside the trusted root, and --out holds
-    a run exactly when the run resumes."""
+    """Before anything is read: the run files resolve outside the trusted root, --log outside
+    --out, where it could be or replace a run file, and --out holds a run exactly when the run
+    resumes."""
     for option, path in (("--out", out), ("--log", log)):
         if path is not None and inside(os.path.realpath(path), root):
             raise RunError(f"{option} {path} must be outside the trusted root {root}")
+    if log is not None and inside(os.path.realpath(log), os.path.realpath(out)):
+        raise RunError(f"--log {log} must be outside --out {out}")
     try:
         held = out.exists() and any(out.iterdir())
     except OSError as exc:

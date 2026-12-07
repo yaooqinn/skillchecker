@@ -153,7 +153,7 @@ skillchecker security --judge anthropic:claude-example --allow-remote \
 | `--allow-remote` | Required when the endpoint's host is not loopback. Without it, such a run exits `2` before any key is loaded; the error names the endpoint by position, not by its host, which no loaded key could yet scrub. |
 | `--trusted-root` | As in `eval trigger`. Default: `git rev-parse --show-toplevel` of the current directory. |
 | `--out` | The run directory. Required. It must resolve outside the trusted root. |
-| `--resume`, `--format`, `--max-requests`, `--retries`, `--max-wait`, `--timeout`, `--call-deadline`, `--deadline`, `--jobs`, `--max-output-tokens`, `--endpoint`, `--log`, `--dry-run` | As in `eval trigger` ([llm-layer.md](llm-layer.md#shape)). `--log` must resolve outside the trusted root. |
+| `--resume`, `--format`, `--max-requests`, `--retries`, `--max-wait`, `--timeout`, `--call-deadline`, `--deadline`, `--jobs`, `--max-output-tokens`, `--endpoint`, `--log`, `--dry-run` | As in `eval trigger` ([llm-layer.md](llm-layer.md#shape)). `--log` must resolve outside the trusted root and outside `--out`. |
 
 `skillchecker security` without `--judge` exits `2` and says that the deterministic rules run
 under `lint` with `rule-packs: [security]`; so the command checks `--judge`, `--out` and `PATH`

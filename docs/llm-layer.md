@@ -316,7 +316,9 @@ the self-signed certificate raised `ssl.SSLCertVerificationError`.
     rules](#transport-rules)). Replies, provider errors and `--log` can still carry other
     private text.
 - **Run files.** `--out` and `--log` must resolve outside the trusted root (see [Inputs and
-  trust](#inputs-and-trust)), or the run exits `2`. The run directory is created with mode
+  trust](#inputs-and-trust)), and `--log` outside `--out`, or the run exits `2` before any
+  call. A `--log` in the run directory could be one of its files, such as `attempts.jsonl`, or
+  be replaced by one. The run directory is created with mode
   `0700` and every file with `0600`; on POSIX an existing `--log` is set to `0600` before the
   run appends to it. Stored calls hold the reply text; `--log` also holds
   request bodies, one JSON line per call started. The tool deletes neither. Upload

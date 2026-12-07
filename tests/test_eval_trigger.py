@@ -278,6 +278,15 @@ def test_run_files_inside_the_trusted_root_exit_2(world, capsys, flag):
     assert server.requests == []
 
 
+def test_a_log_inside_the_run_directory_exits_2_with_zero_calls(world, capsys):
+    with router(wins) as server:
+        code, _, err = run(capsys, world.argv(server.url, "--log", str(world.out / "attempts.jsonl")))
+    assert code == 2, err
+    assert f"--log {world.out / 'attempts.jsonl'} must be outside --out" in err
+    assert server.requests == []
+    assert not world.out.exists()
+
+
 def test_a_non_empty_out_without_resume_exits_2(world, capsys):
     world.out.mkdir()
     (world.out / "old").write_text("x")

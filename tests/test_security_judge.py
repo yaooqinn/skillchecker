@@ -313,6 +313,16 @@ def test_run_files_inside_the_trusted_root_exit_2(ws, capsys, monkeypatch, optio
     assert f"{option} {inside} must be outside the trusted root" in err
 
 
+# The run's own files, and any other path in the run directory.
+@pytest.mark.parametrize("name", ["attempts.jsonl", "security-judge.json", "manifest.json", ".",
+                                  "notes/calls.log"])
+def test_a_log_inside_the_run_directory_exits_2_before_any_call(ws, capsys, monkeypatch, name):
+    _unset_key(monkeypatch)
+    log = ws.out / name
+    err = _refused(ws, capsys, ("--log", str(log)))
+    assert f"--log {log} must be outside --out {ws.out}" in err
+
+
 def test_a_remote_endpoint_without_allow_remote_exits_2_before_any_key_is_loaded(ws, capsys,
                                                                                   monkeypatch):
     _unset_key(monkeypatch)

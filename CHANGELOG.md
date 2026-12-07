@@ -21,6 +21,8 @@ All notable changes to this project are listed here. The format follows
 - `eval trigger` refuses an arm root reached through a symlink to the trusted root itself, such
   as an alias of the checkout outside it; only links below the trusted root, or leading below
   it, were refused.
+- `eval trigger` refuses a `--log` inside `--out` before any call. Such a log could be a run
+  file: as `attempts.jsonl`, its prompt lines were counted as attempts.
 - A reply parser that raises is now a protocol error with fixed text, so its message cannot
   carry reply text past the output's key check; a prompt that cannot be built stops the run
   like a failed call. No shipped parser or prompt raised.
