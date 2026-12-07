@@ -1,8 +1,8 @@
 # Model-call layer and `eval trigger`: design
 
-Status: implemented. All four steps are in: the wire adapters (#54), the Hermes index renderer
-(#59), the `eval trigger` command (#62) and the CI recipe. Every external page quoted here
-was fetched on 2026-12-06. Quotes are verbatim, except for cuts marked `...`, link markup that
+Status: implemented; `eval trigger` first ships in 0.6.0. Every external page quoted here was
+fetched on 2026-12-06, except the GitHub event reference in [CI recipe](#ci-recipe), fetched on
+2026-12-07. Quotes are verbatim, except for cuts marked `...`, link markup that
 was dropped, and typographic quotes and apostrophes written as ASCII.
 
 ## Problem
@@ -463,9 +463,19 @@ run fetch. These checks do not stop an attacker who can write to the operator's 
 ### Inputs and trust
 
 Before any discovery, the run resolves the trusted root and both arm roots with
-`os.path.realpath`. An arm root that resolves outside the trusted root, for example because
-the arm directory or one of its parents is a symlink, exits `2`, and nothing is read or sent.
-The check matters because lint's walker cannot catch it: `files.discover` and `files.read` take
+`os.path.realpath`, and checks each arm root as written, one path component at a time. Each of
+these exits `2`, and nothing is read or sent:
+
+- an arm root that resolves outside the trusted root;
+- an arm root with a symlink at any component below the trusted root, the arm directory
+  included, or one that reaches the trusted root through a symlink outside it. Components are
+  taken as written, so `pr/../base` checks `pr`;
+- two arm roots that overlap: the resolved roots are equal, or one is inside the other.
+
+A trusted root cannot keep the arms apart on its own. Both arms live under it, so a candidate
+directory, or one of its parents, that links to the baseline checkout resolves inside it, and
+the run would compare the baseline with itself: `no visible change`, a false pass. The checks
+matter because lint's walker cannot catch this: `files.discover` and `files.read` take
 `os.path.realpath(root)` as their boundary, so a root that is itself a link moves the boundary
 to wherever it points.
 
@@ -546,8 +556,8 @@ in the other is matched by its folder and keyed by its name:
 
 - **Listed in the baseline, quarantined in the candidate:** the host would stop showing a skill
   it shows today. The verdict is `regression` (exit `1`) whatever the routers would answer, so
-  the run reads no key, sends no call and writes nothing to `--out`; the report names the skill
-  and `quarantined in candidate`.
+  the run reads no key and sends no call, and writes only `trigger.json` to `--out`; the report
+  names the skill and `quarantined in candidate`.
 - **Quarantined in the baseline, listed in the candidate:** reported as `listed in candidate`
   and scored as a skill whose row changed; not a failure by itself.
 
@@ -639,12 +649,14 @@ quarantine: quarantined skills with frontmatter the run would refuse, and a `SKI
 links to another skill's. CI compares the index with the golden files on every run. Its
 `hermes-scan` job also fetches the pinned commit, runs Hermes's scanner on each case and
 renders from those verdicts, and regenerates the golden files with Hermes's own code on
-Python 3.14 with the pinned `ruamel.yaml` and its C parser, then compares them byte for byte.
+Python 3.14, with the runtime dependencies the pinned commit locks installed as the
+[CI recipe](#ci-recipe) installs them, then compares them byte for byte.
 The report names the host commit.
 
 **No visible change.** When the two rendered indexes are byte-identical, for example when
 descriptions differ only after the 60-character cut, the verdict is `no visible change` and the
-exit code is `0`. No key is read, no call is sent and nothing is written to `--out`. Otherwise
+exit code is `0`. No key is read and no call is sent; the run writes only `trigger.json` to
+`--out`, with the verdict and its reason. Otherwise
 the report lists, per skill, whether its rendered description or category changed.
 
 The result is a routing proxy: one tool-free call per request with the host's index. It is not
@@ -785,7 +797,10 @@ not add to these counts. The defaults have not been checked across repositories.
 - `trigger.json` in `--out`: a versioned document with the manifest, the per-router metrics, the
   paired result, the per-skill table, each request's hits per arm, the quarantined skills and
   the skills quarantined in one arm only, the verdicts and the accounting. `--format json`
-  prints the same document.
+  prints the same document. A run that ends before any call, with `no visible change` or with a
+  listed skill quarantined in the candidate, writes a `trigger.json` with the verdict, a
+  `reason`, the quarantined skills and the per-skill changes, and no manifest, router results or
+  accounting. `--dry-run` writes nothing.
 - `--format text`: one table per router, the paired line with `D`, the verdict, the per-skill
   table, and the should-load requests the candidate lost.
 
@@ -793,7 +808,7 @@ not add to these counts. The defaults have not been checked across repositories.
 |---|---|
 | `0` | Verdict `pass` or `no visible change`, or `inconclusive` without `--fail-on-inconclusive`. |
 | `1` | Verdict `regression`, a listed skill quarantined in the candidate included, or `inconclusive` with `--fail-on-inconclusive`. |
-| `2` | Error: bad input, an arm root outside the trusted root, a Hermes checkout that is missing or not at the pin, a scan error, an unknown host or endpoint, a URL or proxy that breaks the transport rules, a missing or empty key variable, a manifest mismatch on resume, a run directory another invocation holds (its lock), the request ceiling or the run deadline, or a call left unanswered. |
+| `2` | Error: bad input, an arm root outside the trusted root, with a symlink below it or overlapping the other arm, a Hermes checkout that is missing or not at the pin, a scan error, an unknown host or endpoint, a URL or proxy that breaks the transport rules, a missing or empty key variable, a manifest mismatch on resume, a run directory another invocation holds (its lock), the request ceiling or the run deadline, or a call left unanswered. |
 
 A run that exits `2` after its first call still writes `trigger.json`, marked incomplete: it
 holds the manifest, the quarantined skills and the accounting, and no verdict. `--resume`
@@ -845,31 +860,56 @@ the run measures. Nothing else may come from the pull request:
    per run. Never use `pull_request` for this job: the workflow file would come from the pull
    request. Give the workflow only `permissions: contents: read`, and pin each action by its
    full commit SHA.
-2. Check out the base branch to `base/` first. Before any pull-request checkout, install a
-   pinned `skillchecker` with `pip install --require-hashes` from a requirements file in
-   `base/`. Fetch the Hermes commit that the installed `skillchecker` pins
+2. Take only pull requests into the default branch: a `branches` filter that names it. For
+   `pull_request_target`, the
+   [event reference](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request_target)
+   gives `GITHUB_SHA` as "Last commit on default branch", and a checkout without `ref` takes
+   that commit. A pull request into another branch would be compared with the default branch's
+   skills and requests, not with those of the branch it targets.
+3. Check out the base branch to `base/` first. Before any pull-request checkout, install
+   skillchecker 0.6.0 or later, the first release with `eval trigger`, with
+   `pip install --require-hashes --only-binary=:all:` from a requirements file in `base/`.
+   Fetch the Hermes commit that the installed `skillchecker` pins
    (`skillchecker.llm.hermes_source.HERMES_COMMIT`) into a git repository at
    `$RUNNER_TEMP/hermes`. A fetch is enough, because the run reads only the commit's objects,
    and `actions/checkout` cannot write there: its `path` is "Relative path under
    $GITHUB_WORKSPACE". Make a Python 3.14 virtual environment at
    `$RUNNER_TEMP/hermes-python` for `--hermes-python`, and install into it the runtime
-   dependencies that the pinned commit's `uv.lock` pins, with `--require-hashes`: export them
-   with `uv export --frozen --no-dev --no-emit-project` from the commit's `pyproject.toml` and
-   `uv.lock`, then `pip install --require-hashes --no-deps`. The scan needs them: when a skill
-   file reads a secret-shaped variable, the scanner looks up the model-provider key names
-   ([`tools/skills_guard_credentials.py` L64-L74 and L87](https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skills_guard_credentials.py#L64-L87)),
-   which imports `hermes_cli.auth` and `hermes_cli.config`, and through them third-party
-   packages such as `ruamel.yaml`. Without them, a skill that reads, say, `OPENAI_API_KEY` makes
-   the scan fail and the run exit `2`. The lock covers Python 3.14 only
-   ([`pyproject.toml` L655](https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/pyproject.toml#L655)), so on an older Python the export
-   installs nothing.
-3. Check out the pull-request head to `pr/`. Give every checkout `persist-credentials: false`.
-   Run nothing from `pr/`; read it as data only. Run the command from `$GITHUB_WORKSPACE`, with
-   `--trusted-root "$GITHUB_WORKSPACE"`.
-4. Take the request file from `base/`, put `--out` under `$RUNNER_TEMP`, and set
+   dependencies that the pinned commit's `uv.lock` pins: export them with
+   `uv export --frozen --no-dev --no-emit-project` from the commit's `pyproject.toml` and
+   `uv.lock`, then `pip install --require-hashes --only-binary=:all: --no-deps`. The scan needs
+   them (see [Hermes's dependencies](#hermess-dependencies)). Every install takes wheels only:
+   a hash-approved sdist is built on the runner, and pip fetches and runs its build
+   requirements, which no hash covers. At the pinned commit, each package the lock selects for
+   Python 3.14 on Linux x86_64 has such a wheel.
+4. Check out the pull-request head to `pr/`, with `allow-unsafe-pr-checkout: true` on that
+   checkout only. Give every checkout `persist-credentials: false`. Run nothing from `pr/`;
+   read it as data only. Run the command from `$GITHUB_WORKSPACE`, with
+   `--trusted-root "$GITHUB_WORKSPACE"`; the run refuses an arm root with a link below it and
+   overlapping arms (see [Inputs and trust](#inputs-and-trust)).
+5. Bind the key in the eval step's `env` only, not the job's or the workflow's, and give that
+   step no `if:` and no `continue-on-error`, so a skipped or failed run fails the job.
+6. Take the request file from `base/`, put `--out` under `$RUNNER_TEMP`, and set
    `--max-requests`, `--deadline` and the job's `timeout-minutes`. Make the timeout longer than
    the deadline, so the run stops on its own and writes `trigger.json` before the runner ends
-   the job.
+   the job. Upload that file alone, with `if: always()`: the run directory holds every reply.
+
+`actions/checkout` refuses a fork's head on `pull_request_target` unless the step opts in:
+[`assertSafePrCheckout`](https://github.com/actions/checkout/blob/3d3c42e5aac5ba805825da76410c181273ba90b1/src/unsafe-pr-checkout-helper.ts)
+at the pinned commit returns early only when `allowUnsafePrCheckout` is set, and otherwise
+throws when the repository or commit to check out is the fork's head. The opt-in turns that
+guard off for one step, so the recipe sets it on the `pr/` step alone, after every install.
+
+#### Hermes's dependencies
+
+When a skill file reads a secret-shaped variable, the scanner looks up the model-provider key
+names
+([`tools/skills_guard_credentials.py`](https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skills_guard_credentials.py#L64-L87)),
+which imports `hermes_cli.auth` and `hermes_cli.config`, and through them third-party packages
+such as `ruamel.yaml`. Without them, a skill that reads, say, `OPENAI_API_KEY` makes the scan
+fail and the run exit `2`. The lock covers Python 3.14 only
+([`pyproject.toml`](https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/pyproject.toml#L655)),
+so on an older Python the export installs nothing.
 
 [`docs/examples/eval-trigger.yml`](examples/eval-trigger.yml) is a workflow that follows these
 rules. `tests/test_ci_recipe.py` checks each rule on it, and the `eval-trigger-recipe` job in
@@ -889,7 +929,9 @@ CI runs its commands against a local server.
 - A test fixture makes any socket connection to a non-loopback address fail, so the suite never
   reaches a real provider.
 - An arm root that is a symlink out of the trusted root, and one whose parent is, exit `2` with
-  zero calls.
+  zero calls; so do a candidate root, or its parent, that links into the baseline checkout, an
+  arm root reached through a link inside the trusted root, and arm roots that are equal or
+  nested.
 - Resume after changing the candidate, a label, a router or the gate exits `2` with zero calls,
   and so does resume after the candidate became the baseline or after a category change the
   index does not print. A second invocation on a run in use exits `2`, and no call is sent
@@ -905,15 +947,21 @@ CI runs its commands against a local server.
 - `eval trigger` runs end to end against a stand-in scanner exported from a local git
   repository and the local server: trust, keys, requests, arm order, resume, the ceiling and
   deadline, scoring, every gate rule and its exact boundary, the worst verdict over two
-  routers in either order, quarantine changes between the arms, exit codes and file modes. The `hermes-scan`
-  job also runs it with the pinned scanner under Hermes's interpreter.
+  routers in either order, quarantine changes between the arms, the report of a run that ends
+  before any call (written, and not on `--dry-run`), exit codes and file modes. The
+  `hermes-scan` job also runs it with the pinned scanner under Hermes's interpreter, with the
+  dependencies the CI recipe installs.
 - A partial clone of Hermes that lacks an object, with stand-in transports that record a run (a
   file remote's upload-pack and a remote helper): the export exits `2` and none of them starts.
 - The CI recipe: a test checks each rule on the example workflow, and that a copy breaking one
-  rule fails that rule only. The `eval-trigger-recipe` job runs the example's commands on a
+  rule fails that rule only: among them the two checkouts' repository, ref and order, the fork
+  opt-in on the `pr/` checkout alone, the default-branch filter, wheel-only installs, the key in
+  the eval step's `env` alone, an eval step that cannot be skipped or ignored, and an upload of
+  `trigger.json` alone. The `eval-trigger-recipe` job runs the example's commands on a
   runner, with the pinned Hermes, a local server as the router and a dummy key, and checks the
   verdict and the exit code. One fixture skill has a script that reads `OPENAI_API_KEY`, so the
-  scan imports Hermes's own modules and their dependencies.
+  scan imports Hermes's own modules and their dependencies. The job pins every action by commit
+  and every package it fetches by hash, as a wheel.
 
 ## Later
 
