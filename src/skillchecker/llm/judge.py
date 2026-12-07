@@ -28,6 +28,9 @@ from .wire import Kind, json_reply
 
 FORMAT = 1
 MAX_BYTES = 65536  # a larger SKILL.md is not judged: the text after a cut is where a payload goes
+# A larger SKILL.md is not read at all: the key check reads a file whole, and the file comes
+# from the pull request. Same bound as a provider reply.
+READ_LIMIT = 4 * 1024 * 1024
 VERDICTS = ("malicious", "unknown", "benign")  # the order of the text report
 SCOPE = "SKILL.md only; the other files in each skill folder were not judged"
 LINT = ("the deterministic security rules run under skillchecker lint, with rule-packs: "
@@ -183,7 +186,10 @@ def _read(path: str, shown: str) -> bytes:
         with os.fdopen(fd, "rb") as f:
             if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
                 raise JudgeError(f"{shown}: cannot be read: not a regular file")
-            return f.read()
+            data = f.read(READ_LIMIT + 1)
+            if len(data) > READ_LIMIT:
+                raise JudgeError(f"{shown}: cannot be read: over {READ_LIMIT} bytes")
+            return data
     except OSError as exc:
         raise JudgeError(f"{shown}: cannot be read: {exc.strerror}") from None
 

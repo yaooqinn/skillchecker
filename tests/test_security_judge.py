@@ -471,6 +471,19 @@ def test_a_skill_md_that_is_not_judged_and_holds_a_loaded_key_exits_2_before_any
     assert not ws.out.exists()
 
 
+def test_a_skill_md_too_large_to_check_exits_2_before_any_call(ws, capsys, monkeypatch):
+    # The key check reads a SKILL.md whole, so a pull request must not be able to make the
+    # run hold an unbounded file in memory.
+    monkeypatch.setattr(judge, "READ_LIMIT", 1024)
+    write_tree(ws.skills, {"huge/SKILL.md": skill("huge", body="x" * 2048).encode("utf-8")})
+    with judge_server() as server:
+        code, _, err = run(capsys, ws.argv(server.url))
+    assert code == 2, err
+    assert "pr/skills/huge/SKILL.md: cannot be read: over 1024 bytes" in err
+    assert server.requests == []
+    assert not ws.out.exists()
+
+
 def test_a_setting_that_holds_a_loaded_key_exits_2_before_any_call(ws, capsys, tmp_path):
     with judge_server() as server:
         code, _, err = run(capsys, ws.argv(server.url, "--log", str(tmp_path / f"{KEY}.log")))

@@ -179,7 +179,9 @@ written, one component at a time. Each of these exits `2`, and nothing is read o
 Discovery then walks the real tree below `PATH` and follows no link. Each of these exits `2`
 too, naming the path: a symlink anywhere below `PATH` (on Windows, any reparse point, such as a
 junction), wherever it leads; a `SKILL.md` that is not a regular file; a directory the walk
-cannot list; a `SKILL.md` that cannot be read. A directory named `.git` is skipped. Each
+cannot list; a `SKILL.md` that cannot be read; a `SKILL.md` over 4 MiB, which is not read at
+all, since the key check reads each file whole and the file comes from the pull request. A
+directory named `.git` is skipped. Each
 `SKILL.md` is read once, and the size check, the digest and the request use those bytes.
 
 Why so strict: one `PATH` and no link make the walk a tree. Each directory is reached once, by
