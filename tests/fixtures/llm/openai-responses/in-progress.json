@@ -1,0 +1,32 @@
+{
+  "id": "resp_67cb71b351908190a308f3859487620d06981a8637e6bc44",
+  "object": "response",
+  "created_at": 1796515200,
+  "status": "in_progress",
+  "background": false,
+  "completed_at": null,
+  "error": null,
+  "incomplete_details": null,
+  "instructions": "## Skills\n...",
+  "max_output_tokens": 8192,
+  "model": "gpt-6.2-astra-2026-11-20",
+  "output": [],
+  "parallel_tool_calls": true,
+  "previous_response_id": null,
+  "reasoning": {
+    "effort": "medium",
+    "summary": null
+  },
+  "store": false,
+  "text": {
+    "format": {
+      "type": "text"
+    }
+  },
+  "tool_choice": "auto",
+  "tools": [],
+  "truncation": "disabled",
+  "usage": null,
+  "user": null,
+  "metadata": {}
+}

@@ -1,0 +1,55 @@
+{
+  "id": "resp_67cb71b351908190a308f3859487620d06981a8637e6bc44",
+  "object": "response",
+  "created_at": 1796515200,
+  "status": "completed",
+  "background": false,
+  "completed_at": 1796515203,
+  "error": null,
+  "incomplete_details": null,
+  "instructions": "## Skills\n...",
+  "max_output_tokens": 8192,
+  "model": "gpt-6.2-astra-2026-11-20",
+  "output": [
+    {
+      "id": "msg_67cb71b3c2b0819084d481baaaf148f206981a8637e6bc44",
+      "type": "message",
+      "status": "completed",
+      "role": "assistant",
+      "content": [
+        {
+          "type": "refusal",
+          "refusal": "I can't help with that request."
+        }
+      ]
+    }
+  ],
+  "parallel_tool_calls": true,
+  "previous_response_id": null,
+  "reasoning": {
+    "effort": "medium",
+    "summary": null
+  },
+  "store": false,
+  "text": {
+    "format": {
+      "type": "text"
+    }
+  },
+  "tool_choice": "auto",
+  "tools": [],
+  "truncation": "disabled",
+  "usage": {
+    "input_tokens": 1204,
+    "input_tokens_details": {
+      "cached_tokens": 0
+    },
+    "output_tokens": 236,
+    "output_tokens_details": {
+      "reasoning_tokens": 192
+    },
+    "total_tokens": 1440
+  },
+  "user": null,
+  "metadata": {}
+}
