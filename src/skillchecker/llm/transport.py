@@ -12,9 +12,7 @@ it has one. A TLS error never is, nor another status, nor a reply whose status l
 framing break HTTP or http.client's size limits: a Content-Length that is not one whole number,
 a Transfer-Encoding other than one 'chunked', both together, a chunk-size line that is not
 hexadecimal, chunk data not followed by CRLF, or a trailer section after the last chunk whose
-lines do not end in CRLF. Before each attempt, the label, model, URL and headers the caller
-chose are checked for every key loaded by then; then the attempt is counted and logged, then
-sent. A client's repr and errors show its host as '***' once it holds a loaded key.
+lines do not end in CRLF. Each attempt is counted and logged, then sent.
 
 Deadlines: each socket operation has a timeout, and each attempt a wall-clock deadline;
 each is at most a day. Every connect, write, TLS handshake and read of the attempt waits at
@@ -23,7 +21,8 @@ header or body ends there, and the attempt counts as a timeout. A wait given the
 before the deadline that times out is the deadline, whatever the clock reads then: Windows
 ends a wait up to one clock tick early. The name lookup is bounded by the system resolver.
 
-Keys come only from environment variables and are kept in a Secret, which never prints, and
+Keys come only from environment variables, are at least 16 visible ASCII characters, and are
+all loaded before the first client is set up; each is kept in a Secret, which never prints, and
 added to a request only as it is built. An error message names what went wrong with safe
 metadata only: the endpoint's host, an HTTP status, an exception type or errno name. It never
 holds text the server or the system chose (an error body, a reason phrase, a header, an
@@ -54,9 +53,6 @@ RETRY_STATUSES = frozenset({408, 429, 500, 502, 503, 504, 529})
 MAX_REPLY_BYTES = 4 * 1024 * 1024
 ERROR_TEXT_CHARS = 300
 _CHUNK = 64 * 1024
-
-
-KEY_IN_CHOSEN = "an endpoint label, model name, URL or header holds a key"
 
 
 class LLMError(Exception):
@@ -193,18 +189,18 @@ def check_variable_name(variable: str) -> None:
                          "a digit")
 
 
-def header_variable(variable: str, shown: str) -> str:
+def header_variable(variable: str, shown: str, min_chars: int = 1) -> str:
     """The value of an environment variable that goes into an HTTP header. The error calls the
     variable `shown`, so a name the user chose need not appear; it never quotes the value,
     which may be a key, and the frame that raises it does not hold it."""
     check_variable_name(variable)
-    error = _header_variable_error(variable, shown)
+    error = _header_variable_error(variable, shown, min_chars)
     if error is not None:
         raise SetupError(error)
     return os.environ[variable]
 
 
-def _header_variable_error(variable: str, shown: str) -> str | None:
+def _header_variable_error(variable: str, shown: str, min_chars: int) -> str | None:
     value = os.environ.get(variable)
     if value is None:
         return f"{shown} is not set"
@@ -213,32 +209,54 @@ def _header_variable_error(variable: str, shown: str) -> str | None:
     # Visible ASCII only: http.client quotes a bad header value in its error.
     if not _visible_ascii(value):
         return f"{shown} holds a character that an HTTP header cannot carry"
+    if len(value) < min_chars:
+        return f"{shown} holds fewer than {min_chars} characters"
     return None
 
 
+# Keys are high-entropy secrets: one this long is in no ordinary host name, label or model.
+MIN_KEY_CHARS = 16
+
+
 class Keyring:
-    """Loads keys from environment variables and scrubs every loaded key from text."""
+    """Loads keys from environment variables and scrubs every loaded key from text. Every key
+    a run uses is loaded before the first client is set up; that client freezes the keyring,
+    and a load after it is an error. So the keys a client checks its values against at setup
+    are every key the run holds."""
 
     def __init__(self):
+        self._keys: dict[str, Secret] = {}
         self._values: tuple[str, ...] = ()
+        self._frozen = False
         self._lock = threading.Lock()
 
     def load(self, variable: str) -> Secret:
-        value = header_variable(variable, "the key variable")
         with self._lock:
-            if value not in self._values:
-                self._values += (value,)
-        return Secret(value)
+            if self._frozen:
+                raise SetupError("keys are loaded before the first client is set up")
+            if variable not in self._keys:
+                value = header_variable(variable, "the key variable", MIN_KEY_CHARS)
+                self._keys[variable] = Secret(value)
+                if value not in self._values:
+                    self._values += (value,)
+            return self._keys[variable]
+
+    def back_client(self, variable: str | None) -> Secret | None:
+        """Freezes the keyring, as a client is set up, and returns the key loaded from
+        `variable`; None for an endpoint that takes no key."""
+        with self._lock:
+            self._frozen = True
+        if variable is None:
+            return None
+        if variable not in self._keys:
+            raise SetupError("an endpoint's key variable was not loaded before the first client "
+                             "was set up")
+        return self._keys[variable]
 
     def holds_key(self, *texts: str) -> bool:
         """Whether one of `texts` holds a loaded key, in any case. A caller raises its error
         itself: an exception raised here would keep the texts in this frame's locals."""
         return any(value.lower() in text.lower() for value in self._values for text in texts)
-
-    def redact(self, text: str) -> str:
-        """`text`, or '***' if it holds a loaded key in any case. For a host, which is shown
-        lower-cased, so a key in it need not match the key's case."""
-        return "***" if self.holds_key(text) else text
 
     def scrub(self, text: str) -> str:
         """`text` with every loaded key replaced by '***'. Two keys can overlap in a text, one
@@ -666,10 +684,9 @@ def _retry_after(value: str | None) -> float | None:
 class Transport:
     """POSTs JSON to one base URL and returns the parsed JSON of a 200 reply."""
 
-    def __init__(self, base: BaseURL, keyring: Keyring, attempts: Attempts,
-                 policy: Policy = Policy(), sleep: Callable[[float], None] = time.sleep):
+    def __init__(self, base: BaseURL, attempts: Attempts, policy: Policy = Policy(),
+                 sleep: Callable[[float], None] = time.sleep):
         self.base = base
-        self._keyring = keyring
         self._attempts = attempts
         self.policy = policy
         self._sleep = sleep
@@ -681,29 +698,18 @@ class Transport:
             _proxy_handler(base), _HTTPHandler(), _HTTPSHandler(context=context), _NoRedirect())
 
     def __repr__(self) -> str:
-        return f"Transport({self.shown_host!r})"
-
-    @property
-    def shown_host(self) -> str:
-        """The host, or '***' once it holds a key, which another client can load after this
-        one is set up."""
-        return self._keyring.redact(self.base.host)
+        return f"Transport({self.base.host!r})"
 
     def post(self, path: str, headers: dict[str, str], body: dict, endpoint: str, model: str,
              key: Secret | None = None) -> object:
         """Send `body` to base URL + `path` with `key` as the bearer token, retrying what may
         be retried."""
         url = self.base.url + path
-        chosen = (endpoint, model, url, *headers.values())
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         headers = {**headers, "Content-Type": "application/json"}
         policy, where = self.policy, self._where
         backoff = 1.0
         for number in range(1, policy.retries + 2):
-            # Another client may have loaded a key since setup, such as one typed here as
-            # the model, so the check runs again before each attempt is logged and sent.
-            if self._keyring.holds_key(*chosen):
-                raise SetupError(KEY_IN_CHOSEN)
             self._attempts.claim(Attempt(endpoint, self.base.host, model, number))
             try:
                 return self._attempt(url, data, headers, key)
@@ -722,7 +728,7 @@ class Transport:
 
     @property
     def _where(self) -> str:
-        return f"POST to {self.shown_host}"
+        return f"POST to {self.base.host}"
 
     def _attempt(self, url: str, data: bytes, headers: dict, key: Secret | None) -> object:
         _current.end = end = time.monotonic() + self.policy.call_deadline

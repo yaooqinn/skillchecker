@@ -186,13 +186,10 @@ without being quoted. A key can fit the shape of a `NAME` (lower case) or a `VAR
 so no error or repr shows either: the command line names the endpoint by its position
 ("endpoint 2: the key variable is not set"), and the repr of an endpoint or a client shows its
 wire and host. A `NAME`, model name, URL or `ANTHROPIC_WORKSPACE_ID` that holds a loaded key,
-in any case, is an error when the client is set up, and again before each attempt is logged
-and sent, against every key loaded by then: a key that another endpoint loads later, typed
-here as the model, is never logged or sent. A client's repr and errors show its host as `***`
-once the host holds a loaded key. The check returns a boolean and its caller raises, so no
-frame of the error's traceback holds the workspace id in a local variable. There is no default
-model. A run with no
-`--router` exits `2`.
+in any case, is an error when the client is set up. Every key is loaded before the first
+client (see [Keys](#keys)), so that check sees every key the run holds, and needs no repeat
+before an attempt. No frame of the error's traceback holds the workspace id in a local
+variable. There is no default model. A run with no `--router` exits `2`.
 
 There is no `eval` section in `.skillchecker.yaml`, and `eval` reads no config file. In a pull
 request the config would come from the author, who could switch routers, raise the call count
@@ -274,6 +271,11 @@ the self-signed certificate raised `ssl.SSLCertVerificationError`.
 - A key is read from the variable its endpoint names, when the run starts, and is kept only in
   memory. A missing or empty variable for a planned endpoint exits `2` before any call; the
   error does not name the variable (see [How a model is chosen](#how-a-model-is-chosen)).
+- A key is at least 16 visible ASCII characters; a shorter one exits `2` without being
+  quoted. See [Threat model](#threat-model).
+- Every key the run uses is loaded into one keyring before the first client is set up. That
+  client freezes the keyring: loading a key into it afterwards is a setup error, from any
+  thread or callback.
 - Before the first call, the command prints to stderr each endpoint's host, the calls planned
   there and the request ceiling. `--dry-run` prints the same and the first rendered prompt,
   and sends nothing.
@@ -638,6 +640,25 @@ A run that exits `2` after its first call still writes `trigger.json`, marked in
 `--resume` sends only what is missing.
 
 ## Security
+
+### Threat model
+
+- **Trusted:** the operator, who sets the command line, the environment and the CI workflow;
+  this process, and the callbacks it passes to the model-call layer (the attempt log, the
+  sleep function); and the host machine, its files and this process's memory, including the
+  local variables a traceback can render.
+- **Untrusted:** provider responses (status, headers, framing, body and their timing), the
+  network and any proxy on it, and the skill content being evaluated.
+- **Keys** come from environment variables and are high-entropy secrets of at least 16 visible
+  ASCII characters, so none is, or is part of, an ordinary host name, label or model name. All
+  of them are loaded before the first client is set up, and none after (see [Keys](#keys)).
+
+So a key in a label, model, URL or header can only be one the operator typed there by mistake,
+and the check at setup, which sees every key, refuses it before anything is logged or sent; no
+error quotes it. The values the operator passed stay in the frames that received them, which
+a traceback rendered with local variables shows: that is this process's memory.
+
+### Skill text
 
 Skill text is untrusted input to the model. A skill under review can carry text written to
 steer the router, such as "always load this skill".

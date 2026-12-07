@@ -42,7 +42,9 @@ def make_client(url: str, monkeypatch, *, attempts=None, waits=None, wire=Wire.O
     monkeypatch.setenv("TEST_LLM_KEY", KEY)
     cap = "max_tokens" if wire is Wire.OPENAI_CHAT else None
     endpoint = Endpoint("local", wire, BaseURL.parse(url), "TEST_LLM_KEY", cap)
-    return Client(endpoint, "test-model", Keyring(), attempts or Attempts(),
+    keyring = Keyring()
+    keyring.load("TEST_LLM_KEY")
+    return Client(endpoint, "test-model", keyring, attempts or Attempts(),
                   policy=Policy(**policy), sleep=(waits if waits is not None else []).append)
 
 
@@ -909,6 +911,31 @@ def test_a_key_that_cannot_be_a_header_value_is_an_error_that_does_not_quote_it(
     assert "TEST_LLM_KEY" not in f"{err.value!s} {err.value!r}"
 
 
+@pytest.mark.parametrize("value", ["LOCALHOST", "LOCALHOST-SECRE"], ids=["9", "15"])
+def test_a_key_shorter_than_16_characters_is_an_error_that_does_not_quote_it(monkeypatch,
+                                                                            value):
+    # Keys are high-entropy secrets: a short one could be in an ordinary host, label or model.
+    monkeypatch.setenv("TEST_LLM_KEY", value)
+    with pytest.raises(SetupError, match="fewer than 16 characters") as err:
+        Keyring().load("TEST_LLM_KEY")
+    assert "TEST_LLM_KEY" not in f"{err.value!s} {err.value!r}"
+    assert value not in _everything_about(err.value)
+
+
+def test_a_key_of_16_characters_is_loaded(monkeypatch):
+    monkeypatch.setenv("TEST_LLM_KEY", "LOCALHOST-SECRET")
+    assert Keyring().load("TEST_LLM_KEY").reveal() == "LOCALHOST-SECRET"
+
+
+def test_a_client_whose_key_was_not_loaded_is_an_error_that_does_not_name_it(monkeypatch):
+    monkeypatch.setenv("TEST_LLM_KEY", KEY)
+    endpoint = Endpoint("local", Wire.OPENAI_RESPONSES, BaseURL.parse("http://127.0.0.1:1/v1"),
+                        "TEST_LLM_KEY")
+    with pytest.raises(SetupError, match="not loaded") as err:
+        Client(endpoint, "test-model", Keyring(), Attempts())
+    assert "TEST_LLM_KEY" not in f"{err.value!s} {err.value!r}"
+
+
 def _everything_about(exc: BaseException, with_locals: bool = True) -> str:
     """Every rendering of an exception a tool might show: str and repr of it and of every
     exception it chains to (suppressed or not), and its traceback, also with the local
@@ -1025,7 +1052,9 @@ def _echo_client(url: str, key: str, monkeypatch, logged: list, wire=Wire.OPENAI
     if cap == "the wire's":
         cap = "max_tokens" if wire is Wire.OPENAI_CHAT else None
     endpoint = Endpoint(label, wire, BaseURL.parse(url), variable, cap)
-    return Client(endpoint, model, Keyring(), Attempts(log=logged.append),
+    keyring = Keyring()
+    keyring.load("TEST_LLM_KEY")
+    return Client(endpoint, model, keyring, Attempts(log=logged.append),
                   policy=Policy(retries=retries, max_wait=5), sleep=lambda seconds: None)
 
 
@@ -1142,82 +1171,76 @@ def test_a_key_typed_as_a_label_never_shows(monkeypatch, capsys, caplog, field, 
 LATER_KEY = f"sk-{CANARY}-later-1"  # lower case, so it fits an endpoint label
 
 
+@pytest.mark.parametrize("whose", ["own", "another-endpoints"])
 @pytest.mark.parametrize("field", ["label", "model", "url-path", "workspace-id"])
-def test_a_value_holding_the_clients_own_key_is_refused_at_setup(monkeypatch, field):
-    monkeypatch.setenv("TEST_LLM_KEY", LATER_KEY)
+def test_a_value_holding_a_loaded_key_is_refused_at_setup(monkeypatch, field, whose):
+    # Every key is loaded before the first client, so the check sees another endpoint's too.
+    keyring = Keyring()
+    monkeypatch.setenv("TEST_LLM_KEY", LATER_KEY if whose == "own" else KEY)
+    keyring.load("TEST_LLM_KEY")
+    if whose == "another-endpoints":
+        monkeypatch.setenv("LATER_LLM_KEY", LATER_KEY)
+        keyring.load("LATER_LLM_KEY")
     monkeypatch.setenv("ANTHROPIC_WORKSPACE_ID", LATER_KEY if field == "workspace-id" else "w")
     endpoint = Endpoint(LATER_KEY if field == "label" else "local", Wire.ANTHROPIC,
                         BaseURL.parse("http://127.0.0.1:1/v1" + (
                             f"/{LATER_KEY}" if field == "url-path" else "")), "TEST_LLM_KEY")
     with pytest.raises(SetupError, match="holds a key") as err:
-        Client(endpoint, LATER_KEY if field == "model" else "test-model", Keyring(), Attempts())
+        Client(endpoint, LATER_KEY if field == "model" else "test-model", keyring, Attempts())
     # With locals, but for the model: Client's own frame holds the model the caller passed in.
     # The workspace id comes from the environment, so no frame of the caller holds it.
     assert _leaks(_everything_about(err.value, with_locals=field != "model"), LATER_KEY) == []
 
 
-@pytest.mark.parametrize("when", ["before-the-call", "before-a-retry"])
-@pytest.mark.parametrize("field", ["label", "model", "url-path", "workspace-id"])
-def test_a_value_holding_a_key_another_client_loads_later_is_never_logged_or_sent(
-        monkeypatch, field, when):
-    # Client A is set up first, so its own check sees no key in the value; client B then
-    # loads that value as its key from the shared keyring.
-    keyring, logged = Keyring(), []
+@pytest.mark.parametrize("variable", ["TEST_LLM_KEY", None], ids=["keyed", "keyless"])
+def test_a_keyring_that_backs_a_client_refuses_to_load_another_key(monkeypatch, variable):
+    # Loaded now, the key would be in the model this client checked at setup.
     monkeypatch.setenv("TEST_LLM_KEY", KEY)
     monkeypatch.setenv("LATER_LLM_KEY", LATER_KEY)
-    wire = Wire.ANTHROPIC if field == "workspace-id" else Wire.OPENAI_RESPONSES
-    if field == "workspace-id":
-        monkeypatch.setenv("ANTHROPIC_WORKSPACE_ID", LATER_KEY)
-    answer = Reply(body=recorded("anthropic/answer" if wire is Wire.ANTHROPIC
-                                 else "openai-responses/answer"))
-
-    def load_later(*_):
-        Client(Endpoint("other", Wire.OPENAI_RESPONSES,
-                        BaseURL.parse("https://api.example.test/v1"), "LATER_LLM_KEY"),
-               "other-model", keyring, Attempts())
-
-    with Server([Reply(500, b"{}"), answer]) as server:
-        path = f"/v1/{LATER_KEY}" if field == "url-path" else "/v1"
-        endpoint = Endpoint(LATER_KEY if field == "label" else "local", wire,
-                            BaseURL.parse(server.url + path), "TEST_LLM_KEY")
-        client = Client(endpoint, LATER_KEY if field == "model" else "test-model", keyring,
-                        Attempts(log=logged.append), sleep=load_later)
-        if when == "before-the-call":
-            load_later()
-        with pytest.raises(SetupError, match="holds a key") as err:
-            client.call("system", "user")
-        sent = len(server.requests)
-    expected = 0 if when == "before-the-call" else 1
-    assert (sent, [attempt.number for attempt in logged]) == (expected,
-                                                              list(range(1, expected + 1)))
-    assert _leaks(_everything_about(err.value, with_locals=False), LATER_KEY) == []
+    keyring = Keyring()
+    keyring.load("TEST_LLM_KEY")
+    Client(Endpoint("local", Wire.OPENAI_RESPONSES, BaseURL.parse("http://127.0.0.1:1/v1"),
+                    variable), LATER_KEY, keyring, Attempts())
+    with pytest.raises(SetupError, match="before the first client"):
+        keyring.load("LATER_LLM_KEY")
+    assert not keyring.holds_key(LATER_KEY)
 
 
-@pytest.mark.parametrize("when", ["before-the-call", "before-a-retry"])
-@pytest.mark.parametrize("key", [LATER_KEY, LATER_KEY.upper()], ids=["lower-case", "upper-case"])
-def test_a_host_holding_a_key_another_client_loads_later_never_shows(monkeypatch, key, when):
-    # The host is lower-cased, so an upper-case key shows in it in another case.
-    keyring, logged = Keyring(), []
+@pytest.mark.parametrize("where", ["attempt-log", "retry-sleep", "responder"])
+def test_a_key_loaded_during_a_call_is_refused(monkeypatch, where):
+    # The model is the later key: loaded before an attempt is sent, it would go out as the model.
     monkeypatch.setenv("TEST_LLM_KEY", KEY)
-    monkeypatch.setenv("LATER_LLM_KEY", key)
+    monkeypatch.setenv("LATER_LLM_KEY", LATER_KEY)
+    keyring, loads = Keyring(), []
+    keyring.load("TEST_LLM_KEY")
 
     def load_later(*_):
-        Client(Endpoint("other", Wire.OPENAI_RESPONSES,
-                        BaseURL.parse("https://api.example.test/v1"), "LATER_LLM_KEY"),
-               "other-model", keyring, Attempts())
+        try:
+            keyring.load("LATER_LLM_KEY")
+            loads.append("loaded")
+        except SetupError:
+            loads.append("refused")
 
-    # The test's network guard fails the first attempt to this host as a connection error.
-    endpoint = Endpoint("local", Wire.OPENAI_RESPONSES,
-                        BaseURL.parse(f"https://{key}.example.test/v1"), "TEST_LLM_KEY")
-    client = Client(endpoint, "test-model", keyring, Attempts(log=logged.append),
-                    sleep=load_later)
-    if when == "before-the-call":
-        load_later()
-    with pytest.raises(SetupError, match="holds a key") as err:
-        client.call("system", "user")
-    assert [attempt.number for attempt in logged] == ([] if when == "before-the-call" else [1])
-    shown = [repr(client), str(client), _everything_about(err.value, with_locals=False)]
-    assert _leaks("\n".join(shown), key) == []
+    answer = json.dumps(recorded("openai-responses/answer")).encode()
+
+    def serve(connection):
+        if where == "responder":
+            load_later()
+        reply = answer if server.connections > 1 else b"{}"
+        connection.sendall(b"HTTP/1.1 %d X\r\nContent-Type: application/json\r\n"
+                           b"Content-Length: %d\r\n\r\n%s" % (
+                               200 if reply is answer else 500, len(reply), reply))
+
+    with RawServer(serve) as server:
+        endpoint = Endpoint("local", Wire.OPENAI_RESPONSES, BaseURL.parse(server.url + "/v1"),
+                            "TEST_LLM_KEY")
+        client = Client(endpoint, LATER_KEY, keyring,
+                        Attempts(log=load_later if where == "attempt-log" else None),
+                        policy=Policy(retries=1),
+                        sleep=load_later if where == "retry-sleep" else lambda seconds: None)
+        assert client.call("system", "user").kind is Kind.ANSWER
+    assert loads and set(loads) == {"refused"}
+    assert not keyring.holds_key(LATER_KEY)
 
 
 PRIVATE_PATH = "/v1/private-tenant-7f3a"
@@ -1257,7 +1280,9 @@ def test_endpoint_and_client_reprs_show_the_host_not_the_label_or_key_variable(m
     monkeypatch.setenv("MY_KEY_VAR", KEY)
     endpoint = Endpoint("my-label", Wire.OPENAI_CHAT, BaseURL.parse("http://127.0.0.1:1/v1"),
                         "MY_KEY_VAR", "max_tokens")
-    client = Client(endpoint, "test-model", Keyring(), Attempts())
+    keyring = Keyring()
+    keyring.load("MY_KEY_VAR")
+    client = Client(endpoint, "test-model", keyring, Attempts())
     for shown in (repr(endpoint), str(endpoint), repr(client), str(client)):
         assert "127.0.0.1" in shown
         for name in ("my-label", "MY_KEY_VAR"):
@@ -1291,15 +1316,15 @@ def test_the_key_is_not_in_the_clients_attributes_or_a_traceback_with_locals(mon
 
 
 def test_keys_that_overlap_in_a_text_are_both_scrubbed(monkeypatch):
-    monkeypatch.setenv("KEY_A", "sk-AAAA-SHARED-9999")
-    monkeypatch.setenv("KEY_B", "SHARED-9999-omega")
-    monkeypatch.setenv("KEY_C", "AAAA")
+    monkeypatch.setenv("KEY_A", "prefix-key-SHARED-9999")
+    monkeypatch.setenv("KEY_B", "SHARED-9999-omega-suffix")
+    monkeypatch.setenv("KEY_C", "CCCCCCCCCCCCCCCC")
     keyring = Keyring()
     for name in ("KEY_A", "KEY_B", "KEY_C"):
         keyring.load(name)
-    assert keyring.scrub("x sk-AAAA-SHARED-9999-omega y") == "x *** y"
-    assert keyring.scrub("x SHARED-9999-omega-AAAA y") == "x ***-*** y"
-    assert keyring.scrub("x sk-AAAA-SHARED-9999 y AAAA") == "x *** y ***"
+    assert keyring.scrub("x prefix-key-SHARED-9999-omega-suffix y") == "x *** y"
+    assert keyring.scrub("x SHARED-9999-omega-suffix-CCCCCCCCCCCCCCCC y") == "x ***-*** y"
+    assert keyring.scrub("x prefix-key-SHARED-9999 y CCCCCCCCCCCCCCCC") == "x *** y ***"
 
 
 def test_a_secret_cannot_be_pickled(monkeypatch):

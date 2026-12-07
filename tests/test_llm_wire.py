@@ -21,7 +21,9 @@ def make_client(server: Server, wire: Wire, monkeypatch, *, cap=None, key_var="T
     monkeypatch.setenv("TEST_LLM_KEY", KEY)
     endpoint = Endpoint("local", wire, BaseURL.parse(server.url + "/v1"), key_var,
                         cap or CAP[wire])
-    return Client(endpoint, "test-model", Keyring(), attempts or Attempts(),
+    keyring = Keyring()
+    keyring.load("TEST_LLM_KEY")
+    return Client(endpoint, "test-model", keyring, attempts or Attempts(),
                   policy=Policy(retries=retries), max_output_tokens=max_output_tokens,
                   sleep=(waits if waits is not None else []).append)
 
