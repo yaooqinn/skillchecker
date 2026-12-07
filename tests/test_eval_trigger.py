@@ -314,6 +314,8 @@ def test_arms_with_different_skills_exit_2(world, capsys):
     (SHOULD + NONE + [{"id": "", "text": "t", "expected": []}], "id"),
     (SHOULD + NONE + [{"id": "x", "text": 3, "expected": []}], "text"),
     (SHOULD + NONE + [["not", "an", "object"]], "object"),
+    (SHOULD + NONE + [{"id": "x", "text": "\ud800", "expected": []}], "UTF-8"),
+    ([{"id": "\udfff", "text": "t", "expected": ["deploy"]}] + SHOULD + NONE, "UTF-8"),
 ])
 def test_a_bad_request_file_exits_2_with_zero_calls(world, capsys, items, problem):
     world.requests.write_text(rows(items), encoding="utf-8")

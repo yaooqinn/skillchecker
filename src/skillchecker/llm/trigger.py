@@ -270,6 +270,10 @@ def _parse_requests(data: bytes) -> list[Request]:
             raise TriggerError(f"{where}: not JSON") from None
         if not isinstance(row, dict):
             raise TriggerError(f"{where}: not a JSON object")
+        try:  # a \ud800 escape decodes to a lone surrogate, which no request can carry
+            json.dumps(row, ensure_ascii=False).encode("utf-8")
+        except UnicodeEncodeError:
+            raise TriggerError(f"{where}: a string is not encodable as UTF-8") from None
         if set(row) - _REQUEST_FIELDS:
             raise TriggerError(f"{where}: unknown field; a row holds id, text, expected and group")
         expected, group = row.get("expected"), row.get("group")
