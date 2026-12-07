@@ -3,11 +3,13 @@ import os
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Callable, TypeVar
 
 from .transport import (Attempts, BaseURL, Keyring, LLMError, Policy, SetupError, Transport,
                         check_variable_name, header_variable)
 from .wire import ANTHROPIC_VERSION, CAP_FIELDS, PATHS, Outcome, Wire, read_reply, request_body
+
+T = TypeVar("T")
 
 DEFAULT_MAX_OUTPUT_TOKENS = 8192
 
@@ -82,24 +84,28 @@ class Client:
         auth = ("Authorization",) if self._key is not None else ()
         return tuple(sorted({"Content-Type", *auth, *self._headers}))
 
-    def call(self, system: str, user: str) -> Outcome:
-        """One call: an Outcome, or ProtocolError, TransportError or RequestCeiling. The
-        Outcome holds the reply as received; see the transport module on scrubbing."""
-        body = request_body(self.endpoint.wire, self.model, system, user, self.endpoint.cap,
+    def body(self, system: str, user: str) -> dict:
+        """The request body of a call."""
+        return request_body(self.endpoint.wire, self.model, system, user, self.endpoint.cap,
                             self.max_output_tokens)
-        result = self._send(body)
+
+    def call(self, system: str, user: str, parse: Callable[[str], T | None]) -> Outcome[T]:
+        """One call, whose answer text `parse` reads: an Outcome, or ProtocolError,
+        TransportError or RequestCeiling. The Outcome holds the reply as received; see the
+        transport module on scrubbing."""
+        result = self._send(self.body(system, user), parse)
         if isinstance(result, LLMError):
             raise result
         return result
 
-    def _send(self, body: dict) -> Outcome | LLMError:
+    def _send(self, body: dict, parse: Callable[[str], T | None]) -> Outcome[T] | LLMError:
         """The outcome, or the error to raise. The error is rebuilt here and raised by the
         caller, outside the except block, so neither its chain nor a traceback's local
         variables reach the transport's or the parser's frames, which hold the reply."""
         try:
             return read_reply(self.endpoint.wire, self._transport.post(
                 PATHS[self.endpoint.wire], self._headers, body, self.endpoint.name, self.model,
-                self._key))
+                self._key), parse)
         except LLMError as exc:
             # No message holds text the server chose; scrubbing is a second defence.
             return type(exc)(self._keyring.clean(exc))

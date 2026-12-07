@@ -30,7 +30,7 @@ def make_client(server: Server, wire: Wire, monkeypatch, *, cap=None, key_var="T
 
 def call_with(wire: Wire, reply: Reply, monkeypatch, **kwargs):
     with Server([reply]) as server:
-        outcome = make_client(server, wire, monkeypatch, **kwargs).call(SYSTEM, USER)
+        outcome = make_client(server, wire, monkeypatch, **kwargs).call(SYSTEM, USER, parse_skills)
     return outcome, server.requests
 
 
@@ -132,7 +132,7 @@ def test_an_answer_is_parsed_with_usage_and_the_returned_model(monkeypatch, fixt
     wire = Wire(fixture.split("/")[0])
     outcome, requests = call_with(wire, Reply(body=recorded(fixture)), monkeypatch)
     assert outcome.kind is Kind.ANSWER
-    assert outcome.skills == ("release-notes",)
+    assert outcome.value == ("release-notes",)
     assert outcome.text == '{"skills": ["release-notes"]}'
     assert (outcome.model, outcome.usage) == (model, usage)
     assert len(requests) == 1
@@ -174,7 +174,7 @@ def test_a_truncated_reply_is_never_parsed_even_when_it_is_valid_json(monkeypatc
     outcome, requests = call_with(Wire(fixture.split("/")[0]), Reply(body=recorded(fixture)),
                                   monkeypatch)
     assert outcome.kind is Kind.TRUNCATED
-    assert outcome.skills is None
+    assert outcome.value is None
     assert len(requests) == 1  # not retried
 
 
@@ -191,7 +191,7 @@ def test_a_refusal_is_its_own_outcome(monkeypatch, fixture, text):
                                   monkeypatch)
     assert outcome.kind is Kind.REFUSAL
     assert outcome.text == text  # the text that is stored
-    assert outcome.skills is None
+    assert outcome.value is None
     assert len(requests) == 1
 
 
@@ -202,7 +202,7 @@ def test_a_responses_commentary_message_is_not_part_of_the_answer(monkeypatch):
         {"type": "refusal", "refusal": "Not this one."}]}
     envelope["output"].insert(1, commentary)
     outcome, _ = call_with(Wire.OPENAI_RESPONSES, Reply(body=envelope), monkeypatch)
-    assert (outcome.kind, outcome.skills) == (Kind.ANSWER, ("release-notes",))
+    assert (outcome.kind, outcome.value) == (Kind.ANSWER, ("release-notes",))
 
 
 @pytest.mark.parametrize("phase", ["final_answer", None, "absent"])
@@ -211,21 +211,21 @@ def test_a_responses_answer_message_phase_is_final_answer_null_or_absent(monkeyp
     if phase != "absent":
         envelope["output"][1]["phase"] = phase
     outcome, _ = call_with(Wire.OPENAI_RESPONSES, Reply(body=envelope), monkeypatch)
-    assert (outcome.kind, outcome.skills) == (Kind.ANSWER, ("release-notes",))
+    assert (outcome.kind, outcome.value) == (Kind.ANSWER, ("release-notes",))
 
 
 def test_an_anthropic_reply_without_a_type_is_read(monkeypatch):
     envelope = recorded("anthropic/answer")
     del envelope["type"]
     outcome, _ = call_with(Wire.ANTHROPIC, Reply(body=envelope), monkeypatch)
-    assert (outcome.kind, outcome.skills) == (Kind.ANSWER, ("release-notes",))
+    assert (outcome.kind, outcome.value) == (Kind.ANSWER, ("release-notes",))
 
 
 def test_anthropic_thinking_and_redacted_thinking_blocks_are_skipped(monkeypatch):
     envelope = recorded("anthropic/answer")
     envelope["content"].insert(1, {"type": "redacted_thinking", "data": "EmwKAhgBEgy3va3pzix"})
     outcome, _ = call_with(Wire.ANTHROPIC, Reply(body=envelope), monkeypatch)
-    assert (outcome.kind, outcome.skills) == (Kind.ANSWER, ("release-notes",))
+    assert (outcome.kind, outcome.value) == (Kind.ANSWER, ("release-notes",))
 
 
 def test_a_filtered_responses_reply_keeps_its_refusal_text(monkeypatch):
@@ -246,7 +246,7 @@ def test_an_empty_chat_refusal_is_still_a_refusal(monkeypatch):
     envelope = recorded("openai-chat/answer")
     envelope["choices"][0]["message"]["refusal"] = ""  # set, though empty: not null
     outcome, _ = call_with(Wire.OPENAI_CHAT, Reply(body=envelope), monkeypatch)
-    assert (outcome.kind, outcome.text, outcome.skills) == (Kind.REFUSAL, "", None)
+    assert (outcome.kind, outcome.text, outcome.value) == (Kind.REFUSAL, "", None)
 
 
 @pytest.mark.parametrize("field", [None, []], ids=["null", "empty-list"])
@@ -270,7 +270,7 @@ def test_a_reply_text_that_does_not_parse_is_a_no_answer(monkeypatch):
     envelope["choices"][0]["message"]["content"] = 'Sure! {"skills": ["release-notes"]}'
     outcome, _ = call_with(Wire.OPENAI_CHAT, Reply(body=envelope), monkeypatch)
     assert outcome.kind is Kind.PARSE
-    assert outcome.skills is None
+    assert outcome.value is None
     assert outcome.text == 'Sure! {"skills": ["release-notes"]}'
 
 
@@ -318,7 +318,7 @@ def test_a_status_outside_the_outcome_table_is_a_protocol_error(monkeypatch, fix
     with Server([Reply(body=recorded(fixture))] * 4) as server:
         client = make_client(server, Wire(fixture.split("/")[0]), monkeypatch)
         with pytest.raises(ProtocolError):
-            client.call(SYSTEM, USER)
+            client.call(SYSTEM, USER, parse_skills)
     assert len(server.requests) == 1
 
 
@@ -348,7 +348,7 @@ def test_a_200_that_is_not_json_is_a_protocol_error(monkeypatch, reply):
     with Server([reply] * 4) as server:
         client = make_client(server, Wire.OPENAI_RESPONSES, monkeypatch)
         with pytest.raises(ProtocolError):
-            client.call(SYSTEM, USER)
+            client.call(SYSTEM, USER, parse_skills)
     assert len(server.requests) == 1
 
 
@@ -488,7 +488,7 @@ def _set(target: dict, fields: dict) -> None:
 def test_json_that_is_not_the_providers_envelope_is_a_protocol_error(monkeypatch, wire, body):
     with Server([Reply(body=body)]) as server:
         with pytest.raises(ProtocolError):
-            make_client(server, wire, monkeypatch).call(SYSTEM, USER)
+            make_client(server, wire, monkeypatch).call(SYSTEM, USER, parse_skills)
 
 
 def test_usage_set_to_null_is_unknown(monkeypatch):
@@ -501,11 +501,11 @@ def test_usage_set_to_null_is_unknown(monkeypatch):
 
 def test_the_fake_provider_answers_from_its_fixture_through_the_wire_parser():
     fake = FakeClient(Wire.ANTHROPIC, {(SYSTEM, USER): recorded("anthropic/answer")})
-    outcome = fake.call(SYSTEM, USER)
-    assert (outcome.kind, outcome.skills) == (Kind.ANSWER, ("release-notes",))
+    outcome = fake.call(SYSTEM, USER, parse_skills)
+    assert (outcome.kind, outcome.value) == (Kind.ANSWER, ("release-notes",))
 
 
 def test_the_fake_provider_fails_on_a_request_its_fixture_does_not_hold():
     fake = FakeClient(Wire.ANTHROPIC, {(SYSTEM, USER): recorded("anthropic/answer")})
     with pytest.raises(pytest.fail.Exception, match="no reply"):
-        fake.call(SYSTEM, "another request")
+        fake.call(SYSTEM, "another request", parse_skills)

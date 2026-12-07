@@ -30,7 +30,7 @@ from .hermes_index import (HermesIndexError, HermesSource, quarantined, read_ski
                            snapshot)
 from .transport import (Attempt, Attempts, BaseURL, Keyring, LLMError, Policy, ProtocolError,
                         SetupError, TransportError)
-from .wire import Kind, Outcome, Wire, request_body
+from .wire import Kind, Outcome, Wire, parse_skills, request_body
 
 FORMAT = 1
 ARMS = ("baseline", "candidate")
@@ -643,7 +643,7 @@ def _record(outcome: Outcome) -> dict:
     """The stored call, as the reply gave it; it is scored as stored (see RunFiles.store)."""
     usage = outcome.usage
     return {"outcome": outcome.kind.value, "text": outcome.text,
-            "skills": None if outcome.skills is None else list(outcome.skills),
+            "skills": None if outcome.value is None else list(outcome.value),
             "usage": {"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens},
             "model": outcome.model}
 
@@ -663,7 +663,7 @@ def _send(calls: list[Call], clients: dict[str, Client], system: dict[str, str],
         try:
             files.log(call, request_body(router.endpoint.wire, router.model, *prompt,
                                          router.endpoint.cap, max_output_tokens))
-            files.store(call, _record(clients[router.ref].call(*prompt)))
+            files.store(call, _record(clients[router.ref].call(*prompt, parse_skills)))
         except (LLMError, OSError) as exc:
             with lock:
                 errors.append((call, exc))

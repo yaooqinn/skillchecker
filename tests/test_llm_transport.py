@@ -24,7 +24,7 @@ from skillchecker.llm.client import Client, Endpoint
 from skillchecker.llm.transport import (Attempts, BaseURL, Keyring, LLMError, Policy,
                                         ProtocolError, RequestCeiling, Secret, SetupError,
                                         TransportError)
-from skillchecker.llm.wire import Kind, Wire
+from skillchecker.llm.wire import Kind, Wire, parse_skills
 
 KEY = "sk-test-key-0123456789abcdef"
 ANSWER = Reply(body=recorded("openai-responses/answer"))
@@ -50,7 +50,7 @@ def make_client(url: str, monkeypatch, *, attempts=None, waits=None, wire=Wire.O
 
 
 def call(url: str, monkeypatch, **kwargs):
-    return make_client(url, monkeypatch, **kwargs).call("system", "user")
+    return make_client(url, monkeypatch, **kwargs).call("system", "user", parse_skills)
 
 
 # Endpoint URLs
@@ -216,7 +216,7 @@ def test_a_key_in_the_endpoint_host_in_any_case_is_refused_before_any_connection
         monkeypatch.setenv("HTTPS_PROXY", proxy.url)
         with pytest.raises(SetupError, match="holds a key") as err:
             client = _echo_client(f"https://{key}.example.test/v1", key, monkeypatch, [])
-            client.call("system", "user")
+            client.call("system", "user", parse_skills)
     assert proxy.requests == []
     assert _leaks(_everything_about(err.value, with_locals=False), key) == []
 
@@ -853,7 +853,7 @@ def test_the_call_deadline_bounds_an_upload_or_a_handshake_after_a_slow_connect(
         _slow_connect(monkeypatch, 1.5)
         started = time.monotonic()
         with pytest.raises(TransportError, match="deadline"):
-            client.call("x" * (32 * 1024 * 1024), "user")
+            client.call("x" * (32 * 1024 * 1024), "user", parse_skills)
         elapsed = time.monotonic() - started
     assert elapsed < 2.8  # the deadline, and not 1.5 seconds of connect plus a fresh 2
 
@@ -929,9 +929,9 @@ def test_the_request_ceiling_counts_retries_and_stops_sending(monkeypatch):
     attempts = Attempts(limit=3)
     with Server([Reply(500, b"{}")] * 2 + [ANSWER] * 3) as server:
         client = make_client(server.url + "/v1", monkeypatch, attempts=attempts)
-        assert client.call("system", "user").kind is Kind.ANSWER  # 3 attempts
+        assert client.call("system", "user", parse_skills).kind is Kind.ANSWER  # 3 attempts
         with pytest.raises(RequestCeiling):
-            client.call("system", "user")
+            client.call("system", "user", parse_skills)
     assert len(server.requests) == attempts.sent == 3
 
 
@@ -1130,7 +1130,7 @@ def _shown(client, logged, result, capsys, caplog, with_locals=True) -> str:
 
 def _run(client: Client):
     try:
-        return client.call("system", "user")
+        return client.call("system", "user", parse_skills)
     except LLMError as exc:
         return exc
 
@@ -1291,7 +1291,7 @@ def test_a_key_loaded_during_a_call_is_refused(monkeypatch, where):
                         Attempts(log=load_later if where == "attempt-log" else None),
                         policy=Policy(retries=1),
                         sleep=load_later if where == "retry-sleep" else lambda seconds: None)
-        assert client.call("system", "user").kind is Kind.ANSWER
+        assert client.call("system", "user", parse_skills).kind is Kind.ANSWER
     assert loads and set(loads) == {"refused"}
     assert not keyring.holds_key(LATER_KEY)
 
@@ -1311,7 +1311,7 @@ def test_errors_and_reprs_name_the_host_not_the_url_path(monkeypatch, replies, r
     with Server(replies) as server:
         client = make_client(server.url + PRIVATE_PATH, monkeypatch, retries=retries)
         with pytest.raises(LLMError) as err:
-            client.call("system", "user")
+            client.call("system", "user", parse_skills)
     # Without locals: the caller's own frames hold the URL it passed in.
     text = _everything_about(err.value, with_locals=False)
     assert "private-tenant" not in text
@@ -1353,7 +1353,7 @@ def test_outcome_and_attempt_reprs_show_lengths_not_reply_text_or_labels(monkeyp
         for raw in (KEY, "release-notes", "test-model", "local"):
             assert raw not in shown
     # The raw values stay readable for scoring and for a writer that scrubs them.
-    assert (outcome.skills, outcome.model) == (("release-notes",), KEY)
+    assert (outcome.value, outcome.model) == (("release-notes",), KEY)
     assert (attempt.endpoint, attempt.model, attempt.number) == ("local", "test-model", 1)
 
 
@@ -1364,7 +1364,7 @@ def test_the_key_is_not_in_the_clients_attributes_or_a_traceback_with_locals(mon
     client = make_client(f"http://127.0.0.1:{port}/v1", monkeypatch, retries=0)
     assert KEY not in repr(vars(client))
     with pytest.raises(TransportError) as err:
-        client.call("system", "user")
+        client.call("system", "user", parse_skills)
     assert KEY not in _everything_about(err.value)
 
 
