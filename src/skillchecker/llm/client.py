@@ -2,7 +2,7 @@
 import os
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable
 
 from .transport import (Attempts, BaseURL, Keyring, LLMError, Policy, SetupError, Transport,
@@ -11,29 +11,30 @@ from .wire import ANTHROPIC_VERSION, CAP_FIELDS, PATHS, Outcome, Wire, read_repl
 
 DEFAULT_MAX_OUTPUT_TOKENS = 8192
 
-# A label is shown in errors, reprs and attempt records, so it holds nothing to escape.
+# A label goes into attempt records, so it holds nothing to escape.
 _LABEL = re.compile(r"[a-z0-9-]{1,32}", re.ASCII)
 
 
 @dataclass(frozen=True)
 class Endpoint:
-    name: str  # the label, such as openai
+    """No error or repr shows the label or the key variable's name: a key typed into either by
+    mistake can have its shape."""
+    name: str = field(repr=False)  # the label, such as openai
     wire: Wire
     base_url: BaseURL
-    key_variable: str | None  # None: the endpoint takes no key
+    key_variable: str | None = field(repr=False)  # None: the endpoint takes no key
     cap_field: str | None = None  # declared for openai-chat only; the other wires have one
 
     def __post_init__(self):
         if not _LABEL.fullmatch(self.name):
-            # Not quoted: a mistyped label can be a key.
             raise SetupError("an endpoint label is 1 to 32 of a-z, 0-9 and '-'")
         if self.key_variable is not None:
             check_variable_name(self.key_variable)
         if self.wire is not Wire.OPENAI_CHAT:
             if self.cap_field is not None:
-                raise SetupError(f"endpoint {self.name}: {self.wire.value} takes no cap field")
+                raise SetupError(f"an {self.wire.value} endpoint takes no cap field")
         elif self.cap_field not in CAP_FIELDS[Wire.OPENAI_CHAT]:
-            raise SetupError(f"endpoint {self.name}: openai-chat needs a cap field, one of "
+            raise SetupError(f"an openai-chat endpoint needs a cap field, one of "
                              f"{', '.join(CAP_FIELDS[Wire.OPENAI_CHAT])}")
 
     @property
@@ -55,22 +56,22 @@ class Client:
         self.max_output_tokens = max_output_tokens
         self._keyring = keyring
         self._key = None if endpoint.key_variable is None else keyring.load(endpoint.key_variable)
-        # These go into attempt records and reprs as they are.
-        if any(keyring.scrub(text) != text for text in (endpoint.name, model,
-                                                         endpoint.base_url.host)):
-            raise SetupError("an endpoint label, model name or host holds a key")
         self._headers = {}
         if endpoint.wire is Wire.ANTHROPIC:
             self._headers["anthropic-version"] = ANTHROPIC_VERSION
             if "ANTHROPIC_WORKSPACE_ID" in os.environ:
                 self._headers["anthropic-workspace-id"] = header_variable(
-                    "ANTHROPIC_WORKSPACE_ID")
+                    "ANTHROPIC_WORKSPACE_ID", "environment variable ANTHROPIC_WORKSPACE_ID")
+        # These go into the request and attempt records, and the host into errors and the
+        # proxy's CONNECT, as they are; the URL is checked in the one form that is sent. The
+        # transport checks them again before each attempt, for keys loaded since.
+        keyring.refuse_keys_in(endpoint.name, model, endpoint.base_url.url,
+                               *self._headers.values())
         self._transport = Transport(endpoint.base_url, keyring, attempts, policy, sleep)
 
     def __repr__(self) -> str:
-        # The host only: the URL's path can be private.
-        return (f"Client({self.endpoint.name}={self.endpoint.wire.value},"
-                f"{self.endpoint.base_url.host})")
+        # The host only: the URL's path can be private, and the label can be a key.
+        return f"Client({self.endpoint.wire.value},{self.endpoint.base_url.host})"
 
     def call(self, system: str, user: str) -> Outcome:
         """One call: an Outcome, or ProtocolError, TransportError or RequestCeiling. The

@@ -1,5 +1,5 @@
 """Local stand-ins for model providers: an HTTP(S) server on 127.0.0.1 that records each
-request and plays scripted replies, a CONNECT proxy that refuses every tunnel, and test
+request and plays scripted replies, CONNECT proxies that refuse or open every tunnel, and test
 certificates made with the openssl command."""
 import http.server
 import json
@@ -211,6 +211,58 @@ class RefusingProxy:
         self.httpd.server_close()
 
 
+class TunnelProxy:
+    """An HTTP proxy that records each CONNECT request, answers it with `status` and then
+    relays bytes to 127.0.0.1:`port`, whatever host the request names."""
+
+    def __init__(self, status: int, port: int):
+        self.requests: list[Request] = []
+        proxy = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_CONNECT(self):
+                proxy.requests.append(Request(
+                    self.command, self.path, {k.lower(): v for k, v in self.headers.items()},
+                    b""))
+                self.send_response(status)
+                self.end_headers()
+                with socket.create_connection(("127.0.0.1", port)) as upstream:
+                    back = threading.Thread(target=_pipe, args=(upstream, self.connection),
+                                            daemon=True)
+                    back.start()
+                    _pipe(self.connection, upstream)
+                    back.join(10)
+                self.close_connection = True
+
+            def log_message(self, *args):
+                pass
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.httpd.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+
+    def __enter__(self):
+        threading.Thread(target=self.httpd.serve_forever, args=(0.01,), daemon=True).start()
+        return self
+
+    def __exit__(self, *exc):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+def _pipe(source: socket.socket, target: socket.socket) -> None:
+    """Copy bytes from `source` to `target` until `source` ends, then end `target`'s side."""
+    try:
+        while data := source.recv(65536):
+            target.sendall(data)
+    except OSError:
+        pass
+    try:
+        target.shutdown(socket.SHUT_WR)
+    except OSError:
+        pass
+
+
 _CA = """[req]
 distinguished_name = dn
 x509_extensions = ext
@@ -232,7 +284,7 @@ CN = localhost
 basicConstraints = critical,CA:FALSE
 keyUsage = critical,digitalSignature,keyEncipherment
 extendedKeyUsage = serverAuth
-subjectAltName = DNS:localhost
+subjectAltName = DNS:localhost, DNS:api.example.test
 subjectKeyIdentifier = hash
 authorityKeyIdentifier = keyid
 """
@@ -241,7 +293,9 @@ authorityKeyIdentifier = keyid
 @dataclass(frozen=True)
 class Certs:
     ca: Path  # the CA certificate a client must trust
-    server: ssl.SSLContext  # serves a certificate for DNS name localhost only, signed by `ca`
+    # Serves a certificate for DNS names localhost and api.example.test (reached through a
+    # TunnelProxy) only, signed by `ca`.
+    server: ssl.SSLContext
 
 
 def make_certs(directory: Path) -> Certs:

@@ -16,8 +16,8 @@ import urllib.parse
 
 import pytest
 
-from llm_server import (Certs, RawServer, RefusingProxy, Reply, Server, drip, make_certs,
-                        needs_openssl, recorded)
+from llm_server import (Certs, RawServer, RefusingProxy, Reply, Server, TunnelProxy, drip,
+                        make_certs, needs_openssl, recorded)
 from skillchecker.llm.client import Client, Endpoint
 from skillchecker.llm.transport import (Attempts, BaseURL, Keyring, LLMError, Policy,
                                         ProtocolError, RequestCeiling, Secret, SetupError,
@@ -195,6 +195,37 @@ def test_a_remote_endpoint_goes_through_the_https_proxy_with_connect(monkeypatch
     assert connect.path == "api.example.test:443"
     # TLS runs end to end: the key would travel only inside the tunnel.
     assert "authorization" not in connect.headers
+
+
+def test_the_tunnel_names_the_host_lower_cased_as_it_was_checked(monkeypatch):
+    with RefusingProxy() as proxy:
+        monkeypatch.setenv("HTTPS_PROXY", proxy.url)
+        with pytest.raises(TransportError):
+            call("https://API.Example.Test/v1", monkeypatch, retries=0)
+    (connect,) = proxy.requests
+    assert (connect.path, connect.headers["host"]) == ("api.example.test:443",) * 2
+
+
+def test_a_key_in_the_endpoint_host_in_any_case_is_refused_before_any_connection(monkeypatch):
+    key = f"sk-MiXeD-{CANARY}-9"
+    with RefusingProxy() as proxy:
+        monkeypatch.setenv("HTTPS_PROXY", proxy.url)
+        with pytest.raises(SetupError, match="holds a key") as err:
+            client = _echo_client(f"https://{key}.example.test/v1", key, monkeypatch, [])
+            client.call("system", "user")
+    assert proxy.requests == []
+    assert _leaks(_everything_about(err.value, with_locals=False), key) == []
+
+
+@needs_openssl
+@pytest.mark.parametrize("status", [200, 204])
+def test_a_proxy_tunnel_opened_with_any_2xx_carries_the_call(certs, monkeypatch, status):
+    monkeypatch.setenv("SSL_CERT_FILE", str(certs.ca))
+    with Server([ANSWER], tls=certs.server) as server, TunnelProxy(status, server.port) as proxy:
+        monkeypatch.setenv("HTTPS_PROXY", proxy.url)
+        outcome = call("https://api.example.test/v1", monkeypatch, retries=0)
+    assert outcome.kind is Kind.ANSWER
+    assert (len(proxy.requests), len(server.requests)) == (1, 1)
 
 
 def test_no_proxy_is_honoured_for_a_remote_endpoint(monkeypatch):
@@ -521,6 +552,103 @@ def test_a_reply_cut_short_of_its_content_length_is_a_connection_error(monkeypat
             call(server.url + "/v1", monkeypatch, retries=0)
 
 
+def _chunked(body: bytes, size: int = 100) -> bytes:
+    """`body` in chunks of `size` bytes, the first with a chunk extension, and the last chunk."""
+    pieces = [body[i:i + size] for i in range(0, len(body), size)]
+    return b"".join(b"%x%s\r\n%s\r\n" % (len(piece), b";ext=1" if i == 0 else b"", piece)
+                    for i, piece in enumerate(pieces)) + b"0\r\n\r\n"
+
+
+CHUNKED_HEAD = (b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                b"Transfer-Encoding: chunked\r\n\r\n")
+
+
+def test_a_chunked_reply_in_many_chunks_is_read_whole(monkeypatch):
+    body = json.dumps(recorded("openai-responses/answer")).encode()
+    with RawServer(lambda connection: connection.sendall(CHUNKED_HEAD + _chunked(body))
+                   ) as server:
+        assert call(server.url + "/v1", monkeypatch).kind is Kind.ANSWER
+    assert server.connections == 1
+
+
+@pytest.mark.parametrize("size_line", [b"zz\r\n", b"-5\r\n", b"0x10\r\n", b"1_0\r\n", b"\r\n",
+                                       b"64\n"],
+                         ids=["not-hex", "negative", "0x-prefix", "underscore", "empty",
+                              "no-cr"])
+def test_a_chunk_size_that_is_not_hexadecimal_is_a_protocol_error_sent_once(monkeypatch,
+                                                                            size_line):
+    # The whole line arrived: sending the request again would be answered the same way.
+    body = _chunked(json.dumps(recorded("openai-responses/answer")).encode())
+    attempts = Attempts()
+    with RawServer(lambda connection: connection.sendall(
+            CHUNKED_HEAD + body[:body.index(b"\r\n") + 2 + 100 + 2] + size_line)) as server:
+        with pytest.raises(ProtocolError, match="breaks HTTP"):
+            call(server.url + "/v1", monkeypatch, attempts=attempts)
+    assert (attempts.sent, server.connections) == (1, 1)
+
+
+@pytest.mark.parametrize("end", [b"XX", b"\n\n", b"\r\r"])
+def test_chunk_data_not_ended_by_crlf_is_a_protocol_error_sent_once(monkeypatch, end):
+    body = _chunked(json.dumps(recorded("openai-responses/answer")).encode())
+    data_end = body.index(b"\r\n") + 2 + 100  # the end of the first chunk's data
+    attempts = Attempts()
+    with RawServer(lambda connection: connection.sendall(
+            CHUNKED_HEAD + body[:data_end] + end + body[data_end + 2:])) as server:
+        with pytest.raises(ProtocolError, match="breaks HTTP"):
+            call(server.url + "/v1", monkeypatch, attempts=attempts)
+    assert (attempts.sent, server.connections) == (1, 1)
+
+
+@pytest.mark.parametrize("cut", [
+    b"64;ext=1\r\n" + b"x" * 10, b"64;ext=1\r\n" + b"x" * 100 + b"\r",
+    b"64;ext=1\r\n" + b"x" * 100 + b"\r\n", b"6"],
+    ids=["in-a-chunk", "in-a-chunk-end", "before-a-size-line", "in-a-size-line"])
+def test_a_chunked_reply_cut_short_is_a_connection_error_and_retried(monkeypatch, cut):
+    attempts = Attempts()
+    with RawServer(lambda connection: connection.sendall(CHUNKED_HEAD + cut)) as server:
+        with pytest.raises(TransportError, match="connection error"):
+            call(server.url + "/v1", monkeypatch, attempts=attempts, retries=1)
+    assert (attempts.sent, server.connections) == (2, 2)
+
+
+FRAMING = {
+    "length-not-a-number": b"Content-Length: 12abc\r\n",
+    "negative-length": b"Content-Length: -1\r\n",
+    "two-lengths": b"Content-Length: 10\r\nContent-Length: 11\r\n",
+    # http.client's int() takes at most 4300 digits; past that it reads to the close.
+    "length-past-int-digits": b"Content-Length: " + b"1" * 5000 + b"\r\n",
+    "length-and-chunked": b"Content-Length: 10\r\nTransfer-Encoding: chunked\r\n",
+    # http.client looks only at the first Transfer-Encoding field, and only for 'chunked'.
+    "chunked-twice": b"Transfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n",
+    "chunked-then-identity": b"Transfer-Encoding: chunked\r\nTransfer-Encoding: identity\r\n",
+    "chunked-chunked": b"Transfer-Encoding: chunked, chunked\r\n",
+    "gzip": b"Transfer-Encoding: gzip\r\n",
+    "chunked-and-space": b"Transfer-Encoding: chunked \r\n",
+}
+
+
+def _head_then_wait(head: bytes):
+    """Serve `head` and no body until the client closes: a client that reads the body before
+    it rejects the head waits for its socket timeout instead."""
+    def serve(connection):
+        connection.sendall(head)
+        connection.recv(1)
+    return serve
+
+
+@pytest.mark.parametrize("wire", list(Wire))
+@pytest.mark.parametrize("framing", sorted(FRAMING))
+def test_a_reply_with_bad_framing_headers_is_a_protocol_error_before_its_body_is_read(
+        monkeypatch, wire, framing):
+    attempts = Attempts()
+    with RawServer(_head_then_wait(_answer_head() + FRAMING[framing] + b"\r\n")) as server:
+        started = time.monotonic()
+        with pytest.raises(ProtocolError, match="framing"):
+            call(server.url + "/v1", monkeypatch, attempts=attempts, wire=wire, timeout=5)
+        assert time.monotonic() - started < 2.5  # not after a read of the body timed out
+    assert (attempts.sent, server.connections) == (1, 1)
+
+
 @pytest.mark.parametrize("head", [
     b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-Pad: " + b"p" * 65536 + b"\r\n",
     b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" + b"X-Pad: p\r\n" * 101,
@@ -680,25 +808,31 @@ def test_the_request_ceiling_counts_retries_and_stops_sending(monkeypatch):
 
 # Keys and secrets
 
-def test_a_missing_key_variable_is_an_error_that_names_it(monkeypatch):
+# A key variable's name comes from the command line, and a key typed there by mistake can
+# look like a name, so no error shows it.
+
+def test_a_missing_key_variable_is_an_error_that_does_not_name_it(monkeypatch):
     monkeypatch.delenv("NO_SUCH_LLM_KEY", raising=False)
-    with pytest.raises(SetupError, match="NO_SUCH_LLM_KEY"):
+    with pytest.raises(SetupError, match="key variable is not set") as err:
         Keyring().load("NO_SUCH_LLM_KEY")
+    assert "NO_SUCH_LLM_KEY" not in f"{err.value!s} {err.value!r}"
 
 
-def test_an_empty_key_variable_is_an_error(monkeypatch):
+def test_an_empty_key_variable_is_an_error_that_does_not_name_it(monkeypatch):
     monkeypatch.setenv("TEST_LLM_KEY", "")
-    with pytest.raises(SetupError, match="TEST_LLM_KEY"):
+    with pytest.raises(SetupError, match="key variable is empty") as err:
         Keyring().load("TEST_LLM_KEY")
+    assert "TEST_LLM_KEY" not in f"{err.value!s} {err.value!r}"
 
 
 @pytest.mark.parametrize("value", ["sk-SECRETPART\nx", "sk-SECRETPART x", "sk-SECRETPART-ü"])
 def test_a_key_that_cannot_be_a_header_value_is_an_error_that_does_not_quote_it(monkeypatch,
                                                                                  value):
     monkeypatch.setenv("TEST_LLM_KEY", value)
-    with pytest.raises(SetupError, match="TEST_LLM_KEY") as err:
+    with pytest.raises(SetupError, match="key variable") as err:
         Keyring().load("TEST_LLM_KEY")
     assert "SECRETPART" not in _everything_about(err.value)
+    assert "TEST_LLM_KEY" not in f"{err.value!s} {err.value!r}"
 
 
 def _everything_about(exc: BaseException, with_locals: bool = True) -> str:
@@ -811,9 +945,11 @@ def _echo_raw(key: str) -> dict[str, bytes]:
 
 
 def _echo_client(url: str, key: str, monkeypatch, logged: list, wire=Wire.OPENAI_RESPONSES,
-                 retries=0, label="local", variable="TEST_LLM_KEY", model="test-model") -> Client:
+                 retries=0, label="local", variable="TEST_LLM_KEY", model="test-model",
+                 cap="the wire's") -> Client:
     monkeypatch.setenv("TEST_LLM_KEY", key)
-    cap = "max_tokens" if wire is Wire.OPENAI_CHAT else None
+    if cap == "the wire's":
+        cap = "max_tokens" if wire is Wire.OPENAI_CHAT else None
     endpoint = Endpoint(label, wire, BaseURL.parse(url), variable, cap)
     return Client(endpoint, model, Keyring(), Attempts(log=logged.append),
                   policy=Policy(retries=retries, max_wait=5), sleep=lambda seconds: None)
@@ -902,15 +1038,24 @@ def test_a_key_a_proxy_echoes_never_shows(monkeypatch, capsys, caplog, status):
     assert found == {}
 
 
-@pytest.mark.parametrize("field", ["label", "variable", "model"])
-def test_a_key_typed_as_a_label_never_shows(monkeypatch, capsys, caplog, field):
+# A key that fits a label (lower case) or a variable name (upper case) passes the shape checks,
+# so only an error and a repr that never show the field keep it out of view.
+TYPED_KEYS = ECHO_KEYS + [f"sk-{CANARY}-lower-case-1", f"SK{CANARY.upper()}0123ABCD"]
+
+
+@pytest.mark.parametrize("field, settings", [
+    ("label", {}), ("variable", {}), ("model", {}),
+    ("label", {"wire": Wire.OPENAI_CHAT, "cap": None}),
+    ("label", {"wire": Wire.ANTHROPIC, "cap": "max_tokens"}),
+], ids=["label", "variable", "model", "label-missing-cap", "label-unwanted-cap"])
+def test_a_key_typed_as_a_label_never_shows(monkeypatch, capsys, caplog, field, settings):
     found = {}
-    for key in ECHO_KEYS + ["sk-" + CANARY + "-lower-case-1"]:
+    for key in TYPED_KEYS:
         logged = []
         client = result = None
         try:
             client = _echo_client("http://127.0.0.1:1/v1", key, monkeypatch, logged,
-                                  **{field: key})
+                                  **settings, **{field: key})
         except SetupError as exc:
             result = exc
         if client is not None:  # set up anyway: then no call may show it either
@@ -918,6 +1063,58 @@ def test_a_key_typed_as_a_label_never_shows(monkeypatch, capsys, caplog, field):
         # Without locals: the caller's own frames hold the label it passed in.
         _check(found, key, _shown(client, logged, result, capsys, caplog, False), field)
     assert found == {}
+
+
+LATER_KEY = f"sk-{CANARY}-later-1"  # lower case, so it fits an endpoint label
+
+
+@pytest.mark.parametrize("field", ["label", "model", "url-path", "workspace-id"])
+def test_a_value_holding_the_clients_own_key_is_refused_at_setup(monkeypatch, field):
+    monkeypatch.setenv("TEST_LLM_KEY", LATER_KEY)
+    monkeypatch.setenv("ANTHROPIC_WORKSPACE_ID", LATER_KEY if field == "workspace-id" else "w")
+    endpoint = Endpoint(LATER_KEY if field == "label" else "local", Wire.ANTHROPIC,
+                        BaseURL.parse("http://127.0.0.1:1/v1" + (
+                            f"/{LATER_KEY}" if field == "url-path" else "")), "TEST_LLM_KEY")
+    with pytest.raises(SetupError, match="holds a key") as err:
+        Client(endpoint, LATER_KEY if field == "model" else "test-model", Keyring(), Attempts())
+    assert _leaks(_everything_about(err.value, with_locals=False), LATER_KEY) == []
+
+
+@pytest.mark.parametrize("when", ["before-the-call", "before-a-retry"])
+@pytest.mark.parametrize("field", ["label", "model", "url-path", "workspace-id"])
+def test_a_value_holding_a_key_another_client_loads_later_is_never_logged_or_sent(
+        monkeypatch, field, when):
+    # Client A is set up first, so its own check sees no key in the value; client B then
+    # loads that value as its key from the shared keyring.
+    keyring, logged = Keyring(), []
+    monkeypatch.setenv("TEST_LLM_KEY", KEY)
+    monkeypatch.setenv("LATER_LLM_KEY", LATER_KEY)
+    wire = Wire.ANTHROPIC if field == "workspace-id" else Wire.OPENAI_RESPONSES
+    if field == "workspace-id":
+        monkeypatch.setenv("ANTHROPIC_WORKSPACE_ID", LATER_KEY)
+    answer = Reply(body=recorded("anthropic/answer" if wire is Wire.ANTHROPIC
+                                 else "openai-responses/answer"))
+
+    def load_later(*_):
+        Client(Endpoint("other", Wire.OPENAI_RESPONSES,
+                        BaseURL.parse("https://api.example.test/v1"), "LATER_LLM_KEY"),
+               "other-model", keyring, Attempts())
+
+    with Server([Reply(500, b"{}"), answer]) as server:
+        path = f"/v1/{LATER_KEY}" if field == "url-path" else "/v1"
+        endpoint = Endpoint(LATER_KEY if field == "label" else "local", wire,
+                            BaseURL.parse(server.url + path), "TEST_LLM_KEY")
+        client = Client(endpoint, LATER_KEY if field == "model" else "test-model", keyring,
+                        Attempts(log=logged.append), sleep=load_later)
+        if when == "before-the-call":
+            load_later()
+        with pytest.raises(SetupError, match="holds a key") as err:
+            client.call("system", "user")
+        sent = len(server.requests)
+    expected = 0 if when == "before-the-call" else 1
+    assert (sent, [attempt.number for attempt in logged]) == (expected,
+                                                              list(range(1, expected + 1)))
+    assert _leaks(_everything_about(err.value, with_locals=False), LATER_KEY) == []
 
 
 PRIVATE_PATH = "/v1/private-tenant-7f3a"
@@ -951,6 +1148,17 @@ def test_a_connection_error_names_the_host_not_the_url_path(monkeypatch):
     with pytest.raises(TransportError) as err:
         call(f"http://127.0.0.1:{port}{PRIVATE_PATH}", monkeypatch, retries=0)
     assert "private-tenant" not in _everything_about(err.value, with_locals=False)
+
+
+def test_endpoint_and_client_reprs_show_the_host_not_the_label_or_key_variable(monkeypatch):
+    monkeypatch.setenv("MY_KEY_VAR", KEY)
+    endpoint = Endpoint("my-label", Wire.OPENAI_CHAT, BaseURL.parse("http://127.0.0.1:1/v1"),
+                        "MY_KEY_VAR", "max_tokens")
+    client = Client(endpoint, "test-model", Keyring(), Attempts())
+    for shown in (repr(endpoint), str(endpoint), repr(client), str(client)):
+        assert "127.0.0.1" in shown
+        for name in ("my-label", "MY_KEY_VAR"):
+            assert name not in shown
 
 
 def test_outcome_and_attempt_reprs_show_lengths_not_reply_text_or_labels(monkeypatch):
