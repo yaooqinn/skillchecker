@@ -292,8 +292,9 @@ def send(calls: list[C], clients: dict[str, Client], exchange: Exchange[C, T], f
     def work(call: C) -> None:
         if stop.is_set():
             return
-        client, (system, user) = clients[call.ref], exchange.prompt(call)
+        client = clients[call.ref]
         try:
+            system, user = exchange.prompt(call)
             files.log(call, client.body(system, user))
             files.store(call, _record(client.call(system, user, exchange.parse), exchange))
         except (LLMError, OSError) as exc:
