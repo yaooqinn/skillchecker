@@ -127,9 +127,9 @@ router the host runs. A Copilot CLI provider is not in the first version. See
 
 | Wire | Request | Answer when | Reply text | Usage |
 |---|---|---|---|---|
-| `openai-responses` | `POST {base}/responses`: `model`, `instructions`, `input`, `store: false`, `max_output_tokens` | `status: "completed"` | the `text` of every `output_text` part in the `content` of every `output` item of `type: "message"` that is not `phase: "commentary"`, joined; `reasoning` items skipped; any other item type is a protocol error | `input_tokens`, `output_tokens` |
-| `openai-chat` | `POST {base}/chat/completions`: `model`, `messages` (system, user), the endpoint's cap field | `finish_reason: "stop"` | `choices[0].message.content`; a `tool_calls` or `function_call` with an entry is a protocol error, whatever the finish reason | `prompt_tokens`, `completion_tokens` |
-| `anthropic` | `POST {base}/messages`: `model`, `system`, `messages` (user), `max_tokens` | `stop_reason: "end_turn"` | every `text` block in `content`, joined; `thinking` blocks skipped | `input_tokens`, `output_tokens` |
+| `openai-responses` | `POST {base}/responses`: `model`, `instructions`, `input`, `store: false`, `max_output_tokens` | `status: "completed"` | the `text` of every `output_text` part in the `content` of every `output` item of `type: "message"` that is not `phase: "commentary"`, joined; each message has `role: "assistant"`, and each answer message `status: "completed"`; `reasoning` items skipped; any other item type is a protocol error | `input_tokens`, `output_tokens` |
+| `openai-chat` | `POST {base}/chat/completions`: `model`, `messages` (system, user), the endpoint's cap field | `finish_reason: "stop"` | `message.content` of the only choice, whose `role` is `assistant`; the request asks for one choice, so any other count is a protocol error; a `tool_calls` or `function_call` with an entry is a protocol error, whatever the finish reason | `prompt_tokens`, `completion_tokens` |
+| `anthropic` | `POST {base}/messages`: `model`, `system`, `messages` (user), `max_tokens` | `stop_reason: "end_turn"` | every `text` block in `content`, joined, from `role: "assistant"`; `thinking` and `redacted_thinking` blocks skipped; any other block, such as a tool call or a tool result, is a protocol error | `input_tokens`, `output_tokens` |
 
 - Every request body is UTF-8 JSON with `Content-Type: application/json`. Without that header,
   `urllib` labels POST data `application/x-www-form-urlencoded`.
@@ -174,7 +174,11 @@ works. Built-in endpoints:
 `--endpoint NAME=WIRE,URL[,key=VAR][,cap=FIELD]` adds or replaces one, for example
 `--endpoint vllm=openai-responses,https://gpu-box.example:8000/v1,key=VLLM_API_KEY`. `cap` is
 required for `openai-chat` and is `max_tokens` or `max_completion_tokens`; the other wires
-reject it. There is no default model. A run with no `--router` exits `2`.
+reject it. `NAME` is 1 to 32 of `a-z`, `0-9` and `-`; `VAR` is `A-Z`, `0-9` and `_`, not
+starting with a digit; the URL's host is a DNS name of `a-z`, `0-9`, `-` and `_`, or an IP
+address with no zone. These are shown in errors, reprs and logs, so they hold nothing to
+escape, and a key typed into one by mistake is refused without being quoted. A `NAME`, model
+name or host that holds the key loaded for the endpoint is an error too. There is no default model. A run with no `--router` exits `2`.
 
 There is no `eval` section in `.skillchecker.yaml`, and `eval` reads no config file. In a pull
 request the config would come from the author, who could switch routers, raise the call count
@@ -204,17 +208,32 @@ or relax the bar.
   not with the proxy. A proxy URL that is not `http://` with a host, or that holds a user
   name or password (which would reach the proxy in plain text), exits `2`, unless `NO_PROXY`
   exempts the endpoint's host, which then gets no proxy. For a loopback endpoint the opener
-  holds `ProxyHandler({})`. A proxy that refuses `CONNECT` with a status that is not retried
-  (see [Retries](#retries-deadlines-and-budget)), such as `403` or `407`, fails the call.
+  holds `ProxyHandler({})`. A proxy's refusal of `CONNECT` is read with its headers and
+  decided by its status, as an endpoint's is (see [Retries](#retries-deadlines-and-budget)):
+  `403` or `407` fails the call, and a retried status waits for its `Retry-After`. The
+  `CONNECT` is sent by the adapter's HTTPS connection, because `http.client` reads no header
+  of a refusal before Python 3.12.
 - **Errors name the host.** An error names an endpoint by its host, never by its URL, and never
   quotes a proxy URL: a URL path can be private, and a proxy URL can hold a password. The repr
   of an endpoint, a client, a call outcome or an attempt record shows no URL path, reply text,
   skill name or model name; the fields keep the raw values.
-- **Size and encoding.** A reply body must be UTF-8 JSON. A reply body is read up to 4 MiB,
-  an error body up to 64 KiB. A larger body is a
-  protocol error, except on a retried status (see [Retries](#retries-deadlines-and-budget)):
-  its first 64 KiB is read and the call is retried, since a load balancer's error page can be
-  that large.
+- **No server values in messages.** An error message, a repr and an attempt record never
+  hold a value the server chose: no error body, reason phrase, header value, reply status,
+  finish or stop reason, item or block type, role, or `http.client` or system error text. A
+  message names what went wrong with safe metadata only: the host, an HTTP status as a
+  number, a field name, a value's length, an exception type, an errno name, or OpenSSL's
+  reason code. Scrubbing is not enough on its own: a key a server echoes can come back
+  escaped by `repr` or JSON (a backslash doubles), URL-encoded, lower-cased or cut short, and
+  the scrubber recognises only the raw key. The scrubber still runs over every message, as a
+  second defence. A test echoes keys holding every punctuation mark, and a part of each, in
+  every field a server controls, and finds no form of them in any error, traceback with local
+  variables, repr, attempt record or log.
+- **Size and encoding.** A reply body must be UTF-8 JSON, without `NaN`, `Infinity` or
+  `-Infinity`, which `json.loads` takes and JSON does not have. A reply body is read up to
+  4 MiB; a larger one is a protocol error. An error body is never read: the status decides
+  (see [Retries](#retries-deadlines-and-budget)), and the message would not quote it. A status
+  line or header that breaks HTTP or `http.client`'s limits (a line over 64 KiB, over 100
+  headers) is a protocol error.
 
 Our own CPython 3.14.3 run against a local `http.server` pair and `self-signed.badssl.com`
 confirmed the redirect, proxy and TLS rules: the subclass opener raised `HTTPError 302` and
@@ -242,9 +261,10 @@ the self-signed certificate raised `ssl.SSLCertVerificationError`.
   none starts with `::`. A test runs both formats with hostile request ids, skill names and
   replies.
 - **Scrubber.** Every string written to a file, an error message or the output passes one
-  scrubber that replaces each loaded key value with `***`, before any truncation. Text a
-  provider or the system chose (an error body, a reply status) is then cut to 300 characters
-  in an error message. Two keys that overlap in a text are both replaced whole. The scrubber removes only loaded keys. Replies,
+  scrubber that replaces each loaded key value with `***`, before any truncation; an error
+  message is then cut to 300 characters. Error messages hold no text a provider chose (see
+  [Transport rules](#transport-rules)), so for them the scrubber is a second defence. Two
+  keys that overlap in a text are both replaced whole. The scrubber removes only loaded keys. Replies,
   provider errors and `--log` can still carry other private text.
 - **Run files.** `--out` and `--log` must resolve outside the trusted root (see
   [Inputs and trust](#inputs-and-trust)), or the run exits `2`. The run directory is created
@@ -265,7 +285,7 @@ of the adapter table. Each call ends in exactly one outcome:
 | no answer: parse | the "answer when" status, and the reply text does not parse | no | yes |
 | no answer: truncated | `status: "incomplete"` with reason `max_output_tokens` (Responses), `finish_reason: "length"` (chat), or `stop_reason` `"max_tokens"` or `"model_context_window_exceeded"` (Anthropic) | no | yes |
 | no answer: refusal | a `refusal` part in a message (Responses), incomplete reason `content_filter` (Responses), `message.refusal` set, even to `""`, or `finish_reason: "content_filter"` (chat), `stop_reason: "refusal"` (Anthropic) | no | yes |
-| protocol error | a `200` whose `Content-Type` is not `application/json` (for example `text/plain` or `text/event-stream`), whose body is not UTF-8 JSON in the provider's envelope, or whose status is anything not listed above, such as Responses `failed`, a nonterminal status, `tool_calls` or `pause_turn`; a tool call or other tool activity in any wire's reply, whatever its status (a Responses item other than `message` or `reasoning`, such as `mcp_approval_request`; a chat `tool_calls` or `function_call` with an entry); a completed Responses reply with no `message` item, or whose answer message has a status other than `completed`; a chat `stop` with neither content nor refusal | no | no |
+| protocol error | a `200` whose `Content-Type` is not `application/json` (for example `text/plain` or `text/event-stream`), whose body is not UTF-8 JSON in the provider's envelope, or whose status is anything not listed above, such as Responses `failed`, a nonterminal status, `tool_calls` or `pause_turn`; a tool call or other tool activity in any wire's reply, whatever its status (a Responses item other than `message` or `reasoning`, such as `mcp_approval_request`; a chat `tool_calls` or `function_call` with an entry); a completed Responses reply with no `message` item, or whose answer message has a status other than `completed` or none; a message or reply whose role is not `assistant`; a chat reply with other than one choice; an Anthropic block other than `text`, `thinking` or `redacted_thinking`, such as `web_search_tool_result`; a chat `stop` with neither content nor refusal; a status line or headers that break HTTP or its size limits | no | no |
 | transport error | see [Retries](#retries-deadlines-and-budget) | yes, if retryable | no |
 
 A protocol error, or a transport error that is out of retries, leaves the call unanswered,
@@ -283,14 +303,19 @@ Usage that the reply does not carry is recorded as unknown, never as zero.
 
 - **Retried:** a connection error, a timeout, a passed call deadline, and HTTP 408, 429, 500,
   502, 503, 504 and 529, from the endpoint or from a proxy refusing `CONNECT`. **Not retried:**
-  a TLS error, any other status, and every complete `200`. The status decides: an error body
-  only explains it, so a body that the deadline or a broken connection cuts short changes
-  neither the decision nor a `Retry-After` already received.
+  a TLS error, any other status, every complete `200`, and a reply whose status line or
+  headers break HTTP or its size limits: the request was sent whole and answered, so sending
+  it again would be answered, and billed, the same way. The status decides on its own: the
+  error body is not read, so a slow or broken one changes neither the decision nor a
+  `Retry-After` already received.
 - `--retries` (default 3). Backoff is exponential from 1 second, capped at `--max-wait`, with
   no jitter. `Retry-After` in ASCII digits, or as an HTTP date in one of the three forms of
   RFC 9110 section 5.6.7 (always GMT), replaces the backoff; any other value falls back to it.
+  Only spaces and tabs around it are ignored. A two-digit RFC 850 year is in the past century
+  when the whole timestamp, not only the year, is more than 50 years ahead.
   If it asks for more than `--max-wait` (default 120 seconds), the call fails.
-- **Deadlines.** `--timeout` (default 300 seconds) bounds each socket operation.
+- **Deadlines.** Every timeout, deadline and `--max-wait` is a finite number. `--timeout`
+  (default 300 seconds) bounds each socket operation.
   `--call-deadline` (default 600 seconds) bounds each attempt by wall clock: every connect,
   write, TLS handshake and read of the attempt waits at most until the deadline, so a slow
   connect, upload, proxy tunnel, handshake, status line, header or body ends there, and the
