@@ -853,15 +853,23 @@ the run measures. Nothing else may come from the pull request:
   reaches a real provider.
 - An arm root that is a symlink out of the trusted root, and one whose parent is, exit `2` with
   zero calls.
-- Resume after changing the candidate, a label, or a router exits `2` with zero calls.
+- Resume after changing the candidate, a label, a router or the gate exits `2` with zero calls,
+  and so does resume after the candidate became the baseline or after a category change the
+  index does not print. A second invocation on a run in use exits `2`, and no call is sent
+  twice.
+- A reply that holds a key with a `"` and a `\` in it, as a skill name, in the reply text,
+  escaped in JSON that is no answer, or as the model, is a no answer stored without its text,
+  and no file or output holds the key, raw or JSON-decoded; a key returned for a skill named
+  `***` is not a hit.
 - Hostile request ids, skill names and replies leave no `##[`, `##vso[` or leading `::` in
   either output format, and the JSON round-trips.
 - A test runs `lint` and checks that `skillchecker.llm` was never imported.
 - The Hermes golden test, described above.
 - `eval trigger` runs end to end against a stand-in scanner exported from a local git
   repository and the local server: trust, keys, requests, arm order, resume, the ceiling and
-  deadline, scoring, every gate rule, exit codes and file modes. The `hermes-scan` job also
-  runs it with the pinned scanner under Hermes's interpreter.
+  deadline, scoring, every gate rule and its exact boundary, the worst verdict over two
+  routers, quarantine changes between the arms, exit codes and file modes. The `hermes-scan`
+  job also runs it with the pinned scanner under Hermes's interpreter.
 - A partial clone of Hermes that lacks an object, with stand-in transports that record a run (a
   file remote's upload-pack and a remote helper): the export exits `2` and none of them starts.
 
