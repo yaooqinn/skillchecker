@@ -75,7 +75,8 @@ def make_world(tmp_path: Path, monkeypatch, hermes: Path, python: str = sys.exec
               tmp_path / "run", hermes, python)
     write_tree(w.base, BASE)
     write_tree(w.cand, CAND)
-    w.requests.write_text(rows(SHOULD + NONE), encoding="utf-8")
+    # The golden manifests hash the exact request bytes, including line endings.
+    w.requests.write_text(rows(SHOULD + NONE), encoding="utf-8", newline="\n")
     monkeypatch.setenv("TRIGGER_KEY", KEY)
     return w
 
