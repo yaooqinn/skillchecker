@@ -1,7 +1,7 @@
 # Model-call layer and `eval trigger`: design
 
-Status: being implemented. The wire adapters (#54), the Hermes index renderer (#59) and the
-`eval trigger` command are in. Every external page quoted here
+Status: implemented. All four steps are in: the wire adapters (#54), the Hermes index renderer
+(#59), the `eval trigger` command (#62) and the CI recipe. Every external page quoted here
 was fetched on 2026-12-06. Quotes are verbatim, except for cuts marked `...`, link markup that
 was dropped, and typographic quotes and apostrophes written as ASCII.
 
@@ -843,15 +843,28 @@ the run measures. Nothing else may come from the pull request:
 1. Run on `pull_request_target`, so the workflow file and its flags come from the base branch,
    and keep the keys in an environment with required reviewers, so a maintainer releases them
    per run. Never use `pull_request` for this job: the workflow file would come from the pull
-   request.
-2. Install a pinned `skillchecker` with hashes before any pull-request checkout. Check out
-   Hermes at the pinned commit to `$RUNNER_TEMP/hermes`, and make a Python 3.11 or later
-   virtual environment at `$RUNNER_TEMP/hermes-python` for `--hermes-python`.
-3. Check out the base branch to `base/` and the pull-request head to `pr/` with
-   `persist-credentials: false`. Run nothing from `pr/`; read it as data only. Run the command
-   from `$GITHUB_WORKSPACE`, with `--trusted-root "$GITHUB_WORKSPACE"`.
+   request. Give the workflow only `permissions: contents: read`, and pin each action by its
+   full commit SHA.
+2. Check out the base branch to `base/` first. Before any pull-request checkout, install a
+   pinned `skillchecker` with `pip install --require-hashes` from a requirements file in
+   `base/`. Fetch the Hermes commit that the installed `skillchecker` pins
+   (`skillchecker.llm.hermes_source.HERMES_COMMIT`) into a git repository at
+   `$RUNNER_TEMP/hermes`. A fetch is enough, because the run reads only the commit's objects,
+   and `actions/checkout` cannot write there: its `path` is "Relative path under
+   $GITHUB_WORKSPACE". Make a Python 3.11 or later virtual environment at
+   `$RUNNER_TEMP/hermes-python` for `--hermes-python`. It needs no packages: at the pin, the
+   scan imports only the standard library.
+3. Check out the pull-request head to `pr/`. Give every checkout `persist-credentials: false`.
+   Run nothing from `pr/`; read it as data only. Run the command from `$GITHUB_WORKSPACE`, with
+   `--trusted-root "$GITHUB_WORKSPACE"`.
 4. Take the request file from `base/`, put `--out` under `$RUNNER_TEMP`, and set
-   `--max-requests`, `--deadline` and the job's `timeout-minutes`.
+   `--max-requests`, `--deadline` and the job's `timeout-minutes`. Make the timeout longer than
+   the deadline, so the run stops on its own and writes `trigger.json` before the runner ends
+   the job.
+
+[`docs/examples/eval-trigger.yml`](examples/eval-trigger.yml) is a workflow that follows these
+rules. `tests/test_ci_recipe.py` checks each rule on it, and the `eval-trigger-recipe` job in
+CI runs its commands against a local server.
 
 ## Tests
 
@@ -887,6 +900,10 @@ the run measures. Nothing else may come from the pull request:
   job also runs it with the pinned scanner under Hermes's interpreter.
 - A partial clone of Hermes that lacks an object, with stand-in transports that record a run (a
   file remote's upload-pack and a remote helper): the export exits `2` and none of them starts.
+- The CI recipe: a test checks each rule on the example workflow, and that a copy breaking one
+  rule fails that rule only. The `eval-trigger-recipe` job runs the example's commands on a
+  runner, with the pinned Hermes, a local server as the router and a dummy key, and checks the
+  verdict and the exit code.
 
 ## Later
 
@@ -943,9 +960,10 @@ Each step works and is tested on its own:
 1. The layer: endpoints, transport rules, the three adapters, outcomes, retries, deadlines,
    the request ceiling, the scrubber and accounting, with no command. Tests against the local
    server.
-2. `eval trigger` with trust checks, the visible-skill walk and quarantine call, the Hermes
-   renderer and its golden test, the manifest and run directory, scoring, the gate and the
+2. The Hermes renderer and its golden test, the visible-skill walk and the quarantine call.
+3. `eval trigger` with trust checks, the manifest and run directory, scoring, the gate and the
    reports.
+4. The CI recipe: the example workflow, its test and the job that runs it.
 
 ## Open questions
 

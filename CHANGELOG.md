@@ -13,6 +13,11 @@ All notable changes to this project are listed here. The format follows
   manifest-bound, resumable run directory, a paired sign test and a gate; exit `1` on a
   regression. Keys come only from environment variables; `lint` still never imports the
   model-call layer. Design: `docs/llm-layer.md`.
+- An example workflow that runs `eval trigger` on pull requests,
+  `docs/examples/eval-trigger.yml`, following the CI recipe in `docs/llm-layer.md`: keys in an
+  environment with required reviewers, a hash-pinned install before the pull request is checked
+  out, and the pull request's skills read as data only. A test checks each rule of the recipe on
+  it, and a CI job runs its commands against a local server.
 - Internal: the model-call layer `skillchecker.llm`, on the standard library only, from
   `docs/llm-layer.md`: the `openai-responses`, `openai-chat` and `anthropic` wire formats and
   their call outcomes, and the transport rules (HTTPS except on loopback, verified TLS, no
