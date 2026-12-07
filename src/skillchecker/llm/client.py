@@ -55,8 +55,9 @@ class Client:
         self._transport = Transport(endpoint.base_url, keyring, attempts, policy, sleep)
 
     def __repr__(self) -> str:
+        # The host only: the URL's path can be private.
         return (f"Client({self.endpoint.name}={self.endpoint.wire.value},"
-                f"{self.endpoint.base_url.url}, model={self.model!r})")
+                f"{self.endpoint.base_url.host})")
 
     def call(self, system: str, user: str) -> Outcome:
         """One call: an Outcome, or ProtocolError, TransportError or RequestCeiling. The

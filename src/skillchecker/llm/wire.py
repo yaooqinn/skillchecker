@@ -3,11 +3,12 @@
 A reply's terminal status is read first. Only the status that means "answered" has its text
 parsed; a truncated reply is never parsed, even when its text is valid JSON. A status outside
 the outcome table, or a body that is not the provider's envelope, is a ProtocolError. No tools
-are offered, so a reply that calls one is a ProtocolError too.
+are offered, so a reply that calls one, or holds any other tool activity, is a ProtocolError
+too, whatever its status says.
 
 An Outcome holds the reply as received, keys included if the server echoed one: whoever writes
-it to a file or to the output scrubs it there. A ProtocolError message may quote reply fields;
-Client.call scrubs and cuts it.
+it to a file or to the output scrubs it there. Its repr shows lengths, not the text. A
+ProtocolError message may quote reply fields; Client.call scrubs and cuts it.
 """
 import json
 from dataclasses import dataclass
@@ -64,6 +65,13 @@ class Outcome:
     def __post_init__(self):
         if (self.kind is Kind.ANSWER) != (self.skills is not None):
             raise ValueError("an outcome has skills exactly when it is an answer")
+
+    def __repr__(self) -> str:
+        # The text, skill names and model are the server's: an echoed key can be among them.
+        skills = "None" if self.skills is None else f"<{len(self.skills)} names>"
+        model = "None" if self.model is None else f"<{len(self.model)} chars>"
+        return (f"Outcome(kind={self.kind}, text=<{len(self.text)} chars>, skills={skills}, "
+                f"usage={self.usage!r}, model={model})")
 
 
 def request_body(wire: Wire, model: str, system: str, user: str, cap_field: str,
@@ -152,7 +160,7 @@ def _type(obj: object) -> str:
 
 def _responses(env: dict) -> tuple[Kind, str]:
     status = _field(env, "status", str)
-    messages, refusal, text = _responses_text(env)
+    messages, unfinished, refusal, text = _responses_text(env)
     if status == "incomplete":
         details = env.get("incomplete_details")
         reason = details.get("reason") if isinstance(details, dict) else None
@@ -165,24 +173,30 @@ def _responses(env: dict) -> tuple[Kind, str]:
         raise ProtocolError(f"Responses reply status {status!r}")
     if not messages:
         raise ProtocolError("completed Responses reply holds no message")
+    if unfinished:
+        raise ProtocolError("completed Responses reply holds a message that is not complete")
     if refusal is not None:
         return Kind.REFUSAL, refusal
     return Kind.ANSWER, text
 
 
-def _responses_text(env: dict) -> tuple[int, str | None, str]:
-    """(message items, refusal text or None, joined output_text) over every output item of
-    type message that is not intermediate commentary (phase "commentary"). A tool call item
-    (function_call, web_search_call, ...) is a ProtocolError; other items, such as reasoning,
-    are skipped."""
-    messages, texts, refusals = 0, [], []
+def _responses_text(env: dict) -> tuple[int, bool, str | None, str]:
+    """(message items, whether one has a status other than completed, refusal text or None,
+    joined output_text) over every output item of type message that is not intermediate
+    commentary (phase "commentary"). Reasoning items are skipped. Any other item, such as a
+    tool call (function_call, web_search_call, ...) or a request to approve an MCP tool, is a
+    ProtocolError."""
+    messages, unfinished, texts, refusals = 0, False, [], []
     for item in _field(env, "output", list):
         kind = _type(item)
-        if kind.endswith("_call"):
-            raise ProtocolError(f"Responses reply holds a tool call item {kind!r}")
-        if kind != "message" or item.get("phase") == "commentary":
+        if kind == "reasoning":
+            continue
+        if kind != "message":
+            raise ProtocolError(f"Responses reply holds an output item of type {kind!r}")
+        if item.get("phase") == "commentary":
             continue
         messages += 1
+        unfinished |= item.get("status") not in (None, "completed")
         for part in _field(item, "content", list):
             kind = _type(part)
             if kind == "output_text":
@@ -191,7 +205,7 @@ def _responses_text(env: dict) -> tuple[int, str | None, str]:
                 refusals.append(_field(part, "refusal", str))
             else:
                 raise ProtocolError(f"Responses message holds a part of type {kind!r}")
-    return messages, ("".join(refusals) if refusals else None), "".join(texts)
+    return messages, unfinished, ("".join(refusals) if refusals else None), "".join(texts)
 
 
 def _chat(env: dict) -> tuple[Kind, str]:
@@ -206,9 +220,14 @@ def _chat(env: dict) -> tuple[Kind, str]:
     refusal = message.get("refusal")
     if refusal is not None and not isinstance(refusal, str):
         raise ProtocolError("chat reply refusal is not a string")
+    # Checked before the finish reason, which a server can set to stop with a call pending.
+    # vLLM sends an empty tool_calls list on every reply.
+    for name in ("tool_calls", "function_call"):
+        if message.get(name) not in (None, []):
+            raise ProtocolError(f"chat reply holds {name}")
     reason = choice.get("finish_reason")
     if reason == "stop":
-        if refusal:
+        if refusal is not None:  # an empty refusal is still one; null is none
             return Kind.REFUSAL, refusal
         if content is None:
             raise ProtocolError("chat reply has neither content nor a refusal")
@@ -216,7 +235,7 @@ def _chat(env: dict) -> tuple[Kind, str]:
     if reason == "length":
         return Kind.TRUNCATED, content or ""
     if reason == "content_filter":
-        return Kind.REFUSAL, refusal or content or ""
+        return Kind.REFUSAL, refusal if refusal is not None else content or ""
     raise ProtocolError(f"chat reply finish_reason {reason!r}")
 
 

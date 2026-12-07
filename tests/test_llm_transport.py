@@ -2,6 +2,7 @@
 ceiling, keys, and secrets kept out of every error."""
 import email.utils
 import json
+import os
 import pickle
 import socket
 import time
@@ -12,8 +13,9 @@ import pytest
 from llm_server import (Certs, RawServer, RefusingProxy, Reply, Server, drip, make_certs,
                         needs_openssl, recorded)
 from skillchecker.llm.client import Client, Endpoint
-from skillchecker.llm.transport import (Attempts, BaseURL, Keyring, Policy, ProtocolError,
-                                        RequestCeiling, Secret, SetupError, TransportError)
+from skillchecker.llm.transport import (Attempts, BaseURL, Keyring, LLMError, Policy,
+                                        ProtocolError, RequestCeiling, Secret, SetupError,
+                                        TransportError)
 from skillchecker.llm.wire import Kind, Wire
 
 KEY = "sk-test-key-0123456789abcdef"
@@ -144,6 +146,19 @@ def test_a_redirect_is_refused_and_the_key_never_reaches_the_second_host(monkeyp
     assert other.requests == []
 
 
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+@pytest.mark.parametrize("location", ["http://[{key}]/v1", "http://[{key}/v1", "x-{key}:y"],
+                         ids=["bracketed-host", "open-bracket", "other-scheme"])
+def test_a_redirect_whose_location_cannot_be_read_is_refused_without_quoting_it(monkeypatch,
+                                                                              status, location):
+    with Server([Reply(status, b"", headers={"Location": location.format(key=KEY)})] * 4
+                ) as server:
+        with pytest.raises(TransportError, match=f"HTTP {status} redirect refused") as err:
+            call(server.url + "/v1", monkeypatch, retries=3)
+    assert KEY not in _everything_about(err.value)
+    assert len(server.requests) == 1
+
+
 # Proxies
 
 def test_a_remote_endpoint_goes_through_the_https_proxy_with_connect(monkeypatch):
@@ -170,13 +185,39 @@ def test_no_proxy_is_honoured_for_a_remote_endpoint(monkeypatch):
     "https://127.0.0.1:3128", "socks5://127.0.0.1:1080", "127.0.0.1:3128",
     "socks5://user:hunter2@127.0.0.1:1080", "http://user:pw@127.0.0.1:3128?token=hunter2",
     "http://127.0.0.1:3128#hunter2", "http://[hunter2]:3128", "http://user:hunter2@[::1",
-    "http://127.0.0.1:hunter2", "http://", "http://:3128"])
+    "http://127.0.0.1:hunter2", "http://", "http://:3128",
+    # Credentials would go to the proxy in plain text, before the TLS tunnel starts.
+    "http://user:hunter2@127.0.0.1:3128", "http://hunter2@127.0.0.1:3128"])
 def test_a_proxy_url_that_is_not_an_http_host_is_an_error_that_does_not_quote_it(monkeypatch,
                                                                                     proxy):
     monkeypatch.setenv("HTTPS_PROXY", proxy)
     with pytest.raises(SetupError, match="proxy") as err:
         make_client("https://api.example.test/v1", monkeypatch)
     assert "hunter2" not in _everything_about(err.value)
+
+
+@pytest.mark.parametrize("status", [403, 407])
+def test_a_proxy_that_refuses_the_tunnel_with_a_status_not_retried_is_not_retried(monkeypatch,
+                                                                                status):
+    attempts, waits = Attempts(), []
+    with RefusingProxy(status) as proxy:
+        monkeypatch.setenv("HTTPS_PROXY", proxy.url)
+        with pytest.raises(TransportError, match=f"proxy refused the tunnel with HTTP {status}"):
+            call("https://api.example.test/v1", monkeypatch, attempts=attempts, waits=waits,
+                 retries=3)
+    assert len(proxy.requests) == attempts.sent == 1
+    assert waits == []
+
+
+def test_a_proxy_that_refuses_the_tunnel_with_a_retried_status_is_retried(monkeypatch):
+    attempts, waits = Attempts(), []
+    with RefusingProxy(503) as proxy:
+        monkeypatch.setenv("HTTPS_PROXY", proxy.url)
+        with pytest.raises(TransportError, match="503"):
+            call("https://api.example.test/v1", monkeypatch, attempts=attempts, waits=waits,
+                 retries=1)
+    assert len(proxy.requests) == attempts.sent == 2
+    assert waits == [1]
 
 
 @pytest.mark.parametrize("no_proxy", ["api.example.test", "*", ".example.test"])
@@ -236,7 +277,26 @@ def test_retry_after_as_an_http_date_replaces_the_backoff(monkeypatch):
     assert 27 <= wait <= 30  # the date has whole seconds
 
 
-def test_retry_after_as_an_asctime_date_is_read_as_gmt(monkeypatch):
+@pytest.fixture
+def local_time_not_utc():
+    """Local time five hours behind UTC, where the platform can switch zones (not Windows)."""
+    if not hasattr(time, "tzset"):
+        yield
+        return
+    old = os.environ.get("TZ")
+    os.environ["TZ"] = "EST+05"
+    time.tzset()
+    try:
+        yield
+    finally:
+        if old is None:
+            del os.environ["TZ"]
+        else:
+            os.environ["TZ"] = old
+        time.tzset()
+
+
+def test_retry_after_as_an_asctime_date_is_read_as_gmt(monkeypatch, local_time_not_utc):
     waits = []
     when = time.asctime(time.gmtime(time.time() + 30))  # such as 'Sun Nov  6 08:49:37 1994'
     busy = Reply(429, b"{}", headers={"Content-Type": "application/json", "Retry-After": when})
@@ -246,7 +306,21 @@ def test_retry_after_as_an_asctime_date_is_read_as_gmt(monkeypatch):
     assert 27 <= wait <= 30
 
 
-@pytest.mark.parametrize("value", ["\u00b2", "\u0663", "1.5", "-1", "soon", ""])
+def test_retry_after_as_an_rfc_850_date_replaces_the_backoff(monkeypatch):
+    waits = []
+    when = time.strftime("%A, %d-%b-%y %H:%M:%S GMT", time.gmtime(time.time() + 30))
+    busy = Reply(429, b"{}", headers={"Content-Type": "application/json", "Retry-After": when})
+    with Server([busy, ANSWER]) as server:
+        assert call(server.url + "/v1", monkeypatch, waits=waits).kind is Kind.ANSWER
+    (wait,) = waits
+    assert 27 <= wait <= 30
+
+
+@pytest.mark.parametrize("value", [
+    "\u00b2", "\u0663", "1.5", "-1", "soon", "",
+    # Not one of the three HTTP date formats: no weekday or zone, a numeric zone, a bad day.
+    "01 Jan 2050 01:00:00", "Sat, 01 Jan 2050 01:00:00 +0000", "Mon, 31 Feb 2050 01:00:00 GMT",
+    "Sat, 01 Jan 2050 01:00:00 GMT trailing"])
 def test_a_retry_after_that_is_not_ascii_seconds_or_a_date_falls_back_to_the_backoff(
         monkeypatch, value):
     waits = []
@@ -261,6 +335,20 @@ def test_the_backoff_is_capped_by_max_wait(monkeypatch):
     with Server([Reply(500, b"{}")] * 8 + [ANSWER]) as server:
         call(server.url + "/v1", monkeypatch, waits=waits, retries=8, max_wait=5)
     assert waits == [1, 2, 4, 5, 5, 5, 5, 5]
+
+
+def test_a_long_run_of_retries_keeps_the_backoff_at_max_wait(monkeypatch):
+    def refused(self, address):
+        raise ConnectionRefusedError("refused")
+    # Refused at once: a refused connect to loopback takes seconds on Windows.
+    monkeypatch.setattr(socket.socket, "connect", refused)
+    attempts, waits = Attempts(), []
+    # 2.0 ** 1024 does not fit in a float: the backoff must stop growing before that.
+    with pytest.raises(TransportError, match="1101 attempts"):
+        call("http://127.0.0.1:1/v1", monkeypatch, attempts=attempts, waits=waits,
+             retries=1100, max_wait=0)
+    assert attempts.sent == 1101
+    assert waits == [0] * 1100
 
 
 def test_retry_after_in_the_past_waits_nothing(monkeypatch):
@@ -388,11 +476,6 @@ def _drip_headers(connection):
     drip(connection, b"X-Pad: " + b"p" * 300 + b"\r\n", 0.02)  # 6 seconds of headers
 
 
-def _drip_error_body(connection):
-    connection.sendall(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 300\r\n\r\n")
-    drip(connection, b"e" * 300, 0.02)
-
-
 def _stall_before_eof(connection):
     # No Content-Length: the body ends when the connection closes, long after the deadline.
     connection.sendall(_answer_head() + b"\r\n")
@@ -401,8 +484,8 @@ def _stall_before_eof(connection):
     time.sleep(4)
 
 
-@pytest.mark.parametrize("serve", [_drip_headers, _drip_error_body, _stall_before_eof],
-                         ids=["slow-headers", "slow-error-body", "eof-after-deadline"])
+@pytest.mark.parametrize("serve", [_drip_headers, _stall_before_eof],
+                         ids=["slow-headers", "eof-after-deadline"])
 def test_the_call_deadline_bounds_the_whole_attempt_by_wall_clock(monkeypatch, serve):
     attempts, waits = Attempts(), []
     started = time.monotonic()
@@ -412,6 +495,63 @@ def test_the_call_deadline_bounds_the_whole_attempt_by_wall_clock(monkeypatch, s
                  call_deadline=1.0, timeout=5)
     assert time.monotonic() - started < 3.5
     assert (attempts.sent, waits) == (2, [1])
+
+
+@pytest.mark.parametrize("head, match", [
+    (b"HTTP/1.1 400 Bad Request\r\n", "HTTP 400"),
+    (b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 999\r\n", "Retry-After"),
+], ids=["400", "429-retry-after-over-max-wait"])
+def test_a_slow_error_body_does_not_change_what_its_status_decides(monkeypatch, head, match):
+    answer = json.dumps(recorded("openai-responses/answer")).encode()
+    served = []
+
+    def serve(connection):
+        served.append(1)
+        if len(served) > 1:  # only a resent request gets here
+            connection.sendall(_answer_head() + b"Content-Length: %d\r\n\r\n" % len(answer)
+                               + answer)
+            return
+        connection.sendall(head + b"Content-Length: 300\r\n\r\n")
+        drip(connection, b"e" * 300, 0.02)  # 6 seconds of an error body
+
+    attempts, waits = Attempts(), []
+    started = time.monotonic()
+    with RawServer(serve) as server:
+        with pytest.raises(TransportError, match=match) as err:
+            call(server.url + "/v1", monkeypatch, attempts=attempts, waits=waits, retries=1,
+                 call_deadline=1.0, timeout=5)
+    assert time.monotonic() - started < 3.5
+    assert (server.connections, attempts.sent, waits) == (1, 1, [])
+    assert "error body not read" in str(err.value)
+
+
+def _slow_connect(monkeypatch, seconds: float) -> None:
+    """Make each connect take `seconds` before it starts, as a slow network would."""
+    connect = socket.socket.connect
+
+    def slow(self, address):
+        time.sleep(seconds)
+        return connect(self, address)
+    monkeypatch.setattr(socket.socket, "connect", slow)
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"], ids=["upload", "tls-handshake"])
+def test_the_call_deadline_bounds_an_upload_or_a_handshake_after_a_slow_connect(monkeypatch,
+                                                                              scheme):
+    # A listener that never accepts: the kernel takes the connection, then neither reads the
+    # upload past its buffers nor answers a TLS hello.
+    with socket.socket() as listener:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        client = make_client(f"{scheme}://127.0.0.1:{listener.getsockname()[1]}/v1",
+                             monkeypatch, retries=0, call_deadline=2.0, timeout=30)
+        _slow_connect(monkeypatch, 1.5)
+        started = time.monotonic()
+        with pytest.raises(TransportError, match="deadline"):
+            client.call("x" * (32 * 1024 * 1024), "user")
+        elapsed = time.monotonic() - started
+    assert elapsed < 2.8  # the deadline, and not 1.5 seconds of connect plus a fresh 2
 
 
 def test_the_call_deadline_bounds_a_slow_proxy_tunnel(monkeypatch):
@@ -520,6 +660,54 @@ def test_a_key_echoed_by_the_server_never_reaches_an_error(monkeypatch, capsys, 
     captured = capsys.readouterr()
     for place in (captured.out, captured.err, caplog.text, repr(logged), repr(client)):
         assert KEY not in place
+
+
+PRIVATE_PATH = "/v1/private-tenant-7f3a"
+
+
+@pytest.mark.parametrize("replies, retries", [
+    ([Reply(400, b"{}")], 0),
+    ([Reply(500, b"{}")] * 2, 1),
+    ([Reply(429, b"{}", headers={"Retry-After": "999"})], 1),
+    ([Reply(302, b"", headers={"Location": "http://127.0.0.1:1/"})], 0),
+    ([Reply(body=b"not json")], 0),
+    ([Reply(body=b"{}", headers={"Content-Type": "text/plain"})], 0),
+], ids=["400", "out-of-retries", "retry-after-too-long", "redirect", "not-json", "text-plain"])
+def test_errors_and_reprs_name_the_host_not_the_url_path(monkeypatch, replies, retries):
+    with Server(replies) as server:
+        client = make_client(server.url + PRIVATE_PATH, monkeypatch, retries=retries)
+        with pytest.raises(LLMError) as err:
+            client.call("system", "user")
+    # Without locals: the caller's own frames hold the URL it passed in.
+    text = _everything_about(err.value, with_locals=False)
+    assert "private-tenant" not in text
+    assert "127.0.0.1" in str(err.value)
+    for shown in (repr(client), repr(client.endpoint), repr(client.endpoint.base_url)):
+        assert "private-tenant" not in shown
+
+
+def test_a_connection_error_names_the_host_not_the_url_path(monkeypatch):
+    with socket.socket() as s:  # a port that nothing listens on
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    with pytest.raises(TransportError) as err:
+        call(f"http://127.0.0.1:{port}{PRIVATE_PATH}", monkeypatch, retries=0)
+    assert "private-tenant" not in _everything_about(err.value, with_locals=False)
+
+
+def test_outcome_and_attempt_reprs_show_lengths_not_reply_text_or_labels(monkeypatch):
+    envelope = recorded("openai-responses/answer")
+    envelope["model"] = KEY  # a server that echoes the key as its model name
+    logged = []
+    with Server([Reply(body=envelope)]) as server:
+        outcome = call(server.url + "/v1", monkeypatch, attempts=Attempts(log=logged.append))
+    (attempt,) = logged
+    for shown in (repr(outcome), str(outcome), repr(attempt), str(attempt)):
+        for raw in (KEY, "release-notes", "test-model", "local"):
+            assert raw not in shown
+    # The raw values stay readable for scoring and for a writer that scrubs them.
+    assert (outcome.skills, outcome.model) == (("release-notes",), KEY)
+    assert (attempt.endpoint, attempt.model, attempt.number) == ("local", "test-model", 1)
 
 
 def test_a_provider_error_body_is_cut_to_300_characters_after_scrubbing(monkeypatch):

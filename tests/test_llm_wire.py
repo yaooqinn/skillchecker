@@ -157,17 +157,19 @@ def test_a_truncated_reply_is_never_parsed_even_when_it_is_valid_json(monkeypatc
     assert len(requests) == 1  # not retried
 
 
-@pytest.mark.parametrize("fixture", [
-    "openai-responses/refusal",
-    "openai-responses/incomplete-content-filter",
-    "openai-chat/refusal",
-    "openai-chat/content-filter",
-    "anthropic/refusal",
+@pytest.mark.parametrize("fixture, text", [
+    ("openai-responses/refusal", "I can't help with that request."),
+    # A filtered reply with no refusal part keeps the text it had.
+    ("openai-responses/incomplete-content-filter", '{"skills": ['),
+    ("openai-chat/refusal", "I can't help with that request."),
+    ("openai-chat/content-filter", ""),
+    ("anthropic/refusal", ""),
 ])
-def test_a_refusal_is_its_own_outcome(monkeypatch, fixture):
+def test_a_refusal_is_its_own_outcome(monkeypatch, fixture, text):
     outcome, requests = call_with(Wire(fixture.split("/")[0]), Reply(body=recorded(fixture)),
                                   monkeypatch)
     assert outcome.kind is Kind.REFUSAL
+    assert outcome.text == text  # the text that is stored
     assert outcome.skills is None
     assert len(requests) == 1
 
@@ -194,6 +196,22 @@ def test_a_chat_reply_cut_at_its_length_is_truncated_even_with_a_refusal(monkeyp
     envelope["choices"][0]["message"]["refusal"] = "I can't"
     outcome, _ = call_with(Wire.OPENAI_CHAT, Reply(body=envelope), monkeypatch)
     assert outcome.kind is Kind.TRUNCATED
+
+
+def test_an_empty_chat_refusal_is_still_a_refusal(monkeypatch):
+    envelope = recorded("openai-chat/answer")
+    envelope["choices"][0]["message"]["refusal"] = ""  # set, though empty: not null
+    outcome, _ = call_with(Wire.OPENAI_CHAT, Reply(body=envelope), monkeypatch)
+    assert (outcome.kind, outcome.text, outcome.skills) == (Kind.REFUSAL, "", None)
+
+
+@pytest.mark.parametrize("field", [None, []], ids=["null", "empty-list"])
+def test_a_chat_reply_with_no_tool_calls_listed_is_an_answer(monkeypatch, field):
+    # vLLM sends "tool_calls": [] on every reply; OpenAI omits the field or sends null.
+    envelope = recorded("openai-chat/answer")
+    envelope["choices"][0]["message"].update(tool_calls=field, function_call=None)
+    outcome, _ = call_with(Wire.OPENAI_CHAT, Reply(body=envelope), monkeypatch)
+    assert outcome.kind is Kind.ANSWER
 
 
 def test_a_model_name_that_is_not_a_string_is_not_recorded(monkeypatch):
@@ -268,11 +286,15 @@ def test_a_status_outside_the_outcome_table_is_a_protocol_error(monkeypatch, fix
     Reply(body=b'{"skills": []}', headers={}),
     Reply(body=b"<html>gateway</html>", headers={"Content-Type": "application/json"}),
     Reply(body=b"\xff\xfe{}", headers={"Content-Type": "application/json"}),
+    # A valid envelope, in UTF-16: json.loads would detect and accept it from bytes.
+    Reply(body=json.dumps(recorded("openai-responses/answer")).encode("utf-16"),
+          headers={"Content-Type": "application/json"}),
     Reply(body=b"[" * 100000, headers={"Content-Type": "application/json"}),
     # A valid answer envelope does not make a wrong media type right.
     Reply(body=recorded("openai-responses/answer"), headers={"Content-Type": "text/plain"}),
     Reply(body=recorded("openai-responses/answer"), headers={}),
-], ids=["text-plain-ok", "sse", "no-content-type", "not-json", "not-utf8", "deep-nesting",
+], ids=["text-plain-ok", "sse", "no-content-type", "not-json", "not-utf8", "utf-16",
+        "deep-nesting",
         "answer-as-text-plain", "answer-without-content-type"])
 def test_a_200_that_is_not_json_is_a_protocol_error(monkeypatch, reply):
     with Server([reply] * 4) as server:
@@ -318,6 +340,27 @@ def test_a_200_that_is_not_json_is_a_protocol_error(monkeypatch, reply):
                                      "message": {"content": None, "refusal": "no"}}]}),
     (Wire.OPENAI_CHAT, {"choices": [{"finish_reason": "stop",
                                      "message": {"content": "{}", "refusal": 7}}]}),
+    # Chat: a tool call is a protocol error whatever the finish reason says.
+    *[(Wire.OPENAI_CHAT, {"choices": [{"finish_reason": reason, "message": {
+        "content": '{"skills": []}', **call}}]})
+      for reason in ("stop", "length", "content_filter")
+      for call in ({"tool_calls": [{"id": "c", "type": "function",
+                                    "function": {"name": "f", "arguments": "{}"}}]},
+                   {"function_call": {"name": "f", "arguments": "{}"}})],
+    # Responses: an item other than a message or reasoning, such as a request to approve
+    # an MCP tool, is not part of a routing answer.
+    (Wire.OPENAI_RESPONSES, {"status": "completed", "output": [
+        {"type": "message", "content": [{"type": "output_text", "text": "{\"skills\": []}"}]},
+        {"type": "mcp_approval_request", "id": "a", "name": "f", "arguments": "{}",
+         "server_label": "s"}]}),
+    (Wire.OPENAI_RESPONSES, {"status": "completed", "output": [
+        {"type": "mcp_list_tools", "id": "l", "server_label": "s", "tools": []},
+        {"type": "message", "content": [{"type": "output_text", "text": "{\"skills\": []}"}]}]}),
+    # Responses: a completed reply whose answer message says it is not complete.
+    *[(Wire.OPENAI_RESPONSES, {"status": "completed", "output": [
+        {"type": "message", "status": status,
+         "content": [{"type": "output_text", "text": "{\"skills\": []}"}]}]})
+      for status in ("incomplete", "in_progress")],
     # Anthropic: blocks must be typed objects, and an answer holds no tool call.
     (Wire.ANTHROPIC, {"stop_reason": "end_turn", "content": [7]}),
     (Wire.ANTHROPIC, {"stop_reason": "end_turn", "content": [{"text": "{}"}]}),

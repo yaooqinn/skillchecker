@@ -3,36 +3,40 @@
 Rules: a base URL is https, or http to a loopback address, with no user name, password,
 query or fragment. TLS checks the certificate and the host name. A redirect fails the call,
 because urllib would copy the Authorization header to the new host. A remote endpoint uses
-the https proxy from the environment, which must be an http:// URL, unless NO_PROXY exempts
-the host; a loopback endpoint uses none. Only connection errors, timeouts and HTTP 408, 429,
-500, 502, 503, 504 and 529 are retried; a TLS error never is. Every attempt is counted and
-logged before it is sent.
+the https proxy from the environment, which must be an http:// URL with no user name or
+password, unless NO_PROXY exempts the host; a loopback endpoint uses none. Only connection
+errors, timeouts and HTTP 408, 429, 500, 502, 503, 504 and 529 are retried; a TLS error never
+is, and nor is a proxy's refusal of the tunnel with another status. The status of an HTTP
+error decides; its body only explains it. Every attempt is counted and logged before it is
+sent.
 
 Deadlines: each socket operation has a timeout, and each attempt a wall-clock deadline.
-Every connect and read of the attempt waits at most until the deadline, so a slow connect,
-proxy tunnel, status line, header or body ends there, and the attempt counts as a timeout.
-A TLS handshake is bounded per read, and the name lookup by the system resolver.
+Every connect, write, TLS handshake and read of the attempt waits at most until the
+deadline, so a slow connect, upload, proxy tunnel, handshake, status line, header or body
+ends there, and the attempt counts as a timeout. The name lookup is bounded by the system
+resolver.
 
 Keys come only from environment variables and are kept in a Secret, which never prints, and
 added to a request only as it is built. Every error text from a server or the system passes
 the keyring's scrubber, which replaces each loaded key with '***', and is then cut to 300
 characters. Errors are raised outside except blocks, so none chains to an exception that
-holds unscrubbed text. Replies and Attempt records are returned as received: whoever writes
-them to a file or to the output scrubs them there.
+holds unscrubbed text. An error names the endpoint's host, never its URL, whose path can be
+private. Replies and Attempt records are returned as received: whoever writes them to a file
+or to the output scrubs them there; their repr shows lengths, not the text.
 """
 import datetime
-import email.utils
 import http.client
 import ipaddress
 import json
 import os
+import re
 import socket
 import ssl
 import threading
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable
 from urllib.parse import urlsplit
 
@@ -67,7 +71,7 @@ class RequestCeiling(LLMError):
 
 @dataclass(frozen=True)
 class BaseURL:
-    url: str  # without a trailing '/'
+    url: str = field(repr=False)  # without a trailing '/'; its path can be private
     host: str
     loopback: bool
 
@@ -217,6 +221,11 @@ class Attempt:
     model: str
     number: int  # 1 for the first attempt of a call, 2 for its first retry, ...
 
+    def __repr__(self) -> str:
+        # The labels come from the command line, and a mistyped one can be a key.
+        return (f"Attempt(number={self.number}, host={self.host!r}, endpoint=<{len(self.endpoint)}"
+                f" chars>, model=<{len(self.model)} chars>)")
+
 
 class Attempts:
     """Counts the HTTP requests sent, retries included, and calls `log` before each send.
@@ -259,15 +268,23 @@ class Policy:
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    # build_opener drops its default redirect handler only for a subclass of it.
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+    """Declines every redirect before urllib reads its Location: urllib's http_error_302
+    parses the Location before it asks redirect_request, and a bad host there raises a
+    ValueError that quotes it. The default error handler then raises the HTTPError.
+    build_opener drops its default redirect handler only for a subclass of it."""
+
+    def http_error_302(self, req, fp, code, msg, headers):
         return None
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
 class _Retry(Exception):
-    def __init__(self, message: str, retry_after: float | None = None):
+    def __init__(self, message: str, retry_after: float | None = None,
+                 status: int | None = None):
         super().__init__(message)
         self.retry_after = retry_after
+        self.status = status  # the HTTP status that asked for the retry, if one did
 
 
 # The attempt running in this thread: `end`, its monotonic deadline, and `timeout`, the
@@ -288,23 +305,39 @@ def _socket_timeout() -> float | None:
     return min(_current.timeout, left)
 
 
-class _BoundedReads:
-    """Each read waits at most until the attempt's deadline, so a status line, header or body
-    that arrives a byte at a time still ends there. http.client reads only via recv_into."""
+class _Bounded:
+    """Each read and write waits at most until the attempt's deadline, so a status line,
+    header or body that arrives a byte at a time, or an upload the server does not read, still
+    ends there. http.client reads only via recv_into and writes via sendall; SSLSocket's
+    sendall calls send."""
 
-    def recv_into(self, *args, **kwargs):
+    def _bound(self) -> None:
         timeout = _socket_timeout()
         if timeout is not None:
             self.settimeout(timeout)
+
+    def recv_into(self, *args, **kwargs):
+        self._bound()
         return super().recv_into(*args, **kwargs)
 
+    def send(self, *args, **kwargs):
+        self._bound()
+        return super().send(*args, **kwargs)
 
-class _Socket(_BoundedReads, socket.socket):
+    def sendall(self, *args, **kwargs):
+        self._bound()
+        return super().sendall(*args, **kwargs)
+
+
+class _Socket(_Bounded, socket.socket):
     pass
 
 
-class _SSLSocket(_BoundedReads, ssl.SSLSocket):
-    pass
+class _SSLSocket(_Bounded, ssl.SSLSocket):
+    def do_handshake(self, *args, **kwargs):
+        # The socket's timeout bounds the whole handshake, not each read of it.
+        self._bound()
+        return super().do_handshake(*args, **kwargs)
 
 
 def _connect(address, timeout, source_address=None) -> socket.socket:
@@ -377,8 +410,49 @@ def _usable_proxy(proxy: str | None) -> bool:
     if not _visible_ascii(proxy) or "?" in proxy or "#" in proxy:
         return False
     parts = _split(proxy)
+    # A user name or password would go to the proxy in plain text, before the TLS tunnel.
     return (parts is not None and parts.scheme == "http" and bool(parts.hostname)
-            and parts.path in ("", "/"))
+            and "@" not in parts.netloc and parts.path in ("", "/"))
+
+
+def _tunnel_status(reason: object) -> int | None:
+    """The status a proxy refused CONNECT with, from http.client's error for it
+    ('Tunnel connection failed: 403 Forbidden'); None for any other error."""
+    match = re.match(r"Tunnel connection failed: (\d{3}) ", str(reason), re.ASCII)
+    return int(match.group(1)) if match else None
+
+
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_MONTH = "(" + "|".join(_MONTHS) + ")"
+_TIME = r"(\d\d):(\d\d):(\d\d)"
+# The three forms of an HTTP date (RFC 9110, section 5.6.7), each in GMT.
+_IMF_DATE = re.compile(rf"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d\d) {_MONTH} (\d{{4}}) {_TIME} GMT",
+                       re.ASCII)
+_RFC850_DATE = re.compile(r"(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, "
+                          rf"(\d\d)-{_MONTH}-(\d\d) {_TIME} GMT", re.ASCII)
+_ASCTIME_DATE = re.compile(rf"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) {_MONTH} ([ \d]\d) {_TIME} "
+                           r"(\d{4})", re.ASCII)
+
+
+def _http_date(value: str) -> datetime.datetime | None:
+    """An HTTP date in one of its three forms, as UTC; None for anything else."""
+    if match := _IMF_DATE.fullmatch(value):
+        day, month, year, *clock = match.groups()
+    elif match := _RFC850_DATE.fullmatch(value):
+        day, month, year, *clock = match.groups()
+        # A two-digit year more than 50 years ahead is in the past century (RFC 9110).
+        year = 2000 + int(year)
+        if year > datetime.datetime.now(datetime.timezone.utc).year + 50:
+            year -= 100
+    elif match := _ASCTIME_DATE.fullmatch(value):
+        month, day, *clock, year = match.groups()
+    else:
+        return None
+    try:
+        return datetime.datetime(int(year), _MONTHS.index(month) + 1, int(day),
+                                 *map(int, clock), tzinfo=datetime.timezone.utc)
+    except ValueError:  # such as 31 Feb, or hour 25
+        return None
 
 
 def _retry_after(value: str | None) -> float | None:
@@ -388,13 +462,8 @@ def _retry_after(value: str | None) -> float | None:
     value = value.strip()
     if value.isascii() and value.isdigit():  # isdigit alone takes '\u00b2', which float rejects
         return float(value)
-    try:
-        when = email.utils.parsedate_to_datetime(value)
-    except (TypeError, ValueError):
-        return None
-    if when.tzinfo is None:  # the asctime form carries no zone; every HTTP date is GMT
-        when = when.replace(tzinfo=datetime.timezone.utc)
-    return max(0.0, when.timestamp() - time.time())
+    when = _http_date(value)
+    return None if when is None else max(0.0, when.timestamp() - time.time())
 
 
 class Transport:
@@ -415,7 +484,7 @@ class Transport:
             _proxy_handler(base), _HTTPHandler(), _HTTPSHandler(context=context), _NoRedirect())
 
     def __repr__(self) -> str:
-        return f"Transport({self.base.url!r})"
+        return f"Transport({self.base.host!r})"
 
     def post(self, path: str, headers: dict[str, str], body: dict, endpoint: str, model: str,
              key: Secret | None = None) -> object:
@@ -424,7 +493,8 @@ class Transport:
         url = self.base.url + path
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         headers = {**headers, "Content-Type": "application/json"}
-        policy = self.policy
+        policy, where = self.policy, self._where
+        backoff = 1.0
         for number in range(1, policy.retries + 2):
             self._attempts.claim(Attempt(endpoint, self.base.host, model, number))
             try:
@@ -434,11 +504,17 @@ class Transport:
             # Raised outside the except block, so the error chains to nothing.
             wait = retry.retry_after
             if wait is not None and wait > policy.max_wait:
-                raise TransportError(f"POST {url}: {retry}; Retry-After asks for {wait:.0f} "
+                raise TransportError(f"{where}: {retry}; Retry-After asks for {wait:.0f} "
                                      f"seconds, more than {policy.max_wait:g}")
             if number <= policy.retries:
-                self._sleep(min(2.0 ** (number - 1) if wait is None else wait, policy.max_wait))
-        raise TransportError(f"POST {url}: {retry}; gave up after {number} attempts")
+                self._sleep(min(backoff if wait is None else wait, policy.max_wait))
+                # Doubled up to the cap, never past it: 2.0 ** 1024 does not fit in a float.
+                backoff = min(backoff * 2, policy.max_wait)
+        raise TransportError(f"{where}: {retry}; gave up after {number} attempts")
+
+    @property
+    def _where(self) -> str:
+        return f"POST to {self.base.host}"
 
     def _attempt(self, url: str, data: bytes, headers: dict, key: Secret | None) -> object:
         _current.end = end = time.monotonic() + self.policy.call_deadline
@@ -447,7 +523,9 @@ class Transport:
             result = self._exchange(_Request(url, data, headers, key))
         finally:
             _current.end = None
-        if time.monotonic() >= end:  # whatever the cut-off reads made of the reply
+        # A connection error after the deadline is the deadline cutting a connect, write or
+        # read short. An HTTP status already received decides on its own.
+        if isinstance(result, _Retry) and result.status is None and time.monotonic() >= end:
             result = _Retry(f"call deadline of {self.policy.call_deadline:g} seconds passed")
         if isinstance(result, Exception):
             raise result
@@ -456,38 +534,42 @@ class Transport:
     def _exchange(self, request: _Request) -> object:
         """The parsed JSON of the reply, or the error to raise. Errors are returned, not
         raised, so none chains to the exception it was made from."""
-        url = request.full_url
-        policy = self.policy
+        where = self._where
         try:
-            response = self._opener.open(request, timeout=policy.timeout)
+            response = self._opener.open(request, timeout=self.policy.timeout)
         except urllib.error.HTTPError as exc:
-            return self._status_error(url, exc)
+            return self._status_error(exc)
         except urllib.error.URLError as exc:
             if isinstance(exc.reason, ssl.SSLError):
-                return TransportError(
-                    f"POST {url}: TLS error: {self._keyring.clean(exc.reason)}")
+                return TransportError(f"{where}: TLS error: {self._keyring.clean(exc.reason)}")
+            status = _tunnel_status(exc.reason)
+            if status is not None and status not in RETRY_STATUSES:
+                # Such as 403 or 407: sending again would be refused again.
+                return TransportError(f"{where}: the proxy refused the tunnel with HTTP "
+                                      f"{status}")
             return _Retry(f"connection error: {self._keyring.clean(exc.reason)}")
         except ssl.SSLError as exc:  # raised while reading the status line, not wrapped
-            return TransportError(f"POST {url}: TLS error: {self._keyring.clean(exc)}")
+            return TransportError(f"{where}: TLS error: {self._keyring.clean(exc)}")
         except (OSError, http.client.HTTPException) as exc:
             return _Retry(f"connection error: {self._keyring.clean(exc)}")
         with response:
             if response.status != 200:
-                return ProtocolError(f"POST {url}: HTTP {response.status} is not a reply")
+                return ProtocolError(f"{where}: HTTP {response.status} is not a reply")
             kind = response.headers.get_content_type()
             if kind != "application/json":
                 # A text/event-stream (SSE) reply is never read: it may not end.
-                return ProtocolError(f"POST {url}: reply Content-Type is "
+                return ProtocolError(f"{where}: reply Content-Type is "
                                      f"{self._keyring.clean(kind)}, not application/json")
             body = self._read(response, MAX_REPLY_BYTES)
         if isinstance(body, Exception):
             return body
         if len(body) > MAX_REPLY_BYTES:
-            return ProtocolError(f"POST {url}: reply body is over 4 MiB")
+            return ProtocolError(f"{where}: reply body is over 4 MiB")
         try:
-            return json.loads(body)
+            # Decoded first: json.loads would take UTF-16 or UTF-32 bytes too.
+            return json.loads(body.decode("utf-8"))
         except (ValueError, RecursionError):  # also UnicodeDecodeError and deep nesting
-            return ProtocolError(f"POST {url}: reply body is not JSON")
+            return ProtocolError(f"{where}: reply body is not UTF-8 JSON")
 
     def _read(self, response, limit: int) -> bytes | Exception:
         """Up to `limit` + 1 bytes, so a caller can tell an over-long body, or the error."""
@@ -508,16 +590,17 @@ class Transport:
                           "arrived")
         return b"".join(chunks)
 
-    def _status_error(self, url: str, exc: urllib.error.HTTPError) -> Exception:
-        status = exc.code
+    def _status_error(self, exc: urllib.error.HTTPError) -> Exception:
+        status, where = exc.code, self._where
         try:
             if 300 <= status < 400:  # its body does not matter
-                return TransportError(f"POST {url}: HTTP {status} redirect refused")
+                return TransportError(f"{where}: HTTP {status} redirect refused")
             body = self._read(exc, MAX_ERROR_BYTES)
         finally:
             exc.close()
-        # The status decides what happens; the body only explains it. The reason phrase is
-        # not quoted: the server chooses it.
+        # The status decides what happens; the body only explains it, so a body cut short by
+        # the deadline or a broken connection changes nothing. The reason phrase is not
+        # quoted: the server chooses it.
         if isinstance(body, Exception):
             detail = f"error body not read: {body}"
         else:
@@ -526,7 +609,7 @@ class Transport:
             # Retried even when the body is over 64 KiB, such as a load balancer's error page:
             # only the first 64 KiB is read.
             return _Retry(f"HTTP {status}: {detail}",
-                          _retry_after(exc.headers.get("Retry-After")))
+                          _retry_after(exc.headers.get("Retry-After")), status)
         if not isinstance(body, Exception) and len(body) > MAX_ERROR_BYTES:
-            return ProtocolError(f"POST {url}: HTTP {status} error body is over 64 KiB")
-        return TransportError(f"POST {url}: HTTP {status}: {detail}")
+            return ProtocolError(f"{where}: HTTP {status} error body is over 64 KiB")
+        return TransportError(f"{where}: HTTP {status}: {detail}")
