@@ -6,6 +6,22 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `skillchecker security --judge` (preview): one model judges whether each `SKILL.md` under the
+  given paths is malicious or benign, with the trust rules, run directory and resume of `eval
+  trigger`. It judges `SKILL.md` only, up to 64 KiB, sends it between tags that hold a nonce
+  drawn for each call, and reads only an exact `{"verdict": ...}` reply; anything else is
+  `unknown`. An endpoint whose host is not loopback needs `--allow-remote`. It exits `0`
+  whatever the verdicts are; `lint`, the Action and the Azure template never run it. The judge
+  is not measured yet. Design: `docs/security-judge.md`.
+
+### Fixed
+
+- A reply parser that raises is now a protocol error with fixed text, so its message cannot
+  carry reply text past the output's key check; a prompt that cannot be built stops the run
+  like a failed call. No shipped parser or prompt raised.
+
 ## [0.6.0] - 2026-12-07
 
 ### Added

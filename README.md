@@ -73,8 +73,9 @@ escaped.
 
 `skillchecker eval trigger` asks router models which skills they would load for each request
 in a request file, with the skill index Hermes Agent shows for a baseline skills directory and
-for a candidate one, and compares the two with a paired sign test. It is the only command that
-calls a model; `lint`, the GitHub Action and the Azure Pipelines template never do.
+for a candidate one, and compares the two with a paired sign test. It and `security --judge`
+are the only commands that call a model; `lint`, the GitHub Action and the Azure Pipelines
+template never do.
 
 ```bash
 skillchecker eval trigger --host hermes \
@@ -101,6 +102,30 @@ come from that branch, and reads the pull request's skills as data only. Its hea
 to set up first: an environment with required reviewers that holds the key, a hash-pinned
 requirements file and a request file. Each rule it follows, and why, is in the
 [CI recipe](docs/llm-layer.md#ci-recipe).
+
+## Judge skills with a model (preview)
+
+`skillchecker security --judge` asks one model whether each `SKILL.md` under the given paths is
+malicious or benign. It is a preview: the judge has not been measured yet, so a verdict is a
+hint for a reviewer, not a result. It judges `SKILL.md` only, up to 64 KiB, and the report
+counts the other files of each skill as not judged. It exits `0` whatever the verdicts are and
+`2` on an error, so a verdict never fails a build; an `unknown` is not a pass.
+
+```bash
+skillchecker security --judge ollama:llama3:8b --trusted-root . --out ../judge-run skills
+```
+
+Every judged `SKILL.md` is sent whole to the judge's endpoint, and the provider's terms decide
+what it keeps. An endpoint whose host is not loopback needs `--allow-remote`. A loopback URL
+means local transport, not local inference: a local server can pass the text on to a hosted
+model. For skills that must not leave the machine, run a server you control that runs the
+model itself. Each path must be below `--trusted-root` without links, `--out` and `--log` must
+be outside it, and a `SKILL.md` that holds a loaded key stops the run before any call.
+`security-judge.json` in `--out` holds paths, digests, verdicts and counts, and no model text;
+the run directory and the `--log` file hold replies and skill text. Without `--judge`, the
+command exits `2`: the deterministic rules run under `lint` (see
+[Security rule pack](#security-rule-pack)). The options, the trust rules and the planned
+measurement are in [docs/security-judge.md](docs/security-judge.md).
 
 ## GitHub Action
 
