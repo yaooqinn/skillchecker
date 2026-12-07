@@ -5,8 +5,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable
 
-from .transport import (Attempts, BaseURL, Keyring, LLMError, Policy, SetupError, Transport,
-                        check_variable_name, header_variable)
+from .transport import (KEY_IN_CHOSEN, Attempts, BaseURL, Keyring, LLMError, Policy, SetupError,
+                        Transport, check_variable_name, header_variable)
 from .wire import ANTHROPIC_VERSION, CAP_FIELDS, PATHS, Outcome, Wire, read_reply, request_body
 
 DEFAULT_MAX_OUTPUT_TOKENS = 8192
@@ -64,14 +64,18 @@ class Client:
                     "ANTHROPIC_WORKSPACE_ID", "environment variable ANTHROPIC_WORKSPACE_ID")
         # These go into the request and attempt records, and the host into errors and the
         # proxy's CONNECT, as they are; the URL is checked in the one form that is sent. The
-        # transport checks them again before each attempt, for keys loaded since.
-        keyring.refuse_keys_in(endpoint.name, model, endpoint.base_url.url,
-                               *self._headers.values())
+        # transport checks them again before each attempt, for keys loaded since. Raised
+        # here, where no local variable holds the workspace id.
+        if keyring.holds_key(endpoint.name, model, endpoint.base_url.url,
+                             *self._headers.values()):
+            raise SetupError(KEY_IN_CHOSEN)
         self._transport = Transport(endpoint.base_url, keyring, attempts, policy, sleep)
 
     def __repr__(self) -> str:
-        # The host only: the URL's path can be private, and the label can be a key.
-        return f"Client({self.endpoint.wire.value},{self.endpoint.base_url.host})"
+        # The host only, checked against the keys loaded by now: the URL's path can be
+        # private, and the label can be a key.
+        host = self._keyring.redact(self.endpoint.base_url.host)
+        return f"Client({self.endpoint.wire.value},{host})"
 
     def call(self, system: str, user: str) -> Outcome:
         """One call: an Outcome, or ProtocolError, TransportError or RequestCeiling. The

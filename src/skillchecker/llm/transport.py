@@ -11,15 +11,17 @@ the endpoint or from a proxy refusing the tunnel, are retried, after the reply's
 it has one. A TLS error never is, nor another status, nor a reply whose status line, headers or
 framing break HTTP or http.client's size limits: a Content-Length that is not one whole number,
 a Transfer-Encoding other than one 'chunked', both together, a chunk-size line that is not
-hexadecimal, or chunk data not followed by CRLF. Before each attempt, the label, model, URL and
-headers the caller chose are checked for every key loaded by then; then the attempt is counted
-and logged, then sent.
+hexadecimal, chunk data not followed by CRLF, or a trailer section after the last chunk whose
+lines do not end in CRLF. Before each attempt, the label, model, URL and headers the caller
+chose are checked for every key loaded by then; then the attempt is counted and logged, then
+sent. A client's repr and errors show its host as '***' once it holds a loaded key.
 
-Deadlines: each socket operation has a timeout, and each attempt a wall-clock deadline.
-Every connect, write, TLS handshake and read of the attempt waits at most until the
-deadline, so a slow connect, upload, proxy tunnel, handshake, status line, header or body
-ends there, and the attempt counts as a timeout. The name lookup is bounded by the system
-resolver.
+Deadlines: each socket operation has a timeout, and each attempt a wall-clock deadline;
+each is at most a day. Every connect, write, TLS handshake and read of the attempt waits at
+most until the deadline, so a slow connect, upload, proxy tunnel, handshake, status line,
+header or body ends there, and the attempt counts as a timeout. A wait given the time left
+before the deadline that times out is the deadline, whatever the clock reads then: Windows
+ends a wait up to one clock tick early. The name lookup is bounded by the system resolver.
 
 Keys come only from environment variables and are kept in a Secret, which never prints, and
 added to a request only as it is built. An error message names what went wrong with safe
@@ -36,7 +38,6 @@ import errno
 import http.client
 import ipaddress
 import json
-import math
 import os
 import re
 import socket
@@ -53,6 +54,9 @@ RETRY_STATUSES = frozenset({408, 429, 500, 502, 503, 504, 529})
 MAX_REPLY_BYTES = 4 * 1024 * 1024
 ERROR_TEXT_CHARS = 300
 _CHUNK = 64 * 1024
+
+
+KEY_IN_CHOSEN = "an endpoint label, model name, URL or header holds a key"
 
 
 class LLMError(Exception):
@@ -226,16 +230,15 @@ class Keyring:
                 self._values += (value,)
         return Secret(value)
 
-    def holds_key(self, text: str) -> bool:
-        """Whether `text` holds a loaded key, in any case."""
-        return any(value.lower() in text.lower() for value in self._values)
+    def holds_key(self, *texts: str) -> bool:
+        """Whether one of `texts` holds a loaded key, in any case. A caller raises its error
+        itself: an exception raised here would keep the texts in this frame's locals."""
+        return any(value.lower() in text.lower() for value in self._values for text in texts)
 
-    def refuse_keys_in(self, *texts: str) -> None:
-        """SetupError if one of `texts`, which go into a request or an attempt record as they
-        are, holds a loaded key. The error does not say which: the caller's own frames hold
-        them."""
-        if any(map(self.holds_key, texts)):
-            raise SetupError("an endpoint label, model name, URL or header holds a key")
+    def redact(self, text: str) -> str:
+        """`text`, or '***' if it holds a loaded key in any case. For a host, which is shown
+        lower-cased, so a key in it need not match the key's case."""
+        return "***" if self.holds_key(text) else text
 
     def scrub(self, text: str) -> str:
         """`text` with every loaded key replaced by '***'. Two keys can overlap in a text, one
@@ -308,6 +311,10 @@ class Attempts:
             self._sent += 1
 
 
+# The longest wait: socket timeouts and sleep overflow well past it (1e10 seconds on Linux).
+MAX_WAIT_SECONDS = 86400.0
+
+
 @dataclass(frozen=True)
 class Policy:
     timeout: float = 300.0  # seconds, for each socket operation
@@ -316,11 +323,11 @@ class Policy:
     max_wait: float = 120.0  # the longest Retry-After that is honoured
 
     def __post_init__(self):
-        # NaN compares false with everything, so it would pass the checks below unnoticed.
-        if not all(map(math.isfinite, (self.timeout, self.call_deadline, self.max_wait))):
-            raise SetupError("timeouts, deadlines and the longest wait must be finite")
-        if self.timeout <= 0 or self.call_deadline <= 0 or self.max_wait < 0:
-            raise SetupError("timeouts and deadlines must be positive")
+        # Written so that NaN, which compares false with everything, fails it.
+        if not (0 < self.timeout <= MAX_WAIT_SECONDS and 0 < self.call_deadline <= MAX_WAIT_SECONDS
+                and 0 <= self.max_wait <= MAX_WAIT_SECONDS):
+            raise SetupError(f"timeouts and deadlines must be more than 0, and the longest wait at "
+                             f"least 0; each at most {MAX_WAIT_SECONDS:g} seconds")
         if self.retries < 0:
             raise SetupError("retries must not be negative")
 
@@ -339,15 +346,17 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 class _Retry(Exception):
     def __init__(self, message: str, retry_after: float | None = None,
-                 status: int | None = None):
+                 status: int | None = None, timed_out_to_deadline: bool = False):
         super().__init__(message)
         self.retry_after = retry_after
         self.status = status  # the HTTP status that asked for the retry, if one did
+        self.timed_out_to_deadline = timed_out_to_deadline  # see Transport._attempt
 
 
-# The attempt running in this thread: `end`, its monotonic deadline, and `timeout`, the
-# timeout of each socket operation. A thread-local reaches the TLS socket, which ssl builds
-# from the TCP socket.
+# The attempt running in this thread: `end`, its monotonic deadline; `timeout`, the timeout of
+# each socket operation; and `to_deadline`, whether the last socket operation was given the
+# time left before the deadline. A thread-local reaches the TLS socket, which ssl builds from
+# the TCP socket.
 _current = threading.local()
 
 
@@ -358,6 +367,7 @@ def _socket_timeout() -> float | None:
     if end is None:
         return None
     left = end - time.monotonic()
+    _current.to_deadline = left <= _current.timeout
     if left <= 0:
         raise TimeoutError("call deadline passed")
     return min(_current.timeout, left)
@@ -421,9 +431,12 @@ def _connect(address, timeout, source_address=None) -> socket.socket:
 _MAX_LINE = 65536  # http.client's limit on a line
 
 
+_MAX_TRAILERS = 100  # as http.client bounds headers, and its newer releases trailers
+
+
 class _BadChunk(http.client.HTTPException):
-    """A complete chunk-size line that is not hexadecimal, or chunk data not followed by CRLF.
-    Holds no text of the reply."""
+    """A complete chunk-size line that is not hexadecimal, chunk data not followed by CRLF, or
+    a trailer section that breaks HTTP. Holds no text of the reply."""
 
 
 # A chunk size, then any chunk extension, and CRLF (RFC 9112, section 7.1).
@@ -433,18 +446,34 @@ _CHUNK_SIZE = re.compile(rb"[0-9A-Fa-f]+[ \t]*(?:;[^\r\n]*)?\r\n")
 class _Response(http.client.HTTPResponse):
     """http.client reads a broken chunk and a connection closed inside one alike, as
     IncompleteRead: its int(line, 16) takes '-5', '0x5' and '1_0', and it drops the two bytes
-    after chunk data unread. A broken chunk is answered the same way if sent again; a
-    connection closed early may not be."""
+    after chunk data unread. After the last chunk it reads the trailer section to the close
+    or to a bare LF, so a reply cut short there succeeds. A broken chunk is answered the same
+    way if sent again; a connection closed early may not be."""
 
-    def _read_next_chunk_size(self):
+    def _line(self, what: str) -> bytes:
+        """A complete line ending in CRLF; IncompleteRead if the connection closes in it."""
         line = self.fp.readline(_MAX_LINE + 1)
         if len(line) > _MAX_LINE:
-            raise http.client.LineTooLong("chunk size")
+            raise http.client.LineTooLong(what)
         if not line.endswith(b"\n"):
-            raise http.client.IncompleteRead(b"")  # the connection closed inside the line
+            raise http.client.IncompleteRead(b"")
+        if not line.endswith(b"\r\n"):
+            raise _BadChunk(f"a {what} line does not end in CRLF")
+        return line
+
+    def _read_next_chunk_size(self):
+        line = self._line("chunk-size")
         if not _CHUNK_SIZE.fullmatch(line):
             raise _BadChunk("the chunk-size line is not hexadecimal")
         return int(line.split(b";")[0], 16)
+
+    def _read_and_discard_trailer(self):
+        """Trailer field lines, then an empty line, each ending in CRLF (RFC 9112, section
+        7.1)."""
+        for _ in range(_MAX_TRAILERS + 1):
+            if self._line("trailer") == b"\r\n":
+                return
+        raise _BadChunk(f"more than {_MAX_TRAILERS} trailer lines")
 
     def _get_chunk_left(self):
         if self.chunk_left == 0:  # a chunk's data is read: its CRLF comes next
@@ -652,7 +681,13 @@ class Transport:
             _proxy_handler(base), _HTTPHandler(), _HTTPSHandler(context=context), _NoRedirect())
 
     def __repr__(self) -> str:
-        return f"Transport({self.base.host!r})"
+        return f"Transport({self.shown_host!r})"
+
+    @property
+    def shown_host(self) -> str:
+        """The host, or '***' once it holds a key, which another client can load after this
+        one is set up."""
+        return self._keyring.redact(self.base.host)
 
     def post(self, path: str, headers: dict[str, str], body: dict, endpoint: str, model: str,
              key: Secret | None = None) -> object:
@@ -667,7 +702,8 @@ class Transport:
         for number in range(1, policy.retries + 2):
             # Another client may have loaded a key since setup, such as one typed here as
             # the model, so the check runs again before each attempt is logged and sent.
-            self._keyring.refuse_keys_in(*chosen)
+            if self._keyring.holds_key(*chosen):
+                raise SetupError(KEY_IN_CHOSEN)
             self._attempts.claim(Attempt(endpoint, self.base.host, model, number))
             try:
                 return self._attempt(url, data, headers, key)
@@ -686,18 +722,23 @@ class Transport:
 
     @property
     def _where(self) -> str:
-        return f"POST to {self.base.host}"
+        return f"POST to {self.shown_host}"
 
     def _attempt(self, url: str, data: bytes, headers: dict, key: Secret | None) -> object:
         _current.end = end = time.monotonic() + self.policy.call_deadline
         _current.timeout = self.policy.timeout
+        _current.to_deadline = False
         try:
             result = self._exchange(_Request(url, data, headers, key))
         finally:
             _current.end = None
         # A connection error after the deadline is the deadline cutting a connect, write or
-        # read short. An HTTP status already received decides on its own.
-        if isinstance(result, _Retry) and result.status is None and time.monotonic() >= end:
+        # read short; so is a timeout of a socket wait given the time left before it, whatever
+        # the clock reads now: Windows ends a wait by its clock tick, up to one tick (15.6 ms
+        # by default) before the time given, and CPython raises TimeoutError without reading
+        # the clock. An HTTP status already received decides on its own.
+        if isinstance(result, _Retry) and result.status is None and (
+                result.timed_out_to_deadline or time.monotonic() >= end):
             result = _Retry(f"call deadline of {self.policy.call_deadline:g} seconds passed")
         if isinstance(result, Exception):
             raise result
@@ -783,4 +824,5 @@ class Transport:
             # billed, the same way.
             return ProtocolError(f"{self._where}: the reply breaks HTTP or a size limit "
                                  f"({type(exc).__name__})")
-        return _Retry(f"connection error: {_failure(exc)}")
+        return _Retry(f"connection error: {_failure(exc)}", timed_out_to_deadline=isinstance(
+            exc, TimeoutError) and getattr(_current, "to_deadline", False))

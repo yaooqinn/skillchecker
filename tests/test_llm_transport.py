@@ -10,6 +10,7 @@ import os
 import pickle
 import socket
 import string
+import sys
 import time
 import traceback
 import urllib.parse
@@ -142,7 +143,7 @@ def test_a_certificate_for_another_name_fails_and_is_not_retried(certs, monkeypa
 
 
 @needs_openssl
-def test_the_call_deadline_bounds_slow_headers_over_tls(certs, monkeypatch):
+def test_the_call_deadline_bounds_slow_headers_over_tls(certs, monkeypatch, socket_waits):
     monkeypatch.setenv("SSL_CERT_FILE", str(certs.ca))
     # RawServer listens on 127.0.0.1 only, and on Windows a refused connect to ::1 (the first
     # address of localhost there) takes seconds of the deadline.
@@ -494,7 +495,25 @@ def test_the_network_guard_stops_any_remote_connection(monkeypatch):
 
 # Deadlines and size caps
 
-def test_a_slow_body_past_the_call_deadline_is_closed_and_retried_as_a_timeout(monkeypatch):
+TICK = 0.05  # seconds; Windows' default clock tick is 15.6 ms
+
+
+@pytest.fixture(params=["on-time", "a-tick-early"])
+def socket_waits(request, monkeypatch):
+    """Windows ends a socket wait by its clock tick, so a wait can end up to one tick before
+    the time it was given, as the monotonic clock reads it. The "a-tick-early" case makes every
+    socket wait end so, on any system, with a tick long enough that the clock still reads
+    before the deadline when the error reaches the transport."""
+    if request.param == "a-tick-early":
+        settimeout = socket.socket.settimeout
+
+        def early(self, seconds):
+            settimeout(self, seconds if not seconds else max(seconds - TICK, seconds / 2))
+        monkeypatch.setattr(socket.socket, "settimeout", early)
+
+
+def test_a_slow_body_past_the_call_deadline_is_closed_and_retried_as_a_timeout(monkeypatch,
+                                                                               socket_waits):
     slow = Reply(body=b" " * 200 + b"{}", drip=0.05)  # 10 seconds of body
     attempts, waits = Attempts(), []
     started = time.monotonic()
@@ -563,12 +582,33 @@ CHUNKED_HEAD = (b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
                 b"Transfer-Encoding: chunked\r\n\r\n")
 
 
-def test_a_chunked_reply_in_many_chunks_is_read_whole(monkeypatch):
+@pytest.mark.parametrize("trailer", [b"", b"X-Trailer: 1\r\n"], ids=["no-trailer", "trailer"])
+def test_a_chunked_reply_in_many_chunks_is_read_whole(monkeypatch, trailer):
     body = json.dumps(recorded("openai-responses/answer")).encode()
-    with RawServer(lambda connection: connection.sendall(CHUNKED_HEAD + _chunked(body))
-                   ) as server:
+    with RawServer(lambda connection: connection.sendall(
+            CHUNKED_HEAD + _chunked(body)[:-2] + trailer + b"\r\n")) as server:
         assert call(server.url + "/v1", monkeypatch).kind is Kind.ANSWER
     assert server.connections == 1
+
+
+def _padded_answer(size: int) -> bytes:
+    """The recorded answer, padded with JSON whitespace to `size` bytes."""
+    body = json.dumps(recorded("openai-responses/answer")).encode()
+    return body + b" " * (size - len(body))
+
+
+@pytest.mark.parametrize("extra", [0, 1], ids=["4-mib", "one-byte-over"])
+def test_the_size_cap_counts_the_decoded_body_of_a_chunked_reply(monkeypatch, extra):
+    # In 4 KiB chunks the framing adds about 8 KiB: a 4 MiB body arrives as more than 4 MiB.
+    body = _chunked(_padded_answer(4 * 1024 * 1024 + extra), 4096)
+    attempts = Attempts()
+    with RawServer(lambda connection: connection.sendall(CHUNKED_HEAD + body)) as server:
+        if extra:
+            with pytest.raises(ProtocolError, match="4 MiB"):
+                call(server.url + "/v1", monkeypatch, attempts=attempts)
+        else:
+            assert call(server.url + "/v1", monkeypatch, attempts=attempts).kind is Kind.ANSWER
+    assert (attempts.sent, server.connections) == (1, 1)
 
 
 @pytest.mark.parametrize("size_line", [b"zz\r\n", b"-5\r\n", b"0x10\r\n", b"1_0\r\n", b"\r\n",
@@ -599,16 +639,36 @@ def test_chunk_data_not_ended_by_crlf_is_a_protocol_error_sent_once(monkeypatch,
     assert (attempts.sent, server.connections) == (1, 1)
 
 
+# The whole answer and the last chunk's size line, with no trailer section after them.
+LAST_CHUNK = _chunked(json.dumps(recorded("openai-responses/answer")).encode())[:-2]
+
+
 @pytest.mark.parametrize("cut", [
     b"64;ext=1\r\n" + b"x" * 10, b"64;ext=1\r\n" + b"x" * 100 + b"\r",
-    b"64;ext=1\r\n" + b"x" * 100 + b"\r\n", b"6"],
-    ids=["in-a-chunk", "in-a-chunk-end", "before-a-size-line", "in-a-size-line"])
+    b"64;ext=1\r\n" + b"x" * 100 + b"\r\n", b"6", LAST_CHUNK, LAST_CHUNK + b"\r",
+    LAST_CHUNK + b"X-Trailer: 1", LAST_CHUNK + b"X-Trailer: 1\r\n"],
+    ids=["in-a-chunk", "in-a-chunk-end", "before-a-size-line", "in-a-size-line",
+         "after-the-last-chunk", "in-the-last-crlf", "in-a-trailer", "after-a-trailer"])
 def test_a_chunked_reply_cut_short_is_a_connection_error_and_retried(monkeypatch, cut):
     attempts = Attempts()
     with RawServer(lambda connection: connection.sendall(CHUNKED_HEAD + cut)) as server:
         with pytest.raises(TransportError, match="connection error"):
             call(server.url + "/v1", monkeypatch, attempts=attempts, retries=1)
     assert (attempts.sent, server.connections) == (2, 2)
+
+
+@pytest.mark.parametrize("end", [b"\n", b"X-Trailer: 1\n\r\n", b"X-Trailer: 1\r\n\n",
+                                 b"X-Trailer: 1\r\n" * 101 + b"\r\n"],
+                         ids=["lf", "lf-after-a-trailer", "lf-at-the-end", "101-trailers"])
+def test_a_trailer_section_that_breaks_http_is_a_protocol_error_sent_once(monkeypatch, end):
+    # The answer arrived whole, but so did a reply that is not HTTP: sent again, it would be
+    # answered, and billed, the same way.
+    attempts = Attempts()
+    with RawServer(lambda connection: connection.sendall(CHUNKED_HEAD + LAST_CHUNK + end)
+                   ) as server:
+        with pytest.raises(ProtocolError, match="breaks HTTP"):
+            call(server.url + "/v1", monkeypatch, attempts=attempts)
+    assert (attempts.sent, server.connections) == (1, 1)
 
 
 FRAMING = {
@@ -636,10 +696,22 @@ def _head_then_wait(head: bytes):
     return serve
 
 
+@pytest.fixture
+def default_int_digit_limit():
+    """int()'s digit limit is a process-wide setting (PYTHONINTMAXSTRDIGITS); a case above
+    assumes the default."""
+    if not hasattr(sys, "set_int_max_str_digits"):  # Python 3.10 before 3.10.7: no limit
+        pytest.skip("this Python's int() has no digit limit")
+    before = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(sys.int_info.default_max_str_digits)
+    yield
+    sys.set_int_max_str_digits(before)
+
+
 @pytest.mark.parametrize("wire", list(Wire))
 @pytest.mark.parametrize("framing", sorted(FRAMING))
 def test_a_reply_with_bad_framing_headers_is_a_protocol_error_before_its_body_is_read(
-        monkeypatch, wire, framing):
+        monkeypatch, wire, framing, default_int_digit_limit):
     attempts = Attempts()
     with RawServer(_head_then_wait(_answer_head() + FRAMING[framing] + b"\r\n")) as server:
         started = time.monotonic()
@@ -692,7 +764,8 @@ def _stall_before_eof(connection):
 
 @pytest.mark.parametrize("serve", [_drip_headers, _stall_before_eof],
                          ids=["slow-headers", "eof-after-deadline"])
-def test_the_call_deadline_bounds_the_whole_attempt_by_wall_clock(monkeypatch, serve):
+def test_the_call_deadline_bounds_the_whole_attempt_by_wall_clock(monkeypatch, serve,
+                                                                  socket_waits):
     attempts, waits = Attempts(), []
     started = time.monotonic()
     with RawServer(serve) as server:
@@ -742,7 +815,8 @@ def _slow_connect(monkeypatch, seconds: float) -> None:
 
 @pytest.mark.parametrize("scheme", ["http", "https"], ids=["upload", "tls-handshake"])
 def test_the_call_deadline_bounds_an_upload_or_a_handshake_after_a_slow_connect(monkeypatch,
-                                                                              scheme):
+                                                                              scheme,
+                                                                              socket_waits):
     # A listener that never accepts: the kernel takes the connection, then neither reads the
     # upload past its buffers nor answers a TLS hello.
     with socket.socket() as listener:
@@ -759,7 +833,7 @@ def test_the_call_deadline_bounds_an_upload_or_a_handshake_after_a_slow_connect(
     assert elapsed < 2.8  # the deadline, and not 1.5 seconds of connect plus a fresh 2
 
 
-def test_the_call_deadline_bounds_a_slow_proxy_tunnel(monkeypatch):
+def test_the_call_deadline_bounds_a_slow_proxy_tunnel(monkeypatch, socket_waits):
     def serve(connection):
         drip(connection, b"HTTP/1.1 200 Connection established\r\nX-Pad: " + b"p" * 300,
              0.02)
@@ -1077,7 +1151,9 @@ def test_a_value_holding_the_clients_own_key_is_refused_at_setup(monkeypatch, fi
                             f"/{LATER_KEY}" if field == "url-path" else "")), "TEST_LLM_KEY")
     with pytest.raises(SetupError, match="holds a key") as err:
         Client(endpoint, LATER_KEY if field == "model" else "test-model", Keyring(), Attempts())
-    assert _leaks(_everything_about(err.value, with_locals=False), LATER_KEY) == []
+    # With locals, but for the model: Client's own frame holds the model the caller passed in.
+    # The workspace id comes from the environment, so no frame of the caller holds it.
+    assert _leaks(_everything_about(err.value, with_locals=field != "model"), LATER_KEY) == []
 
 
 @pytest.mark.parametrize("when", ["before-the-call", "before-a-retry"])
@@ -1115,6 +1191,33 @@ def test_a_value_holding_a_key_another_client_loads_later_is_never_logged_or_sen
     assert (sent, [attempt.number for attempt in logged]) == (expected,
                                                               list(range(1, expected + 1)))
     assert _leaks(_everything_about(err.value, with_locals=False), LATER_KEY) == []
+
+
+@pytest.mark.parametrize("when", ["before-the-call", "before-a-retry"])
+@pytest.mark.parametrize("key", [LATER_KEY, LATER_KEY.upper()], ids=["lower-case", "upper-case"])
+def test_a_host_holding_a_key_another_client_loads_later_never_shows(monkeypatch, key, when):
+    # The host is lower-cased, so an upper-case key shows in it in another case.
+    keyring, logged = Keyring(), []
+    monkeypatch.setenv("TEST_LLM_KEY", KEY)
+    monkeypatch.setenv("LATER_LLM_KEY", key)
+
+    def load_later(*_):
+        Client(Endpoint("other", Wire.OPENAI_RESPONSES,
+                        BaseURL.parse("https://api.example.test/v1"), "LATER_LLM_KEY"),
+               "other-model", keyring, Attempts())
+
+    # The test's network guard fails the first attempt to this host as a connection error.
+    endpoint = Endpoint("local", Wire.OPENAI_RESPONSES,
+                        BaseURL.parse(f"https://{key}.example.test/v1"), "TEST_LLM_KEY")
+    client = Client(endpoint, "test-model", keyring, Attempts(log=logged.append),
+                    sleep=load_later)
+    if when == "before-the-call":
+        load_later()
+    with pytest.raises(SetupError, match="holds a key") as err:
+        client.call("system", "user")
+    assert [attempt.number for attempt in logged] == ([] if when == "before-the-call" else [1])
+    shown = [repr(client), str(client), _everything_about(err.value, with_locals=False)]
+    assert _leaks("\n".join(shown), key) == []
 
 
 PRIVATE_PATH = "/v1/private-tenant-7f3a"
@@ -1209,10 +1312,19 @@ def test_a_secret_cannot_be_pickled(monkeypatch):
 @pytest.mark.parametrize("policy", [
     {"timeout": 0}, {"timeout": -1}, {"call_deadline": 0}, {"max_wait": -1}, {"retries": -1},
     *[{field: value} for field in ("timeout", "call_deadline", "max_wait")
-      for value in (math.nan, math.inf)]])
+      for value in (math.nan, math.inf, 86400.001, 1e20)]])
 def test_a_policy_out_of_range_is_an_error(policy):
+    # A finite wait can still be too long for the socket and sleep calls: 1e20 seconds is an
+    # OverflowError there.
     with pytest.raises(SetupError):
         Policy(**policy)
+
+
+def test_waits_of_a_day_are_usable(monkeypatch):
+    with Server([Reply(500, b"{}"), ANSWER]) as server:
+        outcome = call(server.url + "/v1", monkeypatch, timeout=86400, call_deadline=86400,
+                       max_wait=86400, waits=[])
+    assert outcome.kind is Kind.ANSWER
 
 
 def test_limits_out_of_range_are_an_error(monkeypatch):
