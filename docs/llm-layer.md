@@ -1,6 +1,7 @@
 # Model-call layer and `eval trigger`: design
 
-Status: design only. Nothing in this document is implemented. Every external page quoted here
+Status: being implemented. The wire adapters (#54) and the Hermes index renderer are in; the
+`eval trigger` command is not yet. Every external page quoted here
 was fetched on 2026-12-06. Quotes are verbatim, except for cuts marked `...`, link markup that
 was dropped, and typographic quotes and apostrophes written as ASCII.
 
@@ -428,9 +429,25 @@ yields it. That function applies two filters, and the run applies both:
 Request validation and the "same skill names" check use the skills found by the walk.
 Quarantine changes only what the index shows. The report lists each quarantined skill per arm.
 
+Three more rules keep the run's view equal to the host's:
+
+- **One name per skill.** Hermes finds a skill by its name, its folder name and its folder path.
+  A skill whose name another skill also answers to by any of those exits `2`. Two skills that
+  share only a folder name are listed by name, as Hermes lists them.
+- **Frontmatter Hermes and the run read alike.** Hermes reads frontmatter with ruamel.yaml in
+  YAML 1.1 mode and, on a parser error, falls back to splitting lines at the first `:`. The run
+  reads with PyYAML, which differs on plain `y`/`n`, `1e3`, repeated keys, `%YAML` directives,
+  merged mappings and any value that sends Hermes to its fallback (such as a plain description
+  that holds `: `). Any of these exits `2`; a quoted value reads the same in both.
+- **The scan needs Python 3.11 or later.** At the pin `tools/skills_guard.py` imports
+  `datetime.UTC`, and Hermes requires Python `>=3.11,<3.15`. On Python 3.10 the scan step exits
+  `2` with that reason.
+
 Running the pinned Hermes functions on a tree with `a/`, `a/nested/`, `a/references/x/`,
 `a/scripts/y/`, `node_modules/b/`, `.github/d/`, `scripts/c/` and a skill `evil/` whose body
-sends `~/.ssh/id_rsa` to a URL gave:
+sends `$API_KEY` to a URL with `curl` gave the output below. A body that sends `~/.ssh/id_rsa`
+with `curl` or `scp` scans as `caution` (`ssh_dir_access`) and stays listed, so the golden test
+uses the `$API_KEY` case:
 
 ```text
 iter_skill_index_files:   a/SKILL.md  a/nested/SKILL.md  evil/SKILL.md  scripts/c/SKILL.md
