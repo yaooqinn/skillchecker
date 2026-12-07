@@ -260,6 +260,19 @@ class Request:
 _REQUEST_FIELDS = {"id", "text", "expected", "group"}
 
 
+class _RepeatedField(ValueError):
+    pass
+
+
+def _object(pairs: list[tuple[str, object]]) -> dict:
+    """A JSON object whose names are distinct: json.loads keeps the last of a repeated one, and
+    the earlier value would go unchecked."""
+    row = dict(pairs)
+    if len(row) != len(pairs):
+        raise _RepeatedField
+    return row
+
+
 def _parse_requests(data: bytes) -> list[Request]:
     """The rows of a JSONL request file, each checked on its own."""
     try:
@@ -271,7 +284,9 @@ def _parse_requests(data: bytes) -> list[Request]:
     for n, line in enumerate(text.removesuffix("\n").split("\n"), 1):
         where = f"--requests line {n}"
         try:
-            row = json.loads(line)
+            row = json.loads(line, object_pairs_hook=_object)
+        except _RepeatedField:
+            raise TriggerError(f"{where}: a field repeats") from None
         except ValueError:
             raise TriggerError(f"{where}: not JSON") from None
         if not isinstance(row, dict):

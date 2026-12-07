@@ -372,6 +372,16 @@ def test_a_request_line_that_is_not_json_exits_2(world, capsys):
     assert code == 2 and "line 7" in err
 
 
+def test_a_request_row_that_repeats_a_field_exits_2_with_zero_calls(world, capsys):
+    # json.loads keeps the last "text": the first, a lone surrogate, would go unchecked.
+    line = '{"id": "x", "text": "\\ud800", "text": "ok", "expected": []}\n'
+    world.requests.write_text(rows(SHOULD + NONE) + line, encoding="utf-8")
+    with router(wins) as server:
+        code, _, err = run(capsys, world.argv(server.url))
+    assert code == 2 and "line 7" in err and "field" in err, err
+    assert server.requests == []
+
+
 def test_an_expected_skill_that_is_always_on_exits_2(world, capsys):
     code, _, err = run(capsys, world.argv("http://127.0.0.1:9", "--always-on", "deploy"))
     assert code == 2 and "always-on" in err

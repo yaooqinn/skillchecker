@@ -671,9 +671,10 @@ for a no-skill request. `group` is optional and names the underlying task:
 
 The run exits `2` when an `id` repeats, when an expected name is not a skill in both arms or is
 always-on, when one `group` mixes expected skills, when a row holds a field other than `id`,
-`text`, `expected` and `group` (a misspelt `group` would split a group), when a string cannot
-be encoded as UTF-8 (an escape such as `\ud800` decodes to a lone surrogate), or when the file
-has no should-load row or no no-skill row. Rows are separated by `\n` only.
+`text`, `expected` and `group` (a misspelt `group` would split a group), when a row repeats a
+field (`json.loads` would keep the last value unchecked), when a string cannot be encoded as
+UTF-8 (an escape such as `\ud800` decodes to a lone surrogate), or when the file has no
+should-load row or no no-skill row. Rows are separated by `\n` only.
 
 Limits of the corpus:
 
