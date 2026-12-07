@@ -395,7 +395,9 @@ reports apart from `input_tokens`.
 - `--jobs` (default 4) calls run at once.
 - At the end the run reports, per router: calls planned, stored, and unanswered; attempts, in
   this invocation and in total; prompt and completion tokens, with the count of calls whose
-  usage is unknown. No money figure: prices change and differ by account.
+  usage is unknown. A count above 10^9 tokens is unknown usage: no context window holds that
+  many, and a sum of counts of thousands of digits could not be written to the report. No
+  money figure: prices change and differ by account.
 
 ## The `eval trigger` command
 

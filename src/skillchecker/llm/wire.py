@@ -55,6 +55,11 @@ class Usage:
     output_tokens: int | None
 
 
+# Context windows hold millions of tokens, not billions; and a run's sum of such counts stays far
+# below what json.dumps writes. A reply that counts more gives unknown usage.
+MAX_TOKENS = 10**9
+
+
 T = TypeVar("T")
 
 
@@ -167,12 +172,14 @@ def _usage(wire: Wire, usage: dict) -> Usage:
 
 
 def _count(usage: dict, field: str) -> int | None:
+    """The count, or None when the reply gives none or one above MAX_TOKENS: a sum of such
+    counts could exceed what json.dumps writes, and the report would be lost."""
     value = usage.get(field)
     if value is None:
         return None
     if not isinstance(value, int) or isinstance(value, bool) or value < 0:
         raise ProtocolError(f"reply usage field {field!r} is not a count")
-    return value
+    return value if value <= MAX_TOKENS else None
 
 
 def _unexpected(what: str, value: object) -> ProtocolError:

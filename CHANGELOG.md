@@ -23,6 +23,9 @@ All notable changes to this project are listed here. The format follows
   it, were refused.
 - `eval trigger` refuses a `--log` inside `--out` before any call. Such a log could be a run
   file: as `attempts.jsonl`, its prompt lines were counted as attempts.
+- A token count above 10^9 in a reply is unknown usage. Two counts of 4,300 digits each, valid
+  JSON alone, summed to a total that `json.dumps` refuses, so `eval trigger` lost its report
+  after every call was stored, as did the resume.
 - A reply parser that raises is now a protocol error with fixed text, so its message cannot
   carry reply text past the output's key check; a prompt that cannot be built stops the run
   like a failed call. No shipped parser or prompt raised.

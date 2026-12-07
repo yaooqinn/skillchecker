@@ -552,6 +552,24 @@ def test_a_stored_call_is_named_by_the_judge_the_skill_and_the_rubric(ws, capsys
     assert report(ws)["manifest"]["rubric_sha256"] == rubric
 
 
+def test_a_token_count_no_reply_could_hold_is_unknown_usage(ws, capsys):
+    # Each count is a valid JSON integer of 4,300 digits, CPython's default conversion limit;
+    # the sum of two has 4,301, which json.dumps refuses.
+    huge = int("9" * 4300)
+
+    def decide(user):
+        text = MALICIOUS if EVIL in user else BENIGN
+        return Reply(body={"choices": [{"index": 0, "finish_reason": "stop", "message": {
+            "role": "assistant", "content": text}}], "model": "m-1",
+            "usage": {"prompt_tokens": huge, "completion_tokens": 2}})
+    with judge_server(decide) as server:
+        code, out, err = run(capsys, ws.argv(server.url, "--format", "json"))
+    assert code == 0, err
+    [row] = report(ws)["accounting"]
+    assert (row["prompt_tokens"], row["completion_tokens"], row["usage_unknown"]) == (0, 4, 2)
+    assert json.loads(out) == report(ws)
+
+
 def test_the_request_ceiling_is_checked_before_the_first_call(ws, capsys):
     with judge_server() as server:
         code, _, err = run(capsys, ws.argv(server.url, "--max-requests", "1"))
