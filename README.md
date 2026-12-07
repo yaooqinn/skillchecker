@@ -6,7 +6,7 @@ the rules of the hosts you target, such as Claude Code, GitHub Copilot and Codex
 rules for your own repository.
 
 All rules are data. Every rule has an id, a severity, a message and a `source` that links to
-the document or code line it comes from. The tool does not read your home directory or any
+the document or code line it comes from. `lint` does not read your home directory or any
 environment variable, so the same tree gives the same findings on every machine. (File kinds
 and location rules also look at the names of the directories above the lint root, up to the
 nearest one that holds `.git`, but read nothing there.)
@@ -68,6 +68,29 @@ one line: unprintable characters, such as a newline, print as escapes, and so do
 CI runner command marker (`##[`, `##vso[`, or `::` at the start of a line). With
 `--format github` or `azure`, a config error is printed as an error command with its text
 escaped.
+
+## Evaluate skill routing (preview)
+
+`skillchecker eval trigger` asks router models which skills they would load for each request
+in a request file, with the skill index Hermes Agent shows for a baseline skills directory and
+for a candidate one, and compares the two with a paired sign test. It is the only command that
+calls a model; `lint`, the GitHub Action and the Azure Pipelines template never do.
+
+```bash
+skillchecker eval trigger --host hermes \
+  --hermes-src ../hermes-agent --hermes-python ../hermes-agent/.venv/bin/python \
+  --trusted-root . --baseline base/.agents/skills --candidate pr/.agents/skills \
+  --requests base/eval/requests.jsonl --router openai:gpt-example \
+  --max-requests 400 --out ../trigger-run
+```
+
+It reads the key of each router's endpoint from an environment variable (`OPENAI_API_KEY`,
+`ANTHROPIC_API_KEY`, or the one `--endpoint` names), runs git on the `--hermes-src` repository
+and Hermes's own quarantine scan under `--hermes-python`, and sends each request with the
+rendered index to the router's endpoint. It writes the run directory and the `--log` file, both
+outside `--trusted-root`. Exit codes: `0` pass, no visible change, or inconclusive; `1`
+regression, or inconclusive with `--fail-on-inconclusive`; `2` error. The options, the threat
+model, the scoring and a CI recipe are in [docs/llm-layer.md](docs/llm-layer.md).
 
 ## GitHub Action
 

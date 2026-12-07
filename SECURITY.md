@@ -16,10 +16,16 @@ shows the problem.
 
 ## What the tool reads
 
-skillchecker reads the files under each lint root, the config file, the baseline and host
-profiles that the config names, and its own rule data. It does not read your home directory
-or any environment variable. It never fetches a URL: schemas cannot use `$ref`, and a rule's
-`source` is only printed.
+`skillchecker lint` reads the files under each lint root, the config file, the baseline and
+host profiles that the config names, and its own rule data. It does not read your home
+directory or any environment variable. It never fetches a URL: schemas cannot use `$ref`, and
+a rule's `source` is only printed.
 
-A report that the tool reads or writes outside these files, runs code from the checkout, or
-lets lint output run as a CI command is in scope.
+`skillchecker eval trigger` reads the two skills directories, the request file, the Hermes
+repository given by `--hermes-src` (through git, objects only), and the key variables of the
+endpoints its routers use. It runs Hermes's scanner under `--hermes-python` with an empty
+environment, and sends each request with the rendered skill index to those endpoints. It
+writes only the run directory and the `--log` file, which must be outside `--trusted-root`.
+
+A report that the tool reads or writes outside these files, runs code from the checkout,
+sends a key anywhere but its endpoint, or lets its output run as a CI command is in scope.
