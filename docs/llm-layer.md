@@ -717,6 +717,12 @@ The run's verdict is the worst over routers, in the order `regression`, `inconcl
 `pass`. `regression` exits `1`. `inconclusive` exits `0`, or `1` with `--fail-on-inconclusive`;
 CI chooses. The unexpected-load and no-answer checks apply even when every hit ties.
 
+The gate settings are read as decimal numbers and kept exactly, and every comparison uses exact
+fractions of the call counts, so a share or a rise equal to its setting passes. With
+`--max-unexpected-load-increase 0.2`, unexpected loads on 3 of 5 baseline and 4 of 5 candidate
+calls pass; float arithmetic would make that rise `0.20000000000000007`. The manifest records
+each setting as a fraction, such as `"1/20"`.
+
 Limits. The sign test fails a run only when losses are too many to be chance. A `pass` does
 not show that the candidate is as good as the baseline; a non-regression claim needs a
 predeclared margin and a confidence bound, which the first version does not offer. At alpha

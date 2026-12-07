@@ -477,7 +477,7 @@ def test_the_manifest_binds_the_run(world, capsys):
     assert r["router"] == "local:m" and r["wire"] == "openai-chat" and r["cap_field"] == "max_tokens"
     assert r["base_url"] == server.url and "Authorization" in r["headers"]
     assert set(manifest["index_sha256"]) == {"baseline", "candidate"}
-    assert manifest["gate"] == {"alpha": 0.05, "max_unexpected_load_increase": 0.05, "max_no_answer": 0.0,
+    assert manifest["gate"] == {"alpha": "1/20", "max_unexpected_load_increase": "1/20", "max_no_answer": "0",
                                 "fail_on_inconclusive": False}
 
 
@@ -699,6 +699,19 @@ def test_a_changed_skill_without_a_should_load_request_is_inconclusive(world, ca
 def test_more_unexpected_loads_are_a_regression_even_with_wins(world, capsys, load):
     code, doc = verdict(world, capsys, load)
     assert code == 1 and doc["verdict"] == "regression"
+
+
+@pytest.mark.parametrize("candidate_extra, expected", [(4, "pass"), (5, "regression")])
+def test_the_unexpected_load_rise_is_compared_exactly(world, capsys, candidate_extra, expected):
+    # Unexpected loads on 3 of 5 baseline should-load calls; a rise of exactly 1/5 is allowed.
+    extra = {"baseline": 3, "candidate": candidate_extra}
+
+    def decide(arm, user):
+        n = int(user.rpartition(" ")[2]) if user.startswith("Deploy") else 99
+        return wins(arm, user) + (["csv-clean"] if n < extra[arm] else [])
+
+    code, doc = verdict(world, capsys, decide, "--max-unexpected-load-increase", "0.2")
+    assert doc["verdict"] == expected and code == (0 if expected == "pass" else 1)
 
 
 def test_an_always_on_skill_is_not_an_unexpected_load(world, capsys):

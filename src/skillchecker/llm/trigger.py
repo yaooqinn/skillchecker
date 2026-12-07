@@ -27,6 +27,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from fractions import Fraction
 from importlib.metadata import version
 from pathlib import Path
 
@@ -93,10 +94,10 @@ def _parser() -> argparse.ArgumentParser:
     add("--repeats", type=int, default=3, help="calls per (request, arm, router); odd (default: 3)")
     add("--out", type=Path, required=True, help="the run directory, outside the trusted root")
     add("--resume", action="store_true", help="continue the run in --out")
-    add("--alpha", type=float, default=0.05, help="the sign test's level (default: 0.05)")
-    add("--max-unexpected-load-increase", type=float, default=0.05,
+    add("--alpha", type=_decimal, default="0.05", help="the sign test's level (default: 0.05)")
+    add("--max-unexpected-load-increase", type=_decimal, default="0.05",
         help="the largest rise in the share of calls with an unexpected load (default: 0.05)")
-    add("--max-no-answer", type=float, default=0.0,
+    add("--max-no-answer", type=_decimal, default="0",
         help="the largest no-answer rate of an arm (default: 0)")
     add("--fail-on-inconclusive", action="store_true", help="exit 1 on an inconclusive verdict")
     add("--max-requests", type=int,
@@ -117,11 +118,22 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _decimal(text: str) -> Fraction:
+    """A gate setting, exactly: the gate compares it with ratios of counts, and a float would
+    round both, so a rate at the setting could exceed it."""
+    try:
+        if "/" not in text:
+            return Fraction(text)
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError(f"not a decimal number: {text!r}")
+
+
 @dataclass(frozen=True)
 class Gate:
-    alpha: float
-    max_unexpected_load_increase: float
-    max_no_answer: float
+    alpha: Fraction
+    max_unexpected_load_increase: Fraction
+    max_no_answer: Fraction
     fail_on_inconclusive: bool
 
 
@@ -497,18 +509,18 @@ def _send(calls: list[Call], clients: dict[str, Client], system: dict[str, str],
 # -- scoring and the gate --------------------------------------------------------------------
 
 
-def sign_test(wins: int, losses: int) -> float:
+def sign_test(wins: int, losses: int) -> Fraction:
     """The one-sided exact sign test for "the candidate loses more often than it wins": the
     chance of at least `losses` losses in wins + losses fair coin flips."""
     d = wins + losses
-    return sum(math.comb(d, j) for j in range(losses, d + 1)) / 2 ** d
+    return Fraction(sum(math.comb(d, j) for j in range(losses, d + 1)), 2 ** d)
 
 
 def _score(router: Router, requests: list[Request], repeats: int, records: dict[str, dict],
            always_on: set[str], changed: dict[str, bool], gate: Gate) -> dict:
     should = [(r, r.expected) for r in requests if r.expected is not None]  # (request, its skill)
     hit: dict[str, dict[str, bool]] = {arm: {} for arm in ARMS}
-    arms = {}
+    arms, load, silent = {}, {}, {}
     for arm in ARMS:
         n = {"should": 0, "none": 0, "extra_should": 0, "extra_none": 0, "answered": 0, "loaded": 0}
         no_answer = dict.fromkeys(NO_ANSWER, 0)
@@ -535,13 +547,16 @@ def _score(router: Router, requests: list[Request], repeats: int, records: dict[
             if r.expected is not None:
                 hit[arm][r.id] = 2 * hits > repeats  # a majority of the repeats
         calls = n["should"] + n["none"]
+        # The gate compares these exactly; the report shows them as floats.
+        load[arm] = {"should_load": Fraction(n["extra_should"], n["should"]),
+                     "no_skill": Fraction(n["extra_none"], n["none"])}
+        silent[arm] = Fraction(sum(no_answer.values()), calls)
         arms[arm] = {
             "hit_rate": sum(hit[arm].values()) / len(should),
-            "unexpected_load": {"should_load": n["extra_should"] / n["should"],
-                                "no_skill": n["extra_none"] / n["none"]},
+            "unexpected_load": {kind: float(share) for kind, share in load[arm].items()},
             "no_answer": {kind.value.removeprefix("no answer: "): count / calls
                           for kind, count in no_answer.items()},
-            "no_answer_rate": sum(no_answer.values()) / calls,
+            "no_answer_rate": float(silent[arm]),
             "mean_skills": n["loaded"] / n["answered"] if n["answered"] else None,
         }
     table = {key: {"skill": key, "changed": changed[key], "should_load": 0,
@@ -562,19 +577,18 @@ def _score(router: Router, requests: list[Request], repeats: int, records: dict[
         elif base > cand:
             losses, row["losses"] = losses + 1, row["losses"] + 1
     d, p = wins + losses, sign_test(wins, losses)
-    base_load, cand_load = (arms[arm]["unexpected_load"] for arm in ARMS)
-    rise = max(cand_load[kind] - base_load[kind] for kind in ("should_load", "no_skill"))
+    rise = max(load["candidate"][kind] - load["baseline"][kind] for kind in load["baseline"])
     if (p < gate.alpha or rise > gate.max_unexpected_load_increase
-            or any(arms[arm]["no_answer_rate"] > gate.max_no_answer for arm in ARMS)):
+            or any(silent[arm] > gate.max_no_answer for arm in ARMS)):
         verdict = "regression"
-    elif 0.5 ** d >= gate.alpha or any(row["changed"] and not row["should_load"]
+    elif Fraction(1, 2 ** d) >= gate.alpha or any(row["changed"] and not row["should_load"]
                                        for row in table.values()):
         verdict = "inconclusive"
     else:
         verdict = "pass"
     return {
         "router": router.ref, "verdict": verdict, "arms": arms,
-        "paired": {"wins": wins, "losses": losses, "ties": len(groups) - d, "d": d, "p_value": p},
+        "paired": {"wins": wins, "losses": losses, "ties": len(groups) - d, "d": d, "p_value": float(p)},
         "skills": list(table.values()),
         "requests": [{"id": r.id, **{arm: hit[arm][r.id] for arm in ARMS}} for r, _ in should],
         "lost": [r.id for r, _ in should if hit["baseline"][r.id] and not hit["candidate"][r.id]],
@@ -717,9 +731,9 @@ def _manifest(args, gate: Gate, arms: dict[str, Arm], request_bytes: bytes,
                      "base_url": r.endpoint.base_url.url, "cap_field": r.endpoint.cap,
                      "headers": list(clients[r.ref].header_names)} for r in routers],
         "max_output_tokens": args.max_output_tokens, "repeats": args.repeats,
-        "gate": {"alpha": gate.alpha,
-                 "max_unexpected_load_increase": gate.max_unexpected_load_increase,
-                 "max_no_answer": gate.max_no_answer,
+        "gate": {"alpha": str(gate.alpha),  # exact, as a fraction such as "1/20"
+                 "max_unexpected_load_increase": str(gate.max_unexpected_load_increase),
+                 "max_no_answer": str(gate.max_no_answer),
                  "fail_on_inconclusive": gate.fail_on_inconclusive},
     }
 
