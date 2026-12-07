@@ -397,7 +397,12 @@ reports apart from `input_tokens`.
   this invocation and in total; prompt and completion tokens, with the count of calls whose
   usage is unknown. A count above 10^9 tokens is unknown usage: no context window holds that
   many, and a sum of counts of thousands of digits could not be written to the report. No
-  money figure: prices change and differ by account.
+  money figure: prices change and differ by account. It also counts the stored calls whose
+  reply named the configured model (`matched`), another one (`changed`), or none, or was stored
+  without its reply (`missing`). The returned string itself stays in the stored calls: the
+  server chooses it, so it could be any text, a skill's included, and no report or output line
+  holds it. The report reads each stored call alone and keeps only its outcome, value, usage and
+  that comparison, so a long run's reply texts are never in memory at once.
 
 ## The `eval trigger` command
 
@@ -729,7 +734,8 @@ Limits of the corpus:
   change, a listed skill quarantined in the candidate): its manifest is compared first. A
   matching run sends only the calls not yet stored. A call whose answer could not be stored is
   sent again on resume; the provider may bill it twice. A long pause or a moving model alias can
-  still split a run across model versions; the returned model field shows it.
+  still split a run across model versions; the stored calls' returned model field shows it, and
+  the accounting counts the calls whose model is not the configured one.
 - **Lock.** From planning the calls to writing the report, an invocation holds the file `lock`
   in the run directory, made with `O_CREAT | O_EXCL` and removed on exit. Two invocations that
   planned from the same stored calls would both send the missing ones, so a second invocation

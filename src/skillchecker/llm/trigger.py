@@ -632,7 +632,7 @@ def _trigger(args, keyring: Keyring, started: float) -> int:
             files.create(manifest)
         exchange = Exchange(lambda c: (system[c.arm], c.request.text), parse_skills, "skills")
         errors = send(to_send, clients, exchange, files, args.jobs)
-        records = files.records(plan)
+        records = files.records(plan, exchange.field, routers)
         unanswered = [c for c, exc in errors if isinstance(exc, (ProtocolError, TransportError))]
         accounting = run.accounting(routers, "router", plan, records, unanswered, files)
         say(run.accounting_lines(accounting, "router"), keyring, sys.stderr)

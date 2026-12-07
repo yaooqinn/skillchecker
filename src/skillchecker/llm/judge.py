@@ -360,9 +360,9 @@ def _judge(args, keyring: Keyring, started: float) -> int:
 
         if not args.resume:
             files.create(manifest)
-        errors = send(to_send, clients, Exchange(prompt, parse_verdict, "verdict"), files,
-                      args.jobs)
-        records = files.records(plan)
+        exchange = Exchange(prompt, parse_verdict, "verdict")
+        errors = send(to_send, clients, exchange, files, args.jobs)
+        records = files.records(plan, exchange.field, [judge])
         unanswered = [c for c, exc in errors if isinstance(exc, (ProtocolError, TransportError))]
         accounting = run.accounting([judge], "judge", plan, records, unanswered, files)
         head = {"format": FORMAT, "preview": True, "judged": SCOPE}

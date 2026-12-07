@@ -16,6 +16,14 @@ All notable changes to this project are listed here. The format follows
   whatever the verdicts are; `lint`, the Action and the Azure template never run it. The judge
   is not measured yet. Design: `docs/security-judge.md`.
 
+### Changed
+
+- `eval trigger`'s accounting no longer lists the model names the replies returned (`models`,
+  and the text line `returned models ...`). The server chooses that string, so it could carry
+  any text, a skill's included, into a report meant for upload. The accounting now counts, as
+  `returned_model`, the calls whose reply named the configured model (`matched`), another one
+  (`changed`) or none (`missing`); each stored call still holds the string.
+
 ### Fixed
 
 - `eval trigger` refuses an arm root reached through a symlink to the trusted root itself, such

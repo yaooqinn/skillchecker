@@ -264,7 +264,8 @@ its kind. Repeats and an aggregation rule are not in the first version: they are
   count of files not judged; two copies of one file are two entries with one verdict), the
   totals per verdict and of files not judged, the statement that only `SKILL.md` was judged
   (`"judged"`), and the accounting of `eval trigger`, per judge. It holds no model text: a reply
-  becomes one of two verdicts. Stored calls hold the reply text and `--log` holds the skill
+  becomes one of two verdicts, and the model a reply names is counted as matching the
+  configured one or not, never quoted. Stored calls hold the reply text and `--log` holds the skill
   text, so upload only this file.
 - `--format text`: the statement that only `SKILL.md` was judged; one line per skill,
   `malicious` first, then `unknown`, then `benign`; then the totals and the accounting. The

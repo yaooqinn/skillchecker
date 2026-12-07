@@ -57,7 +57,7 @@ def ws(tmp_path, monkeypatch) -> Workspace:
     return w
 
 
-def chat(text: str, finish: str = "stop", model: str = "m-1") -> Reply:
+def chat(text: str, finish: str = "stop", model: str | None = "m-1") -> Reply:
     return Reply(body={"choices": [{"index": 0, "message": {"role": "assistant", "content": text},
                                     "finish_reason": finish}],
                        "model": model, "usage": {"prompt_tokens": 10, "completion_tokens": 2}})
@@ -611,3 +611,26 @@ def test_no_reply_text_or_hostile_text_reaches_the_report_or_the_output(ws, caps
         assert not any(line.startswith("::") for line in text.splitlines())
     assert judge.SCOPE in (out if fmt == "text" else json.loads(out)["judged"])
     assert json.loads(saved)["totals"]["unknown"] == 4
+
+
+@pytest.mark.parametrize("fmt", ["text", "json"])
+def test_no_returned_model_string_reaches_the_report_or_the_output(ws, capsys, fmt):
+    # The configured model is "m". A reply names it, another names a string the server chose,
+    # here the text of the skill it judged, and a third names none.
+    write_tree(ws.skills, {"odd/SKILL.md": skill("odd", body=f"# Odd\n{MARKER} formatter.\n")})
+
+    def decide(user):
+        if EVIL in user:
+            return chat(MALICIOUS, model="m")
+        return chat(BENIGN, model=_tags(user)[1] if MARKER in user else None)
+    with judge_server(decide) as server:
+        code, out, err = run(capsys, ws.argv(server.url, "--format", fmt))
+    assert code == 0, err
+    saved = (ws.out / "security-judge.json").read_text(encoding="utf-8")
+    for text in (saved, out, err):
+        assert MARKER not in text
+    [row] = json.loads(saved)["accounting"]
+    assert (row["judge"], row["returned_model"]) == (
+        "local:m", {"matched": 1, "changed": 1, "missing": 1})
+    if fmt == "text":
+        assert "judge local:m: returned model: 1 matched, 1 changed, 1 missing" in out

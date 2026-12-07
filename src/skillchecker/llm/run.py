@@ -403,10 +403,23 @@ class RunFiles:
             text = serialize(KEY_RECORD, self.keyring, "record")
         write(self.calls / call.name, text)
 
-    def records(self, calls: Iterable[Call]) -> dict[str, dict]:
-        stored = self.stored()
-        return {c.name: json.loads((self.calls / c.name).read_text(encoding="utf-8"))
-                for c in calls if c.name in stored}
+    def records(self, calls: Iterable[Call], field: str, models: list[Model]) -> dict[str, dict]:
+        """Each stored call of `calls`, by name, with only what a report reads: its outcome,
+        its value (`field`), its usage, and whether the model its reply named matched the
+        configured one, changed from it or is missing (RETURNED_MODEL). Each file is read
+        alone and the rest dropped: the reply text and the model string are the provider's,
+        and a long run's replies need not fit in memory at once."""
+        configured = {m.ref: m.model for m in models}
+        stored, kept = self.stored(), {}
+        for c in calls:
+            if c.name in stored:
+                r = json.loads((self.calls / c.name).read_text(encoding="utf-8"))
+                returned = r.get("model")
+                kept[c.name] = {
+                    "outcome": r["outcome"], field: r.get(field), "usage": r.get("usage"),
+                    "model": ("missing" if returned is None else
+                              "matched" if returned == configured[c.ref] else "changed")}
+        return kept
 
 
 def _record(outcome: Outcome[T], exchange: Exchange[C, T]) -> dict:
@@ -444,16 +457,22 @@ def send(calls: list[C], clients: dict[str, Client], exchange: Exchange[C, T], f
     return errors
 
 
+# How the model a stored call's reply named compares with the configured one. The report
+# counts these, never the string: the server chooses it, and it could be any text.
+RETURNED_MODEL = ("matched", "changed", "missing")
+
+
 def accounting(models: list[Model], label: str, plan: list[C], records: dict[str, dict],
                unanswered: list[C], files: RunFiles) -> list[dict]:
     """Per model: the calls planned, stored and left unanswered, the attempts in this
-    invocation and in all, the tokens the replies count, and the models they name."""
+    invocation and in all, the tokens the replies count, and how the models they name compare
+    with the configured one. `records` is RunFiles.records."""
     total = files.attempts_total()
     rows = []
     for m in models:
         mine = [records[c.name] for c in plan if c.ref == m.ref and c.name in records]
         # A call stored without its reply (KEY_IN_REPLY) has unknown usage.
-        usage = [r.get("usage", {"input_tokens": None, "output_tokens": None}) for r in mine]
+        usage = [r["usage"] or {"input_tokens": None, "output_tokens": None} for r in mine]
         rows.append({
             label: m.ref,
             "planned": sum(c.ref == m.ref for c in plan), "stored": len(mine),
@@ -462,7 +481,8 @@ def accounting(models: list[Model], label: str, plan: list[C], records: dict[str
             "prompt_tokens": sum(u["input_tokens"] or 0 for u in usage),
             "completion_tokens": sum(u["output_tokens"] or 0 for u in usage),
             "usage_unknown": sum(None in (u["input_tokens"], u["output_tokens"]) for u in usage),
-            "models": sorted({r["model"] for r in mine if r.get("model") is not None}),
+            "returned_model": {kind: sum(r["model"] == kind for r in mine)
+                               for kind in RETURNED_MODEL},
         })
     return rows
 
@@ -475,7 +495,6 @@ def accounting_lines(rows: list[dict], label: str) -> list[str]:
                      f"run, {a['attempts']['total']} in all; {a['prompt_tokens']} prompt and "
                      f"{a['completion_tokens']} completion tokens, {a['usage_unknown']} calls with "
                      "unknown usage")
-        if a["models"]:
-            changed = " (changed during the run)" if len(a["models"]) > 1 else ""
-            lines.append(f"{label} {a[label]}: returned models {', '.join(a['models'])}{changed}")
+        lines.append(f"{label} {a[label]}: returned model: " + ", ".join(
+            f"{a['returned_model'][kind]} {kind}" for kind in RETURNED_MODEL))
     return lines

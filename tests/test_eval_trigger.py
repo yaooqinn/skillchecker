@@ -88,7 +88,7 @@ def world(tmp_path, monkeypatch) -> World:
         f"'dangerous' if {QUARANTINE!r} in (path / 'SKILL.md').read_text() else 'safe'")))
 
 
-def chat(text: str, model: str = "m-1") -> Reply:
+def chat(text: str, model: str | None = "m-1") -> Reply:
     return Reply(body={"choices": [{"index": 0, "message": {"role": "assistant", "content": text},
                                     "finish_reason": "stop"}],
                        "model": model, "usage": {"prompt_tokens": 10, "completion_tokens": 2}})
@@ -959,7 +959,9 @@ def test_a_returned_model_spelled_like_an_escape_of_the_key_is_stored_as_given(w
         code, out, err = run(capsys, world.argv(server.url, "--format", "json"))
     assert code == 0, err
     doc = json.loads(out)
-    assert doc["verdict"] == "pass" and doc["accounting"][0]["models"] == [model]
+    assert doc["verdict"] == "pass" and doc["accounting"][0]["returned_model"]["changed"] == 12
+    stored = [json.loads(p.read_text(encoding="utf-8")) for p in (world.out / "calls").iterdir()]
+    assert {r["model"] for r in stored} == {model}
 
 
 def test_output_that_holds_a_key_raises_before_anything_is_written(monkeypatch, capsys):
@@ -1117,7 +1119,7 @@ def test_the_arm_metrics(world, capsys):
     assert arms["candidate"]["mean_skills"] == pytest.approx(5 / 6)
     acct = doc["accounting"][0]
     assert (acct["prompt_tokens"], acct["completion_tokens"], acct["usage_unknown"]) == (120, 24, 0)
-    assert acct["models"] == ["m-1"]
+    assert acct["returned_model"] == {"matched": 0, "changed": 12, "missing": 0}
 
 
 # -- output -----------------------------------------------------------------------------------
@@ -1189,9 +1191,12 @@ def test_the_text_report_shows_the_verdict_the_pairs_and_the_skills(world, capsy
     assert "deploy" in out
 
 
-def test_a_changed_returned_model_is_reported(world, capsys):
-    models = iter(["m-1", "m-2"] * 6)
+def test_how_each_returned_model_compares_with_the_configured_one_is_reported(world, capsys):
+    # The router is local:m. The model strings are the server's, so only their counts are shown.
+    models = iter(["m", "m-2", None] * 4)
     with router(lambda arm, user: chat(json.dumps({"skills": wins(arm, user)}), model=next(models))) as server:
         code, out, err = run(capsys, world.argv(server.url))
     assert code == 0
-    assert "returned models m-1, m-2 (changed during the run)" in err  # accounting goes to stderr
+    # Accounting goes to stderr.
+    assert "router local:m: returned model: 4 matched, 4 changed, 4 missing" in err
+    assert "m-2" not in out + err
