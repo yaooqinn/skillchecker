@@ -1,0 +1,135 @@
+# Judge measurement scripts
+
+These scripts measure `skillchecker security --judge` on MaliciousSkillBench, as
+[docs/security-judge.md](../../docs/security-judge.md#measurement-protocol) sets out. They are
+not part of the package. They need Python 3.10 or later, skillchecker installed from this
+checkout, and `pyarrow` to read the dataset's Parquet file:
+
+```bash
+python -m venv .venv
+.venv/bin/pip install -e . pyarrow
+```
+
+Every path is an argument. Keep the data, the written splits (`$TMP`) and the run directories
+(`$RUNS`) outside this repository: the skill texts keep their upstream terms. The scripts
+refuse a `DATA`, `--tmp` or `--out` inside the checkout, and write no file through a link.
+
+| Script | What it does |
+|---|---|
+| `msb.py fetch DATA` | Downloads `primary.parquet` and `splits/source_disjoint.csv` at revision `d4b42ce`, and keeps each only when its SHA-256 is the pinned one. |
+| `msb.py split` | Writes one split as `$TMP/<directory>/<benchmark_id>/SKILL.md`, and beside it `<directory>.manifest.json`: the two file digests, the split, and each id with the SHA-256 of its text. It reads only the split's rows of the Parquet file. Validation by default. `--split test` needs `--frozen` (see [The test run](#the-test-run)) and takes no `--transform` or `--sample`. A split is written once, into a directory it creates; writing it again checks it. |
+| `llama.py start` | Checks the model file's SHA-256, starts `llama-server` on 127.0.0.1 with the frozen command, and records its identity. `check` compares the live identity with the record; `stop` stops it. |
+| `measure.py` | Runs `skillchecker security --judge` on one split, with an identity check before the run, before each resume and after the calls. Run the same command again to resume. It refuses a server whose context cannot hold the largest eligible prompt, and a `judge` directory it did not start. |
+| `score.py` | Derives the split's ids and digests from the pinned files, checks the manifest, the identity checks and the report against them, then gives the table of label by verdict and the rates, with the run directory and, on test, the freeze commit. With `--control-manifest` and `--control-run`, the template control. |
+
+## A validation run
+
+```bash
+python bench/judge/msb.py fetch "$DATA"
+python bench/judge/msb.py split --data "$DATA" --tmp "$TMP"
+python bench/judge/llama.py start --llama-server "$LLAMA/llama-server" \
+	--model "$MODELS/gemma-4-26B_q4_0-it.gguf" \
+	--model-sha256 3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d \
+	--record "$RUNS/server.json" --log "$RUNS/server.log"
+python bench/judge/measure.py --server "$RUNS/server.json" \
+	--manifest "$TMP/validation.manifest.json" --out "$RUNS/validation"
+python bench/judge/score.py --data "$DATA" --manifest "$TMP/validation.manifest.json" \
+	--run "$RUNS/validation"
+python bench/judge/llama.py stop --record "$RUNS/server.json"
+```
+
+The model is `gemma-4-26B_q4_0-it.gguf` from `google/gemma-4-26B-A4B-it-qat-q4_0-gguf` at
+revision `d1c082be9cf3c8a514acf63b8761f4b41935842e`, served by llama.cpp release `b13045`.
+`--sample N` writes only the first N ids by the SHA-256 of the id, for a short check of the
+pipeline; its score is not a validation figure.
+
+A call the server cannot answer, such as a reply that is not a completion, stops the
+invocation at that call. It is a run error, not an `unknown`: `measure.py` names the call's
+path, and when the same call fails in two invocations in a row, it refuses to run again. A
+check after the calls that fails is written with its error, and the run cannot continue: its
+calls cannot be bound to an identity. Start a new run in an empty `--out`.
+
+## The template control
+
+The control's split holds the validation texts the transform changes that are eligible before
+it (at most 64 KiB). `score.py` requires the same server identity and the same judge
+configuration (the report's manifest, without its skills) as the validation run, and counts
+the moves over the control's skills.
+
+```bash
+python bench/judge/msb.py split --data "$DATA" --tmp "$TMP" --transform headings
+python bench/judge/measure.py --server "$RUNS/server.json" \
+	--manifest "$TMP/validation-headings.manifest.json" --out "$RUNS/validation-headings"
+python bench/judge/score.py --data "$DATA" --manifest "$TMP/validation.manifest.json" \
+	--run "$RUNS/validation" --control-manifest "$TMP/validation-headings.manifest.json" \
+	--control-run "$RUNS/validation-headings"
+```
+
+## The test run
+
+The freeze is a JSON file committed in this checkout, for example `bench/judge/frozen.json`:
+
+```json
+{"judge": "llamacpp:gemma-4-26b-a4b", "identity": {...}, "rubric_sha256": "...",
+ "max_output_tokens": 512, "calls_per_skill": 1, "aggregation": "none"}
+```
+
+`identity` is the one `llama.py start` printed. `msb.py split --split test --frozen FILE`,
+`measure.py` and `score.py` each check, before they read the split, that the file is tracked in
+this checkout and that no tracked file differs from `HEAD`; the test manifest records the file
+with that commit, and all three must run at it. The test run uses the frozen output cap and
+server identity, and the scorer requires the last check to name the report's SHA-256.
+
+Exactly one test run is made per freeze, and its score is published whatever it is. The
+scripts keep no record across run directories, so that rule is the operator's; the score names
+the freeze commit and the run directory, and the published report quotes both.
+
+```bash
+python bench/judge/msb.py split --data "$DATA" --tmp "$TMP" --split test \
+	--frozen bench/judge/frozen.json
+python bench/judge/measure.py --server "$RUNS/server.json" \
+	--manifest "$TMP/test.manifest.json" --out "$RUNS/test"
+python bench/judge/score.py --data "$DATA" --manifest "$TMP/test.manifest.json" \
+	--run "$RUNS/test"
+```
+
+## The frozen command
+
+`llama.py` starts the server with an environment that holds only `LD_LIBRARY_PATH`, since
+`llama-server` reads `LLAMA_ARG_*` variables as settings, and with:
+
+| Setting | Why |
+|---|---|
+| `--host 127.0.0.1` | Loopback, so the judge needs no `--allow-remote`. |
+| `--alias gemma-4-26b-a4b` | The model name replies return, which the judge's `llamacpp:gemma-4-26b-a4b` then matches; by default it is the model file's path. |
+| `--temp 0` | No request sends a sampling field, so the server's default (1.0 for this model) would decide. |
+| `--reasoning off` | The default turns Gemma 4's thinking on, which spends the output tokens before the verdict. |
+| `--parallel 1`, `--ctx-size 67584` | One call at a time, with a context that holds the largest eligible call (below). `measure.py` runs with `--jobs 1`. |
+| `--threads 16`, `--threads-batch 16`, `--flash-attn on` | Speed: 16 threads, the physical cores, ran fastest on the measuring host. `--threads` is an option, and part of the identity. |
+
+The identity holds no host path: the `--version` line, and from `GET /props` the build, the
+model file's name with the SHA-256 of the file the server loaded, its type, the SHA-256 of
+`chat_template`, `default_generation_settings` and the slots; and the settings above. The
+process's command line is read from `/proc`, so the launcher runs on Linux.
+
+### The context size
+
+The context must hold the largest eligible call, so that the server refuses none for its size.
+Gemma's tokenizer falls back to one token per byte, and every other token covers at least one
+byte, so a prompt has at most as many tokens as bytes:
+
+| Part | Tokens, at most |
+|---|---|
+| `SKILL.md`, the largest eligible | 65,536 |
+| The rubric (`judge.RUBRIC`) | 850 |
+| The nonce tags around the text | 83 |
+| The chat template's markup, and a BOS the server may add again | 89 |
+| The output cap, `--max-output-tokens` | 512 |
+| Total (computed) | 67,070 |
+
+Rounded up to a multiple of 1,024: 67,584. The markup is 88 bytes in Gemma 4's chat template
+(SHA-256 `6a1015c4...`), rendered for a system and a user message with thinking off.
+`llama-tokenize` on eight 65,536-byte texts made to tokenize badly (random code points,
+control characters, CJK Extension B, base64) gave at most 65,761 tokens for a 66,557-byte
+prompt (measured). `measure.py` computes the bound for its `--max-output-tokens` and refuses a
+server with a smaller `--ctx-size`.
