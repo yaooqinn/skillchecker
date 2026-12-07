@@ -608,6 +608,43 @@ def test_resume_sends_only_the_calls_not_stored(world, capsys):
     assert acct["attempts"] == {"this_run": 12 - stored, "total": 12 + 1}
 
 
+def test_a_second_invocation_on_a_run_in_use_exits_2_and_no_call_is_sent_twice(world, capsys):
+    arrived, release = threading.Event(), threading.Event()
+
+    def decide(arm, user):
+        if not arrived.is_set():  # hold the first call until the second invocation is done
+            arrived.set()
+            release.wait(30)
+        return wins(arm, user)
+
+    with router(decide) as server:
+        first: list = []
+        thread = threading.Thread(target=lambda: first.append(main(world.argv(server.url))))
+        thread.start()
+        try:
+            assert arrived.wait(30)  # the first invocation holds the run, waiting on its first call
+            code = main(world.argv(server.url, "--resume"))
+        finally:
+            release.set()
+            thread.join(60)
+    err = capsys.readouterr().err
+    assert code == 2 and str(world.out / "lock") in err, err
+    assert first == [0], err
+    sent = [(r.json()["messages"][0]["content"], r.json()["messages"][1]["content"]) for r in server.requests]
+    assert len(sent) == 12 and len(set(sent)) == 12
+    assert not (world.out / "lock").exists()
+
+
+def test_a_left_over_lock_exits_2_naming_the_file_to_delete(world, capsys):
+    with router(wins) as server:
+        code, _, err = run(capsys, world.argv(server.url))
+        assert code == 0, err
+        (world.out / "lock").write_text("")
+        code, _, err = run(capsys, world.argv(server.url, "--resume"))
+    assert code == 2 and str(world.out / "lock") in err and "delete" in err, err
+    assert len(server.requests) == 12
+
+
 # -- budget and deadline ----------------------------------------------------------------------
 
 

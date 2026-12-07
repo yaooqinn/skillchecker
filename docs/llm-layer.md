@@ -697,8 +697,14 @@ Limits of the corpus:
   `2` before any call, so a changed candidate, request file, label, router or gate never pairs
   with old answers; so does a category change the index does not print, which still decides
   whether a skill changed. A resumed run takes neither shortcut of a fresh run (no visible
-  change, a listed skill quarantined in the candidate): its manifest is compared first. A matching run sends only the calls not yet stored. A long pause or a moving
-  model alias can still split a run across model versions; the returned model field shows it.
+  change, a listed skill quarantined in the candidate): its manifest is compared first. A
+  matching run sends only the calls not yet stored. A long pause or a moving model alias can
+  still split a run across model versions; the returned model field shows it.
+- **Lock.** From planning the calls to writing the report, an invocation holds the file `lock`
+  in the run directory, made with `O_CREAT | O_EXCL` and removed on exit. Two invocations that
+  planned from the same stored calls would both send the missing ones, so a second invocation
+  exits `2` while the lock exists. A lock left by a killed run also exits `2`, naming the file
+  to delete. `--dry-run` takes no lock.
 
 ### Scoring
 
@@ -774,7 +780,7 @@ not add to these counts. The defaults have not been checked across repositories.
 |---|---|
 | `0` | Verdict `pass` or `no visible change`, or `inconclusive` without `--fail-on-inconclusive`. |
 | `1` | Verdict `regression`, a listed skill quarantined in the candidate included, or `inconclusive` with `--fail-on-inconclusive`. |
-| `2` | Error: bad input, an arm root outside the trusted root, a Hermes checkout that is missing or not at the pin, a scan error, an unknown host or endpoint, a URL or proxy that breaks the transport rules, a missing or empty key variable, a manifest mismatch on resume, the request ceiling or the run deadline, or a call left unanswered. |
+| `2` | Error: bad input, an arm root outside the trusted root, a Hermes checkout that is missing or not at the pin, a scan error, an unknown host or endpoint, a URL or proxy that breaks the transport rules, a missing or empty key variable, a manifest mismatch on resume, a run directory another invocation holds (its lock), the request ceiling or the run deadline, or a call left unanswered. |
 
 A run that exits `2` after its first call still writes `trigger.json`, marked incomplete: it
 holds the manifest, the quarantined skills and the accounting, and no verdict. `--resume`

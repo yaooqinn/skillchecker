@@ -18,6 +18,7 @@ The contract is docs/llm-layer.md, "The `eval trigger` command". In order, a run
 Every string written to a file or the output passes the keyring's scrubber.
 """
 import argparse
+import contextlib
 import hashlib
 import json
 import math
@@ -495,6 +496,9 @@ def _append(path: Path, value: dict, keyring: Keyring) -> None:
         f.write(json.dumps(_scrub(value, keyring), ensure_ascii=True) + "\n")
 
 
+LOCK = "lock"  # in the run directory while an invocation holds it
+
+
 class RunFiles:
     """The run directory: the manifest, one file per stored call, and attempts.jsonl, where one
     line is appended before each HTTP request is sent, so the attempts of every invocation,
@@ -508,9 +512,28 @@ class RunFiles:
         self._log_lock = threading.Lock()
         self.sent: dict[str, int] = {}  # attempts this invocation, by router reference
 
-    def create(self, manifest: dict) -> None:
+    @contextlib.contextmanager
+    def lock(self, fresh: bool):
+        """Hold the run directory from planning to the report. Two invocations that each
+        planned from the same stored calls would both send the missing ones."""
         self.out.mkdir(mode=0o700, exist_ok=True)
         os.chmod(self.out, 0o700)
+        path = self.out / LOCK
+        try:
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        except FileExistsError:
+            raise TriggerError(f"{path} exists: another invocation is using this run, or one "
+                               f"stopped before removing it; if none is running, delete "
+                               f"{path}") from None
+        try:
+            if fresh and any(p.name != LOCK for p in self.out.iterdir()):
+                raise TriggerError(f"--out {self.out} is not empty; pass --resume to continue "
+                                   "its run")
+            yield
+        finally:
+            path.unlink()
+
+    def create(self, manifest: dict) -> None:
         self.calls.mkdir(mode=0o700, exist_ok=True)
         _write(self.out / "manifest.json", _json(manifest, self.keyring))
 
@@ -888,51 +911,55 @@ def _trigger(args, keyring: Keyring, started: float) -> int:
         if stored != json.loads(_json(manifest, keyring)):
             raise TriggerError(f"--resume: the manifest in {args.out} does not match this run's "
                                "inputs; start a new run in an empty --out")
-    plan = _plan(requests, routers, args.repeats)
-    done = files.stored()
-    to_send = [c for c in plan if c.name not in done]
-    if args.max_requests is not None and len(to_send) > args.max_requests:
-        raise TriggerError(f"{len(to_send)} calls are not yet stored, more than --max-requests "
-                           f"{args.max_requests}")
-    system = {arm: f"{arms[arm].index}\n\n{INSTRUCTION}" for arm in ARMS}
-    hosts = {r.endpoint.base_url.host: 0 for r in routers}
-    for c in to_send:
-        hosts[c.router.endpoint.base_url.host] += 1
-    ceiling = "none" if args.max_requests is None else args.max_requests
-    _say([f"{host}: {n} calls planned" for host, n in hosts.items()]
-         + [f"request ceiling: {ceiling}"], keyring, sys.stderr)
-    if args.dry_run:
-        first = (to_send or plan)[0]
-        _say([f"first call: router {first.router.ref}, {first.arm}"]
-             + [f"system | {line}" for line in system[first.arm].split("\n")]
-             + [f"user | {line}" for line in first.request.text.split("\n")], keyring, sys.stderr)
-        return 0
+    # From planning to the report, this invocation alone holds the run. A dry run writes
+    # nothing, so it takes no lock.
+    with contextlib.nullcontext() if args.dry_run else files.lock(fresh=not args.resume):
+        plan = _plan(requests, routers, args.repeats)
+        done = files.stored()
+        to_send = [c for c in plan if c.name not in done]
+        if args.max_requests is not None and len(to_send) > args.max_requests:
+            raise TriggerError(f"{len(to_send)} calls are not yet stored, more than "
+                               f"--max-requests {args.max_requests}")
+        system = {arm: f"{arms[arm].index}\n\n{INSTRUCTION}" for arm in ARMS}
+        hosts = {r.endpoint.base_url.host: 0 for r in routers}
+        for c in to_send:
+            hosts[c.router.endpoint.base_url.host] += 1
+        ceiling = "none" if args.max_requests is None else args.max_requests
+        _say([f"{host}: {n} calls planned" for host, n in hosts.items()]
+             + [f"request ceiling: {ceiling}"], keyring, sys.stderr)
+        if args.dry_run:
+            first = (to_send or plan)[0]
+            _say([f"first call: router {first.router.ref}, {first.arm}"]
+                 + [f"system | {line}" for line in system[first.arm].split("\n")]
+                 + [f"user | {line}" for line in first.request.text.split("\n")],
+                 keyring, sys.stderr)
+            return 0
 
-    if not args.resume:
-        files.create(manifest)
-    errors = _send(to_send, clients, system, files, args.jobs, args.max_output_tokens)
-    records = files.records(plan)
-    unanswered = [c for c, exc in errors if isinstance(exc, (ProtocolError, TransportError))]
-    accounting = _accounting(routers, plan, records, unanswered, files)
-    _say(_accounting_lines(accounting), keyring, sys.stderr)
-    if errors:
-        _write(args.out / "trigger.json", _json({
-            **head, "complete": False, "verdict": None, "manifest": manifest,
-            "accounting": accounting}, keyring))
-        call, exc = errors[0]
-        raise TriggerError(f"router {routers.index(call.router) + 1}: {exc}; {len(records)} of "
-                           f"{len(plan)} calls stored; continue with --resume")
-    always_on = set(args.always_on)
-    results = [_score(r, requests, args.repeats, records, always_on, changed, gate)
-               for r in routers]
-    verdict = min((r["verdict"] for r in results), key=VERDICTS.index)
-    doc = {**head, "complete": True, "verdict": verdict, "manifest": manifest,
-           "routers": results, "accounting": accounting}
-    _write(args.out / "trigger.json", _json(doc, keyring))
-    _emit(doc, args.format, keyring)
-    if verdict == "regression" or (verdict == "inconclusive" and gate.fail_on_inconclusive):
-        return 1
-    return 0
+        if not args.resume:
+            files.create(manifest)
+        errors = _send(to_send, clients, system, files, args.jobs, args.max_output_tokens)
+        records = files.records(plan)
+        unanswered = [c for c, exc in errors if isinstance(exc, (ProtocolError, TransportError))]
+        accounting = _accounting(routers, plan, records, unanswered, files)
+        _say(_accounting_lines(accounting), keyring, sys.stderr)
+        if errors:
+            _write(args.out / "trigger.json", _json({
+                **head, "complete": False, "verdict": None, "manifest": manifest,
+                "accounting": accounting}, keyring))
+            call, exc = errors[0]
+            raise TriggerError(f"router {routers.index(call.router) + 1}: {exc}; {len(records)} "
+                               f"of {len(plan)} calls stored; continue with --resume")
+        always_on = set(args.always_on)
+        results = [_score(r, requests, args.repeats, records, always_on, changed, gate)
+                   for r in routers]
+        verdict = min((r["verdict"] for r in results), key=VERDICTS.index)
+        doc = {**head, "complete": True, "verdict": verdict, "manifest": manifest,
+               "routers": results, "accounting": accounting}
+        _write(args.out / "trigger.json", _json(doc, keyring))
+        _emit(doc, args.format, keyring)
+        if verdict == "regression" or (verdict == "inconclusive" and gate.fail_on_inconclusive):
+            return 1
+        return 0
 
 
 def main(argv: list[str]) -> int:
