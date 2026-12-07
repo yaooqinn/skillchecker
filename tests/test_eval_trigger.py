@@ -829,6 +829,24 @@ def test_five_losses_are_a_regression(world, capsys):
     assert r["lost"] == [i["id"] for i in SHOULD]
 
 
+def test_the_run_verdict_is_the_worst_router_verdict(world, capsys):
+    def answer(request):
+        body = request.json()
+        system, user = body["messages"][0]["content"], body["messages"][1]["content"]
+        arm = "candidate" if "to staging" in system else "baseline"
+        if body["model"] == "bad":  # the second router loses every deploy request
+            arm = "baseline" if arm == "candidate" else "candidate"
+        return chat(json.dumps({"skills": wins(arm, user)}))
+
+    with Server(answer=answer) as server:
+        code, out, err = run(capsys, world.argv(server.url, "--format", "json", "--router", "local:bad"))
+    assert code == 1, err
+    doc = json.loads(out)
+    assert [(r["router"], r["verdict"]) for r in doc["routers"]] == [("local:m", "pass"), ("local:bad", "regression")]
+    assert doc["verdict"] == "regression"
+    assert report(world) == doc
+
+
 def test_the_p_value_is_the_exact_one_sided_sign_test(world, capsys):
     def decide(arm, user):
         if not user.startswith("Deploy"):
