@@ -176,9 +176,13 @@ works. Built-in endpoints:
 required for `openai-chat` and is `max_tokens` or `max_completion_tokens`; the other wires
 reject it. `NAME` is 1 to 32 of `a-z`, `0-9` and `-`; `VAR` is `A-Z`, `0-9` and `_`, not
 starting with a digit; the URL's host is a DNS name of `a-z`, `0-9`, `-` and `_`, or an IP
-address with no zone. These are shown in errors, reprs and logs, so they hold nothing to
-escape, and a key typed into one by mistake is refused without being quoted. A `NAME`, model
-name or host that holds the key loaded for the endpoint is an error too. There is no default model. A run with no `--router` exits `2`.
+address with no zone, and is lower-cased once: that one form is checked, sent (in the request
+and in a proxy's `CONNECT`) and named. A key typed into one of these by mistake is refused
+without being quoted. A key can fit the shape of a `NAME` (lower case) or a `VAR` (upper case),
+so no error or repr shows either: the adapter's setup errors name neither (such as "the key
+variable is not set"), the command line names the endpoint by its position ("endpoint 2: the
+key variable is not set"), and the repr of an endpoint or a client shows its wire and host. A `NAME`, model name or host that holds a loaded key, in any case, is an error before any
+connection. There is no default model. A run with no `--router` exits `2`.
 
 There is no `eval` section in `.skillchecker.yaml`, and `eval` reads no config file. In a pull
 request the config would come from the author, who could switch routers, raise the call count
@@ -208,8 +212,11 @@ or relax the bar.
   not with the proxy. A proxy URL that is not `http://` with a host, or that holds a user
   name or password (which would reach the proxy in plain text), exits `2`, unless `NO_PROXY`
   exempts the endpoint's host, which then gets no proxy. For a loopback endpoint the opener
-  holds `ProxyHandler({})`. A proxy's refusal of `CONNECT` is read with its headers and
-  decided by its status, as an endpoint's is (see [Retries](#retries-deadlines-and-budget)):
+  holds `ProxyHandler({})`. Any `2xx` reply to `CONNECT` opens the tunnel
+  ([RFC 9110 section 9.3.6](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.6)); the
+  model's own reply must still be `200`. A proxy's refusal of `CONNECT` is read with its
+  headers and decided by its status, as an endpoint's is (see
+  [Retries](#retries-deadlines-and-budget)):
   `403` or `407` fails the call, and a retried status waits for its `Retry-After`. The
   `CONNECT` is sent by the adapter's HTTPS connection, because `http.client` reads no header
   of a refusal before Python 3.12.
@@ -233,7 +240,11 @@ or relax the bar.
   4 MiB; a larger one is a protocol error. An error body is never read: the status decides
   (see [Retries](#retries-deadlines-and-budget)), and the message would not quote it. A status
   line or header that breaks HTTP or `http.client`'s limits (a line over 64 KiB, over 100
-  headers) is a protocol error.
+  headers) is a protocol error. So is bad framing, which `http.client` would read as a body
+  that ends at the close or as a connection cut short: a `Content-Length` that is not one
+  whole number (or two that differ), a `Content-Length` with a `Transfer-Encoding`, checked
+  before the body is read; and a complete chunk-size line that is not hexadecimal. A
+  connection that closes before a chunk or a chunk-size line ends is a connection error.
 
 Our own CPython 3.14.3 run against a local `http.server` pair and `self-signed.badssl.com`
 confirmed the redirect, proxy and TLS rules: the subclass opener raised `HTTPError 302` and
@@ -244,7 +255,8 @@ the self-signed certificate raised `ssl.SSLCertVerificationError`.
 ### Keys
 
 - A key is read from the variable its endpoint names, when the run starts, and is kept only in
-  memory. A missing or empty variable for a planned endpoint exits `2` before any call.
+  memory. A missing or empty variable for a planned endpoint exits `2` before any call; the
+  error does not name the variable (see [How a model is chosen](#how-a-model-is-chosen)).
 - Before the first call, the command prints to stderr each endpoint's host, the calls planned
   there and the request ceiling. `--dry-run` prints the same and the first rendered prompt,
   and sends nothing.
@@ -285,7 +297,7 @@ of the adapter table. Each call ends in exactly one outcome:
 | no answer: parse | the "answer when" status, and the reply text does not parse | no | yes |
 | no answer: truncated | `status: "incomplete"` with reason `max_output_tokens` (Responses), `finish_reason: "length"` (chat), or `stop_reason` `"max_tokens"` or `"model_context_window_exceeded"` (Anthropic) | no | yes |
 | no answer: refusal | a `refusal` part in a message (Responses), incomplete reason `content_filter` (Responses), `message.refusal` set, even to `""`, or `finish_reason: "content_filter"` (chat), `stop_reason: "refusal"` (Anthropic) | no | yes |
-| protocol error | a `200` whose `Content-Type` is not `application/json` (for example `text/plain` or `text/event-stream`), whose body is not UTF-8 JSON in the provider's envelope, or whose status is anything not listed above, such as Responses `failed`, a nonterminal status, `tool_calls` or `pause_turn`; a tool call or other tool activity in any wire's reply, whatever its status (a Responses item other than `message` or `reasoning`, such as `mcp_approval_request`; a chat `tool_calls` or `function_call` with an entry); a completed Responses reply with no `message` item, or whose answer message has a status other than `completed` or none; a message or reply whose role is not `assistant`; a chat reply with other than one choice; an Anthropic block other than `text`, `thinking` or `redacted_thinking`, such as `web_search_tool_result`; a chat `stop` with neither content nor refusal; a status line or headers that break HTTP or its size limits | no | no |
+| protocol error | a `200` whose `Content-Type` is not `application/json` (for example `text/plain` or `text/event-stream`), whose body is not UTF-8 JSON in the provider's envelope, or whose status is anything not listed above, such as Responses `failed`, a nonterminal status, `tool_calls` or `pause_turn`; a tool call or other tool activity in any wire's reply, whatever its status (a Responses item other than `message` or `reasoning`, such as `mcp_approval_request`; a chat `tool_calls` or `function_call` with an entry); a completed Responses reply with no `message` item, or whose answer message has a status other than `completed` or none; a message or reply whose role is not `assistant`; a chat reply with other than one choice; an Anthropic block other than `text`, `thinking` or `redacted_thinking`, such as `web_search_tool_result`; a chat `stop` with neither content nor refusal; a status line, headers or framing that break HTTP or its size limits | no | no |
 | transport error | see [Retries](#retries-deadlines-and-budget) | yes, if retryable | no |
 
 A protocol error, or a transport error that is out of retries, leaves the call unanswered,
@@ -303,10 +315,10 @@ Usage that the reply does not carry is recorded as unknown, never as zero.
 
 - **Retried:** a connection error, a timeout, a passed call deadline, and HTTP 408, 429, 500,
   502, 503, 504 and 529, from the endpoint or from a proxy refusing `CONNECT`. **Not retried:**
-  a TLS error, any other status, every complete `200`, and a reply whose status line or
-  headers break HTTP or its size limits: the request was sent whole and answered, so sending
-  it again would be answered, and billed, the same way. The status decides on its own: the
-  error body is not read, so a slow or broken one changes neither the decision nor a
+  a TLS error, any other status, every complete `200`, and a reply whose status line,
+  headers or framing break HTTP or its size limits: the request was sent whole and answered,
+  so sending it again would be answered, and billed, the same way. The status decides on its
+  own: the error body is not read, so a slow or broken one changes neither the decision nor a
   `Retry-After` already received.
 - `--retries` (default 3). Backoff is exponential from 1 second, capped at `--max-wait`, with
   no jitter. `Retry-After` in ASCII digits, or as an HTTP date in one of the three forms of
