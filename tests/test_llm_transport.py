@@ -584,7 +584,8 @@ CHUNKED_HEAD = (b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
                 b"Transfer-Encoding: chunked\r\n\r\n")
 
 
-@pytest.mark.parametrize("trailer", [b"", b"X-Trailer: 1\r\n"], ids=["no-trailer", "trailer"])
+@pytest.mark.parametrize("trailer", [b"", b"X-Trailer: 1\r\n", b"X-Empty:\r\nX-Tab:\t\xe9 1\t\r\n"],
+                         ids=["no-trailer", "trailer", "empty-and-obs-text-trailers"])
 def test_a_chunked_reply_in_many_chunks_is_read_whole(monkeypatch, trailer):
     body = json.dumps(recorded("openai-responses/answer")).encode()
     with RawServer(lambda connection: connection.sendall(
@@ -659,9 +660,12 @@ def test_a_chunked_reply_cut_short_is_a_connection_error_and_retried(monkeypatch
     assert (attempts.sent, server.connections) == (2, 2)
 
 
-@pytest.mark.parametrize("end", [b"\n", b"X-Trailer: 1\n\r\n", b"X-Trailer: 1\r\n\n",
-                                 b"X-Trailer: 1\r\n" * 101 + b"\r\n"],
-                         ids=["lf", "lf-after-a-trailer", "lf-at-the-end", "101-trailers"])
+@pytest.mark.parametrize("end", [
+    b"\n", b"X-Trailer: 1\n\r\n", b"X-Trailer: 1\r\n\n", b"X-Trailer: 1\r\n" * 101 + b"\r\n",
+    b"not-a-field\r\n\r\n", b"not-a-field\r\n", b": 1\r\n\r\n", b"X Trailer: 1\r\n\r\n",
+    b"X-Trailer: 1\rX-Other: 2\r\n\r\n", b"X-Trailer: \x001\r\n\r\n"],
+    ids=["lf", "lf-after-a-trailer", "lf-at-the-end", "101-trailers", "not-a-field",
+         "not-a-field-then-close", "no-name", "space-in-name", "bare-cr-in-value", "nul-in-value"])
 def test_a_trailer_section_that_breaks_http_is_a_protocol_error_sent_once(monkeypatch, end):
     # The answer arrived whole, but so did a reply that is not HTTP: sent again, it would be
     # answered, and billed, the same way.

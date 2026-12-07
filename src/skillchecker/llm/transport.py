@@ -12,7 +12,7 @@ it has one. A TLS error never is, nor another status, nor a reply whose status l
 framing break HTTP or http.client's size limits: a Content-Length that is not one whole number,
 a Transfer-Encoding other than one 'chunked', both together, a chunk-size line that is not
 hexadecimal, chunk data not followed by CRLF, or a trailer section after the last chunk whose
-lines do not end in CRLF. Each attempt is counted and logged, then sent.
+lines are not HTTP fields ending in CRLF. Each attempt is counted and logged, then sent.
 
 Deadlines: each socket operation has a timeout, and each attempt a wall-clock deadline;
 each is at most a day. Every connect, write, TLS handshake and read of the attempt waits at
@@ -463,6 +463,9 @@ class _BadChunk(http.client.HTTPException):
 
 # A chunk size, then any chunk extension, and CRLF (RFC 9112, section 7.1).
 _CHUNK_SIZE = re.compile(rb"[0-9A-Fa-f]+[ \t]*(?:;[^\r\n]*)?\r\n")
+# A field line: a token, ':', and a value of visible characters, obs-text, spaces and tabs
+# (RFC 9110, section 5), then CRLF.
+_FIELD_LINE = re.compile(rb"[!#$%&'*+\-.^_`|~0-9A-Za-z]+:[\t\x20-\x7e\x80-\xff]*\r\n")
 
 
 class _Response(http.client.HTTPResponse):
@@ -491,10 +494,14 @@ class _Response(http.client.HTTPResponse):
 
     def _read_and_discard_trailer(self):
         """Trailer field lines, then an empty line, each ending in CRLF (RFC 9112, section
-        7.1)."""
+        7.1). A complete line that is not a field fails at once: a close after it would
+        otherwise read as a reply cut short, and be sent again."""
         for _ in range(_MAX_TRAILERS + 1):
-            if self._line("trailer") == b"\r\n":
+            line = self._line("trailer")
+            if line == b"\r\n":
                 return
+            if not _FIELD_LINE.fullmatch(line):
+                raise _BadChunk("a trailer line is not an HTTP field")
         raise _BadChunk(f"more than {_MAX_TRAILERS} trailer lines")
 
     def _get_chunk_left(self):

@@ -255,10 +255,11 @@ or relax the bar.
   `chunked` (`http.client` reads only the first field, and any other value to the close); and
   both together. Checked as the body is read: a complete chunk-size line that is not
   hexadecimal or does not end in CRLF, chunk data not followed by CRLF, and a trailer section
-  after the last chunk whose lines do not each end in CRLF, or that holds over 100 lines
-  (`http.client` stops at a bare LF or at the close). A connection that closes before a chunk,
-  its CRLF, a chunk-size line or the trailer section ends is a connection error, even when the
-  whole answer has arrived.
+  after the last chunk whose lines do not each end in CRLF, are not HTTP fields (a token,
+  `:`, and a value of visible characters, `obs-text`, spaces and tabs, so no bare CR), or
+  number over 100 (`http.client` stops at a bare LF or at the close, and reads any line). A
+  connection that closes before a chunk, its CRLF, a chunk-size line or the trailer section
+  ends is a connection error, even when the whole answer has arrived.
 
 Our own CPython 3.14.3 run against a local `http.server` pair and `self-signed.badssl.com`
 confirmed the redirect, proxy and TLS rules: the subclass opener raised `HTTPError 302` and
