@@ -1,0 +1,88 @@
+# Runs `skillchecker eval trigger` on pull requests that change skills. Copy it to
+# .github/workflows/ and see "CI recipe" in docs/llm-layer.md for why each rule holds.
+#
+# Before the first run:
+# - Create the environment `eval-trigger` with required reviewers, and add the router's key
+#   (OPENAI_API_KEY here) as an environment secret. A maintainer releases the key per run.
+# - Commit .github/skillchecker-requirements.txt with a skillchecker version that has
+#   `eval trigger` and every dependency pinned by hash, for example from a file holding
+#   `skillchecker==<version>`: `uv pip compile --generate-hashes requirements.in`.
+# - Commit eval/requests.jsonl. The run reads it, and the baseline skills, from the base branch.
+# - Replace openai:gpt-example with your router model.
+name: Eval trigger
+
+# The workflow file and its flags come from the base branch. Never use pull_request here: the
+# workflow file would come from the pull request.
+on:
+  pull_request_target:
+    paths: [".agents/skills/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eval-trigger-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  eval-trigger:
+    runs-on: ubuntu-latest
+    environment: eval-trigger
+    # Longer than --deadline, so the run stops itself and writes trigger.json first.
+    timeout-minutes: 60
+    steps:
+      - name: Check out the base branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: base
+          persist-credentials: false
+
+      # The pinned Hermes needs Python 3.11 or later; skillchecker runs on it too.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      # Before the pull-request checkout, so no file of the pull request is on disk yet.
+      - name: Install skillchecker
+        run: |
+          python -m venv "$RUNNER_TEMP/skillchecker"
+          "$RUNNER_TEMP/skillchecker/bin/python" -m pip install -q --require-hashes -r base/.github/skillchecker-requirements.txt
+
+      # The run reads the commit's objects and checks their hashes, so a fetch is enough.
+      - name: Fetch the Hermes Agent commit skillchecker pins
+        run: |
+          pin=$("$RUNNER_TEMP/skillchecker/bin/python" -I -c 'from skillchecker.llm.hermes_source import HERMES_COMMIT; print(HERMES_COMMIT)')
+          git init -q "$RUNNER_TEMP/hermes"
+          git -C "$RUNNER_TEMP/hermes" fetch -q --depth 1 https://github.com/NousResearch/hermes-agent "$pin:refs/heads/pin"
+          python -m venv "$RUNNER_TEMP/hermes-python"
+
+      - name: Check out the pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr
+          persist-credentials: false
+
+      # pr/ is read as data only: the candidate skills. Nothing runs from it.
+      - name: Run eval trigger
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          "$RUNNER_TEMP/skillchecker/bin/skillchecker" eval trigger --host hermes \
+            --hermes-src "$RUNNER_TEMP/hermes" \
+            --hermes-python "$RUNNER_TEMP/hermes-python/bin/python" \
+            --trusted-root "$GITHUB_WORKSPACE" \
+            --baseline base/.agents/skills --candidate pr/.agents/skills \
+            --requests base/eval/requests.jsonl \
+            --router openai:gpt-example \
+            --repeats 3 --max-requests 2400 --deadline 3000 \
+            --out "$RUNNER_TEMP/trigger"
+
+      # The report only: the run directory holds every reply.
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trigger-report
+          path: ${{ runner.temp }}/trigger/trigger.json
+          if-no-files-found: ignore

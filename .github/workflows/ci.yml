@@ -59,6 +59,77 @@ jobs:
           SKILLCHECKER_HERMES_SRC: ${{ runner.temp }}/hermes-agent
           SKILLCHECKER_HERMES_PYTHON: ${{ runner.temp }}/hermes-python/bin/python
 
+  # Runs every command of docs/examples/eval-trigger.yml as written (tests/test_ci_recipe.py
+  # checks that they match) against the stand-in router on 127.0.0.1 and with a dummy key. Its
+  # other steps stand in for the two checkouts, the hash-pinned release and the provider.
+  eval-trigger-recipe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Lay out the base and pull-request checkouts from the fixture
+        run: |
+          cp -R tests/fixtures/eval-trigger/base base
+          cp -R tests/fixtures/eval-trigger/pr pr
+      - name: Pin this commit's skillchecker and its dependencies by hash
+        run: |
+          python -m pip wheel -q --wheel-dir "$RUNNER_TEMP/wheels" .
+          mkdir -p base/.github
+          for wheel in "$RUNNER_TEMP"/wheels/*.whl; do
+            echo "$wheel --hash=sha256:$(sha256sum "$wheel" | cut -d' ' -f1)"
+          done > base/.github/skillchecker-requirements.txt
+          cat base/.github/skillchecker-requirements.txt
+      - name: Install skillchecker
+        run: |
+          python -m venv "$RUNNER_TEMP/skillchecker"
+          "$RUNNER_TEMP/skillchecker/bin/python" -m pip install -q --require-hashes -r base/.github/skillchecker-requirements.txt
+      - name: Fetch the Hermes Agent commit skillchecker pins
+        run: |
+          pin=$("$RUNNER_TEMP/skillchecker/bin/python" -I -c 'from skillchecker.llm.hermes_source import HERMES_COMMIT; print(HERMES_COMMIT)')
+          git init -q "$RUNNER_TEMP/hermes"
+          git -C "$RUNNER_TEMP/hermes" fetch -q --depth 1 https://github.com/NousResearch/hermes-agent "$pin:refs/heads/pin"
+          python -m venv "$RUNNER_TEMP/hermes-python"
+      - name: Start the stand-in router
+        run: |
+          python -m pip install -q pytest
+          python tests/ci_router.py "$RUNNER_TEMP/router-url" &
+          for _ in $(seq 50); do test -s "$RUNNER_TEMP/router-url" && break; sleep 0.2; done
+          test -s "$RUNNER_TEMP/router-url"
+          echo "ROUTER_URL=$(cat "$RUNNER_TEMP/router-url")" >> "$GITHUB_ENV"
+      - name: Run eval trigger
+        id: eval
+        continue-on-error: true
+        env:
+          OPENAI_API_KEY: dummy-key-for-the-stand-in-router
+        run: |
+          "$RUNNER_TEMP/skillchecker/bin/skillchecker" eval trigger --host hermes \
+            --hermes-src "$RUNNER_TEMP/hermes" \
+            --hermes-python "$RUNNER_TEMP/hermes-python/bin/python" \
+            --trusted-root "$GITHUB_WORKSPACE" \
+            --baseline base/.agents/skills --candidate pr/.agents/skills \
+            --requests base/eval/requests.jsonl \
+            --router openai:gpt-example \
+            --endpoint "openai=openai-responses,$ROUTER_URL,key=OPENAI_API_KEY" \
+            --repeats 3 --max-requests 2400 --deadline 3000 \
+            --out "$RUNNER_TEMP/trigger"
+      - name: Check the exit code and the verdict
+        env:
+          OUTCOME: ${{ steps.eval.outcome }}
+        run: |
+          echo "eval trigger outcome: $OUTCOME"
+          test "$OUTCOME" = success
+          python - "$RUNNER_TEMP/trigger/trigger.json" <<'EOF'
+          import json, sys
+          report = json.load(open(sys.argv[1], encoding="utf-8"))
+          print("verdict:", report["verdict"], "complete:", report["complete"])
+          assert report["complete"] is True and report["verdict"] == "pass", report
+          EOF
+
   action:
     name: action${{ matrix.os != 'ubuntu-latest' && format(' ({0})', matrix.os) || '' }}
     runs-on: ${{ matrix.os }}
