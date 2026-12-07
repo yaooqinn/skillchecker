@@ -43,8 +43,9 @@ class Endpoint:
 
 
 class Client:
-    """Calls one model on one endpoint. The key and, for Anthropic, the workspace id are read
-    from the environment here, so a missing one fails before any call."""
+    """Calls one model on one endpoint. Its key is loaded into the keyring before the first
+    client is set up; for Anthropic, the workspace id is read from the environment here, so a
+    missing one fails before any call."""
 
     def __init__(self, endpoint: Endpoint, model: str, keyring: Keyring, attempts: Attempts,
                  policy: Policy = Policy(), max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS,
@@ -55,7 +56,7 @@ class Client:
         self.model = model
         self.max_output_tokens = max_output_tokens
         self._keyring = keyring
-        self._key = None if endpoint.key_variable is None else keyring.load(endpoint.key_variable)
+        self._key = keyring.back_client(endpoint.key_variable)
         self._headers = {}
         if endpoint.wire is Wire.ANTHROPIC:
             self._headers["anthropic-version"] = ANTHROPIC_VERSION
@@ -64,10 +65,12 @@ class Client:
                     "ANTHROPIC_WORKSPACE_ID", "environment variable ANTHROPIC_WORKSPACE_ID")
         # These go into the request and attempt records, and the host into errors and the
         # proxy's CONNECT, as they are; the URL is checked in the one form that is sent. The
-        # transport checks them again before each attempt, for keys loaded since.
-        keyring.refuse_keys_in(endpoint.name, model, endpoint.base_url.url,
-                               *self._headers.values())
-        self._transport = Transport(endpoint.base_url, keyring, attempts, policy, sleep)
+        # keyring is frozen, so no key loads after this check. Raised here, where no local
+        # variable holds the workspace id.
+        if keyring.holds_key(endpoint.name, model, endpoint.base_url.url,
+                             *self._headers.values()):
+            raise SetupError("an endpoint label, model name, URL or header holds a key")
+        self._transport = Transport(endpoint.base_url, attempts, policy, sleep)
 
     def __repr__(self) -> str:
         # The host only: the URL's path can be private, and the label can be a key.

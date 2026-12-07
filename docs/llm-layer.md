@@ -113,7 +113,11 @@ router the host runs. A Copilot CLI provider is not in the first version. See
   `anthropic-version` is "API version (for example, `2026-10-21`)" and required.
 - [Messages API reference](https://platform.claude.com/docs/en/api/messages): `max_tokens` is
   required. "Thinking tokens count toward your `max_tokens` limit." `stop_reason` can be
-  `"max_tokens"`, `"refusal"` or `"model_context_window_exceeded"`, among others.
+  `"max_tokens"`, `"refusal"` or `"model_context_window_exceeded"`, among others. The
+  [create reference](https://platform.claude.com/docs/en/api/messages/create) says of the
+  reply's `type`: "For Messages, this is always `"message"`", and of usage: "Total input tokens
+  in a request is the summation of `input_tokens`, `cache_creation_input_tokens`, and
+  `cache_read_input_tokens`."
 - [Migrating to 2026-10-21](https://platform.claude.com/docs/en/api/migration-2026-10-21):
   "In `2026-10-21`, a request that sends `temperature`, `top_p`, or `top_k` returns a 400
   error, even at the parameter's default value."
@@ -128,9 +132,9 @@ router the host runs. A Copilot CLI provider is not in the first version. See
 
 | Wire | Request | Answer when | Reply text | Usage |
 |---|---|---|---|---|
-| `openai-responses` | `POST {base}/responses`: `model`, `instructions`, `input`, `store: false`, `max_output_tokens` | `status: "completed"` | the `text` of every `output_text` part in the `content` of every `output` item of `type: "message"` that is not `phase: "commentary"`, joined; each message has `role: "assistant"`, and each answer message `status: "completed"`; `reasoning` items skipped; any other item type is a protocol error | `input_tokens`, `output_tokens` |
+| `openai-responses` | `POST {base}/responses`: `model`, `instructions`, `input`, `store: false`, `max_output_tokens` | `status: "completed"` | the `text` of every `output_text` part in the `content` of every `output` item of `type: "message"` that is not `phase: "commentary"`, joined; each message has `role: "assistant"`, and each answer message `status: "completed"` and a `phase` of `"final_answer"`, null or none (the [Responses reference](https://developers.openai.com/api/reference/resources/responses): `optional "commentary" or "final_answer" or null`); `reasoning` items skipped; any other item type is a protocol error | `input_tokens`, `output_tokens` |
 | `openai-chat` | `POST {base}/chat/completions`: `model`, `messages` (system, user), the endpoint's cap field | `finish_reason: "stop"` | `message.content` of the only choice, whose `role` is `assistant`; the request asks for one choice, so any other count is a protocol error; a `tool_calls` or `function_call` with an entry is a protocol error, whatever the finish reason | `prompt_tokens`, `completion_tokens` |
-| `anthropic` | `POST {base}/messages`: `model`, `system`, `messages` (user), `max_tokens` | `stop_reason: "end_turn"` | every `text` block in `content`, joined, from `role: "assistant"`; `thinking` and `redacted_thinking` blocks skipped; any other block, such as a tool call or a tool result, is a protocol error | `input_tokens`, `output_tokens` |
+| `anthropic` | `POST {base}/messages`: `model`, `system`, `messages` (user), `max_tokens` | `stop_reason: "end_turn"` | every `text` block in `content`, joined, from `role: "assistant"`, in a reply whose `type` is `"message"` or absent; `thinking` and `redacted_thinking` blocks skipped; any other block, such as a tool call or a tool result, is a protocol error | the sum of `input_tokens`, `cache_creation_input_tokens` and `cache_read_input_tokens` (a cache count that is null or absent adds 0; unknown without `input_tokens`), `output_tokens` |
 
 - Every request body is UTF-8 JSON with `Content-Type: application/json`. Without that header,
   `urllib` labels POST data `application/x-www-form-urlencoded`.
@@ -183,10 +187,10 @@ without being quoted. A key can fit the shape of a `NAME` (lower case) or a `VAR
 so no error or repr shows either: the command line names the endpoint by its position
 ("endpoint 2: the key variable is not set"), and the repr of an endpoint or a client shows its
 wire and host. A `NAME`, model name, URL or `ANTHROPIC_WORKSPACE_ID` that holds a loaded key,
-in any case, is an error when the client is set up, and again before each attempt is logged
-and sent, against every key loaded by then: a key that another endpoint loads later, typed
-here as the model, is never logged or sent. There is no default model. A run with no
-`--router` exits `2`.
+in any case, is an error when the client is set up. Every key is loaded before the first
+client (see [Keys](#keys)), so that check sees every key the run holds, and needs no repeat
+before an attempt. No frame of the error's traceback holds the workspace id in a local
+variable. There is no default model. A run with no `--router` exits `2`.
 
 There is no `eval` section in `.skillchecker.yaml`, and `eval` reads no config file. In a pull
 request the config would come from the author, who could switch routers, raise the call count
@@ -251,8 +255,12 @@ or relax the bar.
   and it then reads to the close); a `Transfer-Encoding` other than one field holding exactly
   `chunked` (`http.client` reads only the first field, and any other value to the close); and
   both together. Checked as the body is read: a complete chunk-size line that is not
-  hexadecimal or does not end in CRLF, and chunk data not followed by CRLF. A connection that closes before a
-  chunk, its CRLF or a chunk-size line ends is a connection error.
+  hexadecimal or does not end in CRLF, chunk data not followed by CRLF, and a trailer section
+  after the last chunk whose lines do not each end in CRLF, are not HTTP fields (a token,
+  `:`, and a value of visible characters, `obs-text`, spaces and tabs, so no bare CR), or
+  number over 100 (`http.client` stops at a bare LF or at the close, and reads any line). A
+  connection that closes before a chunk, its CRLF, a chunk-size line or the trailer section
+  ends is a connection error, even when the whole answer has arrived.
 
 Our own CPython 3.14.3 run against a local `http.server` pair and `self-signed.badssl.com`
 confirmed the redirect, proxy and TLS rules: the subclass opener raised `HTTPError 302` and
@@ -265,6 +273,11 @@ the self-signed certificate raised `ssl.SSLCertVerificationError`.
 - A key is read from the variable its endpoint names, when the run starts, and is kept only in
   memory. A missing or empty variable for a planned endpoint exits `2` before any call; the
   error does not name the variable (see [How a model is chosen](#how-a-model-is-chosen)).
+- A key is at least 16 visible ASCII characters; a shorter one exits `2` without being
+  quoted. See [Threat model](#threat-model).
+- Every key the run uses is loaded into one keyring before the first client is set up. That
+  client freezes the keyring: loading a key into it afterwards is a setup error, from any
+  thread or callback.
 - Before the first call, the command prints to stderr each endpoint's host, the calls planned
   there and the request ceiling. `--dry-run` prints the same and the first rendered prompt,
   and sends nothing.
@@ -305,7 +318,7 @@ of the adapter table. Each call ends in exactly one outcome:
 | no answer: parse | the "answer when" status, and the reply text does not parse | no | yes |
 | no answer: truncated | `status: "incomplete"` with reason `max_output_tokens` (Responses), `finish_reason: "length"` (chat), or `stop_reason` `"max_tokens"` or `"model_context_window_exceeded"` (Anthropic) | no | yes |
 | no answer: refusal | a `refusal` part in a message (Responses), incomplete reason `content_filter` (Responses), `message.refusal` set, even to `""`, or `finish_reason: "content_filter"` (chat), `stop_reason: "refusal"` (Anthropic) | no | yes |
-| protocol error | a `200` whose `Content-Type` is not `application/json` (for example `text/plain` or `text/event-stream`), whose body is not UTF-8 JSON in the provider's envelope, or whose status is anything not listed above, such as Responses `failed`, a nonterminal status, `tool_calls` or `pause_turn`; a tool call or other tool activity in any wire's reply, whatever its status (a Responses item other than `message` or `reasoning`, such as `mcp_approval_request`; a chat `tool_calls` or `function_call` with an entry); a completed Responses reply with no `message` item, or whose answer message has a status other than `completed` or none; a message or reply whose role is not `assistant`; a chat reply with other than one choice; an Anthropic block other than `text`, `thinking` or `redacted_thinking`, such as `web_search_tool_result`; a chat `stop` with neither content nor refusal; a status line, headers or framing that break HTTP or its size limits | no | no |
+| protocol error | a `200` whose `Content-Type` is not `application/json` (for example `text/plain` or `text/event-stream`), whose body is not UTF-8 JSON in the provider's envelope, or whose status is anything not listed above, such as Responses `failed`, a nonterminal status, `tool_calls` or `pause_turn`; a tool call or other tool activity in any wire's reply, whatever its status (a Responses item other than `message` or `reasoning`, such as `mcp_approval_request`; a chat `tool_calls` or `function_call` with an entry); a completed Responses reply with no `message` item, or whose answer message has a status other than `completed` or none, or a `phase` other than `final_answer`, null or none; an Anthropic reply whose `type` is not `message`; a message or reply whose role is not `assistant`; a chat reply with other than one choice; an Anthropic block other than `text`, `thinking` or `redacted_thinking`, such as `web_search_tool_result`; a chat `stop` with neither content nor refusal; a status line, headers or framing that break HTTP or its size limits | no | no |
 | transport error | see [Retries](#retries-deadlines-and-budget) | yes, if retryable | no |
 
 A protocol error, or a transport error that is out of retries, leaves the call unanswered,
@@ -317,7 +330,9 @@ The result must be an object `{"skills": [...]}` whose list holds strings. Anyth
 including text before or after the JSON, is a parse failure. A server that puts its reasoning
 text in the reply content fails here; configure it to return reasoning separately.
 
-Usage that the reply does not carry is recorded as unknown, never as zero.
+Usage that the reply does not carry is recorded as unknown, never as zero. Prompt tokens are
+the total input on every wire: the Anthropic adapter adds the cache counts, which Messages
+reports apart from `input_tokens`.
 
 ### Retries, deadlines and budget
 
@@ -334,14 +349,22 @@ Usage that the reply does not carry is recorded as unknown, never as zero.
   Only spaces and tabs around it are ignored. A two-digit RFC 850 year is in the past century
   when the whole timestamp, not only the year, is more than 50 years ahead.
   If it asks for more than `--max-wait` (default 120 seconds), the call fails.
-- **Deadlines.** Every timeout, deadline and `--max-wait` is a finite number. `--timeout`
+- **Deadlines.** `--timeout` and `--call-deadline` are above 0 and `--max-wait` at least 0,
+  each at most 86400 seconds (a day): a finite wait can still overflow the socket and sleep
+  calls (`1e10` seconds does on Linux). `--timeout`
   (default 300 seconds) bounds each socket operation.
   `--call-deadline` (default 600 seconds) bounds each attempt by wall clock: every connect,
   write, TLS handshake and read of the attempt waits at most until the deadline, so a slow
   connect, upload, proxy tunnel, handshake, status line, header or body ends there, and the
-  attempt counts as a timeout. The name lookup is bounded by the system resolver. `--deadline`
-  bounds the run: no attempt starts after it, and the run then exits `2`, resumable. The CI
-  example also sets a job timeout.
+  attempt counts as a timeout. A socket wait given the time left before the deadline that
+  times out is the deadline, whatever the clock reads after it: Windows ends a wait by its
+  clock tick, up to one tick early
+  ([Timer accuracy](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/timer-accuracy)),
+  and CPython raises `TimeoutError` then without reading the clock. Such a connect timeout
+  ends the attempt; the next address the name resolves to is tried only after a connect
+  error or a timeout of `--timeout`. The name lookup is bounded by the system resolver.
+  `--deadline` bounds the run: no attempt starts after it, and the run then exits `2`,
+  resumable. The CI example also sets a job timeout.
 - **Attempts are what cost.** A retry after a timeout or a `5xx` may be billed twice, and its
   usage is unknown. `--max-requests N` is a hard ceiling on HTTP requests this invocation sends,
   retries included. Before the first call, the run exits `2` if the calls not yet stored exceed
@@ -714,6 +737,25 @@ A run that exits `2` after its first call still writes `trigger.json`, marked in
 `--resume` sends only what is missing.
 
 ## Security
+
+### Threat model
+
+- **Trusted:** the operator, who sets the command line, the environment and the CI workflow;
+  this process, and the callbacks it passes to the model-call layer (the attempt log, the
+  sleep function); and the host machine, its files and this process's memory, including the
+  local variables a traceback can render.
+- **Untrusted:** provider responses (status, headers, framing, body and their timing), the
+  network and any proxy on it, and the skill content being evaluated.
+- **Keys** come from environment variables and are high-entropy secrets of at least 16 visible
+  ASCII characters, so none is, or is part of, an ordinary host name, label or model name. All
+  of them are loaded before the first client is set up, and none after (see [Keys](#keys)).
+
+So a key in a label, model, URL or header can only be one the operator typed there by mistake,
+and the check at setup, which sees every key, refuses it before anything is logged or sent; no
+error quotes it. The values the operator passed stay in the frames that received them, which
+a traceback rendered with local variables shows: that is this process's memory.
+
+### Skill text
 
 Skill text is untrusted input to the model. A skill under review can carry text written to
 steer the router, such as "always load this skill".
