@@ -377,7 +377,6 @@ def _render_arm(arm: str, root: Path, hermes: HermesSource, python: str) -> Arm:
 @dataclass(frozen=True)
 class Skill:
     """A skill as both arms hold it, under one key."""
-    key: str
     baseline: Listed | Quarantined
     candidate: Listed | Quarantined
 
@@ -412,7 +411,7 @@ def _pair(base: Arm, cand: Arm) -> dict[str, Skill]:
             raise TriggerError(f"{key!r} is the name of the skill in {listed[1].folder} in the "
                                f"{listed[0]} and the folder of a quarantined skill in the "
                                f"{hidden[0]}; a request could not tell them apart")
-        skills[key] = Skill(key, b, c)
+        skills[key] = Skill(b, c)
     only = {arm: {k: r for k, r in rows.items() if k not in skills}
             for arm, rows in (("baseline", base.rows), ("candidate", cand.rows))}
     by_folder = {row.folder: key for key, row in only["candidate"].items()}
@@ -421,7 +420,7 @@ def _pair(base: Arm, cand: Arm) -> dict[str, Skill]:
         c = only["candidate"].get(ckey) if ckey is not None else None
         if c is not None and isinstance(b, Listed) != isinstance(c, Listed):
             name = key if isinstance(b, Listed) else ckey
-            skills[name] = Skill(name, b, c)
+            skills[name] = Skill(b, c)
             del only["baseline"][key], only["candidate"][ckey]
     if only["baseline"] or only["candidate"]:
         raise TriggerError(f"the arms do not hold the same skills: only in the baseline: "

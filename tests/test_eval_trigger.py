@@ -633,7 +633,7 @@ def test_a_second_invocation_on_a_run_in_use_exits_2_and_no_call_is_sent_twice(w
         thread = threading.Thread(target=lambda: first.append(main(world.argv(server.url))))
         thread.start()
         try:
-            assert arrived.wait(30)  # the first invocation holds the run, waiting on its first call
+            assert arrived.wait(30)
             code = main(world.argv(server.url, "--resume"))
         finally:
             release.set()
