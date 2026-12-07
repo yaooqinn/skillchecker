@@ -33,6 +33,30 @@ def words(run: str) -> list[str]:
     return shlex.split(run.replace("\\\n", " "), comments=True)
 
 
+def commands(run: str) -> list[list[str]]:
+    """The shell words of each command line of a `run` script."""
+    return [shlex.split(line, comments=True) for line in run.replace("\\\n", " ").splitlines()]
+
+
+def option(command: list[str], name: str) -> str:
+    """The value that follows `name` in `command`, or ""."""
+    return command[command.index(name) + 1] if name in command[:-1] else ""
+
+
+def hermes_deps_locked(steps: list[dict], opts: dict[str, str]) -> bool:
+    """Whether the --hermes-python interpreter gets the runtime dependencies that the --hermes-src
+    commit's uv.lock pins, each checked by hash. At the pin, the scan imports Hermes modules that
+    need them when a skill reads a provider key."""
+    src, python = opts.get("--hermes-src"), opts.get("--hermes-python")
+    lines = [c for s in steps for c in commands(s.get("run", ""))]
+    locks = {c[-1].removesuffix("/uv.lock") for c in lines
+             if c[:5] == ["git", "-C", src, "show", "pin:uv.lock"] and c[-2] == ">" and c[-1].endswith("/uv.lock")}
+    exported = {option(c, "-o") for c in lines
+                if c[:2] == ["uv", "export"] and "--frozen" in c and option(c, "--project") in locks}
+    return any(c[:4] == [python, "-m", "pip", "install"] and "--require-hashes" in c
+               and option(c, "-r") in exported for c in lines)
+
+
 def flags(run: str) -> dict[str, str]:
     """Each `--flag value` of the `eval trigger` command in `run`."""
     tokens = words(run)
@@ -42,6 +66,10 @@ def flags(run: str) -> dict[str, str]:
             name, eq, inline = flag.partition("=")
             found[name] = inline if eq else ("" if value.startswith("--") else value)
     return found
+
+
+def is_pip_install(command: list[str]) -> bool:
+    return any(a == "pip" and b == "install" for a, b in zip(command, command[1:]))
 
 
 def is_eval(step: dict) -> bool:
@@ -72,9 +100,10 @@ def violations(workflow: dict) -> set[str]:
         steps = job["steps"]
         if not job.get("environment"):
             broken.add("environment")
-        installs = [i for i, s in enumerate(steps) if "--require-hashes" in words(s.get("run", ""))]
+        installs = [(i, c) for i, s in enumerate(steps) for c in commands(s.get("run", "")) if is_pip_install(c)]
         pr_checkouts = [i for i, s in enumerate(steps) if is_pr_checkout(s)]
-        if not installs or not pr_checkouts or installs[0] > pr_checkouts[0]:
+        if (not installs or not pr_checkouts or any(i > pr_checkouts[0] for i, _ in installs)
+                or any("--require-hashes" not in c for _, c in installs)):
             broken.add("install-before-pr")
         if any(is_checkout(s) and s.get("with", {}).get("persist-credentials") is not False for s in steps):
             broken.add("persist-credentials")
@@ -100,6 +129,8 @@ def violations(workflow: dict) -> set[str]:
         if not (opts.get("--hermes-src", "").startswith("$RUNNER_TEMP/")
                 and opts.get("--hermes-python", "").startswith("$RUNNER_TEMP/")):
             broken.add("hermes")
+        if not hermes_deps_locked(steps, opts):
+            broken.add("hermes-deps")
         if not opts.get("--requests", "").startswith("base/"):
             broken.add("requests-from-base")
         if not opts.get("--out", "").startswith("$RUNNER_TEMP/"):
@@ -182,11 +213,17 @@ def edit_with(name: str, key: str, value):
     return mutate
 
 
-def move_install_after_pr(workflow):
-    steps = steps_of(workflow)
-    install = step_named(workflow, "Install skillchecker")
-    steps.remove(install)
-    steps.insert(steps.index(step_named(workflow, "Check out the pull request")) + 1, install)
+def move_after_pr(name: str):
+    def mutate(workflow):
+        steps = steps_of(workflow)
+        step = step_named(workflow, name)
+        steps.remove(step)
+        steps.insert(steps.index(step_named(workflow, "Check out the pull request")) + 1, step)
+    return mutate
+
+
+HERMES_DEPS = "Install the pinned Hermes Agent's dependencies from its lock file"
+HERMES_PIP = '"$RUNNER_TEMP/hermes-python/bin/python" -m pip install -q --require-hashes --no-deps -r "$RUNNER_TEMP/hermes-requirements.txt"\n'
 
 
 def add_step(step: dict):
@@ -201,7 +238,7 @@ MUTATIONS = {
     "write permission": ("permissions", set_on("permissions", {"contents": "write"})),
     "job widens permissions": ("permissions", edit_job("permissions", "write-all")),
     "no environment": ("environment", edit_job("environment", None)),
-    "install after the PR checkout": ("install-before-pr", move_install_after_pr),
+    "install after the PR checkout": ("install-before-pr", move_after_pr("Install skillchecker")),
     "install without hashes": ("install-before-pr", edit_run("Install skillchecker", "--require-hashes ", "")),
     "base keeps credentials": ("persist-credentials", edit_with("Check out the base branch", "persist-credentials", True)),
     "PR checkout keeps credentials": ("persist-credentials", edit_with("Check out the pull request", "persist-credentials", None)),
@@ -213,8 +250,13 @@ MUTATIONS = {
     "trusted root is base/": ("trusted-root", edit_run("Run eval trigger", '--trusted-root "$GITHUB_WORKSPACE"', "--trusted-root base")),
     "eval runs in base/": ("trusted-root", edit_step("Run eval trigger", "working-directory", "base")),
     "no trusted root": ("trusted-root", edit_run("Run eval trigger", '--trusted-root "$GITHUB_WORKSPACE" ', "")),
-    "Hermes in the workspace": ("hermes", edit_run("Run eval trigger", '--hermes-src "$RUNNER_TEMP/hermes"', "--hermes-src hermes")),
-    "Hermes from pr/": ("hermes pr-as-data", edit_run("Run eval trigger", '--hermes-src "$RUNNER_TEMP/hermes"', "--hermes-src pr/hermes")),
+    "Hermes in the workspace": ("hermes hermes-deps", edit_run("Run eval trigger", '--hermes-src "$RUNNER_TEMP/hermes"', "--hermes-src hermes")),
+    "Hermes from pr/": ("hermes hermes-deps pr-as-data", edit_run("Run eval trigger", '--hermes-src "$RUNNER_TEMP/hermes"', "--hermes-src pr/hermes")),
+    "bare Hermes venv": ("hermes-deps", edit_run(HERMES_DEPS, "\n" + HERMES_PIP, "\n")),
+    "Hermes deps without hashes": ("hermes-deps install-before-pr", edit_run(HERMES_DEPS, "--require-hashes ", "")),
+    "Hermes lock re-resolved": ("hermes-deps", edit_run(HERMES_DEPS, "--frozen ", "")),
+    "Hermes lock from the workspace": ("hermes-deps", edit_run(HERMES_DEPS, 'git -C "$RUNNER_TEMP/hermes" show pin:uv.lock', "cat base/uv.lock")),
+    "Hermes deps after the PR checkout": ("install-before-pr", move_after_pr(HERMES_DEPS)),
     "requests from the workspace": ("requests-from-base", edit_run("Run eval trigger", "--requests base/", "--requests ")),
     "requests from pr/": ("requests-from-base pr-as-data", edit_run("Run eval trigger", "--requests base/", "--requests pr/")),
     "out in the workspace": ("out", edit_run("Run eval trigger", '--out "$RUNNER_TEMP/trigger"', "--out trigger")),

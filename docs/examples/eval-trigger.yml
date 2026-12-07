@@ -37,10 +37,17 @@ jobs:
           path: base
           persist-credentials: false
 
-      # The pinned Hermes needs Python 3.11 or later; skillchecker runs on it too.
+      # The pinned Hermes locks its dependencies for Python 3.14 only; skillchecker runs on it too.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.13"
+          python-version: "3.14"
+
+      # uv reads Hermes's lock file. The action checks the download against a bundled checksum.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.12"
+          require-checksums: "true"
+          enable-cache: "false"
 
       # Before the pull-request checkout, so no file of the pull request is on disk yet.
       - name: Install skillchecker
@@ -54,7 +61,17 @@ jobs:
           pin=$("$RUNNER_TEMP/skillchecker/bin/python" -I -c 'from skillchecker.llm.hermes_source import HERMES_COMMIT; print(HERMES_COMMIT)')
           git init -q "$RUNNER_TEMP/hermes"
           git -C "$RUNNER_TEMP/hermes" fetch -q --depth 1 https://github.com/NousResearch/hermes-agent "$pin:refs/heads/pin"
+
+      # When a skill reads a provider key, the scan imports Hermes modules that need third-party
+      # packages. Install the runtime dependencies the pinned commit locks, each checked by hash.
+      - name: Install the pinned Hermes Agent's dependencies from its lock file
+        run: |
+          mkdir "$RUNNER_TEMP/hermes-lock"
+          git -C "$RUNNER_TEMP/hermes" show pin:pyproject.toml > "$RUNNER_TEMP/hermes-lock/pyproject.toml"
+          git -C "$RUNNER_TEMP/hermes" show pin:uv.lock > "$RUNNER_TEMP/hermes-lock/uv.lock"
+          uv export -q --frozen --no-dev --no-emit-project --project "$RUNNER_TEMP/hermes-lock" -o "$RUNNER_TEMP/hermes-requirements.txt"
           python -m venv "$RUNNER_TEMP/hermes-python"
+          "$RUNNER_TEMP/hermes-python/bin/python" -m pip install -q --require-hashes --no-deps -r "$RUNNER_TEMP/hermes-requirements.txt"
 
       - name: Check out the pull request
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

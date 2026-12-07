@@ -414,7 +414,7 @@ skillchecker eval trigger \
 |---|---|
 | `--host` | The host whose index is rendered. Only `hermes` in the first version. |
 | `--hermes-src` | A git repository of Hermes Agent that holds the pinned commit, for the quarantine scan. Required. |
-| `--hermes-python` | The Python interpreter the quarantine scan runs under: Python 3.11 or later, as the pinned Hermes needs. Required. |
+| `--hermes-python` | The Python interpreter the quarantine scan runs under: Python 3.11 or later, as the pinned Hermes needs, with Hermes's runtime dependencies (see [CI recipe](#ci-recipe)). Required. |
 | `--trusted-root` | The directory both arm roots must resolve inside. Default: `git rev-parse --show-toplevel` of the current directory. |
 | `--baseline`, `--candidate` | The two skill directories. Both must hold the same skills (see [Visible skills](#visible-skills-what-hermes-shows)). |
 | `--requests` | A JSONL request file. |
@@ -851,9 +851,18 @@ the run measures. Nothing else may come from the pull request:
    (`skillchecker.llm.hermes_source.HERMES_COMMIT`) into a git repository at
    `$RUNNER_TEMP/hermes`. A fetch is enough, because the run reads only the commit's objects,
    and `actions/checkout` cannot write there: its `path` is "Relative path under
-   $GITHUB_WORKSPACE". Make a Python 3.11 or later virtual environment at
-   `$RUNNER_TEMP/hermes-python` for `--hermes-python`. It needs no packages: at the pin, the
-   scan imports only the standard library.
+   $GITHUB_WORKSPACE". Make a Python 3.14 virtual environment at
+   `$RUNNER_TEMP/hermes-python` for `--hermes-python`, and install into it the runtime
+   dependencies that the pinned commit's `uv.lock` pins, with `--require-hashes`: export them
+   with `uv export --frozen --no-dev --no-emit-project` from the commit's `pyproject.toml` and
+   `uv.lock`, then `pip install --require-hashes --no-deps`. The scan needs them: when a skill
+   file reads a secret-shaped variable, the scanner looks up the model-provider key names
+   ([`tools/skills_guard_credentials.py` L64-L74 and L87](https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skills_guard_credentials.py#L64-L87)),
+   which imports `hermes_cli.auth` and `hermes_cli.config`, and through them third-party
+   packages such as `ruamel.yaml`. Without them, a skill that reads, say, `OPENAI_API_KEY` makes
+   the scan fail and the run exit `2`. The lock covers Python 3.14 only
+   ([`pyproject.toml` L655](https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/pyproject.toml#L655)), so on an older Python the export
+   installs nothing.
 3. Check out the pull-request head to `pr/`. Give every checkout `persist-credentials: false`.
    Run nothing from `pr/`; read it as data only. Run the command from `$GITHUB_WORKSPACE`, with
    `--trusted-root "$GITHUB_WORKSPACE"`.
@@ -903,7 +912,8 @@ CI runs its commands against a local server.
 - The CI recipe: a test checks each rule on the example workflow, and that a copy breaking one
   rule fails that rule only. The `eval-trigger-recipe` job runs the example's commands on a
   runner, with the pinned Hermes, a local server as the router and a dummy key, and checks the
-  verdict and the exit code.
+  verdict and the exit code. One fixture skill has a script that reads `OPENAI_API_KEY`, so the
+  scan imports Hermes's own modules and their dependencies.
 
 ## Later
 

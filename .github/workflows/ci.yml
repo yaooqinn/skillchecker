@@ -71,7 +71,12 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.13"
+          python-version: "3.14"
+      - uses: astral-sh/setup-uv@v10
+        with:
+          version: "0.13.12"
+          require-checksums: "true"
+          enable-cache: "false"
       - name: Lay out the base and pull-request checkouts from the fixture
         run: |
           cp -R tests/fixtures/eval-trigger/base base
@@ -93,7 +98,14 @@ jobs:
           pin=$("$RUNNER_TEMP/skillchecker/bin/python" -I -c 'from skillchecker.llm.hermes_source import HERMES_COMMIT; print(HERMES_COMMIT)')
           git init -q "$RUNNER_TEMP/hermes"
           git -C "$RUNNER_TEMP/hermes" fetch -q --depth 1 https://github.com/NousResearch/hermes-agent "$pin:refs/heads/pin"
+      - name: Install the pinned Hermes Agent's dependencies from its lock file
+        run: |
+          mkdir "$RUNNER_TEMP/hermes-lock"
+          git -C "$RUNNER_TEMP/hermes" show pin:pyproject.toml > "$RUNNER_TEMP/hermes-lock/pyproject.toml"
+          git -C "$RUNNER_TEMP/hermes" show pin:uv.lock > "$RUNNER_TEMP/hermes-lock/uv.lock"
+          uv export -q --frozen --no-dev --no-emit-project --project "$RUNNER_TEMP/hermes-lock" -o "$RUNNER_TEMP/hermes-requirements.txt"
           python -m venv "$RUNNER_TEMP/hermes-python"
+          "$RUNNER_TEMP/hermes-python/bin/python" -m pip install -q --require-hashes --no-deps -r "$RUNNER_TEMP/hermes-requirements.txt"
       - name: Start the stand-in router
         run: |
           python -m pip install -q pytest
