@@ -273,8 +273,9 @@ the self-signed certificate raised `ssl.SSLCertVerificationError`.
 - A key is read from the variable its endpoint names, when the run starts, and is kept only in
   memory. A missing or empty variable for a planned endpoint exits `2` before any call; the
   error does not name the variable (see [How a model is chosen](#how-a-model-is-chosen)).
-- A key is at least 16 visible ASCII characters; a shorter one exits `2` without being
-  quoted. See [Threat model](#threat-model).
+- A key is at least 16 visible ASCII characters, at least one of them a letter, so no number
+  in a reply or a report can hold it; any other key exits `2` without being quoted. See
+  [Threat model](#threat-model).
 - Every key the run uses is loaded into one keyring before the first client is set up. That
   client freezes the keyring: loading a key into it afterwards is a setup error, from any
   thread or callback.
@@ -293,18 +294,27 @@ the self-signed certificate raised `ssl.SSLCertVerificationError`.
   reaches a CI log. Every JSON line starts with whitespace, a bracket, a quote or a literal, so
   none starts with `::`. A test runs both formats with hostile request ids, skill names and
   replies.
-- **Scrubber.** Every string written to a file, an error message or the output passes one
-  scrubber that replaces each loaded key value with `***`, before any truncation; an error
-  message is then cut to 300 characters. Error messages hold no text a provider chose (see
-  [Transport rules](#transport-rules)), so for them the scrubber is a second defence. Two
-  keys that overlap in a text are both replaced whole. The scrubber removes only loaded keys. Replies,
-  provider errors and `--log` can still carry other private text.
-- **A key in a reply.** The scrubber matches a key only as written, so a reply that quotes it
-  in JSON would keep it escaped, and a scrubbed name would match a skill named `***`. So a
-  reply whose text, skill names or model hold a loaded key, in any case, as written or in a
-  JSON string once its escapes are decoded, is a no answer of kind `key`. Its stored call holds
-  only `{"outcome": "no answer: key", "reason": "reply holds a key"}`: no text, names, usage or
-  model, and nothing prints it. Every other answer is stored and scored as the reply gave it.
+- **Key check.** Every stored call, line of `attempts.jsonl` or `--log`, manifest, report and
+  line on stdout or stderr is serialized by one function, which then looks for each loaded key,
+  in any case, in the serialized text, and in each JSON string literal in it once decoded with
+  `json.loads`, and in the literals inside that decoded text, three levels down. Any quote can
+  open a literal, so text that pairs its quotes oddly cannot hide one; ordinary text is never
+  escape-decoded, so a backslash in a model name is just a backslash. Nothing is replaced: a
+  key is refused whole.
+  - A stored call that holds a key, in any field (reply text, skill names, model or token
+    counts), is a no answer of kind `key`, stored as only `{"outcome": "no answer: key",
+    "reason": "reply holds a key"}`. Every other answer is stored and scored as the reply gave
+    it, so a name never matches a skill named `***`.
+  - Inputs are checked when the keys are loaded, before the run directory is created: a
+    command-line setting (an always-on name, a router, an endpoint, a path), a request row or
+    an arm's skills (the rendered index and each skill's row) that holds a key exits `2`,
+    naming the input, not its text.
+  - So a manifest, report or output line that holds a key is a bug: the command raises before
+    writing any of it.
+  - An error message is also cut to 300 characters, after a scrubber replaces each loaded key
+    with `***`. Error messages hold no text a provider chose (see [Transport
+    rules](#transport-rules)). Replies, provider errors and `--log` can still carry other
+    private text.
 - **Run files.** `--out` and `--log` must resolve outside the trusted root (see [Inputs and
   trust](#inputs-and-trust)), or the run exits `2`. The run directory is created with mode
   `0700` and every file with `0600`; on POSIX an existing `--log` is set to `0600` before the
@@ -325,6 +335,7 @@ of the adapter table. Each call ends in exactly one outcome:
 | no answer: parse | the "answer when" status, and the reply text does not parse | no | yes |
 | no answer: truncated | `status: "incomplete"` with reason `max_output_tokens` (Responses), `finish_reason: "length"` (chat), or `stop_reason` `"max_tokens"` or `"model_context_window_exceeded"` (Anthropic) | no | yes |
 | no answer: refusal | a `refusal` part in a message (Responses), incomplete reason `content_filter` (Responses), `message.refusal` set, even to `""`, or `finish_reason: "content_filter"` (chat), `stop_reason: "refusal"` (Anthropic) | no | yes |
+| no answer: key | any outcome above whose stored call would hold a loaded key (see [Output, logs and run files](#output-logs-and-run-files)) | no | yes, as its outcome and reason only |
 | protocol error | a `200` whose `Content-Type` is not `application/json` (for example `text/plain` or `text/event-stream`), whose body is not UTF-8 JSON in the provider's envelope, or whose status is anything not listed above, such as Responses `failed`, a nonterminal status, `tool_calls` or `pause_turn`; a tool call or other tool activity in any wire's reply, whatever its status (a Responses item other than `message` or `reasoning`, such as `mcp_approval_request`; a chat `tool_calls` or `function_call` with an entry); a completed Responses reply with no `message` item, or whose answer message has a status other than `completed` or none, or a `phase` other than `final_answer`, null or none; an Anthropic reply whose `type` is not `message`; a message or reply whose role is not `assistant`; a chat reply with other than one choice; an Anthropic block other than `text`, `thinking` or `redacted_thinking`, such as `web_search_tool_result`; a chat `stop` with neither content nor refusal; a status line, headers or framing that break HTTP or its size limits | no | no |
 | transport error | see [Retries](#retries-deadlines-and-budget) | yes, if retryable | no |
 
@@ -800,9 +811,11 @@ sends only what is missing.
   ASCII characters, so none is, or is part of, an ordinary host name, label or model name. All
   of them are loaded before the first client is set up, and none after (see [Keys](#keys)).
 
-So a key in a label, model, URL or header can only be one the operator typed there by mistake,
-and the check at setup, which sees every key, refuses it before anything is logged or sent; no
-error quotes it. The values the operator passed stay in the frames that received them, which
+So a key in a label, model, URL, header or other setting can only be one the operator typed
+there by mistake, and the checks at setup, which see every key, refuse it before anything is
+logged or sent; no error quotes it. A provider can return a key in any field and form; the
+key check in [Output, logs and run files](#output-logs-and-run-files) keeps it out of every
+file and output. The values the operator passed stay in the frames that received them, which
 a traceback rendered with local variables shows: that is this process's memory.
 
 ### Skill text
@@ -857,10 +870,10 @@ the run measures. Nothing else may come from the pull request:
   and so does resume after the candidate became the baseline or after a category change the
   index does not print. A second invocation on a run in use exits `2`, and no call is sent
   twice.
-- A reply that holds a key with a `"` and a `\` in it, as a skill name, in the reply text,
-  escaped in JSON that is no answer, or as the model, is a no answer stored without its text,
-  and no file or output holds the key, raw or JSON-decoded; a key returned for a skill named
-  `***` is not a hit.
+- Key check: a key with a `"` and a `\` in it, returned in each field and form (in JSON in JSON,
+  after a stray quote), is a no answer stored without its text; a model spelled like an escape
+  of the key is stored as given; a digits-only key, and a setting, request or skill that holds
+  a key, exit `2` before the run exists; output that holds one raises before writing.
 - Hostile request ids, skill names and replies leave no `##[`, `##vso[` or leading `::` in
   either output format, and the JSON round-trips.
 - A test runs `lint` and checks that `skillchecker.llm` was never imported.

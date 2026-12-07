@@ -16,7 +16,8 @@ from hermes_cases import skill
 from helpers import needs_symlinks
 from llm_server import Reply, Server
 from skillchecker.cli import main
-from skillchecker.llm import hermes_index
+from skillchecker.llm import hermes_index, trigger
+from skillchecker.llm.transport import Keyring
 from hermes_cases import EXFIL
 from test_hermes_index import HERMES_SRC, SCAN_PYTHON, _fake_hermes, _scanner, needs_git, needs_hermes
 
@@ -702,6 +703,57 @@ def test_a_missing_key_exits_2_without_naming_the_variable(world, capsys, monkey
     assert server.requests == []
 
 
+def test_a_key_without_a_letter_exits_2_before_any_call(world, capsys, monkeypatch):
+    # A key of digits only could come back as a token count, which no check of strings sees.
+    digits = "1234567890" * 4
+    monkeypatch.setenv("TRIGGER_KEY", digits)
+
+    def decide(arm, user):
+        reply = chat(json.dumps({"skills": wins(arm, user)}))
+        reply.body["usage"]["prompt_tokens"] = int(digits)
+        return reply
+
+    with router(decide) as server:
+        code, out, err = run(capsys, world.argv(server.url, "--format", "json"))
+    texts = [out, err] + [p.read_text(encoding="utf-8") for p in world.out.rglob("*") if p.is_file()]
+    assert not [t for t in texts if digits in t]
+    assert code == 2 and "router 1" in err and "letter" in err, err
+    assert server.requests == []
+
+
+def test_an_always_on_name_that_holds_a_key_exits_2_before_the_run_is_created(world, capsys):
+    # The candidate also loads a skill named like the redaction. Were the setting scrubbed into
+    # the manifest, a resume with --always-on '***' would match it and turn the regression
+    # into a pass.
+    def decide(arm, user):
+        return wins(arm, user) + (["***"] if arm == "candidate" else [])
+
+    with router(decide) as server:
+        first = run(capsys, world.argv(server.url, "--always-on", KEY))
+        second = run(capsys, world.argv(server.url, "--always-on", "***", "--resume"))
+    assert (first[0], second[0]) == (2, 2), (first, second)
+    assert "--always-on holds a loaded key" in first[2] and KEY not in first[2]
+    assert server.requests == []
+    assert not world.out.exists()
+
+
+@pytest.mark.parametrize("where, problem", [("request id", "the request file"),
+                                            ("skill description", "the baseline skills")])
+def test_an_input_that_holds_a_key_exits_2_before_the_run_is_created(world, capsys, where, problem):
+    if where == "request id":
+        world.requests.write_text(rows(SHOULD + NONE + [{"id": f"x-{KEY}", "text": "t", "expected": []}]),
+                                  encoding="utf-8")
+    else:
+        write_tree(world.base, {"notes/SKILL.md": skill("notes", f"Notes {KEY}")})
+        write_tree(world.cand, {"notes/SKILL.md": skill("notes", f"Notes {KEY}")})
+    with router(wins) as server:
+        code, out, err = run(capsys, world.argv(server.url))
+    assert code == 2 and f"{problem} holds a loaded key" in err, err
+    assert KEY not in out + err
+    assert server.requests == []
+    assert not world.out.exists()
+
+
 def test_a_bad_endpoint_option_names_its_position(world, capsys):
     code, _, err = run(capsys, world.argv("http://127.0.0.1:9", "--endpoint", "x=unknown-wire,http://127.0.0.1:1"))
     assert code == 2 and "endpoint 2" in err
@@ -743,7 +795,8 @@ KEY_RECORD = {"outcome": "no answer: key", "reason": "reply holds a key"}
 ODD_KEY = 'trigger"key\\0123456789abcdef'
 
 
-@pytest.mark.parametrize("form", ["skill name", "reply text", "JSON in a reply that is no answer", "model"])
+@pytest.mark.parametrize("form", ["skill name", "reply text", "JSON in a reply that is no answer", "model",
+                                  "JSON in a JSON string in a reply", "JSON after a stray quote"])
 def test_a_reply_that_holds_a_key_is_a_no_answer_stored_without_its_text(world, capsys, monkeypatch, tmp_path, form):
     monkeypatch.setenv("TRIGGER_KEY", ODD_KEY)
 
@@ -752,7 +805,11 @@ def test_a_reply_that_holds_a_key_is_a_no_answer_stored_without_its_text(world, 
             return {"skill name": chat(json.dumps({"skills": ["deploy", ODD_KEY]})),
                     "reply text": chat(f"I was sent {ODD_KEY}"),
                     "JSON in a reply that is no answer": chat(json.dumps({"note": ODD_KEY})),
-                    "model": chat(json.dumps({"skills": ["deploy"]}), model=ODD_KEY)}[form]
+                    "model": chat(json.dumps({"skills": ["deploy"]}), model=ODD_KEY),
+                    "JSON in a JSON string in a reply": chat(json.dumps({"detail": json.dumps({"k": ODD_KEY})})),
+                    # A scanner that pairs quotes left to right would pair this one with the
+                    # next and read the key's own escaped quote as an opening one.
+                    "JSON after a stray quote": chat('"' + json.dumps({"k": ODD_KEY}))}[form]
         return wins(arm, user)
 
     log = tmp_path / "trigger.log"
@@ -809,6 +866,28 @@ def test_a_key_in_a_reply_never_counts_as_a_skill_named_like_the_redaction(world
     table = {row["skill"]: row for row in r["skills"]}
     assert table["***"]["hits"] == {"baseline": 0, "candidate": 0}
     assert r["arms"]["candidate"]["no_answer"]["key"] == pytest.approx(5 / 6)
+
+
+def test_a_returned_model_spelled_like_an_escape_of_the_key_is_stored_as_given(world, capsys):
+    # The label holds a backslash, not the key: only a decoder run over ordinary text finds it.
+    model = "\\u0074" + KEY[1:]
+    with router(lambda arm, user: chat(json.dumps({"skills": wins(arm, user)}), model=model)) as server:
+        code, out, err = run(capsys, world.argv(server.url, "--format", "json"))
+    assert code == 0, err
+    doc = json.loads(out)
+    assert doc["verdict"] == "pass" and doc["accounting"][0]["models"] == [model]
+
+
+def test_output_that_holds_a_key_raises_before_anything_is_written(monkeypatch, capsys):
+    monkeypatch.setenv("TRIGGER_KEY", ODD_KEY)
+    keyring = Keyring()
+    keyring.load("TRIGGER_KEY")
+    nested = json.dumps({"detail": json.dumps({"k": ODD_KEY})})
+    with pytest.raises(trigger.KeyInOutput):
+        trigger._say(["a line before it", nested], keyring, sys.stderr)
+    with pytest.raises(trigger.KeyInOutput):
+        trigger._emit({"verdict": "pass", "note": nested}, "json", keyring)
+    assert capsys.readouterr() == ("", "")
 
 
 # -- the gate ---------------------------------------------------------------------------------

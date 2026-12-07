@@ -2,7 +2,8 @@
 baseline skill descriptions and with the candidate ones, from the index Hermes Agent shows.
 The contract is docs/llm-layer.md, "The `eval trigger` command".
 
-Every string written to a file or the output passes the keyring's scrubber.
+Every text written to a file or a stream passes _serialize, which refuses one that holds a
+loaded key.
 """
 import argparse
 import contextlib
@@ -14,11 +15,13 @@ import re
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from fractions import Fraction
 from importlib.metadata import version
 from pathlib import Path
+from typing import Literal
 
 from ..emit import plain
 from . import hermes_source
@@ -33,6 +36,7 @@ FORMAT = 1
 ARMS = ("baseline", "candidate")
 VERDICTS = ("regression", "inconclusive", "pass")  # worst first
 KEY_IN_REPLY = "no answer: key"  # a reply that holds a loaded key, stored without its text
+KEY_RECORD = {"outcome": KEY_IN_REPLY, "reason": "reply holds a key"}
 NO_ANSWER = (Kind.PARSE.value, Kind.TRUNCATED.value, Kind.REFUSAL.value, KEY_IN_REPLY)
 
 INSTRUCTION = (
@@ -443,22 +447,51 @@ def _plan(requests: list[Request], routers: list[Router], repeats: int) -> list[
     return calls
 
 
-def _scrub(value, keyring: Keyring):
-    """`value` with every loaded key in each of its strings, dictionary keys included, replaced."""
-    if isinstance(value, str):
-        return keyring.scrub(value)
-    if isinstance(value, dict):
-        return {_scrub(k, keyring): _scrub(v, keyring) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_scrub(v, keyring) for v in value]
-    return value
+class KeyInOutput(Exception):
+    """A text about to be written holds a loaded key. Inputs are checked before the run is
+    created and a stored call that holds one is replaced, so for anything else it is a bug."""
 
 
-def _json(value, keyring: Keyring) -> str:
-    """Scrubbed JSON in which no '##[' or '##vso[' can appear: every '#', which JSON text holds
-    only inside strings, is written as an escape."""
-    text = json.dumps(_scrub(value, keyring), ensure_ascii=True, indent=1)
-    return text.replace("#", "\\u0023") + "\n"
+# A JSON string literal from its opening quote to its closing quote, or to the first character
+# that cannot be in one.
+_LITERAL = re.compile(r'"(?:[^"\\\x00-\x1f]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*')
+
+
+def _literals(text: str) -> Iterator[str]:
+    """Each JSON string literal in `text`, decoded. Any quote can open one, so the closing quote
+    of a literal is tried as the opening quote of the next. A quote escaped inside a literal
+    would open a suffix of it, which the decoded literal already holds; so the scan is linear."""
+    start = text.find('"')
+    while start != -1:
+        end = _LITERAL.match(text, start).end()
+        if text.startswith('"', end):
+            yield json.loads(text[start:end + 1])
+            start = end
+        else:
+            start = text.find('"', end)
+
+
+def _holds_key(text: str, keyring: Keyring, depth: int = 3) -> bool:
+    """Whether `text` holds a loaded key, in any case: as written, or in a JSON string literal
+    in it once decoded, and so on in the decoded text, `depth` levels down. A reply can quote
+    JSON that quotes JSON, and each level escapes a key's quotes and backslashes again."""
+    return keyring.holds_key(text) or depth > 0 and any(
+        _holds_key(literal, keyring, depth - 1) for literal in _literals(text))
+
+
+def _serialize(value, keyring: Keyring, form: Literal["line", "record", "document"]) -> str:
+    """The one way to a run file, the log or a stream: a "line" through lint's plain(), or JSON
+    on one line ("record") or indented ("document") with every '#', which JSON text holds only
+    inside strings, written as an escape, so no '##[' or '##vso[' appears; with a newline.
+    Raises KeyInOutput if the text, or the line before plain() escaped it, holds a loaded key."""
+    if form == "line":
+        text = plain(value) + "\n"
+    else:
+        text = json.dumps(value, ensure_ascii=True, indent=1 if form == "document" else None)
+        text = text.replace("#", "\\u0023") + "\n"
+    if _holds_key(text, keyring) or form == "line" and _holds_key(value, keyring):
+        raise KeyInOutput(f"a {form} about to be written holds a loaded key")
+    return text
 
 
 # Windows: no newline translation below Python's own.
@@ -475,12 +508,12 @@ def _write(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
-def _append(path: Path, value: dict, keyring: Keyring) -> None:
-    """One line of scrubbed JSON, appended to `path`, which is made or set to mode 0600."""
+def _append(path: Path, text: str) -> None:
+    """`text` appended to `path`, which is made or set to mode 0600."""
     with open(os.open(path, _APPEND, 0o600), "a", encoding="utf-8", newline="\n") as f:
         if os.name == "posix":  # the mode of os.open applies only to a file it creates
             os.fchmod(f.fileno(), 0o600)
-        f.write(json.dumps(_scrub(value, keyring), ensure_ascii=True) + "\n")
+        f.write(text)
 
 
 LOCK = "lock"  # in the run directory while an invocation holds it
@@ -522,7 +555,7 @@ class RunFiles:
 
     def create(self, manifest: dict) -> None:
         self.calls.mkdir(mode=0o700, exist_ok=True)
-        _write(self.out / "manifest.json", _json(manifest, self.keyring))
+        _write(self.out / "manifest.json", _serialize(manifest, self.keyring, "document"))
 
     def stored(self) -> set[str]:
         if not self.calls.is_dir():
@@ -534,8 +567,8 @@ class RunFiles:
         if self._deadline_at is not None and time.monotonic() >= self._deadline_at:
             raise RunDeadline("the run deadline passed")
         ref = f"{attempt.endpoint}:{attempt.model}"
-        _append(self.out / "attempts.jsonl",
-                {"router": ref, "host": attempt.host, "attempt": attempt.number}, self.keyring)
+        line = {"router": ref, "host": attempt.host, "attempt": attempt.number}
+        _append(self.out / "attempts.jsonl", _serialize(line, self.keyring, "record"))
         self.sent[ref] = self.sent.get(ref, 0) + 1
 
     def attempts_total(self) -> dict[str, int]:
@@ -549,13 +582,19 @@ class RunFiles:
     def log(self, call: Call, body: dict) -> None:
         if self._log is not None:
             with self._log_lock:
-                _append(self._log, {"router": call.router.ref, "arm": call.arm,
-                                    "request": call.request.id, "repeat": call.repeat,
-                                    "body": body}, self.keyring)
+                _append(self._log, _serialize({"router": call.router.ref, "arm": call.arm,
+                                               "request": call.request.id, "repeat": call.repeat,
+                                               "body": body}, self.keyring, "record"))
 
     def store(self, call: Call, record: dict) -> None:
-        text = json.dumps(_scrub(record, self.keyring), ensure_ascii=True)
-        _write(self.calls / call.name, text + "\n")
+        """A record that holds a loaded key, in any field and in any form _serialize finds, is
+        stored as KEY_RECORD: the reply is untrusted, and the key can be in its text, names,
+        model or token counts, quoted in JSON any number of times."""
+        try:
+            text = _serialize(record, self.keyring, "record")
+        except KeyInOutput:
+            text = _serialize(KEY_RECORD, self.keyring, "record")
+        _write(self.calls / call.name, text)
 
     def records(self, calls: list[Call]) -> dict[str, dict]:
         stored = self.stored()
@@ -563,23 +602,8 @@ class RunFiles:
                 for c in calls if c.name in stored}
 
 
-_JSON_ESCAPE = re.compile(r'\\(?:u[0-9a-fA-F]{4}|["\\/bfnrt])')
-
-
-def _unescape(text: str) -> str:
-    """`text` with each JSON escape decoded, left to right, so that every JSON string inside
-    it appears decoded."""
-    return _JSON_ESCAPE.sub(lambda m: json.loads(f'"{m[0]}"'), text)
-
-
-def _record(outcome: Outcome, keyring: Keyring) -> dict:
-    """The stored call. A reply that holds a loaded key, raw or in a JSON string, is a no
-    answer stored as its outcome only: the scrubber replaces a key only in its raw form, so a
-    scrubbed reply text could still hold it escaped, and a scrubbed name could match a skill
-    named '***'. Every other answer is stored and scored as the reply gave it."""
-    texts = [outcome.text, outcome.model or "", *(outcome.skills or ())]
-    if keyring.holds_key(*texts, *map(_unescape, texts)):
-        return {"outcome": KEY_IN_REPLY, "reason": "reply holds a key"}
+def _record(outcome: Outcome) -> dict:
+    """The stored call, as the reply gave it; it is scored as stored (see RunFiles.store)."""
     usage = outcome.usage
     return {"outcome": outcome.kind.value, "text": outcome.text,
             "skills": None if outcome.skills is None else list(outcome.skills),
@@ -602,7 +626,7 @@ def _send(calls: list[Call], clients: dict[str, Client], system: dict[str, str],
         try:
             files.log(call, request_body(router.endpoint.wire, router.model, *prompt,
                                          router.endpoint.cap, max_output_tokens))
-            files.store(call, _record(clients[router.ref].call(*prompt), files.keyring))
+            files.store(call, _record(clients[router.ref].call(*prompt)))
         except (LLMError, OSError) as exc:
             with lock:
                 errors.append((call, exc))
@@ -729,10 +753,9 @@ def _accounting(routers: list[Router], plan: list[Call], records: dict[str, dict
 
 
 def _say(lines: list[str], keyring: Keyring, stream) -> None:
-    """Each line scrubbed and through lint's plain(): no CI runner reads it as a command. Every
-    line starts with fixed text, so none starts with '::'."""
-    for line in lines:
-        print(plain(keyring.scrub(line)), file=stream)
+    """The lines, each through _serialize, all of them before the first is written. Every line
+    starts with fixed text, so none starts with '::'."""
+    stream.write("".join([_serialize(line, keyring, "line") for line in lines]))
 
 
 def _rate(value: float | None) -> str:
@@ -786,7 +809,7 @@ def _accounting_lines(rows: list[dict]) -> list[str]:
 
 def _emit(doc: dict, fmt: str, keyring: Keyring) -> None:
     if fmt == "json":
-        sys.stdout.write(_json(doc, keyring))
+        sys.stdout.write(_serialize(doc, keyring, "document"))
     else:
         _say(_text_report(doc), keyring, sys.stdout)
 
@@ -822,6 +845,19 @@ def _clients(args, routers: list[Router], keyring: Keyring, policy: Policy,
         except SetupError as exc:
             raise TriggerError(f"router {n}: {exc}") from None
     return clients
+
+
+def _check_inputs(args, requests: list[Request], arms: dict[str, Arm], keyring: Keyring) -> None:
+    """Before the run is created, no input that can reach a file or the output holds a loaded
+    key: such output raises (see _serialize), and a setting with the key replaced could not be
+    told from one spelled '***'. Errors name the input, never its text."""
+    inputs = [(f"--{name.replace('_', '-')}", value) for name, value in vars(args).items()]
+    inputs.append(("the request file", [vars(r) for r in requests]))
+    inputs += [(f"the {arm} skills", [arms[arm].index, {key: vars(row) for key, row in
+                                                       arms[arm].rows.items()}]) for arm in ARMS]
+    for what, value in inputs:
+        if _holds_key(json.dumps(value, ensure_ascii=True, default=str), keyring):
+            raise TriggerError(f"{what} holds a loaded key")
 
 
 def _manifest(args, gate: Gate, arms: dict[str, Arm], skills: dict[str, Skill],
@@ -892,10 +928,11 @@ def _trigger(args, keyring: Keyring, started: float) -> int:
     deadline_at = None if args.deadline is None else started + args.deadline
     files = RunFiles(args.out, keyring, deadline_at, args.log)
     clients = _clients(args, routers, keyring, policy, files)
+    _check_inputs(args, requests, arms, keyring)
     manifest = _manifest(args, gate, arms, skills, request_bytes, routers, clients)
     if args.resume:
         stored = json.loads((args.out / "manifest.json").read_text(encoding="utf-8"))
-        if stored != json.loads(_json(manifest, keyring)):
+        if stored != json.loads(_serialize(manifest, keyring, "document")):
             raise TriggerError(f"--resume: the manifest in {args.out} does not match this run's "
                                "inputs; start a new run in an empty --out")
     # From planning to the report, this invocation alone holds the run. A dry run writes
@@ -930,9 +967,9 @@ def _trigger(args, keyring: Keyring, started: float) -> int:
         accounting = _accounting(routers, plan, records, unanswered, files)
         _say(_accounting_lines(accounting), keyring, sys.stderr)
         if errors:
-            _write(args.out / "trigger.json", _json({
+            _write(args.out / "trigger.json", _serialize({
                 **head, "complete": False, "verdict": None, "manifest": manifest,
-                "accounting": accounting}, keyring))
+                "accounting": accounting}, keyring, "document"))
             call, exc = errors[0]
             raise TriggerError(f"router {routers.index(call.router) + 1}: {exc}; {len(records)} "
                                f"of {len(plan)} calls stored; continue with --resume")
@@ -942,7 +979,7 @@ def _trigger(args, keyring: Keyring, started: float) -> int:
         verdict = min((r["verdict"] for r in results), key=VERDICTS.index)
         doc = {**head, "complete": True, "verdict": verdict, "manifest": manifest,
                "routers": results, "accounting": accounting}
-        _write(args.out / "trigger.json", _json(doc, keyring))
+        _write(args.out / "trigger.json", _serialize(doc, keyring, "document"))
         _emit(doc, args.format, keyring)
         if verdict == "regression" or (verdict == "inconclusive" and gate.fail_on_inconclusive):
             return 1
@@ -957,5 +994,7 @@ def main(argv: list[str]) -> int:
     try:
         return _trigger(args, keyring, started)
     except (TriggerError, LLMError, HermesIndexError, OSError) as exc:  # OSError: a run file
-        print(plain(f"skillchecker: {keyring.clean(exc)}"), file=sys.stderr)
-        return 2
+        message = keyring.clean(exc)
+    # Outside the except block: a KeyInOutput raised here does not chain to the error.
+    _say([f"skillchecker: {message}"], keyring, sys.stderr)
+    return 2
