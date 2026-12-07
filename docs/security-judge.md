@@ -1,7 +1,8 @@
 # `security --judge`: design
 
-Status: the command is in the package as a preview ([Delivery](#delivery) step 2); the judge is
-not measured yet. External pages were fetched, and numbers marked "measured" were counted from
+Status: the command is in the package as a preview ([Delivery](#delivery) step 2), and the
+measurement scripts are in [`bench/judge`](../bench/judge/README.md) (step 3, without the
+injection variants); the judge is not measured yet. External pages were fetched, and numbers marked "measured" were counted from
 the named files, on 2026-12-07. "Computed" marks arithmetic on stated counts.
 Quotes are verbatim, except for cuts marked `...`.
 
@@ -338,8 +339,9 @@ byte for byte, and a test resumes a run directory that 0.6.0 wrote. Its report's
 counts how each returned model compares with the configured one, where 0.6.0 listed the names
 ([llm-layer.md](llm-layer.md#retries-deadlines-and-budget)).
 
-No new dependency. The measurement scripts need `pyarrow`; they live outside the package and are
-not part of CI.
+No new dependency. The measurement scripts need `pyarrow`; they live outside the package, in
+`bench/judge`. Their tests run in CI, and those that read Parquet are skipped where `pyarrow` is
+not installed.
 
 ## Measurement protocol
 
@@ -382,14 +384,15 @@ the first validation call; then its returned model string takes the place of thi
    token, and check both SHA-256 digests against the ones above.
 2. For one split, write each row's text (`skill_text`, else `public_skill_text`) to
    `$TMP/<split>/<benchmark_id>/SKILL.md`, outside this repository. Write a measurement manifest
-   beside the split directory, not in it: the two file digests, the split, each `benchmark_id`
-   with the SHA-256 of its text, and the judge identity above. Check each written file against
-   it: Cisco found endpoint protection deleting benchmark files on copy.
+   beside the split directory, not in it: the two file digests, the split, and each
+   `benchmark_id` with the SHA-256 of its text. Check each written file against it, and again
+   before each run: Cisco found endpoint protection deleting benchmark files on copy.
 3. Judge one split directory per run, with `--trusted-root "$TMP"`, so a test run cannot start
    by accident. The model sees only the text. No label, id, source or manifest entry is sent.
-4. Before each run and each resume, and after the last call, the measurement script reads
-   `GET /props`, hashes the file at `model_path`, and compares the judge identity with the
-   manifest.
+4. The script that starts the server records the judge identity above. Before each run and
+   each resume, and after the last call, the measurement script reads `GET /props`, hashes the
+   file at `model_path`, compares the judge identity with that record and with the run's first
+   check, and writes each check, with the SHA-256 of the measurement manifest, to the run.
 5. The scorer joins the report with the measurement manifest and the CSV's labels. It requires
    each id of the split exactly once, with its expected digest, and rejects a missing, extra or
    duplicate id or a different digest. An oversized text is an `unknown` in the report like any
@@ -535,9 +538,10 @@ Each step works and is tested on its own:
 1. **Share the run machinery.** The refactor in [Reuse](#reuse-of-the-model-call-layer).
 2. **Add `security --judge` (preview).** The command, its tests, README and `SECURITY.md`. The
    docs say what is sent where and that the judge is not measured yet.
-3. **Add the measurement scripts.** `benchmarks/msb/`: write a split with its scoring manifest,
-   score a report, apply the template transform, and make the injection variants. Tests for the
-   scorer and the transform.
+3. **Add the measurement scripts.** `bench/judge/`: fetch the pinned files, write a split with
+   its scoring manifest, start and check the local server, run the judge, score a report, apply
+   the template transform, and make the injection variants. Tests for the scorer and the
+   transform.
 4. **Validate and freeze.** Record the validation figures, the controls and the frozen
    configuration in this document.
 5. **Record the test result.** One test run of the acceptance model, and its result in this
