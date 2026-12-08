@@ -76,6 +76,10 @@ All notable changes to this project are listed here. The format follows
 - The `strictyaml` parser mode reads a second document end marker (`...`) as the start of another
   document, an error, as strictyaml 1.7.3 does unless the frontmatter declares `%YAML 1.1`;
   PyYAML skips it (#12).
+- The `strictyaml` parser mode, as strictyaml 1.7.3's YAML 1.2 reader, does not start a line at
+  NEL, U+2028 or U+2029: `name: a` and U+2028 then `description: b` on one line is an error, and
+  `a: x` and U+2028 then `y` is the text `x`, U+2028, `y` (#12). It read the first as two fields
+  and rejected the second.
 - The `strictyaml` parser mode reads an empty frontmatter, or one that holds only comments, as
   a string, as strictyaml 1.7.3 does, so it is not a mapping; it was an empty mapping (#12).
 - `eval trigger` refuses an arm root reached through a symlink to the trusted root itself, such

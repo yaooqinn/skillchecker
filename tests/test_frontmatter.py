@@ -288,3 +288,27 @@ def test_strictyaml_reads_a_second_document_end_marker_as_another_document(block
 def test_strictyaml_accepts_one_document_end_marker_or_more_in_yaml_1_1(block):
     doc = strict_parse(block)
     assert doc.error is None and doc.frontmatter == strictyaml.load(block).data == {"a": "b"}
+
+
+# strictyaml's YAML 1.2 reader ends a line only at LF and CR; PyYAML's also at NEL, U+2028 and
+# U+2029. The scanners otherwise read these characters alike.
+@pytest.mark.parametrize("block, line", [
+    ("name: separator\u2028description: Use when testing.", 2),
+    ("a: x\u2029b: y", 2),
+    ("a: x\x85b: y", 2),
+    ("a: b # c\u2028d: e", 2),
+])
+def test_strictyaml_does_not_end_a_line_at_nel_or_a_unicode_separator(block, line):
+    with pytest.raises(strictyaml.YAMLError):
+        strictyaml.load(block)
+    doc = strict_parse(block)
+    assert doc.frontmatter == {} and doc.error is not None and doc.error[1] == line
+
+
+@pytest.mark.parametrize("block", [
+    "a: x\u2028y", "a: x\x85y", "a: x\u2028  y", "a: x\u2028\u2028y", "# c\u2028a: b",
+    "a:\u2028  b: c", "a: 'x\u2028y'", "a: \"x\x85y\"", "a:\n  - x\u2028  - y",
+])
+def test_strictyaml_reads_nel_and_unicode_separators_in_text(block):
+    doc = strict_parse(block)
+    assert doc.error is None and doc.frontmatter == strictyaml.load(block).data

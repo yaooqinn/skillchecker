@@ -71,6 +71,13 @@ def test_spec_reads_a_plain_merge_value_as_no_string(tree):
     assert found(run(root, ["spec"])) == [("spec.description-type", SKILL_A, 3)]
 
 
+def test_spec_rejects_a_second_field_after_a_unicode_line_separator(tree):
+    # strictyaml reads 'separator\u2028description' as one scalar, then fails at the ':'.
+    rel = ".agents/skills/separator/SKILL.md"
+    root = tree({rel: "---\nname: separator\u2028description: Use when testing.\n---\n# A\n"})
+    assert found(run(root, ["spec"])) == [("spec.frontmatter-yaml", rel, 2)]
+
+
 def test_spec_needs_the_file_to_start_with_the_fence_hermes_allows_a_bom(tree):
     root = tree({SKILL_A: "\ufeff" + skill("a")})
     assert found(run(root, ["spec", "hermes"])) == [("spec.missing-frontmatter", SKILL_A, 1)]

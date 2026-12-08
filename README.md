@@ -486,9 +486,9 @@ without a reason is an error (`repo.baseline-reason`) and hides nothing.
 - Each host profile covers one version of the host.
 - Outside a Git checkout (no `.git` at or above the lint root), kinds and location rules match
   the directory names above the lint root up to the file system root.
-- The `strictyaml` parser mode ends a line at NEL, U+2028 and U+2029, as PyYAML and YAML 1.1
-  do, so a plain scalar or key that holds one is an error in this mode; strictyaml's YAML 1.2
-  parser reads it as text.
+- The `strictyaml` parser mode accepts a comment followed by a block scalar whose header ends at
+  NEL, U+2028 or U+2029, such as `a: #c` then `  |` and U+2028. strictyaml 1.7.3 fails on it
+  while it keeps the comment for round trips ("overlap in comment").
 - The `in-root` globs do not model that Codex skips hidden folders, or that Hermes skips a
   `SKILL.md` inside another skill's `references/`, `templates/`, `scripts/` or `assets/`.
 - A Claude Code plugin is recognised by its `.claude-plugin/plugin.json`, at or below the lint

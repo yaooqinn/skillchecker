@@ -209,6 +209,23 @@ class _StrictYAMLLoader(_Bounded, yaml.BaseLoader):
                       else [pair for m in reversed(merged) for pair in m.value]) + own
         return super().construct_mapping(node, deep)
 
+    def forward(self, length=1):
+        # As the YAML 1.2 reader strictyaml ships (ruamel/reader.py Reader.forward): NEL, U+2028
+        # and U+2029 do not start a line, so the scanner reads what follows them as the same
+        # line. Otherwise PyYAML's Reader.forward.
+        if self.pointer + length + 1 >= len(self.buffer):
+            self.update(length + 1)
+        while length:
+            ch = self.buffer[self.pointer]
+            self.pointer += 1
+            self.index += 1
+            if ch == "\n" or (ch == "\r" and self.buffer[self.pointer] != "\n"):
+                self.line += 1
+                self.column = 0
+            elif ch != "\ufeff":
+                self.column += 1
+            length -= 1
+
     def parse_document_end(self):
         # As the parser strictyaml ships (ruamel/parser.py parse_document_end): unless the
         # document says %YAML 1.1, a document end marker '...' after another starts a document.
