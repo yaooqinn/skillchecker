@@ -573,7 +573,8 @@ def vsc_agent(*lines: str) -> str:
 def test_vscode_loads_agents_from_the_github_and_claude_agents_folders(tree):
     body = vsc_agent("description: Reviews.")
     root = tree({".github/agents/a.agent.md": body, ".github/agents/b.md": body,
-                 ".claude/agents/c.md": body, "pkg/.github/agents/d.agent.md": body,
+                 ".claude/agents/c.md": vsc_agent("name: c", "description: Reviews."),
+                 "pkg/.github/agents/d.agent.md": body,
                  "misc/e.agent.md": body})
     got = [(f.id, f.path, f.line, f.severity.value) for f in run(root, ["vscode"])]
     assert got == [("host.vscode.agent-not-in-root", "misc/e.agent.md", None, "warning")]
@@ -587,15 +588,23 @@ def test_vscode_agent_location_finding_names_the_setting_that_adds_a_location(tr
 
 def test_vscode_agent_description_is_required_by_an_explicit_copilot_target(tree):
     # Without target the selected harness picks the schema, and Local does not require a
-    # description; only the info finding says that Copilot and the Claude format do.
+    # description; only the info finding says that Copilot does.
     root = tree({".github/agents/a.agent.md": vsc_agent("name: A"),
                  ".github/agents/b.agent.md": vsc_agent("name: B", "target: github-copilot"),
-                 ".github/agents/c.agent.md": vsc_agent("name: C", "target: vscode"),
-                 ".claude/agents/d.md": vsc_agent("name: d")})
+                 ".github/agents/c.agent.md": vsc_agent("name: C", "target: vscode")})
     got = sorted((f.id, f.path, f.line, f.severity.value) for f in run(root, ["vscode"]))
-    assert got == [("host.vscode.agent-description-harness", ".claude/agents/d.md", 1, "info"),
-                   ("host.vscode.agent-description-harness", ".github/agents/a.agent.md", 1, "info"),
+    assert got == [("host.vscode.agent-description-harness", ".github/agents/a.agent.md", 1, "info"),
                    ("host.vscode.agent-description-required", ".github/agents/b.agent.md", 1, "warning")]
+
+
+def test_vscode_claude_agent_format_requires_a_name_and_a_description(tree):
+    root = tree({".claude/agents/a.md": vsc_agent("description: Reviews."),
+                 ".claude/agents/b.md": vsc_agent("name: b"),
+                 ".claude/agents/c.md": vsc_agent("name: c", "description: 5")})
+    got = sorted((f.id, f.path, f.line, f.severity.value) for f in run(root, ["vscode"]))
+    assert got == [("host.vscode.claude-agent-field-value", ".claude/agents/c.md", 3, "warning"),
+                   ("host.vscode.claude-agent-required-field", ".claude/agents/a.md", 1, "warning"),
+                   ("host.vscode.claude-agent-required-field", ".claude/agents/b.md", 1, "warning")]
 
 
 def test_vscode_accepts_every_documented_agent_field(tree):
@@ -690,11 +699,28 @@ def test_vscode_reports_an_agent_key_in_neither_field_table_as_info(tree):
     assert got == [("host.vscode.agent-unknown-key", 3, "info")]
 
 
-def test_vscode_does_not_type_agent_skills_which_the_claude_format_shares(tree):
-    # The header table types skills as an array of strings, but the Claude agent format in
-    # .claude/agents gives skills no type, and the two share one agent schema here.
-    root = tree({".claude/agents/a.md": vsc_agent("name: a", "description: Reviews.", "skills: review")})
-    assert run(root, ["vscode"]) == []
+def test_vscode_types_skills_in_the_vscode_agent_format_only(tree):
+    # The header table types skills as an array of strings; the Claude agent format table, which
+    # files in .claude/agents follow, gives it no type.
+    root = tree({".github/agents/a.agent.md": vsc_agent("description: Reviews.", "skills: 17"),
+                 ".github/agents/b.agent.md": vsc_agent("description: Reviews.", "skills: [review, 2]"),
+                 ".claude/agents/c.md": vsc_agent("name: c", "description: Reviews.", "skills: review")})
+    got = sorted((f.id, f.path, f.line, f.severity.value) for f in run(root, ["vscode"]))
+    assert got == [("host.vscode.agent-field-value", ".github/agents/a.agent.md", 3, "warning"),
+                   ("host.vscode.agent-field-value", ".github/agents/b.agent.md", 3, "warning")]
+
+
+def test_vscode_limits_each_agent_format_to_its_own_keys(tree):
+    claude_only = ["disallowedTools: Write", "permissionMode: plan", "mcpServers: [github]",
+                   "memory: project"]
+    vscode_only = ["argument-hint: A change", "target: vscode", "mcp-servers: {}", "handoffs: []"]
+    root = tree({".github/agents/a.agent.md": vsc_agent("description: Reviews.", *claude_only),
+                 ".claude/agents/b.md": vsc_agent("name: b", "description: Reviews.", *vscode_only)})
+    got = sorted((f.id, f.path, f.line, f.severity.value) for f in run(root, ["vscode"]))
+    assert got == ([("host.vscode.agent-unknown-key", ".github/agents/a.agent.md", line, "info")
+                    for line in (3, 4, 5, 6)]
+                   + [("host.vscode.claude-agent-unknown-key", ".claude/agents/b.md", line, "info")
+                      for line in (4, 5, 6, 7)])
 
 
 # --- hermes: the write validator and the advisory linter -------------------------------------

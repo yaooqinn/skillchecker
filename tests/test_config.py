@@ -231,6 +231,26 @@ def test_a_host_dir_that_is_not_a_valid_path_exits_2(tree, capsys):
     assert "host-dirs" in capsys.readouterr().err
 
 
+def test_a_host_checks_each_file_with_the_first_entry_of_its_kind_whose_paths_match(tree):
+    profile = """host: acme
+title: Acme agent
+kinds:
+  strict-skill:
+    kind: skill
+    paths: ["**/strict/**"]
+    rules:
+      - {id: host.acme.strict, severity: error, message: m, source: test, check: {type: max-lines, max: 1}}
+  skill:
+    rules:
+      - {id: host.acme.loose, severity: error, message: m, source: test, check: {type: max-lines, max: 2}}
+"""
+    root = tree({"hosts/acme/profile.yaml": profile,
+                 ".skillchecker.yaml": {"version": 1, "host-dirs": ["hosts"]},
+                 "strict/a/SKILL.md": skill("a"), "loose/b/SKILL.md": skill("b")})
+    assert sorted((f.id, f.path) for f in run(root, ["acme"])) == [
+        ("host.acme.loose", "loose/b/SKILL.md"), ("host.acme.strict", "strict/a/SKILL.md")]
+
+
 def _acme_inline(tree, check_schema_yaml: str, *files):
     profile = ACME + f"""      - id: host.acme.closed
         severity: error

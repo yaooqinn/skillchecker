@@ -26,6 +26,12 @@ All notable changes to this project are listed here. The format follows
 - `lint` parses each file's frontmatter once per YAML parser, not once per selected host that
   reads it, and builds the validator of each `schema` check once per run, not once per file.
   The findings do not change.
+- The `vscode` host checks the two agent formats VS Code reads separately. In `.claude/agents`,
+  the Claude agent format requires `name` and `description` (a warning) and accepts only its
+  own fields; elsewhere, the VS Code format types `skills` as an array of strings and no longer
+  accepts the Claude format's `disallowedTools`, `permissionMode`, `mcpServers` and `memory`
+  (info). A host profile entry can now name the file `kind` it checks and the `paths` it checks
+  it at, so one kind can have an entry per format.
 - `eval trigger`'s accounting no longer lists the model names the replies returned (`models`,
   and the text line `returned models ...`). The server chooses that string, so it could carry
   any text, a skill's included, into a report meant for upload. The accounting now counts, as

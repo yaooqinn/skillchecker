@@ -229,7 +229,7 @@ def load_profile(directory: Path, within: Path | None = None) -> HostProfile:
         raise ConfigError(f"{directory}: host '{host}' must equal the directory name")
     prefix = "spec." if host == "spec" else f"host.{host}."
     kinds = {}
-    for kind, spec in raw["kinds"].items():
+    for name, spec in raw["kinds"].items():
         rules = tuple(_rule(r, host) for r in spec["rules"])
         for rule in rules:
             if rule.check and rule.check["type"] == "schema":
@@ -251,9 +251,10 @@ def load_profile(directory: Path, within: Path | None = None) -> HostProfile:
         named = schema_rule_ids(schema) if schema else set()
         declared = {r.id for r in rules if r.check is None}
         if named != declared:
-            raise ConfigError(f"{directory}/{kind}: x-rule ids {sorted(named)} != rules "
+            raise ConfigError(f"{directory}/{name}: x-rule ids {sorted(named)} != rules "
                               f"without a check {sorted(declared)}")
-        kinds[kind] = KindProfile(schema, rules, tuple(spec.get("skip-in-plugin", ())))
+        kinds[name] = KindProfile(spec.get("kind", name), schema, rules,
+                                  tuple(spec.get("skip-in-plugin", ())), tuple(spec.get("paths", ())))
     return HostProfile(host, kinds, raw.get("yaml", "pyyaml"))
 
 

@@ -106,6 +106,8 @@
             "type": "object",
             "required": ["rules"],
             "properties": {
+              "kind": {"type": "string"},
+              "paths": {"$ref": "#/$defs/globs"},
               "schema": {"type": "string"},
               "skip-in-plugin": {"$ref": "#/$defs/globs"},
               "rules": {"type": "array", "items": {"$ref": "#/$defs/rule"}}

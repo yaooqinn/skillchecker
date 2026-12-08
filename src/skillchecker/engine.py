@@ -666,7 +666,10 @@ def _run_checks(rules: tuple[Rule, ...], ctx: Context, reported: set[Finding]) -
                     yield hit
 
 
-Owner = tuple[str, tuple[Rule, ...], dict | None, str]  # (host or "repo", rules, schema, parser)
+# (validator, rule by id) of a host's schema
+SchemaCheck = tuple[Draft202012Validator, dict[str, Rule]]
+# (host or "repo", rules, schema check, parser)
+Owner = tuple[str, tuple[Rule, ...], SchemaCheck | None, str]
 
 
 def _needs_mapping(owner: Owner) -> bool:
@@ -695,11 +698,18 @@ def _unchecked(docs: dict[str, Document], owners: list[Owner]) -> Iterator[tuple
             yield doc, lost
 
 
+def _entry(profile: HostProfile, kind: str, rel: str, above: tuple[str, ...]) -> str | None:
+    """The name of the first entry of `profile` that checks a file of `kind` at `rel`."""
+    return next((name for name, kp in profile.kinds.items() if kp.kind == kind
+                 and (not kp.paths or any(matches(p + rel, kp.paths) for p in above))), None)
+
+
 def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> list[Finding]:
     selected = [profiles[h] for h in config.hosts]
-    validators = {(p.host, kind): (Draft202012Validator(kp.schema, format_checker=FORMATS),
-                                   {r.id: r for r in kp.rules})
-                  for p in selected for kind, kp in p.kinds.items() if kp.schema}
+    validators: dict[tuple[str, str], SchemaCheck] = {
+        (p.host, name): (Draft202012Validator(kp.schema, format_checker=FORMATS),
+                         {r.id: r for r in kp.rules})
+        for p in selected for name, kp in p.kinds.items() if kp.schema}
     checks = {id(r.check): Draft202012Validator(r.check["schema"], format_checker=FORMATS)
               for rules in [*(kp.rules for p in selected for kp in p.kinds.values()),
                             *config.rules.values()]
@@ -709,9 +719,10 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
     findings = [Finding.make(NOT_CHECKED, rel, None, [], reason) for rel, reason in problems]
     reported: set[Finding] = set()
     for rel, kind, path in files:
-        owners: list[Owner] = [(p.host, p.kinds[kind].rules, p.kinds[kind].schema, p.parser)
-                               for p in selected if kind in p.kinds
-                               and not _in_plugin(p.kinds[kind].skip_in_plugin, rel, root)]
+        entries = [(p, name) for p in selected if (name := _entry(p, kind, rel, above))]
+        owners: list[Owner] = [(p.host, p.kinds[name].rules, validators.get((p.host, name)),
+                                p.parser) for p, name in entries
+                               if not _in_plugin(p.kinds[name].skip_in_plugin, rel, root)]
         if config.rules.get(kind):
             owners.append(("repo", config.rules[kind], None, "pyyaml"))
         if not owners:
@@ -727,13 +738,12 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
             findings.append(Finding.make(FRONTMATTER_UNCHECKED, rel, line, doc.lines,
                                          f"{message} ({hosts})",
                                          line_anchor(doc.lines, line, f"{text} ({hosts})")))
-        for host, rules, _, parser in owners:
+        for _, rules, schema, parser in owners:
             doc = docs[parser]
             # A profile that reports a missing frontmatter does not also report each missing key.
             reports_absent = any(r.check and r.check["type"] == "frontmatter-present" for r in rules)
-            if ((host, kind) in validators and doc.error is None
-                    and (doc.present or not reports_absent)):
-                validator, by_id = validators[(host, kind)]
+            if schema is not None and doc.error is None and (doc.present or not reports_absent):
+                validator, by_id = schema
                 allowed = config.allowed_keys.get(kind, frozenset())
                 for err, line, detail, anchor in _schema_errors(validator, doc, allowed):
                     findings.append(Finding.make(by_id[_x_rule(err)], rel, line, doc.lines, detail,
