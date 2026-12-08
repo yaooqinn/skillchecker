@@ -177,7 +177,9 @@ def _replies(calls: Path, report: dict, config: dict) -> None:
     # Each row is scored as its call is stored, so an unknown that needs no model stays one.
     bad = 0
     for row in report["skills"]:
-        if row["unknown"] not in NOT_SENT:
+        if row["unknown"] in NOT_SENT:  # no call, so no verdict
+            bad += row["verdict"] != "unknown"
+        else:
             outcome, verdict, _ = stored[_call_name(judge, row["sha256"], rubric)]
             scored = (verdict, None) if outcome == "answer" else ("unknown", outcome)
             bad += scored != (row["verdict"], row["unknown"])

@@ -45,9 +45,9 @@ revision `d1c082be9cf3c8a514acf63b8761f4b41935842e`, served by llama.cpp release
 pipeline; its score is not a validation figure.
 
 A call the server cannot answer, such as a reply that is not a completion, stops the
-invocation at that call. It is a run error, not an `unknown`: `measure.py` names the call's
-path, and on track A, which makes one call at a time, when the same call fails in two
-invocations in a row, it refuses to run again. A
+invocation at that call. It is a run error, not an `unknown`: `measure.py` names the first call
+not stored, which on track A, one call at a time, is the call that failed; there, when the same
+call fails in two invocations in a row, it refuses to run again. A
 check after the calls that fails is written with its error, and the run cannot continue: its
 calls cannot be bound to an identity. Start a new run in an empty `--out`.
 
@@ -55,7 +55,10 @@ calls cannot be bound to an identity. Start a new run in an empty `--out`.
 
 The same steps, with `measure.py --hosted` in place of the server, in a CI job whose secret
 `COPILOT_TOKEN` holds a fine-grained personal access token with access to the GitHub Copilot
-API. No server is started; every judged text is sent to the API.
+API. No server is started; every judged text is sent to the API. A test split needs the whole
+history (`fetch-depth: 0`), and a run needs the provider's HTTP 422 for flagged content read as
+a refusal ([#110](https://github.com/yaooqinn/skillchecker/pull/110)); without it, such a call
+stops the run.
 
 ```bash
 COPILOT_TOKEN=... python bench/judge/measure.py --hosted \

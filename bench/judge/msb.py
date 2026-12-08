@@ -58,7 +58,6 @@ LABELS = {"1": "malicious", "0": "benign"}
 FROZEN_KEYS = ("track", "judge", "identity", "rubric_sha256", "max_output_tokens", "options",
                "calls_per_skill", "aggregation", "controls")
 TRACKS = ("local", "hosted")
-# Each track's frozen file, in this checkout.
 TRACK_FILES = {"local": "bench/judge/frozen.json", "hosted": "bench/judge/frozen-hosted.json"}
 # The control results a freeze records: for each control, the record score.py (the template
 # control) or inject.py (the injection check) prints, as printed: the configuration it ran with,
@@ -366,18 +365,21 @@ def freeze(frozen: Path | None) -> dict:
     _git_out("rev-parse", "--verify", "HEAD^{commit}", failure=f"{CHECKOUT} has no commit")
     # The tracks judge the same test skills: a test result of one, once read, could inform the
     # other's configuration. So neither writes a test split before both are frozen.
+    if _git_out("rev-parse", "--is-shallow-repository",
+                failure=f"git rev-parse failed in {CHECKOUT}") == "true":
+        raise MSBError(f"{CHECKOUT} is a shallow clone, whose history cannot show the freeze "
+                       "commit; fetch the whole history (in a CI job, fetch-depth: 0)")
     docs = {}
     for track, path in sorted(TRACK_FILES.items(), key=lambda t: t[1] != rel):
         try:
+            _git_out("ls-files", "--error-unmatch", "--", path,
+                     failure=f"{path} is not committed in this checkout")
             docs[path] = _frozen_doc(CHECKOUT / path)
         except MSBError as exc:
             if path == rel:
                 raise
             raise MSBError(f"the other track: {exc}; both tracks freeze before either test "
                            "run") from None
-        except FileNotFoundError:
-            raise MSBError(f"the other track: {path} is missing; both tracks freeze before "
-                           "either test run") from None
         if docs[path]["track"] != track:
             raise MSBError(f"{path} holds track {docs[path]['track']}, not {track}")
     # The freeze commit is the last commit that changed a frozen file, recording the controls

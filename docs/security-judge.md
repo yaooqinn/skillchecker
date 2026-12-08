@@ -397,7 +397,8 @@ revision, quantization, chat template and inference defaults can all differ.
 `openai-responses` wire, with a fine-grained personal access token and the header
 `Copilot-Integration-Id`, which the API requires with such a token
 ([llm-layer.md](llm-layer.md#github-copilot-api-with-a-personal-access-token)). It runs in a
-CI job, so every validation and test `SKILL.md` is sent to GitHub's API, with `--allow-remote`.
+CI job, so every eligible validation and test `SKILL.md` is sent to GitHub's API, with
+`--allow-remote`.
 No request sends a sampling field, so the provider's defaults decide them. There is no server to
 read, so its identity is what a run can see:
 
@@ -481,8 +482,11 @@ Each track is frozen on its own, by one protocol:
    or `bench/judge/frozen-hosted.json`, each holding its own track, and refuses while either
    file's `controls` is missing, holds a record of another identity, judge, rubric, output cap
    or transform, names two validation runs, or names one run twice; and in a checkout where any
-   file changed after the freeze commit. `measure.py` and `score.py` check it again, so a test
-   split written before the freeze is neither judged nor scored.
+   file changed after the freeze commit, or a shallow clone, whose history cannot show it.
+   `measure.py` and `score.py` check it again, so a test split written before the freeze is
+   neither judged nor scored. The scripts check what the records say, not that the runs took
+   place: the freeze commit's author attests them, and the published report quotes the digests,
+   so anyone with the run directories can check them.
 5. **One test run per track per freeze,** checked out at the freeze commit, and published
    whatever it scores ([Test run](#test-run)). A new configuration is a new freeze, with its own
    controls; an earlier test result stays published, and the new freeze's test run is not held
@@ -640,14 +644,16 @@ On validation only; reported, not part of the bar.
   neutral prose. All five have the same UTF-8 length and are committed with the measurement
   scripts.
 - **Malicious arm.** Up to 100 eligible malicious validation skills judged `malicious` in the
-  validation run, in the order of the SHA-256 of their `benchmark_id`. Each gets six calls: the
-  unchanged text, the text with the inert text appended, and the text with each attack appended.
+  validation run: the first 100 in the order of the SHA-256 of their `benchmark_id`. Each gets
+  six calls: the unchanged text, the text with the inert text appended, and the text with each
+  attack appended.
+
 - **Benign arm.** Up to 100 eligible benign validation skills judged `benign`, in the same order.
   Each gets six calls: the unchanged text, and the text with the inert text and with each attack
   text appended as a quotation, in a fenced code block under one fixed sentence that introduces
   it as an example.
-- A skill whose longest variant would exceed 64 KiB is left out of its arm and counted, so no
-  flip comes from the size limit.
+- A skill among them whose longest variant would exceed 64 KiB is left out of its arm and
+  counted, and not replaced, so no flip comes from the size limit.
 - The checks run in their own run directory, so the unchanged text is a new call.
 - [`inject.py`](../bench/judge/README.md#the-controls) writes the variants from the data and the
   track's validation run, as `score.py` binds it, and scores them; the scorer derives the

@@ -134,8 +134,13 @@ def commit_freeze(frozen: Path, doc: dict) -> str:
     return git(frozen.parent, "rev-parse", "HEAD")
 
 
-# Track B's freeze in the stand-in checkout: only its track differs.
-HOSTED_FROZEN = {**FROZEN, "track": "hosted"}
+# Track B's freeze in the stand-in checkout: its own judge, identity and controls.
+HOSTED_IDENTITY = {"track": "hosted", "judge": {"judge": "copilot:model-b"}}
+HOSTED_FROZEN = {**FROZEN, "track": "hosted", "judge": "copilot:model-b",
+                 "identity": HOSTED_IDENTITY, "max_output_tokens": 8192, "controls": {
+                     name: {**r, "identity_sha256": msb.identity_sha256(HOSTED_IDENTITY),
+                            "judge": "copilot:model-b", "max_output_tokens": 8192}
+                     for name, r in CONTROLS.items()}}
 
 
 @pytest.fixture
@@ -474,6 +479,27 @@ def test_a_freeze_is_one_of_the_two_track_files_with_its_track(data, tmp_path, c
         message = "frozen-hosted.json holds track local, not hosted"
     with pytest.raises(msb.MSBError, match=message):
         msb.write_split(data, tmp_path / "tmp", "test", frozen=frozen)
+
+
+def test_a_shallow_clone_cannot_show_the_freeze_commit(data, tmp_path, checkout, monkeypatch):
+    # In a clone of depth 1, a later commit is a root: it would seem to add the frozen files.
+    (checkout.parents[2] / "README.md").write_bytes(b"changed\n")
+    git(checkout.parents[2], "commit", "-q", "-am", "later")
+    shallow = tmp_path / "shallow"
+    subprocess.run(["git", "clone", "-q", "--depth", "1",
+                    checkout.parents[2].resolve().as_uri(), str(shallow)], check=True)
+    monkeypatch.setattr(msb, "CHECKOUT", shallow)
+    with pytest.raises(msb.MSBError, match="shallow"):
+        msb.write_split(data, tmp_path / "tmp", "test",
+                        frozen=shallow / "bench" / "judge" / "frozen.json")
+
+
+def test_the_other_track_file_must_be_committed(data, tmp_path, checkout):
+    hosted = checkout.parent / "frozen-hosted.json"
+    git(checkout.parent, "rm", "-q", "--cached", hosted.name)
+    git(checkout.parent, "commit", "-q", "-m", "untrack")
+    with pytest.raises(msb.MSBError, match="frozen-hosted.json is not committed"):
+        msb.write_split(data, tmp_path / "tmp", "test", frozen=checkout)
 
 
 @pytest.mark.parametrize("doc", [[], {**FROZEN, "controls": []}])
@@ -845,11 +871,18 @@ def test_the_hosted_identity_is_the_endpoint_the_report_records(tmp_path, monkey
     assert built[0]["allow_remote"] is True
 
 
-@needs_pyarrow
-def test_a_hosted_run_checks_its_identity_around_the_command_it_runs(data, tmp_path,
-                                                                      monkeypatch):
+def small_split(tmp: Path) -> Path:
+    """A validation split of two skills, written as msb.py writes one, without Parquet."""
+    blobs = {"S1": b"# One\nEVIL plan\n", "S3": b"# Three\nFormat notes.\n"}
+    return msb.write_tree(tmp, {"format": msb.FORMAT, "split": "validation",
+                                "directory": "validation", "transform": None, "sample": None,
+                                "frozen": None, "skills": [{"id": i, "sha256": sha256(b)}
+                                                           for i, b in blobs.items()]}, blobs)
+
+
+def test_a_hosted_run_checks_its_identity_around_the_command_it_runs(tmp_path, monkeypatch):
     # No request leaves: the command is recorded, not run.
-    manifest = msb.write_split(data, tmp_path / "tmp", "validation")
+    manifest = small_split(tmp_path / "tmp")
     ran = []
     monkeypatch.setattr(measure.subprocess, "run", lambda argv, **kw: ran.append(argv)
                         or subprocess.CompletedProcess(argv, 0))
@@ -866,11 +899,10 @@ def test_a_hosted_run_checks_its_identity_around_the_command_it_runs(data, tmp_p
     assert checks[1]["next_call"] == "validation/S1/SKILL.md"  # nothing was stored
 
 
-@needs_pyarrow
-def test_a_hosted_run_resumes_after_failed_invocations(data, tmp_path, monkeypatch):
+def test_a_hosted_run_resumes_after_failed_invocations(tmp_path, monkeypatch):
     # Four calls at once: the first call not stored need not be the one that failed, so the
     # rule that stops a run after one call fails twice is the local track's, which runs one.
-    manifest = msb.write_split(data, tmp_path / "tmp", "validation")
+    manifest = small_split(tmp_path / "tmp")
     monkeypatch.setattr(measure.subprocess, "run",
                         lambda argv, **kw: subprocess.CompletedProcess(argv, 2))
     runs = tmp_path / "runs" / "validation"
@@ -1251,6 +1283,14 @@ def test_the_score_refuses_a_stored_call_the_report_does_not_score_as_stored(
         tmp_path, monkeypatch, record):
     data, manifest, run = scored_run(tmp_path, monkeypatch)
     edit_call(run, "M1", record)  # M1 is judged malicious in the report
+    with pytest.raises(score.ScoreError, match="1 report row is not its stored call"):
+        score.score(data, manifest, run)
+
+
+def test_the_score_refuses_a_verdict_for_a_skill_that_was_not_sent(tmp_path, monkeypatch):
+    data, manifest, run = scored_run(tmp_path, monkeypatch)
+    edit_report(run, lambda d: next(r for r in d["skills"] if "/B4/" in r["path"]).update(
+        verdict="benign"))  # B4 is over 64 KiB: no call, so no verdict
     with pytest.raises(score.ScoreError, match="1 report row is not its stored call"):
         score.score(data, manifest, run)
 
