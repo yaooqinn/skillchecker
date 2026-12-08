@@ -2,6 +2,7 @@
 import pytest
 
 from helpers import skill
+from skillchecker import engine
 from skillchecker.cli import main, run
 from skillchecker.config import ConfigError
 
@@ -295,3 +296,43 @@ def test_text_absent_shows_invisible_characters_escaped(tree):
                  ".skillchecker.yaml": {"version": 1, "rules": rules}})
     [finding] = run(root, ["spec"])
     assert finding.message == "invisible: '\\u200b'"
+
+
+def test_a_file_is_parsed_once_per_yaml_parser(tree, monkeypatch):
+    parsed = []
+    real = engine.parse_bytes
+    monkeypatch.setattr(engine, "parse_bytes",
+                        lambda data, parser: parsed.append(parser) or real(data, parser))
+    rules = [{"id": "repo.links", "kinds": ["skill"], "severity": "error", "message": "broken link",
+              "source": "test", "check": {"type": "links-exist"}}]
+    root = tree({".agents/skills/a/SKILL.md": skill("a"),
+                 ".skillchecker.yaml": {"version": 1, "rules": rules}})
+    # spec follows strictyaml; the other hosts and the repository rules follow PyYAML.
+    run(root, ["spec", "claude-code", "codex", "copilot", "hermes", "vscode"])
+    assert sorted(parsed) == ["pyyaml", "strictyaml"]
+
+
+def test_each_schema_rule_validates_its_own_schema(tree):
+    rules = [{"id": f"repo.{key}", "kinds": ["skill"], "severity": "error", "message": key,
+              "source": "test", "check": {"type": "schema", "schema": {"required": [key]}}}
+             for key in ("owner", "team")]
+    root = tree({".agents/skills/a/SKILL.md": skill("a", "owner: alice"),
+                 ".skillchecker.yaml": {"version": 1, "allowed-keys": {"skill": ["owner"]},
+                                        "rules": rules}})
+    assert found(run(root, ["spec"])) == [("repo.team", ".agents/skills/a/SKILL.md", 1)]
+
+def test_a_schema_rule_builds_its_validator_once_per_run(tree, monkeypatch):
+    built = []
+    real = engine.Draft202012Validator
+    monkeypatch.setattr(engine, "Draft202012Validator",
+                        lambda *args, **kwargs: built.append(1) or real(*args, **kwargs))
+    rules = [{"id": "repo.owner", "kinds": ["skill"], "severity": "error", "message": "owner",
+              "source": "test", "check": {"type": "schema", "schema": {"required": ["owner"]}}}]
+    counts = []
+    for names in (["a"], ["a", "b", "c"]):
+        built.clear()
+        root = tree({**{f".agents/skills/{n}/SKILL.md": skill(n) for n in names},
+                     ".skillchecker.yaml": {"version": 1, "rules": rules}})
+        assert [f.id for f in run(root, ["spec"])] == ["repo.owner"] * len(names)
+        counts.append(len(built))
+    assert counts[0] == counts[1]
