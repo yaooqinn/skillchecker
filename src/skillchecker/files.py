@@ -27,42 +27,79 @@ def _redirects(st: os.stat_result) -> bool:
 MAX_LINKS = 40  # links one lookup follows, as on Linux; more fail with ELOOP
 
 
-def exists_inside(path: str, root: str) -> bool | None:
-    """Whether `path`, normalized and inside the real path `root`, exists as the OS resolves it,
-    or None when resolving it leaves `root`. Each name is looked up with lstat and a link's
-    target is read, not followed, so nothing outside `root` is looked up."""
-    names = path[len(root):].split(os.sep)[::-1]
-    here, links = root, 0
-    while names:
-        name = names.pop()
+def _entry(name: str) -> bool:
+    """Whether the OS reads `name`, joined to a folder, as one entry of that folder. On Windows
+    a trailing dot or space is dropped, so 'x.' and '.. ' do not name themselves."""
+    return (name not in ("", os.curdir, os.pardir) and "\0" not in name and os.sep not in name
+            and (os.altsep is None or os.altsep not in name) and not os.path.splitdrive(name)[0]
+            and not (os.name == "nt" and name[-1] in ". "))
+
+
+def _after_root(drive: str, names: list[str], root: str) -> list[str] | None:
+    """The names after `root` in the absolute path `drive` + `names`, or None when the path does
+    not start with the root's own names. Names compare as os.path.normcase spells them: without
+    case on Windows only, so elsewhere another spelling of the root is outside, even on a
+    case-insensitive volume."""
+    root_drive, rest = os.path.splitdrive(root)
+    if os.path.normcase(drive) != os.path.normcase(root_drive):
+        return None
+    i = 0
+    for want in filter(None, rest.split(os.sep)):
+        while i < len(names) and names[i] in ("", os.curdir):
+            i += 1
+        if i == len(names) or os.path.normcase(names[i]) != os.path.normcase(want):
+            return None
+        i += 1
+    return names[i:]
+
+
+def exists_inside(root: str, names: list[str]) -> bool | None:
+    """Whether the path `names` from `root`, a real path, exists as the OS resolves it, or None
+    when resolving it leaves `root` or meets a name that is not one entry of a folder. Each
+    name is looked up with lstat in the folder resolved so far, '..' goes to that folder's
+    parent, and a link's target is read and resolved in its place, so nothing outside `root`
+    is looked up. The file system must not change while it runs."""
+    pending, below = names[::-1], []  # names left, last first; the folders resolved so far
+    is_dir, links = True, 0
+    while pending:
+        name = pending.pop()
+        if not is_dir:
+            return False  # a name after a file, as the OS fails with ENOTDIR
         if name in ("", os.curdir):
             continue
         if name == os.pardir:
-            here = os.path.dirname(here)
-            if not inside(here, root):
+            if not below:
                 return None
+            below.pop()
             continue
-        here = os.path.join(here, name)
+        if not _entry(name):
+            return None
+        path = os.path.join(root, *below, name)
         try:
-            if not _redirects(os.lstat(here)):
+            st = os.lstat(path)
+            if not _redirects(st):
+                below.append(name)
+                is_dir = stat.S_ISDIR(st.st_mode)
                 continue
-            target = os.readlink(here)
-        except (OSError, ValueError):  # ValueError: a NUL in the name
+            target = os.readlink(path)
+        except OSError:
             return False
         links += 1
         if links > MAX_LINKS:
             return False
         if target.startswith("\\\\?\\") and target[5:6] == ":":
             target = target[4:]  # a junction's target on Windows: \\?\C:\...
-        target = target.replace(os.altsep or os.sep, os.sep)
-        if target.startswith(os.sep) or os.path.splitdrive(target)[0]:  # rooted
-            target = os.path.normpath(target)
-            if not inside(target, root):
-                return None
-            here, target = root, target[len(root):]
+        drive, rest = os.path.splitdrive(target)
+        parts = rest.replace(os.altsep or os.sep, os.sep).split(os.sep)
+        if parts[0]:  # relative to the link's folder
+            if drive:
+                return None  # 'c:x' on Windows: relative to the current folder of drive c:
         else:
-            here = os.path.dirname(here)
-        names.extend(target.split(os.sep)[::-1])
+            parts = _after_root(drive, parts, root)
+            if parts is None:
+                return None
+            below = []
+        pending.extend(parts[::-1])
     return True
 
 

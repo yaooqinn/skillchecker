@@ -140,6 +140,7 @@ class Context:
     path: str
     doc: Document
     root: Path
+    real_root: str  # os.path.realpath(root), found once per lint run
     above: tuple[str, ...]  # prefixes(root)
     size: int  # bytes in the file
     # The validator of each `schema` check, by id() of the check: built once per lint run,
@@ -805,8 +806,7 @@ def _links(paragraph: list[tuple[int, str]]) -> Iterator[tuple[int, str]]:
 def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
     """Relative markdown link targets in the body, outside code, must exist on disk. A target
     that leaves the lint root is not looked up: it gets one LINK_OUTSIDE_ROOT finding."""
-    root = os.path.realpath(ctx.root)
-    base = os.path.realpath((ctx.root / ctx.path).parent)
+    folder = PurePosixPath(ctx.path).parent.parts
     for paragraph in _paragraphs(ctx.doc):
         for number, target in _links(paragraph):
             href = _ESCAPE.sub(r"\1", target)
@@ -819,8 +819,9 @@ def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
             # machine gives the same findings. Not os.path.isabs: on Windows, Python 3.13 and
             # later count '/x' as relative.
             rooted = PurePosixPath(path).anchor or PureWindowsPath(path).anchor
-            full = os.path.normpath(os.path.join(base, path))
-            found = None if rooted or not inside(full, root) else exists_inside(full, root)
+            # From the root, through the file's own folder: a link in the root on the way to
+            # it is resolved as the OS resolves it, so '..' goes to the parent of its target.
+            found = None if rooted else exists_inside(ctx.real_root, [*folder, *path.split("/")])
             if found is None:
                 yield Finding.make(LINK_OUTSIDE_ROOT, ctx.path, number, ctx.doc.lines,
                                    f"'{target}'")
@@ -919,7 +920,7 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
               for rules in [*(kp.rules for p in selected for kp in p.kinds.values()),
                             *config.rules.values()]
               for r in rules if r.check and r.check["type"] == "schema"}
-    above = prefixes(root)
+    above, real_root = prefixes(root), os.path.realpath(root)
     plugins: dict[str, PluginSkills] = {}
     claude_plugins = Plugins(root)
     files, problems = discover(root, lambda rel: kind_of(rel, above, config.kinds, claude_plugins))
@@ -957,6 +958,7 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
                 for err, line, detail, anchor in _schema_errors(validator, doc, allowed):
                     findings.append(Finding.make(by_id[_x_rule(err)], rel, line, doc.lines, detail,
                                                  anchor))
-            ctx = Context(rel, doc, root, above, len(data), checks, contributions, plugins)
+            ctx = Context(rel, doc, root, real_root, above, len(data), checks, contributions,
+                          plugins)
             findings.extend(_run_checks(rules, ctx, reported))
     return sorted(findings, key=Finding.sort_key)
