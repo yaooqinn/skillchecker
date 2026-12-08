@@ -36,7 +36,8 @@ All notable changes to this project are listed here. The format follows
 - The `claude-code` host accepts the plugin skills that Claude Code loads from the plugin
   manifest: a `SKILL.md` at the plugin root when the plugin has no `skills/` folder and no
   `skills` key, and skills in the folders the `skills` key lists. They got a location warning.
-  The `in-root` check takes `plugin-skills: true` for this, and reads the manifest (#14).
+  The `in-root` check takes `plugin-skills: true` for this, and reads the manifest once per
+  run (#14).
 
 ### Changed
 

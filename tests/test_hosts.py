@@ -185,7 +185,6 @@ def test_claude_code_loads_the_skills_of_a_plugin(tree):
 
 
 def test_claude_code_loads_a_skill_md_at_the_root_of_a_plugin_without_skills(tree):
-    # Only with no skills/ folder and no skills key; a manifest that does not parse loads nothing.
     root = tree({"solo/.claude-plugin/plugin.json": '{"name": "solo"}\n',
                  "solo/SKILL.md": skill("solo"),
                  "keyed/.claude-plugin/plugin.json": '{"name": "keyed", "skills": "./more"}\n',
@@ -198,13 +197,13 @@ def test_claude_code_loads_a_skill_md_at_the_root_of_a_plugin_without_skills(tre
 
 
 def test_claude_code_loads_the_skill_folders_a_plugin_manifest_lists(tree):
-    # Each listed folder holds <name>/SKILL.md folders or one SKILL.md; '.' is the plugin root.
-    root = tree({"p/.claude-plugin/plugin.json": '{"name": "p", "skills": ["./extra/", "./one", "."]}\n',
+    root = tree({"p/.claude-plugin/plugin.json": '{"name": "p", "skills": ["./extra/", "."]}\n',
                  "p/extra/a/SKILL.md": skill("a"),
                  "p/extra/group/b/SKILL.md": skill("b"),
-                 "p/one/SKILL.md": skill("one"),
                  "p/skills/c/SKILL.md": skill("c"),
                  "p/SKILL.md": skill("p"),
+                 "o/.claude-plugin/plugin.json": '{"name": "o", "skills": ["./one"]}\n',
+                 "o/one/SKILL.md": skill("one"),
                  "s/.claude-plugin/plugin.json": '{"name": "s", "skills": "./extra"}\n',
                  "s/extra/d/SKILL.md": skill("d")})
     assert found(run(root, ["claude-code"])) == [
@@ -212,17 +211,59 @@ def test_claude_code_loads_the_skill_folders_a_plugin_manifest_lists(tree):
 
 
 def test_claude_code_ignores_skill_folders_a_plugin_manifest_does_not_load(tree):
-    # A path must start with './' (or be '.'), and the key must be a path or a list of paths.
+    # One bad entry fails the whole manifest, so its good entries load nothing either.
     root = tree({"p/.claude-plugin/plugin.json": '{"name": "p", "skills": ["extra"]}\n',
                  "p/extra/a/SKILL.md": skill("a"),
                  "q/.claude-plugin/plugin.json": '{"name": "q", "skills": {"./extra": {}}}\n',
                  "q/extra/b/SKILL.md": skill("b"),
                  "r/.claude-plugin/plugin.json": '{"name": "r", "skills": ["./extra", 7]}\n',
-                 "r/extra/c/SKILL.md": skill("c")})
+                 "r/extra/c/SKILL.md": skill("c"),
+                 "m/.claude-plugin/plugin.json": '{"name": "m", "skills": ["./extra", "bad"]}\n',
+                 "m/extra/e/SKILL.md": skill("e")})
     assert found(run(root, ["claude-code"])) == [
+        ("host.claude-code.not-in-root", "m/extra/e/SKILL.md", None),
         ("host.claude-code.not-in-root", "p/extra/a/SKILL.md", None),
         ("host.claude-code.not-in-root", "q/extra/b/SKILL.md", None),
         ("host.claude-code.not-in-root", "r/extra/c/SKILL.md", None)]
+
+
+def test_claude_code_loads_no_skill_from_a_plugin_manifest_that_fails_validation(tree):
+    # A manifest needs a string `name`, and NaN is not JSON: Claude Code does not install either.
+    manifests = {"empty": "{}", "number": '{"name": 42}', "blank": '{"name": ""}',
+                 "nan": '{"name": "nan", "metadata": {"x": NaN}}'}
+    files = {f"{p}/.claude-plugin/plugin.json": text + "\n" for p, text in manifests.items()}
+    files.update({f"{p}/SKILL.md": skill(p) for p in manifests})
+    files.update({"listed/.claude-plugin/plugin.json": '{"skills": "./extra"}\n',
+                  "listed/extra/a/SKILL.md": skill("a")})
+    assert found(run(tree(files), ["claude-code"])) == [
+        ("host.claude-code.not-in-root", path, None)
+        for path in ["blank/SKILL.md", "empty/SKILL.md", "listed/extra/a/SKILL.md",
+                     "nan/SKILL.md", "number/SKILL.md"]]
+
+
+@needs_symlinks
+def test_claude_code_loads_no_listed_skill_folder_that_resolves_outside_the_plugin(tree):
+    manifest = '{"name": "linked", "skills": ["./extra", "./in"]}\n'
+    root = tree({"shared/a/SKILL.md": skill("a"), "linked/.claude-plugin/plugin.json": manifest,
+                 "linked/real/b/SKILL.md": skill("b")})
+    os.symlink("../shared", root / "linked/extra")
+    os.symlink("real", root / "linked/in")
+    assert found(run(root, ["claude-code"])) == [
+        ("host.claude-code.not-in-root", "linked/extra/a/SKILL.md", None),
+        ("host.claude-code.not-in-root", "linked/real/b/SKILL.md", None),
+        ("host.claude-code.not-in-root", "shared/a/SKILL.md", None)]
+
+
+def test_claude_code_reads_a_plugin_manifest_once_per_run(tree, monkeypatch):
+    manifest = "p/.claude-plugin/plugin.json"
+    files = {manifest: '{"name": "p", "skills": "./extra"}\n'}
+    files.update({f"p/extra/s{i}/SKILL.md": skill(f"s{i}") for i in range(12)})
+    root = tree(files)
+    reads = []
+    real = engine.read
+    monkeypatch.setattr(engine, "read", lambda path, at: reads.append(path) or real(path, at))
+    assert run(root, ["claude-code"]) == []
+    assert reads.count(root / manifest) == 1
 
 
 def test_claude_code_loads_only_a_skill_md_from_a_listed_plugin_folder(tree):
@@ -234,11 +275,15 @@ def test_claude_code_loads_only_a_skill_md_from_a_listed_plugin_folder(tree):
         ("host.claude-code.not-in-root", "p/extra/a/notes.md", None)]
 
 
-def test_claude_code_finds_a_plugin_by_a_manifest_it_does_not_read(tree):
+def test_claude_code_finds_a_plugin_by_a_manifest_it_does_not_read(tree, monkeypatch):
     big = '{"name": "p", "description": "' + "x" * (1 << 20) + '"}\n'  # valid, over 1 MiB
     root = tree({"plugins/p/.claude-plugin/plugin.json": big,
                  "plugins/p/skills/a/SKILL.md": skill("a")})
+    reads = []
+    real = engine.read
+    monkeypatch.setattr(engine, "read", lambda path, at: reads.append(path) or real(path, at))
     assert run(root, ["claude-code"]) == []
+    assert root / "plugins/p/.claude-plugin/plugin.json" not in reads
 
 
 @needs_symlinks
