@@ -551,7 +551,9 @@ without a reason is an error (`repo.baseline-reason`) and hides nothing.
   Claude Code documents but that table does not list gets an info finding.
 - Without `target`, VS Code validates an agent with the schema of the selected harness, which
   a lint run cannot see, so the `vscode` host reports no field as unsupported. With an
-  explicit `target`, it reports only the fields the reference names as unsupported.
+  explicit `target`, it reports the VS Code format fields that target's schema does not
+  accept. The reference names only some of them; the full per-target lists come from the VS
+  Code source (microsoft/vscode at a0a27bd).
 - The `vscode` host does not model skill or agent locations added by settings
   (`chat.agentSkillsLocations`, `chat.agentFilesLocations`), by agent plugins or by extensions
   (`chatSkills`); files there get a location warning that says how VS Code can still load them.

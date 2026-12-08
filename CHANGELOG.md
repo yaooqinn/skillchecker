@@ -32,6 +32,10 @@ All notable changes to this project are listed here. The format follows
   accepts the Claude format's `disallowedTools`, `permissionMode`, `mcpServers` and `memory`
   (info). A host profile entry can now name the file `kind` it checks and the `paths` it checks
   it at, so one kind can have an entry per format.
+- The `vscode` host also reports `deferred-tool-loading`, `strict-tools-list` and
+  `include-custom-instructions` in an agent with `target: vscode`: the Local schema does not
+  accept them. The reference names these as Copilot schema fields, and the VS Code source has
+  the complete field list of each target.
 - `eval trigger`'s accounting no longer lists the model names the replies returned (`models`,
   and the text line `returned models ...`). The server chooses that string, so it could carry
   any text, a skill's included, into a report meant for upload. The accounting now counts, as

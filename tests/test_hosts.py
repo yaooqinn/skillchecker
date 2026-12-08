@@ -702,18 +702,21 @@ def test_vscode_warns_that_infer_is_deprecated(tree):
 
 
 def test_vscode_warns_on_a_field_the_explicit_target_does_not_accept(tree):
+    # The Local schema lacks the Copilot-only fields; both schemas accept github and hooks.
     root = tree({".github/agents/a.agent.md": vsc_agent(
         "description: Reviews.", "target: github-copilot", "handoffs: []", "agents: []",
-        "argument-hint: A change", "advancedOptions: {}", "skills: [review]"),
+        "argument-hint: A change", "advancedOptions: {}", "skills: [review]", "github: {}",
+        "hooks: {}"),
                  ".github/agents/b.agent.md": vsc_agent(
         "description: Reviews.", "target: vscode", "skills: [review]", "mcp-servers: {}",
-        "handoffs: []")})
+        "deferred-tool-loading: true", "strict-tools-list: true",
+        "include-custom-instructions: true", "handoffs: []", "github: {}", "hooks: {}")})
     got = sorted((f.id, f.path, f.line, f.severity.value) for f in run(root, ["vscode"]))
     assert got == sorted(
         [("host.vscode.agent-target-unsupported", ".github/agents/a.agent.md", line, "warning")
          for line in (4, 5, 6, 7)]
         + [("host.vscode.agent-target-unsupported", ".github/agents/b.agent.md", line, "warning")
-           for line in (4, 5)])
+           for line in (4, 5, 6, 7, 8)])
 
 
 def test_vscode_reports_an_agent_key_in_neither_field_table_as_info(tree):
