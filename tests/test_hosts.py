@@ -569,8 +569,8 @@ def test_claude_code_checks_no_listed_subagent_that_resolves_outside_the_plugin(
     root = tree({"plug/.claude-plugin/plugin.json":
                  '{"name": "plug", "agents": ["./linked/a.md", "./in/b.md"]}\n',
                  "shared/a.md": agent("a", "hooks: {}"), "plug/real/b.md": agent("b", "hooks: {}")})
-    os.symlink("../shared", root / "plug/linked")
-    os.symlink("real", root / "plug/in")
+    os.symlink(os.path.normpath("../shared"), root / "plug/linked", target_is_directory=True)
+    os.symlink("real", root / "plug/in", target_is_directory=True)
     assert found(run(root, ["claude-code"])) == [
         ("host.claude-code.plugin-agent-ignored-key", "plug/in/b.md", 4)]
 
