@@ -113,6 +113,12 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- `--format azure` gives every error and warning finding a line and a column, and no longer
+  repeats the rule id in the message. Azure Pipelines shows an issue that has a file as
+  `path(line,column): type id: message`, with empty text for a part not given: a finding
+  without a line showed as `path(,)`, and one with a line as `path(4,)`. A finding without a
+  line now points at line 1, column 1; one with a line, at column 1 of it. An info line
+  without a line number reads `path: info`, not `path:: info` (#100).
 - Findings mask the frontmatter text they quote, as `redact: true` masks a match, in every
   output format: a `name` that differs from its directory or fails a pattern, an unknown or
   repeated key, and a key of a map such as `metadata`. A YAML error whose message could quote

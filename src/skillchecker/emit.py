@@ -112,16 +112,19 @@ def azure_error(message: str) -> str:
 def to_azure(findings: list[Finding]) -> str:
     out = []
     for f in findings:
-        text = _azure_escape(f"[{f.host}] {f.id}: {f.message}", False)
         if f.severity is Severity.INFO:
             # task.logissue takes only error or warning; info stays a plain log line.
-            out.append(plain(f"{f.path}:{f.line or ''}: info [{f.host}] {f.id}: {f.message}"))
+            where = f"{f.path}:{f.line}" if f.line is not None else f.path
+            out.append(_line(plain(f"{where}: info [{f.host}] {f.id}: {f.message}")))
             continue
-        props = [f"type={f.severity.value}", f"sourcepath={_azure_escape(f.path, True)}"]
-        if f.line is not None:
-            props.append(f"linenumber={f.line}")
-        props.append(f"code={_azure_escape(f.id, True)}")
-        out.append(f"##vso[task.logissue {';'.join(props)}]{text}")
+        # The agent shows an issue with a sourcepath as 'path(line,column): type code: message',
+        # with a part not given as empty text, as in 'path(,)'. So both are given, and a
+        # finding without a line points at the file's start. The id is shown from code, so the
+        # message does not repeat it.
+        props = [f"type={f.severity.value}", f"sourcepath={_azure_escape(f.path, True)}",
+                 f"linenumber={f.line or 1}", "columnnumber=1", f"code={_azure_escape(f.id, True)}"]
+        out.append(f"##vso[task.logissue {';'.join(props)}]"
+                   f"{_azure_escape(f'[{f.host}] {f.message}', False)}")
     return "".join(line + "\n" for line in out)
 
 
