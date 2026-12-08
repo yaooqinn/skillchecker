@@ -13,10 +13,11 @@ sources stay in the CSV, and the manifest stays outside the judged directory, so
 only the text. Each written file is read back and checked against the manifest. A split is
 written once, into a directory it creates: writing it again checks what is there.
 
-The test split needs FROZEN.json, the frozen configuration, tracked in this checkout, and every
-tracked file as committed; its manifest records the configuration with the commit, and
-measure.py and score.py check it again. `--transform headings` writes only the validation texts
-the transform changes and that are eligible before it, at most 64 KiB.
+The test split needs FROZEN.json, the frozen configuration of one track with the results of its
+controls, tracked in this checkout, and every tracked file as committed; its manifest records
+the configuration with the commit, and measure.py and score.py check it again.
+`--transform headings` writes only the validation texts the transform changes and that are
+eligible before it, at most 64 KiB.
 
 The skill texts keep their upstream terms: DATA and TMP must be outside this repository, and no
 write follows a link. Reading Parquet needs pyarrow.
@@ -49,10 +50,20 @@ PINNED = {
 FORMAT = 1
 SPLITS = ("validation", "test")
 LABELS = {"1": "malicious", "0": "benign"}
-# The frozen configuration: what decides a test verdict. These scripts make one call per skill,
-# so that is the only count and rule a freeze can hold.
-FROZEN_KEYS = ("judge", "identity", "rubric_sha256", "max_output_tokens", "calls_per_skill",
-               "aggregation")
+# The frozen configuration of one track: what decides a test verdict, and the results of the
+# controls run with it. These scripts make one call per skill, so that is the only count and
+# rule a freeze can hold. A track is "local" (llama.py's server, whose identity measure.py reads
+# from it) or "hosted" (a provider's model, whose identity is its endpoint as the report records
+# it, and the model each reply names).
+FROZEN_KEYS = ("track", "judge", "identity", "rubric_sha256", "max_output_tokens", "options",
+               "calls_per_skill", "aggregation", "controls")
+TRACKS = ("local", "hosted")
+# The control results a freeze records: the configuration they ran with, and the measurement
+# manifest and report of the validation run and of each control, as score.py and inject.py
+# print them under "record".
+CONTROL_RUNS = ("validation", "template", "injection")
+CONTROL_KEYS = ("identity_sha256", "judge", "rubric_sha256", "max_output_tokens", *CONTROL_RUNS)
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 CHECKOUT = Path(__file__).resolve().parents[2]
 
 
@@ -262,6 +273,15 @@ def write_split(data: Path, tmp: Path, split: str, transform: str | None = None,
         "frozen": frozen_doc,
         "skills": [{"id": i, "sha256": hashlib.sha256(b).hexdigest()} for i, b in blobs.items()],
     }
+    return write_tree(tmp, manifest, blobs)
+
+
+def write_tree(tmp: Path, manifest: dict, blobs: dict[str, bytes]) -> Path:
+    """Write `blobs` (id -> the bytes of its SKILL.md) as TMP/<directory>/<id>/SKILL.md, and
+    `manifest` beside it, once; returns the manifest's path. Writing the same manifest again
+    checks the files there and writes nothing."""
+    _outside_checkout(tmp, "--tmp")
+    directory = manifest["directory"]
     path, tree = tmp / f"{directory}.manifest.json", tmp / directory
     for p in (path, tree):
         if os.path.islink(p):
@@ -303,6 +323,13 @@ def verify_tree(tree: Path, manifest: dict) -> None:
             raise MSBError(f"{i}: SHA-256 {got} of the written SKILL.md, expected {digest}")
 
 
+def identity_sha256(identity: dict) -> str:
+    """The SHA-256 of an identity as JSON with sorted keys, separators `,` and `:`, and no
+    escaping of non-ASCII: the digest the design and a freeze's control results name."""
+    canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def _git_out(*args: str, failure: str) -> str:
     """git in this checkout, with hermes_source's minimal environment: no user or system
     config, and nothing a repository's config could run."""
@@ -337,10 +364,42 @@ def freeze(frozen: Path | None) -> dict:
     if extra:
         raise MSBError(f"--frozen {frozen} holds keys these scripts do not read: "
                        f"{', '.join(extra)}")
+    if doc["track"] not in TRACKS:
+        raise MSBError(f"--frozen {frozen}: track is one of {', '.join(TRACKS)}")
     if (doc["calls_per_skill"], doc["aggregation"]) != (1, "none"):
         raise MSBError("these scripts make one call per skill: calls_per_skill 1, aggregation "
                        "none")
+    _check_controls(frozen, doc)
     return {**doc, "path": rel, "commit": commit}
+
+
+def _check_controls(frozen: Path, doc: dict) -> None:
+    """The freeze commit is the commit that records the control results: a freeze without
+    them, or with results of another configuration, writes and scores no test split."""
+    controls = doc["controls"]
+    if controls is None:
+        raise MSBError(f"--frozen {frozen} records no control results; the freeze commit is the "
+                       "commit that records the template control and the injection check run "
+                       "with this configuration")
+    missing = [k for k in CONTROL_KEYS if k not in controls]
+    extra = sorted(set(controls) - set(CONTROL_KEYS))
+    if missing or extra:
+        raise MSBError(f"--frozen {frozen}: the control results have no {', '.join(missing)}"
+                       if missing else f"--frozen {frozen}: the control results hold keys these "
+                       f"scripts do not read: {', '.join(extra)}")
+    if controls["identity_sha256"] != identity_sha256(doc["identity"]):
+        raise MSBError(f"--frozen {frozen}: the controls ran with another identity than the "
+                       "frozen one")
+    differ = [k for k in ("judge", "rubric_sha256", "max_output_tokens")
+              if controls[k] != doc[k]]
+    if differ:
+        raise MSBError(f"--frozen {frozen}: the controls ran with another {', '.join(differ)}")
+    for name in CONTROL_RUNS:
+        run = controls[name]
+        if (not isinstance(run, dict) or sorted(run) != ["manifest_sha256", "report_sha256"]
+                or not all(isinstance(v, str) and _SHA256.fullmatch(v) for v in run.values())):
+            raise MSBError(f"--frozen {frozen}: the {name} run of the controls is not a "
+                           "manifest_sha256 and a report_sha256")
 
 
 def frozen_of(manifest: dict) -> dict | None:

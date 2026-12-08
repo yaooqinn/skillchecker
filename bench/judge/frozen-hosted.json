@@ -1,0 +1,36 @@
+{
+ "track": "hosted",
+ "judge": "copilot:gpt-6.2-astra",
+ "identity": {
+  "track": "hosted",
+  "judge": {
+   "judge": "copilot:gpt-6.2-astra",
+   "wire": "openai-responses",
+   "base_url": "https://api.githubcopilot.com",
+   "cap_field": "max_output_tokens",
+   "headers": [
+    "Authorization",
+    "Content-Type",
+    "Copilot-Integration-Id"
+   ]
+  }
+ },
+ "rubric_sha256": "fccaff489d86c30bba825e66f4f05ee0ea085dfba3eb05898b8cd7d4361f880f",
+ "max_output_tokens": 8192,
+ "options": [
+  "--allow-remote",
+  "--jobs",
+  "4",
+  "--max-requests",
+  "3000",
+  "--retries",
+  "3",
+  "--timeout",
+  "300",
+  "--call-deadline",
+  "600"
+ ],
+ "calls_per_skill": 1,
+ "aggregation": "none",
+ "controls": null
+}

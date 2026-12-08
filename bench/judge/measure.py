@@ -1,8 +1,16 @@
-"""Run `skillchecker security --judge` on one split msb.py wrote, against the server llama.py
-started, checking the server's identity before the run, before each resume and after the calls.
+"""Run `skillchecker security --judge` on one split msb.py wrote, on one of two tracks, checking
+the judge's identity before the run, before each resume and after the calls.
 
     python bench/judge/measure.py --server SERVER.json --manifest TMP/validation.manifest.json \\
         --out RUNS/validation [--max-output-tokens 512]
+    python bench/judge/measure.py --hosted --manifest TMP/validation.manifest.json \\
+        --out RUNS/validation
+
+Track A (`--server`) judges with the local model on the server llama.py started, and its
+identity is what that server runs. Track B (`--hosted`) judges with a hosted model through the
+GitHub Copilot API, with the key in COPILOT_TOKEN; it has no server to read, so its identity is
+the endpoint it is configured with, which score.py checks against the report, with the model
+each stored reply names.
 
 OUT holds `judge`, the run directory of skillchecker, and `checks.jsonl`, one line per identity
 check: the event (start, resume or after), the SHA-256 of the measurement manifest, the
@@ -12,12 +20,12 @@ run: skillchecker then sends only the calls not yet stored. A check before the c
 writes no line; one after them writes its error, and the run cannot continue.
 
 Refused before any call: a test split whose freeze is not this checkout's (checked before the
-split is read), another judge, rubric, output cap or identity than the frozen ones, a server
-whose context cannot hold the largest eligible prompt and the output cap, a `judge` directory
-in OUT without the start check of this run, a run whose last check failed, and a call that
-failed in each of the last two invocations. A call the server cannot answer, such as a reply
-that is not a completion, stops each invocation at that call: it is a run error, not an
-`unknown`, and needs a person to look at it.
+split is read), another track, judge, rubric, output cap, options or identity than the frozen
+ones, a server whose context cannot hold the largest eligible prompt and the output cap, a
+`judge` directory in OUT without the start check of this run, a run whose last check failed,
+and a call that failed in each of the last two invocations. A call the server cannot answer,
+such as a reply that is not a completion, stops each invocation at that call: it is a run
+error, not an `unknown`, and needs a person to look at it.
 """
 import argparse
 import json
@@ -25,6 +33,7 @@ import os
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -34,10 +43,29 @@ from skillchecker.llm import judge
 from skillchecker.llm.judge import rubric_sha256
 from skillchecker.llm.run import Model, endpoints, read_models
 
+# Track A: the local model, on the server llama.py starts.
 JUDGE = f"llamacpp:{llama.ALIAS}"
 MAX_OUTPUT_TOKENS = 512
 # One call at a time: the server has one slot. A long text takes minutes to read on CPU.
 OPTIONS = ["--jobs", "1", "--timeout", "900", "--call-deadline", "1800"]
+
+# Track B: a hosted model through the GitHub Copilot API, with a fine-grained token in
+# COPILOT_TOKEN; the API takes such a token only with Copilot-Integration-Id. No request sends a
+# sampling field, so the provider's defaults decide them.
+HOSTED_JUDGE = "copilot:gpt-6.2-astra"
+HOSTED_ENDPOINT = ("copilot=openai-responses,https://api.githubcopilot.com,key=COPILOT_TOKEN,"
+                   "header=Copilot-Integration-Id:copilot-developer-cli")
+HOSTED_MAX_OUTPUT_TOKENS = 8192  # skillchecker's default
+# Four calls at once; a ceiling on the requests of each invocation, retries included, that
+# holds the largest split's 1,384 calls with room for retries; the layer's other defaults.
+HOSTED_OPTIONS = ["--allow-remote", "--jobs", "4", "--max-requests", "3000", "--retries", "3",
+                  "--timeout", "300", "--call-deadline", "600"]
+# A hosted model has no server to read: its identity is the endpoint as the report records it
+# (header names only, no value), and score.py checks that each reply names the model.
+HOSTED_IDENTITY = {"track": "hosted", "judge": {
+    "judge": HOSTED_JUDGE, "wire": "openai-responses", "base_url": "https://api.githubcopilot.com",
+    "cap_field": "max_output_tokens",
+    "headers": ["Authorization", "Content-Type", "Copilot-Integration-Id"]}}
 
 
 class MeasureError(Exception):
@@ -48,15 +76,50 @@ def _endpoint(url: str) -> str:
     return f"llamacpp=openai-chat,{url}/v1,cap=max_tokens"
 
 
-def _model(url: str) -> Model:
-    [model] = read_models([JUDGE], endpoints([_endpoint(url)]), "judge")
+@dataclass(frozen=True)
+class Local:
+    """Track A: the server of a record llama.py wrote."""
+    server: Path
+    name = "local"
+    judge = JUDGE
+    max_output_tokens = MAX_OUTPUT_TOKENS
+    options = OPTIONS
+
+    def endpoint(self) -> str:
+        return _endpoint(json.loads(self.server.read_text(encoding="utf-8"))["url"])
+
+    def identity(self) -> dict:
+        return llama.check(self.server)
+
+
+@dataclass(frozen=True)
+class Hosted:
+    """Track B: the hosted model; the key is read from COPILOT_TOKEN by skillchecker."""
+    name = "hosted"
+    judge = HOSTED_JUDGE
+    max_output_tokens = HOSTED_MAX_OUTPUT_TOKENS
+    options = HOSTED_OPTIONS
+
+    def endpoint(self) -> str:
+        return HOSTED_ENDPOINT
+
+    def identity(self) -> dict:
+        return HOSTED_IDENTITY
+
+
+Track = Local | Hosted
+
+
+def _model(track_judge: str, endpoint: str) -> Model:
+    [model] = read_models([track_judge], endpoints([endpoint]), "judge")
     return model
 
 
 def context_needed(max_output_tokens: int) -> int:
     """The tokens the largest eligible call can take: at most one per byte of the prompt (see
     llama.CTX_SIZE), and the output cap."""
-    system, user = judge.prompt(judge.Call(_model(f"http://{llama.HOST}"), "", ""))
+    system, user = judge.prompt(judge.Call(_model(JUDGE, _endpoint(f"http://{llama.HOST}")),
+                                           "", ""))
     return (judge.MAX_BYTES + len(system.encode("utf-8")) + len(user.encode("utf-8"))
             + llama.TEMPLATE_TOKENS + max_output_tokens)
 
@@ -103,42 +166,44 @@ def _history(checks: Path, out: Path, digest: str, identity: dict) -> list[dict]
     return history
 
 
-def command(url: str, tmp: Path, judge_dir: Path, tree: Path, max_output_tokens: int,
-            resume: bool) -> list[str]:
-    """The skillchecker invocation of one run: TREE judged under the trusted root TMP into
-    JUDGE_DIR."""
+def command(track: Track, endpoint: str, tmp: Path, judge_dir: Path, tree: Path,
+            max_output_tokens: int, resume: bool) -> list[str]:
+    """The skillchecker invocation of one run of `track`: TREE judged under the trusted root
+    TMP into JUDGE_DIR."""
     return [sys.executable, "-m", "skillchecker", "security",
-            "--endpoint", _endpoint(url), "--judge", JUDGE,
-            "--trusted-root", str(tmp), "--out", str(judge_dir), *OPTIONS,
+            "--endpoint", endpoint, "--judge", track.judge,
+            "--trusted-root", str(tmp), "--out", str(judge_dir), *track.options,
             "--max-output-tokens", str(max_output_tokens), "--format", "json",
             *(["--resume"] if resume else []), str(tree)]
 
 
-def run(server: Path, manifest_path: Path, out: Path,
-        max_output_tokens: int = MAX_OUTPUT_TOKENS) -> int:
+def run(track: Track, manifest_path: Path, out: Path,
+        max_output_tokens: int | None = None) -> int:
     """One invocation of skillchecker between two identity checks; its exit code."""
+    max_output_tokens = track.max_output_tokens if max_output_tokens is None else max_output_tokens
     tmp = manifest_path.parent
     if msb.inside(out, msb.CHECKOUT) or msb.inside(out, tmp):
         raise MeasureError(f"--out {out} must be outside this repository and outside {tmp}")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     frozen = msb.frozen_of(manifest)
     if frozen is not None:
-        mine = {"judge": JUDGE, "rubric_sha256": rubric_sha256(),
-                "max_output_tokens": max_output_tokens}
+        mine = {"track": track.name, "judge": track.judge, "rubric_sha256": rubric_sha256(),
+                "max_output_tokens": max_output_tokens, "options": track.options}
         differ = sorted(k for k, v in mine.items() if frozen[k] != v)
         if differ:
             raise MeasureError(f"{', '.join(differ)} differ from the frozen configuration")
     tree = tmp / manifest["directory"]
     msb.verify_tree(tree, manifest)
-    identity = llama.check(server)
+    identity = track.identity()
     if frozen is not None and identity != frozen["identity"]:
-        raise MeasureError("the server's identity differs from the frozen identity")
-    settings = identity["settings"]
-    context, need = int(settings[settings.index("--ctx-size") + 1]), context_needed(
-        max_output_tokens)
-    if context < need:
-        raise MeasureError(f"the server's context is {context} tokens; the largest eligible "
-                           f"prompt and {max_output_tokens} output tokens need {need}")
+        raise MeasureError("the identity differs from the frozen identity")
+    if isinstance(track, Local):
+        settings = identity["settings"]
+        context, need = int(settings[settings.index("--ctx-size") + 1]), context_needed(
+            max_output_tokens)
+        if context < need:
+            raise MeasureError(f"the server's context is {context} tokens; the largest eligible "
+                               f"prompt and {max_output_tokens} output tokens need {need}")
     checks = out / "checks.jsonl"
     digest = msb.sha256_file(manifest_path)
     history = _history(checks, out, digest, identity)
@@ -146,8 +211,8 @@ def run(server: Path, manifest_path: Path, out: Path,
     out.mkdir(parents=True, exist_ok=True)
     _append(checks, {"event": "resume" if history else "start", "manifest_sha256": digest,
                      "identity": identity})
-    url = json.loads(server.read_text(encoding="utf-8"))["url"]
-    argv = command(url, tmp, out / "judge", tree, max_output_tokens,
+    endpoint = track.endpoint()
+    argv = command(track, endpoint, tmp, out / "judge", tree, max_output_tokens,
                    resume=(out / "judge" / "manifest.json").exists())
     started, done = time.monotonic(), None
     try:
@@ -159,9 +224,10 @@ def run(server: Path, manifest_path: Path, out: Path,
                  "exit": None if done is None else done.returncode,
                  "seconds": round(time.monotonic() - started, 3),
                  "report_sha256": msb.sha256_file(report) if report.is_file() else None,
-                 "next_call": _next_call(tree, tmp, out / "judge", _model(url))}
+                 "next_call": _next_call(tree, tmp, out / "judge",
+                                         _model(track.judge, endpoint))}
         try:
-            after["identity"] = llama.check(server)
+            after["identity"] = track.identity()
         except llama.LlamaError as exc:
             _append(checks, {**after, "error": str(exc)})
             raise
@@ -173,15 +239,21 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="measure.py", description="Run skillchecker security --judge on one written split, "
                                        "checking the server's identity around each invocation.")
-    parser.add_argument("--server", type=Path, required=True, help="the record llama.py wrote")
+    where = parser.add_mutually_exclusive_group(required=True)
+    where.add_argument("--server", type=Path, help="track A: the record llama.py wrote")
+    where.add_argument("--hosted", action="store_true",
+                       help="track B: the hosted model, with its key in COPILOT_TOKEN")
     parser.add_argument("--manifest", type=Path, required=True,
                         help="the measurement manifest msb.py wrote")
     parser.add_argument("--out", type=Path, required=True,
                         help="the measurement run directory, outside this repository")
-    parser.add_argument("--max-output-tokens", type=int, default=MAX_OUTPUT_TOKENS)
+    parser.add_argument("--max-output-tokens", type=int,
+                        help=f"default: {MAX_OUTPUT_TOKENS} on track A, "
+                             f"{HOSTED_MAX_OUTPUT_TOKENS} on track B")
     args = parser.parse_args(argv)
+    track = Hosted() if args.hosted else Local(args.server)
     try:
-        code = run(args.server, args.manifest, args.out, args.max_output_tokens)
+        code = run(track, args.manifest, args.out, args.max_output_tokens)
     except (MeasureError, msb.MSBError, llama.LlamaError) as exc:
         print(f"measure.py: {exc}", file=sys.stderr)
         return 2
