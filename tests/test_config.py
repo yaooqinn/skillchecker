@@ -67,6 +67,19 @@ def test_an_x_rule_map_must_name_every_keyword_of_its_schema(tree):
         run(root, ["acme"])
 
 
+def test_an_unknown_extension_contribution_point_is_a_config_error(tree):
+    profile = ACME + """      - id: host.acme.not-in-root
+        severity: warning
+        message: not loaded
+        source: test
+        check: {type: in-root, roots: [".acme/skills/*/SKILL.md"], extension-contributes: chatSkill}
+"""
+    root = _acme(tree, '{"properties": {"name": {"type": "string", "x-rule": "host.acme.name-type"}}}')
+    (root / "hosts/acme/profile.yaml").write_text(profile, encoding="utf-8")
+    with pytest.raises(ConfigError, match="extension-contributes: 'chatSkill' is not one of"):
+        run(root, ["acme"])
+
+
 def test_a_schema_keyword_without_an_x_rule_is_a_config_error(tree):
     root = _acme(tree, '{"required": ["name"], "properties": {"name": {"type": "string", '
                        '"x-rule": "host.acme.name-type"}}}')

@@ -135,6 +135,8 @@ class Context:
     # The validator of each `schema` check, by id() of the check: built once per lint run,
     # while the rules that hold the checks are alive.
     validators: dict[int, Draft202012Validator]
+    # The paths each (extension manifest, contribution point) lists, read once per lint run.
+    contributions: dict[tuple[Path, str], frozenset[str]]
 
 
 # (line or None, detail), or (line, detail, fingerprint anchor) when the line text and the
@@ -231,30 +233,47 @@ def _in_plugin(roots: tuple[str, ...], rel: str, root: Path) -> bool:
 EXTENSION_MANIFEST = "package.json"
 
 
-def _contributed_paths(manifest: Path, root: Path, point: str) -> Iterator[str]:
-    """The `path` of each entry of `contributes.<point>` in a VS Code extension manifest, if it
-    is a regular file inside `root` that holds a JSON object; nothing otherwise."""
+def _not_json(constant: str) -> object:
+    raise ValueError(f"{constant} is not JSON")
+
+
+def _contributed_paths(manifest: Path, root: Path, point: str) -> frozenset[str]:
+    """The absolute POSIX path that each entry of `contributes.<point>` in a VS Code extension
+    manifest names, joined to the manifest's folder as VS Code joins it (path.posix.join, which
+    keeps a leading '/' inside the folder) and normalized. Nothing if the manifest is not a
+    regular file inside `root` holding JSON, or lacks the string engines.vscode without which
+    VS Code does not load the extension; no entry whose `when` is the constant false."""
     data = read(manifest, root)
     try:
-        value = json.loads(data) if isinstance(data, bytes) else None
+        value = json.loads(data, parse_constant=_not_json) if isinstance(data, bytes) else None
     except (UnicodeDecodeError, ValueError, RecursionError):
-        return
+        return frozenset()
+    engines = value.get("engines") if isinstance(value, dict) else None
+    if not (isinstance(engines, dict) and isinstance(engines.get("vscode"), str)):
+        return frozenset()
     for key in ("contributes", point):
         value = value.get(key) if isinstance(value, dict) else None
-    for entry in value if isinstance(value, list) else ():
-        if isinstance(entry, dict) and isinstance(entry.get("path"), str):
-            yield entry["path"]
+    folder = Path(os.path.abspath(manifest.parent)).as_posix()
+    entries = [e for e in (value if isinstance(value, list) else ())
+               if isinstance(e, dict) and isinstance(e.get("path"), str)]
+    return frozenset(posixpath.normpath(f"{folder}/{e['path']}") for e in entries
+                     if not (isinstance(e.get("when"), str) and e["when"].strip() == "false"))
 
 
-def _contributed(point: str, rel: str, root: Path) -> bool:
-    """The file `rel` is one that a VS Code extension in a directory of the lint root at or
-    above it lists in `contributes.<point>` of its EXTENSION_MANIFEST. VS Code joins each path
-    to the extension's folder as a POSIX path and refuses one that resolves outside the folder;
-    a path that resolves to `rel` is inside it."""
-    parts = rel.split("/")
-    return any(posixpath.normpath("/".join(parts[:i] + [path])) == rel for i in range(len(parts))
-               for path in _contributed_paths(root.joinpath(*parts[:i], EXTENSION_MANIFEST),
-                                              root, point))
+def _contributed(point: str, ctx: Context) -> bool:
+    """The file is one that a VS Code extension in a directory of the lint root at or above it
+    lists in `contributes.<point>` of its EXTENSION_MANIFEST. That directory is above the file,
+    so a path that resolves to the file is inside the extension, as VS Code requires; like
+    VS Code, the check compares paths and does not follow links."""
+    parts = ctx.path.split("/")
+    file = Path(os.path.abspath(ctx.root / ctx.path)).as_posix()
+    for i in range(len(parts)):
+        key = (ctx.root.joinpath(*parts[:i], EXTENSION_MANIFEST), point)
+        if key not in ctx.contributions:
+            ctx.contributions[key] = _contributed_paths(key[0], ctx.root, point)
+        if file in ctx.contributions[key]:
+            return True
+    return False
 
 
 def check_in_root(check: dict, ctx: Context) -> Iterator[Hit]:
@@ -263,8 +282,7 @@ def check_in_root(check: dict, ctx: Context) -> Iterator[Hit]:
         return
     if "plugin-roots" in check and _in_plugin(tuple(check["plugin-roots"]), ctx.path, ctx.root):
         return
-    if "extension-contributes" in check \
-            and _contributed(check["extension-contributes"], ctx.path, ctx.root):
+    if "extension-contributes" in check and _contributed(check["extension-contributes"], ctx):
         return
     yield None, f"roots {', '.join(roots)}"
 
@@ -751,6 +769,7 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
     files, problems = discover(root, lambda rel: kind_of(rel, above, config.kinds))
     findings = [Finding.make(NOT_CHECKED, rel, None, [], reason) for rel, reason in problems]
     reported: set[Finding] = set()
+    contributions: dict[tuple[Path, str], frozenset[str]] = {}
     for rel, kind, path in files:
         entries = [(p, name) for p in selected
                    if (name := _entry(p, kind, rel, above)) is not None]
@@ -782,6 +801,7 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
                 for err, line, detail, anchor in _schema_errors(validator, doc, allowed):
                     findings.append(Finding.make(by_id[_x_rule(err)], rel, line, doc.lines, detail,
                                                  anchor))
-            findings.extend(_run_checks(rules, Context(rel, doc, root, above, len(data), checks),
+            findings.extend(_run_checks(rules, Context(rel, doc, root, above, len(data), checks,
+                                                          contributions),
                                         reported))
     return sorted(findings, key=Finding.sort_key)

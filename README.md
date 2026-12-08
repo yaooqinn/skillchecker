@@ -325,7 +325,7 @@ Check types:
 | `schema` | Frontmatter that fails an inline JSON Schema (draft 2020-12). |
 | `text-absent` | Lines that match a regular expression. With `redact: true`, a finding shows only `***` and the match length, plus the first 4 characters when the match has 12 or more, such as `'skc_***' (30 characters)`: use it when a match can hold a credential. Other checks mask the frontmatter text they quote this way ([Frontmatter text in findings](#frontmatter-text-in-findings)). |
 | `max-lines` | Files longer than `max` lines. |
-| `in-root` | Files whose path matches none of the `roots` globs. The globs are matched against the path from the root and from each directory above it, up to the nearest directory that holds `.git` (the root included), so linting `.agents/skills` or a single skill directory keeps the location, and a checkout inside another tree's folder does not count as inside it. An optional `plugin-roots` also accepts a file at one of those globs below a directory of the lint root that holds a Claude Code plugin manifest, `.claude-plugin/plugin.json`, as a regular file inside the root (of any size: it is not read). An optional `extension-contributes`, a VS Code contribution point such as `chatSkills`, also accepts a file that the `path` of an entry of `contributes.<point>` names in a `package.json` in a directory of the lint root at or above the file: the path, joined to that directory, must resolve to the file, so it stays inside the directory. A `package.json` that is not a regular file inside the root, is over 1 MiB or is not JSON counts as none. |
+| `in-root` | Files whose path matches none of the `roots` globs. The globs are matched against the path from the root and from each directory above it, up to the nearest directory that holds `.git` (the root included), so linting `.agents/skills` or a single skill directory keeps the location, and a checkout inside another tree's folder does not count as inside it. An optional `plugin-roots` also accepts a file at one of those globs below a directory of the lint root that holds a Claude Code plugin manifest, `.claude-plugin/plugin.json`, as a regular file inside the root (of any size: it is not read). An optional `extension-contributes: chatSkills` also accepts a file that a VS Code extension lists (below). |
 | `name-matches-dir` | A `field` (default `name`) not equal to the parent directory (the root's name for a file at the root). An empty value is skipped. |
 | `field-pattern` | A `field` that does not match `pattern` (a Python regular expression, searched). |
 | `field-max-length` | A `field` longer than `max` characters. |
@@ -341,6 +341,16 @@ Check types:
 | `text-present` | A file that is empty or holds only whitespace: Unicode White_Space, as Rust's `str::trim()` strips it (not a BOM). |
 | `max-bytes` | A file larger than `max` bytes. |
 | `sibling-absent` | A file with a regular file named `file` next to it (it is not read). `file` is a file name, not a path. |
+
+With `extension-contributes: chatSkills`, `in-root` also accepts a file that an entry of
+`contributes.chatSkills` names in a `package.json` in a directory of the lint root at or above
+the file. As in VS Code, the entry's `path` is joined to that directory (a leading `/` stays
+inside it), normalized and compared with the file's path without following links; a path
+that resolves outside the directory names no file below it. A `package.json` counts as none
+when it is not a regular file inside the root, is over 1 MiB, is not JSON (`NaN` included), or
+has no string `engines.vscode`, without which VS Code does not load the extension. An entry
+whose `when` is `false` is never enabled; any other `when` counts as possibly true. Each
+`package.json` is read once per run.
 
 `text-present` and `max-bytes` take an optional `unless-sibling`, a file name: a file with a
 regular file of that name next to it is not reported, as when the host reads that file instead.
