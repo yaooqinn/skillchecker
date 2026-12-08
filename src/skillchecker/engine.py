@@ -120,8 +120,38 @@ class Context:
 Hit = tuple[int | None, str] | tuple[int | None, str, str] | Finding
 
 
-def _schema_errors(validator: Draft202012Validator, doc: Document,
-                   allowed: frozenset[str]) -> Iterator[tuple[ValidationError, int, str]]:
+def redact(text: str) -> str:
+    """`text` as a report shows text that may be a credential: `***` and its length, plus its
+    first 4 characters when it has 12 or more, so that they are a small part of it. Reports
+    leave the file's access boundary."""
+    shown = text[:4] if len(text) >= 12 else ""
+    return f"{shown + '***'!r} ({len(text)} characters)"
+
+
+# The schema keywords that lead to a key or an array index of the frontmatter only through a
+# name the schema gives (`properties`) or an index (`items`, `prefixItems`), or lead to none,
+# with the count of entries after each in an error's absolute schema path that name its
+# subschema (a property name, a position, `then`).
+_NAMING = {"properties": 1, "items": 0, "prefixItems": 1, "allOf": 1, "anyOf": 1, "oneOf": 1,
+           "if": 1, "dependentSchemas": 1, "$ref": 0, "$dynamicRef": 0}
+
+
+def _named(err: ValidationError) -> bool:
+    """Every key in the error's path is a name the schema gives under `properties` at that
+    depth. A key reached any other way, as under `additionalProperties`, is one the file chose."""
+    schema_path = list(err.absolute_schema_path)[:-1]  # the last entry is err.validator
+    i = 0
+    while i < len(schema_path):
+        if schema_path[i] not in _NAMING:
+            return False
+        i += 1 + _NAMING[schema_path[i]]
+    return True
+
+
+def _schema_errors(validator: Draft202012Validator, doc: Document, allowed: frozenset[str]
+                   ) -> Iterator[tuple[ValidationError, int, str, str]]:
+    """(error, line, detail, fingerprint anchor). A key that the schema does not name is
+    redacted in the detail, but not in the anchor, so baselines keep matching."""
     for err in validator.iter_errors(doc.frontmatter):
         path = tuple(err.absolute_path)
         if "propertyNames" in err.absolute_schema_path:
@@ -129,11 +159,14 @@ def _schema_errors(validator: Draft202012Validator, doc: Document,
             if not path and err.instance in allowed:
                 continue
             path += (err.instance,)
-            detail = f"'{err.instance}'"
+            detail, shown = f"'{err.instance}'", redact(str(err.instance))
         else:
             field = ".".join(map(str, path)) or "frontmatter"
             detail = err.message if err.validator == "required" else f"{field} ({err.validator})"
-        yield err, doc.line_of(path), detail
+            shown = detail if err.validator == "required" or _named(err) \
+                else f"{redact(field)} ({err.validator})"
+        line = doc.line_of(path)
+        yield err, line, shown, line_anchor(doc.lines, line, detail)
 
 
 def _x_rule(err: ValidationError) -> str:
@@ -144,7 +177,7 @@ def _x_rule(err: ValidationError) -> str:
 def check_frontmatter_parses(check: dict, ctx: Context) -> Iterator[Hit]:
     if ctx.doc.error and not ctx.doc.unclosed:  # frontmatter-closed reports the unclosed case
         message, line = ctx.doc.error
-        yield line, message
+        yield line, message, line_anchor(ctx.doc.lines, line, ctx.doc.error_text or message)
 
 
 def check_frontmatter_closed(check: dict, ctx: Context) -> Iterator[Hit]:
@@ -201,12 +234,8 @@ def check_text_absent(check: dict, ctx: Context) -> Iterator[Hit]:
         if match:
             found = match.group(0)
             if check.get("redact", False):
-                # The match may be a credential: reports leave the file's access boundary. A prefix
-                # is shown only when it is a small part of the match.
-                shown = found[:4] if len(found) >= 12 else ""
                 # Hashed as if unredacted: the hashed line text already holds the match anyway.
-                yield (number, f"{shown + '***'!r} ({len(found)} characters)",
-                       line_anchor(ctx.doc.lines, number, repr(found)))
+                yield number, redact(found), line_anchor(ctx.doc.lines, number, repr(found))
             else:
                 # repr(): an invisible match (a zero-width space, a tab) shows as an escape.
                 yield number, repr(found)
@@ -302,13 +331,16 @@ def check_name_matches_dir(check: dict, ctx: Context) -> Iterator[Hit]:
     if check.get("coerce") == "strip-nfkc":
         directory = unicodedata.normalize("NFKC", directory)  # validator.py#L61 does too
     if value != directory:
-        yield ctx.doc.line_of((check.get("field", "name"),)), f"'{value}' vs directory '{directory}'"
+        line = ctx.doc.line_of((check.get("field", "name"),))
+        yield (line, f"{redact(value)} vs directory '{directory}'",
+               line_anchor(ctx.doc.lines, line, f"'{value}' vs directory '{directory}'"))
 
 
 def check_field_pattern(check: dict, ctx: Context) -> Iterator[Hit]:
     present, value = _field(check, ctx)
     if present and isinstance(value, str) and not re.search(check["pattern"], value):
-        yield ctx.doc.line_of((check["field"],)), repr(value)
+        line = ctx.doc.line_of((check["field"],))
+        yield line, redact(value), line_anchor(ctx.doc.lines, line, repr(value))
 
 
 def check_field_max_length(check: dict, ctx: Context) -> Iterator[Hit]:
@@ -351,7 +383,8 @@ def check_field_true(check: dict, ctx: Context) -> Iterator[Hit]:
 
 def check_duplicate_keys(check: dict, ctx: Context) -> Iterator[Hit]:
     for path, line in ctx.doc.duplicate_keys:
-        yield line, f"'{'.'.join(map(str, path))}' repeated"
+        key = ".".join(map(str, path))
+        yield line, f"{redact(key)} repeated", line_anchor(ctx.doc.lines, line, f"'{key}' repeated")
 
 
 # [text](target) or ![alt](target): a <...> target may hold spaces, a bare one balanced
@@ -404,8 +437,8 @@ def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
 def check_schema(check: dict, ctx: Context) -> Iterator[Hit]:
     if ctx.doc.error:
         return  # nothing to validate; the parse error is reported once per file
-    for _, line, detail in _schema_errors(ctx.validators[id(check)], ctx.doc, frozenset()):
-        yield line, detail
+    for _, line, detail, anchor in _schema_errors(ctx.validators[id(check)], ctx.doc, frozenset()):
+        yield line, detail, anchor
 
 
 CHECKS: dict[str, Callable[[dict, Context], Iterator[Hit]]] = {
@@ -461,11 +494,11 @@ def _reports(owner: Owner, doc: Document) -> bool:
 def _unchecked(docs: dict[str, Document], owners: list[Owner]) -> Iterator[tuple[Document, list[str]]]:
     """(document, owners whose checks need its mapping) for each parse error no selected rule
     reports. One error seen under two scalar modes is reported once."""
-    by_error: dict[tuple[str, int], list[Owner]] = {}
+    by_error: dict[tuple[tuple[str, int], str | None], list[Owner]] = {}
     for owner in owners:
         doc = docs[owner[3]]
         if doc.error is not None:
-            by_error.setdefault(doc.error, []).append(owner)
+            by_error.setdefault((doc.error, doc.error_text), []).append(owner)
     for group in by_error.values():
         doc = docs[group[0][3]]
         lost = [owner[0] for owner in group if _needs_mapping(owner)]
@@ -500,8 +533,11 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
             continue
         docs = {parser: parse_bytes(data, parser) for parser in {owner[3] for owner in owners}}
         for doc, lost in _unchecked(docs, owners):
-            findings.append(Finding.make(FRONTMATTER_UNCHECKED, rel, doc.error[1], doc.lines,
-                                         f"{doc.error[0]} ({', '.join(lost)})"))
+            (message, line), hosts = doc.error, ", ".join(lost)
+            text = doc.error_text or message
+            findings.append(Finding.make(FRONTMATTER_UNCHECKED, rel, line, doc.lines,
+                                         f"{message} ({hosts})",
+                                         line_anchor(doc.lines, line, f"{text} ({hosts})")))
         for host, rules, _, parser in owners:
             doc = docs[parser]
             # A profile that reports a missing frontmatter does not also report each missing key.
@@ -510,8 +546,9 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
                     and (doc.present or not reports_absent)):
                 validator, by_id = validators[(host, kind)]
                 allowed = config.allowed_keys.get(kind, frozenset())
-                for err, line, detail in _schema_errors(validator, doc, allowed):
-                    findings.append(Finding.make(by_id[_x_rule(err)], rel, line, doc.lines, detail))
+                for err, line, detail, anchor in _schema_errors(validator, doc, allowed):
+                    findings.append(Finding.make(by_id[_x_rule(err)], rel, line, doc.lines, detail,
+                                                 anchor))
             findings.extend(_run_checks(rules, Context(rel, doc, root, above, len(data), checks),
                                         reported))
     return sorted(findings, key=Finding.sort_key)

@@ -43,6 +43,9 @@ class Document:
     present: bool = False  # line 1 is '---' (after an optional UTF-8 BOM)
     unclosed: bool = False  # present, but no closing '---'
     body_line: int = 1  # first line after the frontmatter (1 when there is none)
+    # The parser's own message when `error` shows another: it may quote the file, so it is
+    # hashed into fingerprints, as before it was hidden, but never shown.
+    error_text: str | None = None
 
     def line_of(self, path: tuple) -> int:
         """Line of the key at `path`, else of its nearest parent key, else line 1 (the '---')."""
@@ -152,11 +155,13 @@ class _Bounded:
 
     def construct_object(self, node, deep=False):
         # Valid YAML can still fail to build (2024-02-31 as a date): report it with its mark.
+        # PyYAML raises a LookupError or an AttributeError for some tagged values (!!bool x,
+        # !!int 0x, !!timestamp x).
         try:
             return super().construct_object(node, deep)
         except yaml.YAMLError:
             raise
-        except (ValueError, OverflowError) as exc:
+        except (ValueError, OverflowError, LookupError, AttributeError) as exc:
             raise yaml.constructor.ConstructorError(None, None, str(exc), node.start_mark) from exc
 
 
@@ -214,15 +219,65 @@ def _file_line(block: str, index: int) -> int:
     return block.count("\n", 0, index) + 2
 
 
-def _error_line(exc: Exception, block: str) -> int:
+def _error_at(exc: Exception, block: str) -> tuple[int, int | None]:
+    """The file line and 1-based column of a parse error; no column when it has no mark."""
     if isinstance(exc, Unwalkable):
-        return exc.line
+        return exc.line, None
     mark = getattr(exc, "problem_mark", None) or getattr(exc, "context_mark", None)
-    if mark is not None:
-        return _file_line(block, mark.index)
-    if isinstance(exc, yaml.reader.ReaderError):
-        return _file_line(block, exc.position)
-    return 1
+    index = mark.index if mark is not None else getattr(exc, "position", None)
+    if index is None:
+        return 1, None
+    return _file_line(block, index), index - block.rfind("\n", 0, index)
+
+
+# The parse errors a finding quotes: each PyYAML and Python message that holds no text of the
+# file but one character (%c), a token (%t) or node (%n) kind, a number (%d) or a character
+# code (%x), and the ones this module raises. Any other message may quote the file, an alias,
+# a tag or a value, in full or cut short, so a finding shows only where the error is.
+_SLOTS = {"%c": r"""(?:'[^'\\]'|"'"|'\\(?:[\\tnr]|x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8})')""",
+          "%t": "(?:" + "|".join(re.escape(repr(t.id)) for t in yaml.tokens.Token.__subclasses__())
+                + ")",
+          "%n": "(?:scalar|sequence|mapping)", "%d": "[0-9]+", "%x": "[0-9a-f]{4,}"}
+_SAFE_ERRORS = [
+    "could not find expected ':'", "sequence entries are not allowed here",
+    "mapping keys are not allowed here", "mapping values are not allowed here",
+    "found character %c that cannot start any token", "found unknown escape character %c",
+    "expected alphabetic or numeric character, but found %c",
+    "expected a digit or '.', but found %c", "expected a digit or ' ', but found %c",
+    "expected a digit, but found %c", "expected ' ', but found %c", "expected '>', but found %c",
+    "expected a comment or a line break, but found %c", "expected '!', but found %c",
+    "expected chomping or indentation indicators, but found %c", "expected URI, but found %c",
+    "expected indentation indicator in the range 1-9, but found 0",
+    "expected escape sequence of %d hexadecimal numbers, but found %c",
+    "expected URI escape sequence of 2 hexadecimal numbers, but found %c",
+    "found unexpected end of stream", "found unexpected document separator",
+    "found duplicate YAML directive", "found incompatible YAML document (version 1.* is required)",
+    "expected '<document start>', but found %t", "expected the node content, but found %t",
+    "expected <block end>, but found %t", "expected ',' or ']', but got %t",
+    "expected ',' or '}', but got %t", "but found another document", "second occurrence",
+    "expected a %n node, but found %n", "found unhashable key",
+    "found unconstructable recursive node",
+    "expected a mapping for merging, but found %n",
+    "expected a mapping or list of mappings for merging, but found %n",
+    "unacceptable character #x%x: special characters are not allowed\n"
+    '  in "<unicode string>", position %d',
+    f"nesting deeper than {MAX_DEPTH} levels", "strictyaml does not allow an alias",
+    "strictyaml does not allow an anchor", "strictyaml does not allow a tag",
+    "strictyaml does not allow flow style ({...} or [...])",
+]
+_SAFE_ERROR = re.compile("|".join(
+    "".join(_SLOTS.get(part, re.escape(part)) for part in re.split("(%[ctndx])", shape))
+    for shape in _SAFE_ERRORS))
+
+
+def _shown_error(exc: Exception, block: str) -> tuple[str, int, str]:
+    """(the message a finding shows, file line, the parser's own message)."""
+    problem = getattr(exc, "problem", None) or str(exc)
+    line, column = _error_at(exc, block)
+    if isinstance(exc, Unwalkable) or _SAFE_ERROR.fullmatch(problem):
+        return problem, line, problem
+    at = f"line {line}, column {column}" if column is not None else f"line {line}"
+    return f"YAML error at {at}", line, problem
 
 
 def parse_bytes(data: bytes, parser: str = "pyyaml") -> Document:
@@ -255,8 +310,8 @@ def parse(text: str, parser: str = "pyyaml") -> Document:
     try:
         data, lines_of_keys, repeats = _load(block, parser)
     except (yaml.YAMLError, Unwalkable) as exc:
-        problem = getattr(exc, "problem", None) or str(exc)
-        return Document(lines, {}, error=(problem, _error_line(exc, block)), present=True,
+        shown, line, problem = _shown_error(exc, block)
+        return Document(lines, {}, error=(shown, line), error_text=problem, present=True,
                         body_line=body_line)
     if data is None:
         data = {}
