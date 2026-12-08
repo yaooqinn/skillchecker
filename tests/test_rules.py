@@ -284,8 +284,9 @@ def _link_findings(findings) -> list[tuple[str, str, str]]:
 
 
 def _dir_link(target: Path | str, link: Path) -> None:
-    """A link to a directory: a junction on Windows, where a symlink needs a privilege."""
-    if os.name == "nt":
+    """A link to a directory. On Windows, where a symlink needs a privilege, a junction when the
+    target is absolute, as a junction's must be."""
+    if os.name == "nt" and os.path.isabs(target):
         import _winapi
         _winapi.CreateJunction(str(target), str(link))
     else:
