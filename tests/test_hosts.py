@@ -1046,6 +1046,39 @@ def test_vscode_checks_the_github_toolsets_array_and_permissions_map(tree):
                    for line in (4, 5)]
 
 
+def test_vscode_checks_each_agent_mcp_server(tree):
+    root = tree({".github/agents/a.agent.md": vsc_agent(
+        "description: Reviews.", "mcp-servers:",
+        "  local: {type: local, command: npx, args: [server], tools: ['*'], env: {KEY: v}, timeout: 30}",
+        "  remote: {type: http, url: 'https://example.com/mcp', tools: [a], headers: {X-Key: v}}",
+        "  bare: npx server",
+        "  kind: {type: remote, command: x, tools: [a]}",
+        "  tools: {command: x, tools: '*'}",
+        "  tool: {command: x, tools: [1]}",
+        "  url: {type: http, url: 'ws://example.com/mcp', tools: [a]}",
+        "  timeout: {command: x, tools: [a], timeout: 0}",
+        "  command: {command: [x], args: x, tools: [a]}",
+        "  env: {command: x, tools: [a], env: {A: 1}, headers: []}")})
+    got = sorted((f.id, f.line) for f in run(root, ["vscode"]))
+    assert got == [("host.vscode.agent-mcp-server", line)
+                   for line in (6, 7, 8, 9, 10, 11, 12, 12, 13, 13)]
+
+
+def test_vscode_checks_the_action_arrays_of_agent_hooks(tree):
+    root = tree({".github/agents/a.agent.md": vsc_agent(
+        "description: Formats.", "hooks:", "  PostToolUse:",
+        "    - {type: command, command: ./format.sh, timeoutSec: 10}",
+        "    - {type: http, url: 'https://example.com/hook', timeout: 2.5}",
+        "    - {matcher: Edit, hooks: [{type: command, command: ./format.sh}]}",
+        "    - ./format.sh",
+        "    - {command: ./format.sh, timeoutSec: 0}",
+        "    - {command: ./format.sh, timeout: -1}",
+        "    - {type: http, url: 'ftp://example.com/hook'}",
+        "  sessionStart: {type: command, command: ./start.sh}")})
+    got = sorted((f.id, f.line) for f in run(root, ["vscode"]))
+    assert got == [("host.vscode.agent-hook", line) for line in (8, 9, 10, 11, 12)]
+
+
 def test_vscode_warns_that_infer_is_deprecated(tree):
     root = tree({".github/agents/a.agent.md": vsc_agent("description: Reviews.", "infer: false")})
     got = [(f.id, f.line, f.severity.value) for f in run(root, ["vscode"])]

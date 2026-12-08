@@ -77,6 +77,13 @@ All notable changes to this project are listed here. The format follows
   lint root, a `--config` one included, the file must be inside the root and not reached
   through a link, which is decided before the file is looked up. A `#` anchor and any text may
   follow. A source such as `TODO` loaded before; it now stops the run with exit code 2 (#6).
+- The `vscode` host checks inside an agent's `mcp-servers` and `hooks`
+  (`host.vscode.agent-mcp-server`, `host.vscode.agent-hook`, warnings). Each server is an
+  object whose `type` is `local`, `stdio`, `http` or `sse`, whose `command` is a string, whose
+  `args` and `tools` are arrays of strings, whose `env` and `headers` map names to strings,
+  whose `url` is HTTP or HTTPS and whose `timeout` is a positive integer. Each hook event is an
+  array of action objects, whose `timeout` and `timeoutSec` are positive numbers and whose
+  `url` is HTTP or HTTPS.
 - `eval trigger`'s accounting no longer lists the model names the replies returned (`models`,
   and the text line `returned models ...`). The server chooses that string, so it could carry
   any text, a skill's included, into a report meant for upload. The accounting now counts, as
