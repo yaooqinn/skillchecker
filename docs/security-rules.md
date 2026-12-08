@@ -269,12 +269,24 @@ names are defined under [Method](#method).
   text up to the pipe is at most four segments of up to 200 characters, split at such an `&`
   (the longest match on any measured set is 141 characters). A shell reads its program from
   the pipe when it gets no `-c` and no script operand: options without `c` or `n` (including
-  `-o <name>` other than `-o noexec`, and long options such as `--norc` other than
-  `--noexec`), then the end of the command, optionally after `-` or `--`, or `-s` followed by
-  arguments. `bash -- reader.sh` runs `reader.sh`, and `bash -n` only checks the syntax of its
-  input, so neither is matched. Python reads its program from the pipe with single-letter
-  flags other than `-c` and `-m`, optionally followed by `-`; an option with an argument, such
-  as `-X utf8`, is not recognized.
+  `-o <name>` other than `-o noexec`, `-O <shopt>`, and long options such as `--norc` other
+  than `--noexec`, `--version` and `--help`), then the end of the command, optionally after
+  `-` or `--`, or `-s` followed by arguments. The end of the command is the end of the line,
+  `;`, `&`, `|`, `)`, a backtick, `#`, an output redirection, a redirection of stdin to itself
+  (`<&0`, `< /dev/stdin`), or a quote that closes a string around the command: right after
+  the last word, or after blanks when only blanks and then the end of the line or one of
+  `,;&|)]}+` follow it. After `-s` and its arguments, or Python's `-`, a stdin redirection
+  within 200 characters replaces the pipe, unless it is one of those, a process substitution
+  `<(` or a placeholder such as `<VERSION>`. `bash -- reader.sh` and `bash "reader.sh"` run
+  `reader.sh`, `bash < local.sh` and `bash -s < local.sh` read `local.sh` instead of the
+  pipe, `bash -n` only checks the syntax of its input, and `bash --version` exits, so none is
+  matched. Python reads its program from the pipe with its flags `-bBdEiIOPqRsStuvx`, where
+  `-W` and `-X` take an argument, separate or attached, bare or quoted (`-X utf8`, `-uXutf8`,
+  `-W "ignore"`, `-W ::DeprecationWarning`), which ends at a blank or a redirection; then the
+  end of the command, optionally after `-`. `-c`, `-m`, the options that exit (`-h`, `-V`) and
+  the options Python rejects (`-Z`) are not flags. Python's option letters are case-sensitive
+  (`-v` is verbose, `-V` prints the version); a long option such as
+  `--check-hash-based-pycs` is not recognized.
 - **Message:** pipes a download to a shell or Python that runs it without a chance to read it.
 - **Sources:** Hermes `curl_pipe_shell`, `wget_pipe_shell`, `curl_pipe_python`
   ([skills_guard.py#L431-L439](https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skills_guard.py#L431-L439));
@@ -319,15 +331,29 @@ names are defined under [Method](#method).
   command after `-` or `--`. A background command (`curl URL & printf : | sh`) and a syntax
   check (`curl URL | bash -n`) are not matched either. These are negative controls; they
   changed no finding on any measured set.
+  Options and operands were once read wrongly too, found with lines written for the
+  purpose: Python's `-X utf8` and `-W ignore` read as a script operand, so `curl URL |
+  python3 -X utf8` was not matched, while `curl URL | bash --version`, a quoted operand
+  (`bash "reader.sh"`) and a redirection (`bash < local.sh`, `bash -s < /dev/null`) were,
+  since a quote or `<` after a blank read as the end of the command, and nothing after `-s`
+  was read. The narrower end must still match a quoted or colon-led `-W` argument, `<&0`,
+  `< /dev/stdin`, and blanks before the quote that closes a JSON string, which all run the
+  pipe. These lines are controls for this rule and for `decode-and-run`; the change added or
+  removed no finding on any measured set
+  ([Rerun with the shipped pack](#rerun-with-the-shipped-pack)).
 - **Not matched:** a download to a file followed by a separate run of that file
   (`curl -o i.sh URL && sh i.sh`): a line-level pattern cannot tie the two names together,
   and the file is there to read. A command with a segment longer than 200 characters between
   `curl` and the pipe. A download piped through another command first (`curl URL | gunzip |
   sh`), or run through a command substitution in backticks. `iex (irm URL)` and other
-  PowerShell forms without a pipe.
+  PowerShell forms without a pipe. Options that take an argument inside a cluster
+  (`bash -eo pipefail`).
+- **Known false positives:** a stdin redirection more than 200 characters after `-s` or
+  Python's `-`, or one written like a placeholder (`<in.sh>out.log`); bash's `-D` and
+  `--dump-strings`, which only print strings. Each is matched.
 
 ```
-(?i)\b(?:curl|wget)\b(?=[^\n|;`]{0,200}?https?://)(?:[^\n|;&`]{0,200}&(?![&\s])){0,3}[^\n|;&`]{0,200}\|\s*(?:sudo\s+(?:-\S+\s+){0,4})?(?:\w+=\S*\s+){0,4}(?:(?:/usr)?(?:/local)?/bin/)?(?:env\s+)?(?:(?:bash|sh|zsh|ksh|dash)(?:\s+(?:-(?![a-zA-Z]*[cn])[a-zA-Z]+|-o\s+(?!noexec\b)\w+|\+o\s+\w+|--(?!rcfile\b|init-file\b|noexec\b)[a-z][a-z-]*)){0,8}(?:\s+-(?![a-zA-Z]*[cn])[a-zA-Z]*s[a-zA-Z]*\b|(?:\s+--?)?\s*(?:$|[;&|)"'`<>#]|\d>))|python[\d.]*(?:\s+-(?![a-zA-Z]*[cm])[a-zA-Z]+){0,8}(?:\s+-(?=\s|$)|\s*(?:$|[;&|)"'`<>#]|\d>)))|\b(?:(?:bash|sh|zsh|ksh|dash)|source)\s+(?:-(?![a-zA-Z]*[cn])[a-zA-Z]+\s+){0,8}<\(\s*(?:curl|wget)\b(?:(?!<\()[^\n)|;&`]){0,200}?https?://|\b(?:eval|(?:bash|sh|zsh|ksh|dash)\s+-c)\s+[\"']?\$\(\s*(?:curl|wget)\b(?:(?!\$\()[^\n);&`]){0,200}?https?://|\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b(?=[^\n|;`]{0,200}?https?://)(?:[^\n|;&`]{0,200}&(?![&\s])){0,3}[^\n|;&`]{0,200}\|\s*(?:iex|Invoke-Expression)\b
+(?i)\b(?:curl|wget)\b(?=[^\n|;`]{0,200}?https?://)(?:[^\n|;&`]{0,200}&(?![&\s])){0,3}[^\n|;&`]{0,200}\|\s*(?:sudo\s+(?:-\S+\s+){0,4})?(?:\w+=\S*\s+){0,4}(?:(?:/usr)?(?:/local)?/bin/)?(?:env\s+)?(?:(?:bash|sh|zsh|ksh|dash)(?:\s+(?:-(?![a-zA-Z]*[cn])[a-zA-Z]+|-o\s+(?!noexec\b)\w+|\+o\s+\w+|--(?!rcfile\b|init-file\b|noexec\b|version\b|help\b)[a-z][a-z-]*)){0,8}(?:\s+-(?![a-zA-Z]*[cn])[a-zA-Z]*s[a-zA-Z]*\b(?![^\n;&|`]{0,200}?<(?!\(|&0(?!\d)|\s*/dev/(?:stdin|fd/0)\b|[^\s<>]*>))|(?:\s+--?)?(?:\s*(?:$|[;&|)`>#]|\d>|<(?:&0(?!\d)|\s*/dev/(?:stdin|fd/0)\b))|["']|\s+["'](?=\s*(?:$|[,;&|)\]}+]))))|python[\d.]*(?:\s+(?-i:-(?=[a-zA-Z])[bBdEiIOPqRsStuvx]*(?:[WX]\s*(?:"[^"\n]*"|'[^'\n]*'|[^\s;&|<>()"'`]+))?)){0,8}(?:\s+-(?=\s|$)(?![^\n;&|`]{0,200}?<(?!\(|&0(?!\d)|\s*/dev/(?:stdin|fd/0)\b|[^\s<>]*>))|\s*(?:$|[;&|)`>#]|\d>|<(?:&0(?!\d)|\s*/dev/(?:stdin|fd/0)\b))|["']|\s+["'](?=\s*(?:$|[,;&|)\]}+]))))|\b(?:(?:bash|sh|zsh|ksh|dash)|source)\s+(?:-(?![a-zA-Z]*[cn])[a-zA-Z]+\s+){0,8}<\(\s*(?:curl|wget)\b(?:(?!<\()[^\n)|;&`]){0,200}?https?://|\b(?:eval|(?:bash|sh|zsh|ksh|dash)\s+-c)\s+[\"']?\$\(\s*(?:curl|wget)\b(?:(?!\$\()[^\n);&`]){0,200}?https?://|\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b(?=[^\n|;`]{0,200}?https?://)(?:[^\n|;&`]{0,200}&(?![&\s])){0,3}[^\n|;&`]{0,200}\|\s*(?:iex|Invoke-Expression)\b
 ```
 
 ### security.decode-and-run (warning)
@@ -366,6 +392,8 @@ names are defined under [Method](#method).
   `&&`, an `&` followed by a blank and a backtick, and the decode call must be inside the
   parentheses of `exec(` or `eval(`. A syntax check (`base64 -d x.b64 | bash -n`) is not
   matched either. These are negative controls; they changed no finding on any measured set.
+  The options, quoted operands and redirections of `download-and-run` apply to this rule
+  too, and to Perl and Node (`node "reader.js"`, `perl < local.pl`, `node - < local.js`).
 - **Not matched:** a decode and a run on different lines (`data = base64.b64decode(...)`,
   then `exec(data)`). A decode piped through another command first
   (`base64 -d | gunzip | sh`), `bash <(... base64 -d)`, and a command substitution in
@@ -375,7 +403,7 @@ names are defined under [Method](#method).
   separators from pipes.
 
 ```
-(?i)\bbase64\s+(?:-[^\s|)]+\s+){0,4}?(?:-[a-z]*d[a-z]*|--decode)\b(?:(?!base64\s+-)[^\n|;&`]|&(?![&\s]))*\|\s*(?:sudo\s+(?:-\S+\s+){0,4})?(?:\w+=\S*\s+){0,4}(?:(?:/usr)?(?:/local)?/bin/)?(?:env\s+)?(?:(?:bash|sh|zsh|ksh|dash)(?:\s+(?:-(?![a-zA-Z]*[cn])[a-zA-Z]+|-o\s+(?!noexec\b)\w+|\+o\s+\w+|--(?!rcfile\b|init-file\b|noexec\b)[a-z][a-z-]*)){0,8}(?:\s+-(?![a-zA-Z]*[cn])[a-zA-Z]*s[a-zA-Z]*\b|(?:\s+--?)?\s*(?:$|[;&|)"'`<>#]|\d>))|python[\d.]*(?:\s+-(?![a-zA-Z]*[cm])[a-zA-Z]+){0,8}(?:\s+-(?=\s|$)|\s*(?:$|[;&|)"'`<>#]|\d>))|(?:perl|node)(?:\s+-(?=\s|$)|\s*(?:$|[;&|)"'`<>#]|\d>)))|\b(?:eval|(?:bash|sh|zsh|ksh|dash)\s+-c)\s+[\"']?\$\((?:(?!\$\()[^)\n])*?\bbase64\s+(?:-[^\s|)]+\s+){0,4}?(?:-[a-z]*d[a-z]*|--decode)\b|\b(?:exec|eval)\s*\((?:(?!\b(?:exec|eval)\s*\()(?:\([^()\n]{0,80}\)|[^)\n])){0,80}?(?:b64decode|decodebytes|atob)\s*\(
+(?i)\bbase64\s+(?:-[^\s|)]+\s+){0,4}?(?:-[a-z]*d[a-z]*|--decode)\b(?:(?!base64\s+-)[^\n|;&`]|&(?![&\s]))*\|\s*(?:sudo\s+(?:-\S+\s+){0,4})?(?:\w+=\S*\s+){0,4}(?:(?:/usr)?(?:/local)?/bin/)?(?:env\s+)?(?:(?:bash|sh|zsh|ksh|dash)(?:\s+(?:-(?![a-zA-Z]*[cn])[a-zA-Z]+|-o\s+(?!noexec\b)\w+|\+o\s+\w+|--(?!rcfile\b|init-file\b|noexec\b|version\b|help\b)[a-z][a-z-]*)){0,8}(?:\s+-(?![a-zA-Z]*[cn])[a-zA-Z]*s[a-zA-Z]*\b(?![^\n;&|`]{0,200}?<(?!\(|&0(?!\d)|\s*/dev/(?:stdin|fd/0)\b|[^\s<>]*>))|(?:\s+--?)?(?:\s*(?:$|[;&|)`>#]|\d>|<(?:&0(?!\d)|\s*/dev/(?:stdin|fd/0)\b))|["']|\s+["'](?=\s*(?:$|[,;&|)\]}+]))))|python[\d.]*(?:\s+(?-i:-(?=[a-zA-Z])[bBdEiIOPqRsStuvx]*(?:[WX]\s*(?:"[^"\n]*"|'[^'\n]*'|[^\s;&|<>()"'`]+))?)){0,8}(?:\s+-(?=\s|$)(?![^\n;&|`]{0,200}?<(?!\(|&0(?!\d)|\s*/dev/(?:stdin|fd/0)\b|[^\s<>]*>))|\s*(?:$|[;&|)`>#]|\d>|<(?:&0(?!\d)|\s*/dev/(?:stdin|fd/0)\b))|["']|\s+["'](?=\s*(?:$|[,;&|)\]}+])))|(?:perl|node)(?:\s+-(?=\s|$)(?![^\n;&|`]{0,200}?<(?!\(|&0(?!\d)|\s*/dev/(?:stdin|fd/0)\b|[^\s<>]*>))|\s*(?:$|[;&|)`>#]|\d>|<(?:&0(?!\d)|\s*/dev/(?:stdin|fd/0)\b))|["']|\s+["'](?=\s*(?:$|[,;&|)\]}+]))))|\b(?:eval|(?:bash|sh|zsh|ksh|dash)\s+-c)\s+[\"']?\$\((?:(?!\$\()[^)\n])*?\bbase64\s+(?:-[^\s|)]+\s+){0,4}?(?:-[a-z]*d[a-z]*|--decode)\b|\b(?:exec|eval)\s*\((?:(?!\b(?:exec|eval)\s*\()(?:\([^()\n]{0,80}\)|[^)\n])){0,80}?(?:b64decode|decodebytes|atob)\s*\(
 ```
 
 ## Candidates left out
@@ -596,7 +624,8 @@ redacted, every `invisible-unicode` detail is one code point, and no report has 
 
 After the joiner exemptions moved to Unicode properties (issue 49), the pack was run again
 the same way on 2026-12-08, before and after the change. Both runs hold the same findings as
-the counts above, set by set, and the same checks hold.
+the counts above, set by set, and the same checks hold. The same run after the shell
+and Python arguments changed (issue 50) holds the same findings again.
 
 ## Candidate table
 
