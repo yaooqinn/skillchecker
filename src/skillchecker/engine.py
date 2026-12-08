@@ -1,4 +1,5 @@
 """Walk the tree, classify files by kind and run the data-defined rules on each file."""
+import hashlib
 import json
 import os
 import posixpath
@@ -13,7 +14,7 @@ from urllib.parse import unquote
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker, ValidationError
 
-from .files import discover, file_state, inside, read
+from .files import discover, exists_inside, file_state, inside, read
 from .frontmatter import Document, parse_bytes
 from .model import Finding, HostProfile, KindGlobs, RepoConfig, Rule, Severity, line_anchor
 
@@ -32,6 +33,12 @@ NOT_CHECKED = Rule(
     source="https://github.com/yaooqinn/skillchecker#files-it-checks (only regular files inside "
            "the lint root are read)",
     message="not checked", check=None)
+
+LINK_OUTSIDE_ROOT = Rule(
+    id="repo.link-outside-root", host="repo", severity=Severity.INFO,
+    source="https://github.com/yaooqinn/skillchecker#add-a-repository-rule (links-exist checks "
+           "only links inside the lint root)",
+    message="link leaves the lint root and is not checked", check=None)
 
 FORMATS = FormatChecker()
 
@@ -134,6 +141,7 @@ class Context:
     path: str
     doc: Document
     root: Path
+    real_root: str  # os.path.realpath(root), found once per lint run
     above: tuple[str, ...]  # prefixes(root)
     size: int  # bytes in the file
     # The validator of each `schema` check, by id() of the check: built once per lint run,
@@ -797,20 +805,38 @@ def _links(paragraph: list[tuple[int, str]]) -> Iterator[tuple[int, str]]:
 
 
 def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
-    """Relative markdown link targets in the body, outside code, must exist on disk."""
-    base = (ctx.root / ctx.path).parent
+    """Relative markdown link targets in the body, outside code, must exist on disk. A target
+    that leaves the lint root is not looked up: it gets one LINK_OUTSIDE_ROOT finding."""
+    folder = PurePosixPath(ctx.path).parent.parts
+    links: dict[int, int] = {}  # line number -> links read on it so far
+    digests: dict[int, str] = {}  # line number -> the digest of its text, hashed once
     for paragraph in _paragraphs(ctx.doc):
         for number, target in _links(paragraph):
+            links[number] = links.get(number, 0) + 1
             href = _ESCAPE.sub(r"\1", target)
-            if href.startswith(("#", "/")) or _SCHEME.match(href):
-                continue  # an anchor, an absolute path or a URL: not a relative file link
+            if href.startswith("#") or _SCHEME.match(href):
+                continue  # an anchor or a URL: not a file link
             path = unquote(href.split("#", 1)[0].split("?", 1)[0])
-            if PurePosixPath(path).anchor or PureWindowsPath(path).anchor:
-                # '%2F...' decodes to a rooted path, not checked either. Rooted by the rules of
-                # either OS ('\x', 'c:x'), so every machine gives the same findings. Not
-                # os.path.isabs: on Windows, Python 3.13 and later count '/x' as relative.
+            if not path:
                 continue
-            if path and not (base / path).exists():
+            # Rooted by the rules of either OS ('/x', '\x', 'c:x'), even once decoded, so every
+            # machine gives the same findings. Not os.path.isabs: on Windows, Python 3.13 and
+            # later count '/x' as relative.
+            rooted = PurePosixPath(path).anchor or PureWindowsPath(path).anchor
+            # From the root, through the file's own folder: a link in the root on the way to
+            # it is resolved as the OS resolves it, so '..' goes to the parent of its target.
+            found = None if rooted else exists_inside(ctx.real_root, [*folder, *path.split("/")])
+            if found is None:
+                if number not in digests:
+                    text = ctx.doc.lines[number - 1].strip()
+                    digests[number] = hashlib.sha256(
+                        text.encode("utf-8", "surrogateescape")).hexdigest()
+                # The path only: a query or a fragment may hold a credential. The anchor is
+                # the line and the link's place on it, so each link is one finding.
+                shown = re.split("[?#]", target, maxsplit=1)[0]
+                yield Finding.make(LINK_OUTSIDE_ROOT, ctx.path, number, ctx.doc.lines,
+                                   f"'{shown}'", f"{digests[number]}\0{links[number]}")
+            elif not found:
                 yield number, f"'{target}'"
 
 
@@ -905,7 +931,7 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
               for rules in [*(kp.rules for p in selected for kp in p.kinds.values()),
                             *config.rules.values()]
               for r in rules if r.check and r.check["type"] == "schema"}
-    above = prefixes(root)
+    above, real_root = prefixes(root), os.path.realpath(root)
     plugins: dict[str, PluginSkills] = {}
     claude_plugins = Plugins(root)
     files, problems = discover(root, lambda rel: kind_of(rel, above, config.kinds, claude_plugins))
@@ -943,6 +969,7 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
                 for err, line, detail, anchor in _schema_errors(validator, doc, allowed):
                     findings.append(Finding.make(by_id[_x_rule(err)], rel, line, doc.lines, detail,
                                                  anchor))
-            ctx = Context(rel, doc, root, above, len(data), checks, contributions, plugins)
+            ctx = Context(rel, doc, root, real_root, above, len(data), checks, contributions,
+                          plugins)
             findings.extend(_run_checks(rules, ctx, reported))
     return sorted(findings, key=Finding.sort_key)
