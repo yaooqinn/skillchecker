@@ -26,7 +26,8 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=7"]
+# strictyaml: tests check the `strictyaml` parser mode against strictyaml itself.
+test = ["pytest>=7", "strictyaml==1.7.3"]
 
 [project.scripts]
 skillchecker = "skillchecker.cli:main"

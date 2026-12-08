@@ -63,6 +63,10 @@ All notable changes to this project are listed here. The format follows
   escapes a character, a title that escapes its delimiter, a code span that continues onto the
   next line of its paragraph, and a fenced block in a block quote or a list item. It missed
   such links, and reported links inside such code (#5).
+- The `strictyaml` parser mode, and so the `spec` profile, rejects sibling mappings indented
+  differently, as strictyaml 1.7.3 does (`InconsistentIndentationDisallowed`): the values of one
+  mapping that are mappings must start in the same column. Tests check it against strictyaml
+  itself, now a test dependency (#12).
 - `eval trigger` refuses an arm root reached through a symlink to the trusted root itself, such
   as an alias of the checkout outside it; only links below the trusted root, or leading below
   it, were refused.

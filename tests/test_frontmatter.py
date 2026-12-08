@@ -1,4 +1,5 @@
 import pytest
+import strictyaml
 
 from skillchecker.frontmatter import parse, parse_bytes
 
@@ -151,3 +152,34 @@ def test_a_key_that_builds_into_a_list_map_or_set_is_a_parse_error():
     for tag in ("!!seq", "!!map", "!!set"):
         doc = parse(f"---\nname: a\n{tag} abc: value\n---\n")
         assert (doc.frontmatter, doc.error) == ({}, ("found unhashable key", 3)), tag
+
+
+# --- strictyaml mode, checked against strictyaml 1.7.3 itself --------------------------------
+
+def strict_parse(block: str):
+    return parse(f"---\n{block}\n---\n", "strictyaml")
+
+
+@pytest.mark.parametrize("block, line", [
+    ("a:\n  x: y\nb:\n    x: y", 5),
+    ("a:\n  p:\n    x: y\n  q:\n      x: y", 6),
+    ("a:\n  - k:\n      x: y\n    j:\n        x: y", 6),  # a mapping in a sequence
+    ("a:\nb:\n    x: y\nc:\n  x: y", 6),  # the first mapping sets the column; '' is no mapping
+])
+def test_strictyaml_rejects_sibling_mappings_indented_differently(block, line):
+    with pytest.raises(strictyaml.exceptions.InconsistentIndentationDisallowed):
+        strictyaml.load(block)
+    assert parse(f"---\n{block}\n---\n").error is None
+    doc = strict_parse(block)
+    assert (doc.frontmatter, doc.error) == (
+        {}, ("strictyaml does not allow sibling mappings indented differently", line))
+
+
+@pytest.mark.parametrize("block", [
+    "a:\n  - x\nb:\n    - y",  # sequences are not compared
+    "a:\n  x: y\nc: z\nb:\n  x: y",  # nor are scalars
+    "a:\n  x: y\nc:\n  d:\n      x: y",  # only the values of one mapping are compared
+])
+def test_strictyaml_compares_only_the_mapping_values_of_one_mapping(block):
+    doc = strict_parse(block)
+    assert doc.error is None and doc.frontmatter == strictyaml.load(block).data

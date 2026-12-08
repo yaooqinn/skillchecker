@@ -3,7 +3,8 @@
 host: spec
 title: Agent Skills specification, agentskills/agentskills@83021e2
 # The reference parser loads frontmatter with schema-less strictyaml: every scalar is a string,
-# and flow style, anchors, aliases and tags are errors. skills-ref/src/skills_ref/parser.py#L52-L56
+# and flow style, anchors, aliases, tags and sibling mappings indented differently are errors.
+# skills-ref/src/skills_ref/parser.py#L52-L56
 yaml: strictyaml
 kinds:
   skill:
@@ -12,7 +13,7 @@ kinds:
       - id: spec.frontmatter-yaml
         severity: error
         message: frontmatter is not a closed YAML mapping
-        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L20 (SKILL.md must contain YAML frontmatter); https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/parser.py#L52-L59 (strictyaml.load, which rejects flow style, anchors, aliases and tags; the result must be a mapping)"
+        source: "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L20 (SKILL.md must contain YAML frontmatter); https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/parser.py#L52-L59 (strictyaml.load, which rejects flow style, anchors, aliases, tags and sibling mappings indented differently; the result must be a mapping); https://github.com/crdoconnor/strictyaml/blob/1.7.3/strictyaml/parser.py#L113-L134 (strictyaml 1.7.3 compares the columns of the values of one mapping that are mappings)"
         check: {type: frontmatter-parses}
       - id: spec.missing-frontmatter
         severity: error

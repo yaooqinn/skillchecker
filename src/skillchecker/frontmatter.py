@@ -170,9 +170,21 @@ class _PyYAMLLoader(_Bounded, yaml.SafeLoader):
 
 
 class _StrictYAMLLoader(_Bounded, yaml.BaseLoader):
-    """A schema-less strictyaml load: every scalar a string, and flow style, anchors, aliases
-    and tags are errors (strictyaml 1.7 FlowMappingDisallowed, AnchorTokenDisallowed,
-    TagTokenDisallowed)."""
+    """A schema-less strictyaml load: every scalar a string, and flow style, anchors, aliases,
+    tags and sibling mappings indented differently are errors (strictyaml 1.7
+    FlowMappingDisallowed, AnchorTokenDisallowed, TagTokenDisallowed,
+    InconsistentIndentationDisallowed)."""
+
+    def construct_mapping(self, node, deep=False):
+        # As strictyaml 1.7.3 StrictYAMLConstructor.construct_mapping: the values of one mapping
+        # that are mappings must start in the same column.
+        mappings = [v for _, v in node.value if isinstance(v, yaml.MappingNode)]
+        for v in mappings:
+            if v.start_mark.column != mappings[0].start_mark.column:
+                raise yaml.constructor.ConstructorError(
+                    None, None, "strictyaml does not allow sibling mappings indented differently",
+                    v.start_mark)
+        return super().construct_mapping(node, deep)
 
     def compose_node(self, parent, index):
         event = self.peek_event()

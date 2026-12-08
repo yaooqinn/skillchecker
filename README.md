@@ -207,7 +207,7 @@ script is tested on Linux and macOS with bash; it has not yet run on Azure Pipel
 
 | Host id | Checks against |
 |---|---|
-| `spec` | The [Agent Skills specification](https://agentskills.io/specification) at agentskills/agentskills@83021e2: required fields, field types and lengths, name format, name equal to the directory, known fields only, under 500 lines. Like the reference parser (strictyaml), it reads every YAML scalar as a string and rejects flow style, anchors, aliases, tags and a BOM before the frontmatter. |
+| `spec` | The [Agent Skills specification](https://agentskills.io/specification) at agentskills/agentskills@83021e2: required fields, field types and lengths, name format, name equal to the directory, known fields only, under 500 lines. Like the reference parser (strictyaml), it reads every YAML scalar as a string and rejects flow style, anchors, aliases, tags, sibling mappings indented differently and a BOM before the frontmatter. |
 | `claude-code` | The [Claude Code skills docs](https://code.claude.com/docs/en/skills): the `.claude/skills` root, plugin skills and the frontmatter reference. The [subagents docs](https://code.claude.com/docs/en/sub-agents): the `.claude/agents` root and its subfolders, the subagent files Claude Code skips (no name or description, a bad name, frontmatter that is not closed or does not parse), and the frontmatter fields and values; not subagents in a plugin. |
 | `copilot` | [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills) 1.0.121: skill roots, and custom agent roots and fields. |
 | `vscode` | GitHub Copilot in VS Code: the [Agent Skills reference](https://code.visualstudio.com/docs/agents/reference/agent-skills-reference) (skill roots, required non-empty string `name` and `description`, name format and length, name equal to the directory, description length) and the [custom agent file reference](https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference) (agent roots, field types and values, the `github` toolsets array and permissions map, `description` for `target: github-copilot` (info without a `target`), the deprecated `infer`, fields an explicit `target` does not accept). |
@@ -428,7 +428,9 @@ for files a plugin loads under rules of its own.
 
 A profile's `yaml` names the YAML parser the host uses. The default, `pyyaml`, builds YAML 1.1
 values as PyYAML's `safe_load` does. `strictyaml` keeps every scalar a string and rejects flow
-style, anchors, aliases and tags, as a schema-less strictyaml load does.
+style, anchors, aliases, tags and sibling mappings indented differently (the values of one
+mapping that are mappings must start in the same column), as a schema-less strictyaml 1.7.3
+load does.
 
 Rule ids start with `host.<host>.`. A rule with a `check` runs that check. A rule without one
 is raised by the schema: the `x-rule` next to a schema keyword names the rule it raises. Use
@@ -478,8 +480,8 @@ without a reason is an error (`repo.baseline-reason`) and hides nothing.
 - Each host profile covers one version of the host.
 - Outside a Git checkout (no `.git` at or above the lint root), kinds and location rules match
   the directory names above the lint root up to the file system root.
-- The `strictyaml` parser mode rejects what strictyaml rejects for flow style, anchors,
-  aliases and tags, but not its other checks, such as sibling mappings indented differently.
+- The `strictyaml` parser mode does not model that strictyaml reads a plain `<<` key as a merge
+  key, or that it reads an empty frontmatter as a string, not a mapping.
 - The `in-root` globs do not model that Codex skips hidden folders, or that Hermes skips a
   `SKILL.md` inside another skill's `references/`, `templates/`, `scripts/` or `assets/`.
 - A Claude Code plugin is recognised by its `.claude-plugin/plugin.json`, at or below the lint
