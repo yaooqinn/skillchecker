@@ -941,7 +941,8 @@ CI runs its commands against a local server.
   the suite never reaches a real provider. It applies too in each Python process a test starts
   with the test's environment, through a `sitecustomize` on `PYTHONPATH`. A process given another
   environment, or started with `python -I`, which ignores `PYTHONPATH`, runs without it: the
-  action's install step, which a test runs, installs from the package index that way.
+  install steps of the action and of the Azure Pipelines template, which tests run, install from
+  the package index that way.
 - An arm root that is a symlink out of the trusted root, and one whose parent is, exit `2` with
   zero calls; so do a candidate root, or its parent, that links into the baseline checkout, an
   arm root reached through a link inside the trusted root, and arm roots that are equal or
