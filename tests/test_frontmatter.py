@@ -267,3 +267,24 @@ def test_strictyaml_reads_an_empty_frontmatter_as_text_not_a_mapping(text):
     assert isinstance(strictyaml.load(text.split("---", 2)[1]).data, str)
     assert parse(text).error is None  # PyYAML's None is an empty mapping
     assert parse(text, "strictyaml").error == ("frontmatter is not a mapping", 2)
+
+
+@pytest.mark.parametrize("block, line", [
+    ("a: b\n...\n...", 4),
+    ("a: b\n...\n# c\n\n...", 6),
+    ("a: b\n... # c\n...", 4),
+    ("--- # c\na: b\n...\n...", 5),
+    ("%YAML 1.2\n--- # c\na: b\n...\n...", 6),
+])
+def test_strictyaml_reads_a_second_document_end_marker_as_another_document(block, line):
+    with pytest.raises(strictyaml.YAMLError, match="expected a single document"):
+        strictyaml.load(block)
+    assert parse(f"---\n{block}\n---\n").error is None  # PyYAML skips the extra marker
+    doc = strict_parse(block)
+    assert (doc.frontmatter, doc.error) == ({}, ("but found another document", line))
+
+
+@pytest.mark.parametrize("block", ["a: b\n...", "%YAML 1.1\n--- # c\na: b\n...\n..."])
+def test_strictyaml_accepts_one_document_end_marker_or_more_in_yaml_1_1(block):
+    doc = strict_parse(block)
+    assert doc.error is None and doc.frontmatter == strictyaml.load(block).data == {"a": "b"}

@@ -435,7 +435,8 @@ mapping or a list of mappings. In the top-level mapping it merges nothing: neith
 what it merges is in the value. In any other mapping it merges: the mapping's own keys win, then
 those of the first mapping merged. A plain `<<` that is not a key is not a string either:
 strictyaml builds it as a tagged scalar. An empty frontmatter, or one that holds only comments,
-is not a mapping: strictyaml reads it as a string.
+is not a mapping: strictyaml reads it as a string. A second document end marker (`...`) starts
+another document, which is an error, unless the frontmatter declares `%YAML 1.1`.
 
 Rule ids start with `host.<host>.`. A rule with a `check` runs that check. A rule without one
 is raised by the schema: the `x-rule` next to a schema keyword names the rule it raises. Use

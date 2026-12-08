@@ -209,6 +209,14 @@ class _StrictYAMLLoader(_Bounded, yaml.BaseLoader):
                       else [pair for m in reversed(merged) for pair in m.value]) + own
         return super().construct_mapping(node, deep)
 
+    def parse_document_end(self):
+        # As the parser strictyaml ships (ruamel/parser.py parse_document_end): unless the
+        # document says %YAML 1.1, a document end marker '...' after another starts a document.
+        event = super().parse_document_end()
+        if self.yaml_version != (1, 1):
+            self.state = self.parse_implicit_document_start
+        return event
+
     def compose_node(self, parent, index):
         event = self.peek_event()
         problem = ("an alias" if isinstance(event, yaml.AliasEvent)

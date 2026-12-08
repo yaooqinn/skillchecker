@@ -73,6 +73,9 @@ All notable changes to this project are listed here. The format follows
   mapping it merges as YAML does (#12). It read `<<` as an ordinary key, so the `spec` profile
   reported it as an unknown field. A plain `<<` value is not a string, as strictyaml builds it
   as a tagged scalar, so `description: <<` fails the `spec` type check.
+- The `strictyaml` parser mode reads a second document end marker (`...`) as the start of another
+  document, an error, as strictyaml 1.7.3 does unless the frontmatter declares `%YAML 1.1`;
+  PyYAML skips it (#12).
 - The `strictyaml` parser mode reads an empty frontmatter, or one that holds only comments, as
   a string, as strictyaml 1.7.3 does, so it is not a mapping; it was an empty mapping (#12).
 - `eval trigger` refuses an arm root reached through a symlink to the trusted root itself, such
