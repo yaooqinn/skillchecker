@@ -5,9 +5,10 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, TypeVar
 
-from .transport import (Attempts, BaseURL, Keyring, LLMError, Policy, SetupError, Transport,
-                        check_variable_name, header_variable)
-from .wire import ANTHROPIC_VERSION, CAP_FIELDS, PATHS, Outcome, Wire, read_reply, request_body
+from .transport import (FLAGGED, Attempts, BaseURL, Keyring, LLMError, Policy, SetupError,
+                        Transport, check_variable_name, header_variable)
+from .wire import (ANTHROPIC_VERSION, CAP_FIELDS, PATHS, Kind, Outcome, Usage, Wire, read_reply,
+                   request_body)
 
 T = TypeVar("T")
 
@@ -130,9 +131,11 @@ class Client:
         caller, outside the except block, so neither its chain nor a traceback's local
         variables reach the transport's or the parser's frames, which hold the reply."""
         try:
-            return read_reply(self.endpoint.wire, self._transport.post(
-                PATHS[self.endpoint.wire], self._headers, body, self.endpoint.name, self.model,
-                self._key), parse)
+            reply = self._transport.post(PATHS[self.endpoint.wire], self._headers, body,
+                                         self.endpoint.name, self.model, self._key)
+            if reply is FLAGGED:  # a refusal the provider sent as an error status
+                return Outcome(Kind.REFUSAL, "", None, Usage(None, None), None)
+            return read_reply(self.endpoint.wire, reply, parse)
         except LLMError as exc:
             # No message holds text the server chose; scrubbing is a second defence.
             return type(exc)(self._keyring.clean(exc))

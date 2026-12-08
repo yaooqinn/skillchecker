@@ -25,7 +25,7 @@ from skillchecker.llm.run import RunError, endpoints
 from skillchecker.llm.transport import (Attempts, BaseURL, Keyring, LLMError, Policy,
                                         ProtocolError, RequestCeiling, Secret, SetupError,
                                         TransportError)
-from skillchecker.llm.wire import Kind, Wire, parse_skills
+from skillchecker.llm.wire import Kind, Usage, Wire, parse_skills
 
 KEY = "sk-test-key-0123456789abcdef"
 ANSWER = Reply(body=recorded("openai-responses/answer"))
@@ -388,6 +388,42 @@ def test_another_status_is_not_retried(monkeypatch, status):
             call(server.url + "/v1", monkeypatch, waits=waits)
     assert len(server.requests) == 1
     assert waits == []
+
+
+# The body of a 422 that a content filter sends: OpenAI's error object, with the code its API
+# docs list for "Safety systems blocked the request".
+FLAGGED = {"error": {"message": "This content was flagged for possible cybersecurity risk.",
+                     "code": "cyber_policy"}}
+
+
+@pytest.mark.parametrize("wire", [Wire.OPENAI_RESPONSES, Wire.OPENAI_CHAT])
+def test_a_422_for_content_flagged_by_a_cyber_policy_is_a_refusal_sent_once(monkeypatch, wire):
+    waits = []
+    with Server([Reply(422, FLAGGED), ANSWER]) as server:
+        outcome = call(server.url + "/v1", monkeypatch, waits=waits, wire=wire)
+    assert (outcome.kind, outcome.text, outcome.value, outcome.model) == (
+        Kind.REFUSAL, "", None, None)
+    assert outcome.usage == Usage(None, None)
+    assert len(server.requests) == 1 and waits == []
+
+
+@pytest.mark.parametrize("status, body", [
+    (422, {"error": {**FLAGGED["error"], "code": "invalid_request_error"}}),
+    (422, {"error": {"message": FLAGGED["error"]["message"]}}),
+    (422, {"error": {"type": "cyber_policy"}}),
+    (422, {"error": "cyber_policy"}),
+    (422, {"code": "cyber_policy"}),
+    (422, [FLAGGED]),
+    (422, b"cyber_policy"),
+    (422, json.dumps(FLAGGED).encode() + b" " * (64 * 1024)),
+    (400, FLAGGED), (403, FLAGGED), (500, FLAGGED),
+], ids=["other-code", "message-only", "type-not-code", "error-not-object", "code-outside-error",
+        "not-an-object", "not-json", "over-64-kib", "400", "403", "500"])
+def test_any_other_error_status_or_body_stays_an_error(monkeypatch, status, body):
+    replies = [Reply(status, body)] * 4 + [ANSWER]
+    with Server(replies) as server:
+        with pytest.raises(TransportError, match=f"HTTP {status}"):
+            call(server.url + "/v1", monkeypatch)
 
 
 @pytest.mark.parametrize("value", ["7", "7 \t"])  # HTTP's optional whitespace is SP and HTAB
@@ -860,8 +896,9 @@ def test_a_socket_timeout_shorter_than_the_time_left_is_not_the_deadline(monkeyp
 
 @pytest.mark.parametrize("head, match", [
     (b"HTTP/1.1 400 Bad Request\r\n", "HTTP 400"),
+    (b"HTTP/1.1 422 Unprocessable Content\r\n", "HTTP 422"),
     (b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 999\r\n", "Retry-After"),
-], ids=["400", "429-retry-after-over-max-wait"])
+], ids=["400", "422-read-to-the-deadline", "429-retry-after-over-max-wait"])
 def test_a_slow_error_body_does_not_change_what_its_status_decides(monkeypatch, head, match):
     answer = json.dumps(recorded("openai-responses/answer")).encode()
     served = []
@@ -1133,7 +1170,9 @@ def _echo_replies(key: str) -> dict[str, list[Reply]]:
     body = {"error": {"message": f"bad key {key}", "type": key}}
     return {
         **{f"http-{status}": [Reply(status, body, headers, reason=key)] * (
-            2 if status in (429, 500) else 1) for status in (400, 401, 429, 500, 201)},
+            2 if status in (429, 500) else 1) for status in (400, 401, 422, 429, 500, 201)},
+        "http-422-flagged": [Reply(422, {"error": {**body["error"], "code": "cyber_policy"}},
+                                   headers, reason=key)],
         "redirect": [Reply(302, body, {**headers, "Location": f"http://127.0.0.1:1/{key}"},
                            reason=key)],
         "content-type": [Reply(200, body, {"Content-Type": f"text/{key}"})],

@@ -252,7 +252,9 @@ a language tag, as in ```` ```json ````, the same rule as `eval trigger`'s), mus
 does not count. Any other key, a repeated key, another
 value or text around the JSON is `no answer: parse`. The other outcomes are the layer's:
 `no answer: truncated`, `no answer: refusal` and `no answer: key`
-([llm-layer.md](llm-layer.md#one-call-from-request-to-outcome)).
+([llm-layer.md](llm-layer.md#one-call-from-request-to-outcome)). A provider that refuses a skill
+with HTTP 422 and the error code `cyber_policy`, as the GitHub Copilot API does for content it
+flags, gives `no answer: refusal` too: that skill is `unknown`, and the run goes on.
 
 Each distinct `SKILL.md` gets one call. An answer is the verdict; a no answer is `unknown`, with
 its kind. Repeats and an aggregation rule are not in the first version: they are added only if

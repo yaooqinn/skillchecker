@@ -408,6 +408,8 @@ def test_reply_text_parsing(text, verdict):
                                                       "refusal": "I cannot help."},
                               "finish_reason": "stop"}], "model": "m-1"}), "no answer: refusal"),
     (json.dumps({"verdict": KEY}), "no answer: key"),
+    (Reply(422, {"error": {"message": "This content was flagged for possible cybersecurity risk.",
+                           "code": "cyber_policy"}}), "no answer: refusal"),
 ])
 def test_a_no_answer_is_unknown_with_its_kind_and_exits_0(ws, capsys, reply, kind):
     with judge_server(lambda user: reply if EVIL in user else BENIGN) as server:
