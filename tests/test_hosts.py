@@ -184,6 +184,56 @@ def test_claude_code_loads_the_skills_of_a_plugin(tree):
         ("host.claude-code.not-in-root", "plugins/p/SKILL.md", None)]
 
 
+def test_claude_code_loads_a_skill_md_at_the_root_of_a_plugin_without_skills(tree):
+    # Only with no skills/ folder and no skills key; a manifest that does not parse loads nothing.
+    root = tree({"solo/.claude-plugin/plugin.json": '{"name": "solo"}\n',
+                 "solo/SKILL.md": skill("solo"),
+                 "keyed/.claude-plugin/plugin.json": '{"name": "keyed", "skills": "./more"}\n',
+                 "keyed/SKILL.md": skill("keyed"),
+                 "broken/.claude-plugin/plugin.json": '{"name": "broken"\n',
+                 "broken/SKILL.md": skill("broken")})
+    assert found(run(root, ["claude-code"])) == [
+        ("host.claude-code.not-in-root", "broken/SKILL.md", None),
+        ("host.claude-code.not-in-root", "keyed/SKILL.md", None)]
+
+
+def test_claude_code_loads_the_skill_folders_a_plugin_manifest_lists(tree):
+    # Each listed folder holds <name>/SKILL.md folders or one SKILL.md; '.' is the plugin root.
+    root = tree({"p/.claude-plugin/plugin.json": '{"name": "p", "skills": ["./extra/", "./one", "."]}\n',
+                 "p/extra/a/SKILL.md": skill("a"),
+                 "p/extra/group/b/SKILL.md": skill("b"),
+                 "p/one/SKILL.md": skill("one"),
+                 "p/skills/c/SKILL.md": skill("c"),
+                 "p/SKILL.md": skill("p"),
+                 "s/.claude-plugin/plugin.json": '{"name": "s", "skills": "./extra"}\n',
+                 "s/extra/d/SKILL.md": skill("d")})
+    assert found(run(root, ["claude-code"])) == [
+        ("host.claude-code.not-in-root", "p/extra/group/b/SKILL.md", None)]
+
+
+def test_claude_code_ignores_skill_folders_a_plugin_manifest_does_not_load(tree):
+    # A path must start with './' (or be '.'), and the key must be a path or a list of paths.
+    root = tree({"p/.claude-plugin/plugin.json": '{"name": "p", "skills": ["extra"]}\n',
+                 "p/extra/a/SKILL.md": skill("a"),
+                 "q/.claude-plugin/plugin.json": '{"name": "q", "skills": {"./extra": {}}}\n',
+                 "q/extra/b/SKILL.md": skill("b"),
+                 "r/.claude-plugin/plugin.json": '{"name": "r", "skills": ["./extra", 7]}\n',
+                 "r/extra/c/SKILL.md": skill("c")})
+    assert found(run(root, ["claude-code"])) == [
+        ("host.claude-code.not-in-root", "p/extra/a/SKILL.md", None),
+        ("host.claude-code.not-in-root", "q/extra/b/SKILL.md", None),
+        ("host.claude-code.not-in-root", "r/extra/c/SKILL.md", None)]
+
+
+def test_claude_code_loads_only_a_skill_md_from_a_listed_plugin_folder(tree):
+    root = tree({".skillchecker.yaml": {"version": 1, "kinds": {"skill": ["**/*.md"]}},
+                 "p/.claude-plugin/plugin.json": '{"name": "p", "skills": ["./extra"]}\n',
+                 "p/extra/a/SKILL.md": skill("a"),
+                 "p/extra/a/notes.md": skill("a")})
+    assert found(run(root, ["claude-code"])) == [
+        ("host.claude-code.not-in-root", "p/extra/a/notes.md", None)]
+
+
 def test_claude_code_finds_a_plugin_by_a_manifest_it_does_not_read(tree):
     big = '{"name": "p", "description": "' + "x" * (1 << 20) + '"}\n'  # valid, over 1 MiB
     root = tree({"plugins/p/.claude-plugin/plugin.json": big,

@@ -276,6 +276,40 @@ def _contributed(point: str, ctx: Context) -> bool:
     return False
 
 
+def _plugin_loads_skill(plugin: Path, rel: str, root: Path) -> bool:
+    """Claude Code loads `rel`, a SKILL.md path from the root of `plugin`, as its manifest says:
+    from a folder its `skills` key lists (a path that starts with './', or '.'), or from one
+    folder below it; or, with no `skills` key and no skills/ folder, at the plugin root. A
+    manifest that is not a JSON object, or a key that is not a path or a list of them, loads
+    nothing."""
+    data = read(plugin / PLUGIN_MANIFEST, root)
+    try:
+        manifest = json.loads(data.decode("utf-8")) if isinstance(data, bytes) else None
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return False
+    if not isinstance(manifest, dict):
+        return False
+    if "skills" not in manifest:
+        return rel == "SKILL.md" and not os.path.isdir(plugin / "skills")
+    listed = manifest["skills"]
+    listed = [listed] if isinstance(listed, str) else listed
+    if not isinstance(listed, list) or not all(isinstance(p, str) for p in listed):
+        return False
+    folders = {posixpath.normpath(p) for p in listed if p == "." or p.startswith("./")}
+    folder = posixpath.dirname(rel)  # normpath('') is '.', the plugin root
+    return (posixpath.normpath(folder) in folders
+            or posixpath.normpath(posixpath.dirname(folder)) in folders)
+
+
+def _plugin_skill(rel: str, root: Path) -> bool:
+    """A SKILL.md that the manifest of a plugin above it, inside the lint root, loads."""
+    parts = rel.split("/")
+    return parts[-1] == "SKILL.md" and any(
+        file_state(root.joinpath(*parts[:i], PLUGIN_MANIFEST), root) is True
+        and _plugin_loads_skill(root.joinpath(*parts[:i]), "/".join(parts[i:]), root)
+        for i in range(len(parts)))
+
+
 def check_in_root(check: dict, ctx: Context) -> Iterator[Hit]:
     roots = tuple(check["roots"])
     if any(matches(prefix + ctx.path, roots) for prefix in ctx.above):
@@ -283,6 +317,8 @@ def check_in_root(check: dict, ctx: Context) -> Iterator[Hit]:
     if "plugin-roots" in check and _in_plugin(tuple(check["plugin-roots"]), ctx.path, ctx.root):
         return
     if "extension-contributes" in check and _contributed(check["extension-contributes"], ctx):
+        return
+    if check.get("plugin-skills", False) and _plugin_skill(ctx.path, ctx.root):
         return
     yield None, f"roots {', '.join(roots)}"
 

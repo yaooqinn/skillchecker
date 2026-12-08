@@ -325,7 +325,7 @@ Check types:
 | `schema` | Frontmatter that fails an inline JSON Schema (draft 2020-12). |
 | `text-absent` | Lines that match a regular expression. With `redact: true`, a finding shows only `***` and the match length, plus the first 4 characters when the match has 12 or more, such as `'skc_***' (30 characters)`: use it when a match can hold a credential. Other checks mask the frontmatter text they quote this way ([Frontmatter text in findings](#frontmatter-text-in-findings)). |
 | `max-lines` | Files longer than `max` lines. |
-| `in-root` | Files whose path matches none of the `roots` globs. The globs are matched against the path from the root and from each directory above it, up to the nearest directory that holds `.git` (the root included), so linting `.agents/skills` or a single skill directory keeps the location, and a checkout inside another tree's folder does not count as inside it. An optional `plugin-roots` also accepts a file at one of those globs below a directory of the lint root that holds a Claude Code plugin manifest, `.claude-plugin/plugin.json`, as a regular file inside the root (of any size: it is not read). An optional `extension-contributes: chatSkills` also accepts a file that a VS Code extension lists (below). |
+| `in-root` | Files whose path matches none of the `roots` globs. The globs are matched against the path from the root and from each directory above it, up to the nearest directory that holds `.git` (the root included), so linting `.agents/skills` or a single skill directory keeps the location, and a checkout inside another tree's folder does not count as inside it. An optional `plugin-roots` also accepts a file at one of those globs below a directory of the lint root that holds a Claude Code plugin manifest, `.claude-plugin/plugin.json`, as a regular file inside the root (of any size: it is not read). An optional `extension-contributes: chatSkills` also accepts a file that a VS Code extension lists (below). With `plugin-skills: true`, it also accepts a `SKILL.md` that such a plugin's manifest makes Claude Code load: in a folder that the manifest's `skills` key lists (a path that starts with `./`, or `.` for the plugin root) or one folder below it, or at the plugin root when the plugin has no `skills/` folder and the manifest no `skills` key. For this the manifest is read, up to 1 MiB; one that is not a JSON object, or whose `skills` is not a path or a list of paths, adds no skill. |
 | `name-matches-dir` | A `field` (default `name`) not equal to the parent directory (the root's name for a file at the root). An empty value is skipped. |
 | `field-pattern` | A `field` that does not match `pattern` (a Python regular expression, searched). |
 | `field-max-length` | A `field` longer than `max` characters. |
@@ -530,9 +530,8 @@ without a reason is an error (`repo.baseline-reason`) and hides nothing.
 - The `in-root` globs do not model that Codex skips hidden folders, or that Hermes skips a
   `SKILL.md` inside another skill's `references/`, `templates/`, `scripts/` or `assets/`.
 - A Claude Code plugin is recognised by its `.claude-plugin/plugin.json`, at or below the lint
-  root. Skills of a plugin without one, in folders its manifest's `skills` key adds, or in a
-  `SKILL.md` at the plugin root (loaded only when the plugin has no `skills/` folder and no
-  `skills` key), get a location warning.
+  root. Skills of a plugin without one get a location warning, and so do skills that a
+  marketplace entry adds.
 - `links-exist` skips fenced code, also in block quotes and list items, and code spans, but
   still reads indented code blocks, HTML and autolinks as text, and reads no reference link
   (`[text][label]`). It ends a block quote or list item at a line without its marker or indent

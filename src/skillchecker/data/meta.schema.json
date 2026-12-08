@@ -14,7 +14,7 @@
       "oneOf": [
         {"properties": {"type": {"const": "frontmatter-parses"}}, "additionalProperties": false},
         {"properties": {"type": {"const": "in-root"}, "roots": {"$ref": "#/$defs/globs"},
-                        "plugin-roots": {"$ref": "#/$defs/globs"},
+                        "plugin-roots": {"$ref": "#/$defs/globs"}, "plugin-skills": {"type": "boolean"},
                         "extension-contributes": {"enum": ["chatSkills"]}},
          "required": ["roots"], "additionalProperties": false},
         {"properties": {"type": {"const": "max-lines"}, "max": {"type": "integer", "minimum": 1}},
