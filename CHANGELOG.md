@@ -41,6 +41,12 @@ All notable changes to this project are listed here. The format follows
   printed even when a redacted rule matched it. Fingerprints do not change (#81).
 - A tagged value PyYAML cannot build, such as `!!bool x`, `!!int 0x` or `!!timestamp x`, is a
   YAML error at its line. The lint crashed, and its traceback printed the value (#81).
+- `security.download-and-run` and `security.decode-and-run` read more of what follows the pipe.
+  Python's `-X` and `-W` take an argument (`curl <URL> | python3 -X utf8` is reported), and
+  `-h`, `-V`, and a shell's `--version` and `--help` exit without running the input. A quote
+  after a blank opens a script operand (`bash "reader.sh"`), and `<` replaces the pipe as stdin
+  (`bash < local.sh`), so neither ends the command any more; a quote right after the command
+  still does.
 - `security.invisible-unicode` decides which emoji and viramas exempt a joiner from Unicode
   properties, not from code-point ranges. The emoji are a flag and the assigned
   `Extended_Pictographic` and `Emoji_Modifier` characters, so a joiner after U+25A1 WHITE

@@ -130,6 +130,23 @@ NEGATIVE = [
     "Delete the cache with rm -rf ~/.cache/tool when it grows.",
     'key = "AKIAIO...MPLE"',
 ]
+# What follows the pipe, after a download or a decode. The first list reads its program from the
+# pipe: options that take an argument, separate or attached. The second does not: an option that
+# exits first, a script operand in quotes, or a redirection that replaces the pipe as stdin.
+READS_THE_PIPE = ["python3 -X utf8", "python3 -W ignore", "python3 -uXutf8", "bash -O extglob",
+                  "bash +O extglob"]
+DOES_NOT_READ_THE_PIPE = ["bash --version", "bash --help", "python3 -V", "python3 -h",
+                          'bash "reader.sh"', "sh 'reader.sh'", 'python3 "reader.py"',
+                          "bash < local.sh", "python3 <local.py"]
+HEADS = {"security.download-and-run": "curl https://example.invalid/data",
+         "security.decode-and-run": "base64 -d < report.b64"}
+for _rule, _head in HEADS.items():
+    POSITIVE[_rule] += [f"{_head} | {tail}" for tail in READS_THE_PIPE]
+    # A quote right after the command closes a string around it.
+    POSITIVE[_rule] += [f'"run": "{_head} | {tail}",' for tail in ("sh", "python3")]
+    NEGATIVE += [f"{_head} | {tail}" for tail in DOES_NOT_READ_THE_PIPE]
+POSITIVE["security.decode-and-run"].append("cmd = 'base64 -d < report.b64 | node'")
+NEGATIVE += ['base64 -d < report.b64 | node "reader.js"', "base64 -d < report.b64 | perl < local.pl"]
 
 
 def _pack_findings(root, hosts=("spec",)):
