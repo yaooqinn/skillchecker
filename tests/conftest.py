@@ -25,7 +25,7 @@ def tree(tmp_path):
 
 @pytest.fixture(autouse=True)
 def no_network(monkeypatch):
-    """Fail any name lookup or connection to an address that is not loopback, in every test and
-    in each Python process it starts with its environment (see netguard/sitecustomize.py)."""
+    """Fail a lookup or a connection that is not loopback, in every test and in each Python
+    process it starts with its environment (see netguard/sitecustomize.py)."""
     install_network_guard(monkeypatch.setattr)
     monkeypatch.setenv("PYTHONPATH", str(NETGUARD), prepend=os.pathsep)
