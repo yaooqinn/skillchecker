@@ -119,6 +119,23 @@ def test_a_file_name_that_is_not_utf8_is_reported_not_a_crash(tree, fmt):
     assert b"spec.missing-frontmatter" in proc.stdout
 
 
+@pytest.mark.parametrize("fmt", ["text", "json", "sarif", "github", "azure"])
+def test_a_finding_inside_a_map_does_not_quote_the_keys_the_file_chose(tree, capsys, fmt):
+    # A key under a map of names, such as a malformed header written as one string, may hold a
+    # credential; the finding masks the field, and its line points at the key.
+    secret = "Bearer canary-0123456789abcdef"
+    root = tree({".github/agents/a.agent.md": (
+        "---\ndescription: d\ntarget: github-copilot\nmcp-servers:\n"
+        f"  '{secret}': 5\n"
+        f"  s: {{type: http, url: 'https://example.com', tools: [a], headers: {{'Authorization: {secret}': [x]}}}}\n"
+        f"  t: {{command: x, args: [], tools: [a], env: {{'KEY={secret}': {{}}}}}}\n"
+        f"hooks:\n  '{secret}': 5\n---\nx\n")})
+    assert main(["lint", str(root), "--hosts", "vscode", "--format", fmt]) == 0
+    out = capsys.readouterr().out
+    assert out.count("agent-mcp-server") >= 3 and "agent-hook" in out
+    assert "canary" not in out
+
+
 def test_output_is_utf8_whatever_the_stream_encoding(tree):
     # A runner on a non-UTF-8 code page captures stdout through a pipe in that encoding.
     name = "\u6280\u80fd"

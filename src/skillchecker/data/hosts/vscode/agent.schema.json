@@ -146,67 +146,6 @@
         "object",
         "null"
       ],
-      "additionalProperties": {
-        "type": "object",
-        "properties": {
-          "type": {
-            "enum": [
-              "local",
-              "stdio",
-              "http",
-              "sse"
-            ],
-            "x-rule": "host.vscode.agent-mcp-server"
-          },
-          "command": {
-            "type": "string",
-            "x-rule": "host.vscode.agent-mcp-server"
-          },
-          "args": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "x-rule": "host.vscode.agent-mcp-server"
-            },
-            "x-rule": "host.vscode.agent-mcp-server"
-          },
-          "tools": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "x-rule": "host.vscode.agent-mcp-server"
-            },
-            "x-rule": "host.vscode.agent-mcp-server"
-          },
-          "env": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "string",
-              "x-rule": "host.vscode.agent-mcp-server"
-            },
-            "x-rule": "host.vscode.agent-mcp-server"
-          },
-          "url": {
-            "type": "string",
-            "pattern": "^[Hh][Tt][Tt][Pp][Ss]?:",
-            "x-rule": "host.vscode.agent-mcp-server"
-          },
-          "headers": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "string",
-              "x-rule": "host.vscode.agent-mcp-server"
-            },
-            "x-rule": "host.vscode.agent-mcp-server"
-          },
-          "timeout": {
-            "type": "integer",
-            "minimum": 1,
-            "x-rule": "host.vscode.agent-mcp-server"
-          }
-        },
-        "x-rule": "host.vscode.agent-mcp-server"
-      },
       "x-rule": "host.vscode.agent-field-value"
     },
     "handoffs": {
@@ -253,23 +192,6 @@
         "type": "array",
         "items": {
           "type": "object",
-          "properties": {
-            "timeout": {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "x-rule": "host.vscode.agent-hook"
-            },
-            "timeoutSec": {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "x-rule": "host.vscode.agent-hook"
-            },
-            "url": {
-              "type": "string",
-              "pattern": "^[Hh][Tt][Tt][Pp][Ss]?:",
-              "x-rule": "host.vscode.agent-hook"
-            }
-          },
           "x-rule": "host.vscode.agent-hook"
         },
         "x-rule": "host.vscode.agent-hook"
@@ -306,6 +228,204 @@
           "advancedOptions": {
             "not": {},
             "x-rule": "host.vscode.agent-target-unsupported"
+          },
+          "mcp-servers": {
+            "additionalProperties": {
+              "type": "object",
+              "if": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "url"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "enum": [
+                          "http",
+                          "sse"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ]
+                  }
+                ]
+              },
+              "then": {
+                "required": [
+                  "type",
+                  "url",
+                  "tools"
+                ],
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "http",
+                      "sse"
+                    ],
+                    "x-rule": "host.vscode.agent-mcp-server"
+                  }
+                },
+                "x-rule": {
+                  "required": "host.vscode.agent-mcp-server"
+                }
+              },
+              "else": {
+                "required": [
+                  "command",
+                  "args",
+                  "tools"
+                ],
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "local",
+                      "stdio"
+                    ],
+                    "x-rule": "host.vscode.agent-mcp-server"
+                  }
+                },
+                "x-rule": {
+                  "required": "host.vscode.agent-mcp-server"
+                }
+              },
+              "properties": {
+                "command": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ],
+                  "x-rule": "host.vscode.agent-mcp-server"
+                },
+                "args": {
+                  "type": "array",
+                  "items": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                    ],
+                    "x-rule": "host.vscode.agent-mcp-server"
+                  },
+                  "x-rule": "host.vscode.agent-mcp-server"
+                },
+                "tools": {
+                  "type": "array",
+                  "items": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                    ],
+                    "x-rule": "host.vscode.agent-mcp-server"
+                  },
+                  "x-rule": "host.vscode.agent-mcp-server"
+                },
+                "env": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                    ],
+                    "x-rule": "host.vscode.agent-mcp-server"
+                  },
+                  "x-rule": "host.vscode.agent-mcp-server"
+                },
+                "url": {
+                  "type": "string",
+                  "pattern": "^\\s*[Hh][Tt][Tt][Pp][Ss]?:[/\\\\]*(?:[^/\\\\?#@]*@)?[^/\\\\?#@:\\s]",
+                  "x-rule": "host.vscode.agent-mcp-server"
+                },
+                "headers": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                    ],
+                    "x-rule": "host.vscode.agent-mcp-server"
+                  },
+                  "x-rule": "host.vscode.agent-mcp-server"
+                },
+                "timeout": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "format": "integer-literal",
+                  "x-rule": "host.vscode.agent-mcp-server"
+                }
+              },
+              "x-rule": "host.vscode.agent-mcp-server"
+            }
+          },
+          "hooks": {
+            "additionalProperties": {
+              "items": {
+                "properties": {
+                  "timeout": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "format": "finite",
+                    "x-rule": "host.vscode.agent-hook"
+                  },
+                  "timeoutSec": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "format": "finite",
+                    "x-rule": "host.vscode.agent-hook"
+                  }
+                },
+                "if": {
+                  "properties": {
+                    "type": {
+                      "const": "http"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "url"
+                  ],
+                  "properties": {
+                    "url": {
+                      "type": "string",
+                      "pattern": "^\\s*[Hh][Tt][Tt][Pp][Ss]?:[/\\\\]*(?:[^/\\\\?#@]*@)?[^/\\\\?#@:\\s]",
+                      "x-rule": "host.vscode.agent-hook"
+                    }
+                  },
+                  "if": {
+                    "required": [
+                      "allowedEnvVars"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "url": {
+                        "pattern": "^\\s*[Hh][Tt][Tt][Pp][Ss]:",
+                        "x-rule": "host.vscode.agent-hook"
+                      }
+                    }
+                  },
+                  "x-rule": {
+                    "required": "host.vscode.agent-hook"
+                  }
+                }
+              }
+            }
           }
         },
         "required": [
@@ -313,6 +433,64 @@
         ],
         "x-rule": {
           "required": "host.vscode.agent-description-required"
+        }
+      },
+      "else": {
+        "properties": {
+          "hooks": {
+            "additionalProperties": {
+              "items": {
+                "properties": {
+                  "timeout": {
+                    "type": [
+                      "number",
+                      "string",
+                      "null"
+                    ],
+                    "format": "finite",
+                    "x-rule": "host.vscode.agent-hook"
+                  },
+                  "timeoutSec": {
+                    "type": [
+                      "number",
+                      "string",
+                      "null"
+                    ],
+                    "format": "finite",
+                    "x-rule": "host.vscode.agent-hook"
+                  },
+                  "hooks": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "timeout": {
+                          "type": [
+                            "number",
+                            "string",
+                            "null"
+                          ],
+                          "format": "finite",
+                          "x-rule": "host.vscode.agent-hook"
+                        },
+                        "timeoutSec": {
+                          "type": [
+                            "number",
+                            "string",
+                            "null"
+                          ],
+                          "format": "finite",
+                          "x-rule": "host.vscode.agent-hook"
+                        }
+                      },
+                      "x-rule": "host.vscode.agent-hook"
+                    },
+                    "x-rule": "host.vscode.agent-hook"
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },

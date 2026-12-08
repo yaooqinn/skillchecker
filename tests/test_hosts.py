@@ -1046,37 +1046,83 @@ def test_vscode_checks_the_github_toolsets_array_and_permissions_map(tree):
                    for line in (4, 5)]
 
 
-def test_vscode_checks_each_agent_mcp_server(tree):
+def test_vscode_checks_each_mcp_server_of_an_explicit_copilot_target(tree):
+    # One server per line: each finding names the line of the constraint it breaks.
     root = tree({".github/agents/a.agent.md": vsc_agent(
-        "description: Reviews.", "mcp-servers:",
-        "  local: {type: local, command: npx, args: [server], tools: ['*'], env: {KEY: v}, timeout: 30}",
+        "description: Reviews.", "target: github-copilot", "mcp-servers:",
+        "  local: {type: local, command: npx, args: [s], tools: ['*'], env: {A: v, B: off, C: 8080, D: }, timeout: 30}",
+        "  stdio: {type: stdio, command: npx, args: [s], tools: [a, 1]}",
         "  remote: {type: http, url: 'https://example.com/mcp', tools: [a], headers: {X-Key: v}}",
+        "  sse: {type: sse, url: 'HTTPS:example.com', tools: [a]}",
         "  bare: npx server",
-        "  kind: {type: remote, command: x, tools: [a]}",
-        "  tools: {command: x, tools: '*'}",
-        "  tool: {command: x, tools: [1]}",
+        "  kind: {type: remote, command: x, args: [], tools: [a]}",
+        "  tools: {command: x, args: [], tools: '*'}",
+        "  tool: {command: x, args: [], tools: [[a]]}",
+        "  arg: {command: x, args: [{a: 1}], tools: [a]}",
         "  url: {type: http, url: 'ws://example.com/mcp', tools: [a]}",
-        "  timeout: {command: x, tools: [a], timeout: 0}",
-        "  command: {command: [x], args: x, tools: [a]}",
-        "  env: {command: x, tools: [a], env: {A: 1}, headers: []}")})
+        "  host: {type: http, url: 'https://', tools: [a]}",
+        "  timeout: {command: x, args: [], tools: [a], timeout: 0}",
+        "  fraction: {command: x, args: [], tools: [a], timeout: 2.0}",
+        "  command: {command: [x], args: [], tools: [a]}",
+        "  env: {command: x, args: [], tools: [a], env: {A: [1]}}",
+        "  header: {type: http, url: 'https://example.com', tools: [a], headers: {A: {b: 1}}}",
+        "  headers: {type: http, url: 'https://example.com', tools: [a], headers: []}",
+        "  no-url: {type: http, tools: [a]}",
+        "  no-tools: {command: x, args: []}",
+        "  no-args: {command: x, tools: [a]}",
+        "  no-type: {url: 'https://example.com', tools: [a]}")})
     got = sorted((f.id, f.line) for f in run(root, ["vscode"]))
-    assert got == [("host.vscode.agent-mcp-server", line)
-                   for line in (6, 7, 8, 9, 10, 11, 12, 12, 13, 13)]
+    assert got == [("host.vscode.agent-mcp-server", line) for line in range(9, 26)]
 
 
-def test_vscode_checks_the_action_arrays_of_agent_hooks(tree):
+def test_vscode_checks_mcp_servers_only_for_an_explicit_copilot_target(tree):
+    # VS Code validates the servers only under the Copilot schema; Local does not accept the
+    # field at all, and without target the selected harness decides.
+    server = "mcp-servers: {s: {type: ftp, url: 'ftp://example.com', tools: 1}}"
+    root = tree({".github/agents/a.agent.md": vsc_agent("description: Reviews.", "target: vscode", server),
+                 ".github/agents/b.agent.md": vsc_agent("description: Reviews.", server)})
+    got = sorted((f.id, f.path, f.line) for f in run(root, ["vscode"]))
+    assert got == [("host.vscode.agent-target-unsupported", ".github/agents/a.agent.md", 4)]
+
+
+def test_vscode_checks_the_hook_actions_of_an_explicit_copilot_target(tree):
     root = tree({".github/agents/a.agent.md": vsc_agent(
-        "description: Formats.", "hooks:", "  PostToolUse:",
+        "description: Formats.", "target: github-copilot", "hooks:", "  postToolUse:",
         "    - {type: command, command: ./format.sh, timeoutSec: 10}",
-        "    - {type: http, url: 'https://example.com/hook', timeout: 2.5}",
-        "    - {matcher: Edit, hooks: [{type: command, command: ./format.sh}]}",
+        "    - {type: http, url: 'https://example.com/hook', timeout: 2.5, allowedEnvVars: [KEY]}",
+        "    - {type: http, url: 'http://example.com/hook'}",
         "    - ./format.sh",
         "    - {command: ./format.sh, timeoutSec: 0}",
         "    - {command: ./format.sh, timeout: -1}",
+        "    - {command: ./format.sh, timeout: .nan}",
+        "    - {command: ./format.sh, timeout: '5'}",
         "    - {type: http, url: 'ftp://example.com/hook'}",
+        "    - {type: http, url: 'https://'}",
+        "    - {type: http}",
+        "    - {type: http, url: 'http://example.com/hook', allowedEnvVars: [KEY]}",
         "  sessionStart: {type: command, command: ./start.sh}")})
     got = sorted((f.id, f.line) for f in run(root, ["vscode"]))
-    assert got == [("host.vscode.agent-hook", line) for line in (8, 9, 10, 11, 12)]
+    assert got == [("host.vscode.agent-hook", line) for line in range(9, 19)]
+
+
+def test_vscode_checks_local_hook_commands_without_a_copilot_target(tree):
+    # Local takes any numeric timeout, has no url field, and runs the commands of a matcher
+    # group; a file without target gets the Local checks, as in the editor.
+    hooks = ["hooks:", "  PostToolUse:",
+             "    - {type: command, command: fmt, timeout: 0, timeoutSec: '5'}",
+             "    - {type: command, command: fmt, url: 'ftp://example.com/hook'}",
+             "    - {matcher: Edit, hooks: [{type: command, command: fmt, timeout: -1}]}",
+             "    - {matcher: Edit, hooks: [{type: command, command: fmt, timeout: []}]}",
+             "    - {matcher: Edit, hooks: [fmt]}",
+             "    - {type: command, command: fmt, timeoutSec: .inf}",
+             "    - {type: command, command: fmt, timeout: true}",
+             "    - fmt"]
+    root = tree({".github/agents/a.agent.md": vsc_agent("description: Formats.", "target: vscode", *hooks),
+                 ".github/agents/b.agent.md": vsc_agent("description: Formats.", "name: B", *hooks)})
+    got = sorted((f.id, f.path, f.line) for f in run(root, ["vscode"]))
+    assert got == [("host.vscode.agent-hook", path, line) for path in (".github/agents/a.agent.md",
+                                                                       ".github/agents/b.agent.md")
+                   for line in (9, 10, 11, 12, 13)]
 
 
 def test_vscode_warns_that_infer_is_deprecated(tree):
