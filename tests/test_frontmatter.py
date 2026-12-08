@@ -312,3 +312,17 @@ def test_strictyaml_does_not_end_a_line_at_nel_or_a_unicode_separator(block, lin
 def test_strictyaml_reads_nel_and_unicode_separators_in_text(block):
     doc = strict_parse(block)
     assert doc.error is None and doc.frontmatter == strictyaml.load(block).data
+
+
+@pytest.mark.parametrize("block", [": x", "a: b\n: c", "metadata:\n  : x", "a:\n  :", "a:\n  - : x"])
+def test_strictyaml_reads_a_value_without_a_key_as_an_empty_key(block):
+    assert parse(f"---\n{block}\n---\n").error[0] == "expected <block end>, but found ':'"
+    doc = strict_parse(block)
+    assert doc.error is None and doc.frontmatter == strictyaml.load(block).data
+
+
+def test_strictyaml_needs_a_key_in_yaml_1_1():
+    block = "%YAML 1.1\n--- # c\n: x"
+    with pytest.raises(strictyaml.YAMLError, match="block mapping"):
+        strictyaml.load(block)
+    assert strict_parse(block).error == ("expected <block end>, but found ':'", 4)

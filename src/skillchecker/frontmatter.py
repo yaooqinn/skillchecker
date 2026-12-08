@@ -226,6 +226,14 @@ class _StrictYAMLLoader(_Bounded, yaml.BaseLoader):
                 self.column += 1
             length -= 1
 
+    def parse_block_mapping_key(self):
+        # As ruamel/parser.py parse_block_mapping_key: unless the document says %YAML 1.1, a
+        # ':' where a key should be has an empty key.
+        if self.yaml_version != (1, 1) and self.check_token(yaml.ValueToken):
+            self.state = self.parse_block_mapping_value
+            return self.process_empty_scalar(self.peek_token().start_mark)
+        return super().parse_block_mapping_key()
+
     def parse_document_end(self):
         # As the parser strictyaml ships (ruamel/parser.py parse_document_end): unless the
         # document says %YAML 1.1, a document end marker '...' after another starts a document.

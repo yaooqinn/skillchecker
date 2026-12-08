@@ -436,7 +436,8 @@ what it merges is in the value. In any other mapping it merges: the mapping's ow
 those of the first mapping merged. A plain `<<` that is not a key is not a string either:
 strictyaml builds it as a tagged scalar. An empty frontmatter, or one that holds only comments,
 is not a mapping: strictyaml reads it as a string. A second document end marker (`...`) starts
-another document, which is an error, unless the frontmatter declares `%YAML 1.1`.
+another document, which is an error, and a `:` where a key should be has an empty key, unless
+the frontmatter declares `%YAML 1.1`.
 
 Rule ids start with `host.<host>.`. A rule with a `check` runs that check. A rule without one
 is raised by the schema: the `x-rule` next to a schema keyword names the rule it raises. Use
@@ -488,7 +489,8 @@ without a reason is an error (`repo.baseline-reason`) and hides nothing.
   the directory names above the lint root up to the file system root.
 - The `strictyaml` parser mode accepts a comment followed by a block scalar whose header ends at
   NEL, U+2028 or U+2029, such as `a: #c` then `  |` and U+2028. strictyaml 1.7.3 fails on it
-  while it keeps the comment for round trips ("overlap in comment").
+  while it keeps the comment for round trips ("overlap in comment"). The mode also rejects a few
+  blocks with a tab that strictyaml accepts, most of them next to NEL, U+2028 or U+2029.
 - The `in-root` globs do not model that Codex skips hidden folders, or that Hermes skips a
   `SKILL.md` inside another skill's `references/`, `templates/`, `scripts/` or `assets/`.
 - A Claude Code plugin is recognised by its `.claude-plugin/plugin.json`, at or below the lint
