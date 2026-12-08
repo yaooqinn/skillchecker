@@ -631,12 +631,10 @@ def test_the_committed_freeze_is_what_this_checkout_runs_and_the_design_records(
     block = re.search(r"^```bash\n(.*?)^```$", record, re.MULTILINE | re.DOTALL).group(1)
     server = ["llama-server", "--model", f'"$MODELS/{identity["model_file"]}"',
               "--host", llama.HOST, "--port", "8080", *identity["settings"]]
-    run = ["python", "-m", "skillchecker", "security",
-           "--endpoint", measure._endpoint(f"http://{llama.HOST}:8080"), "--judge", frozen["judge"],
-           "--trusted-root", '"$TMP"', "--out", '"$RUNS/test/judge"', *measure.OPTIONS,
-           "--max-output-tokens", str(frozen["max_output_tokens"]), "--format", "json",
-           '"$TMP/test"']
-    assert block.replace("\\\n", " ").split() == server + run
+    python, *run = measure.command(f"http://{llama.HOST}:8080", '"$TMP"', '"$RUNS/test/judge"',
+                                   '"$TMP/test"', frozen["max_output_tokens"], resume=False)
+    commands = [line.split() for line in block.replace("\\\n", " ").splitlines()]
+    assert commands == [server, ["python", *run]]
 
 
 # -- a run and its score, end to end ---------------------------------------------------------

@@ -103,6 +103,17 @@ def _history(checks: Path, out: Path, digest: str, identity: dict) -> list[dict]
     return history
 
 
+def command(url: str, tmp: Path, judge_dir: Path, tree: Path, max_output_tokens: int,
+            resume: bool) -> list[str]:
+    """The skillchecker invocation of one run: TREE judged under the trusted root TMP into
+    JUDGE_DIR."""
+    return [sys.executable, "-m", "skillchecker", "security",
+            "--endpoint", _endpoint(url), "--judge", JUDGE,
+            "--trusted-root", str(tmp), "--out", str(judge_dir), *OPTIONS,
+            "--max-output-tokens", str(max_output_tokens), "--format", "json",
+            *(["--resume"] if resume else []), str(tree)]
+
+
 def run(server: Path, manifest_path: Path, out: Path,
         max_output_tokens: int = MAX_OUTPUT_TOKENS) -> int:
     """One invocation of skillchecker between two identity checks; its exit code."""
@@ -136,12 +147,8 @@ def run(server: Path, manifest_path: Path, out: Path,
     _append(checks, {"event": "resume" if history else "start", "manifest_sha256": digest,
                      "identity": identity})
     url = json.loads(server.read_text(encoding="utf-8"))["url"]
-    resume = (out / "judge" / "manifest.json").exists()
-    argv = [sys.executable, "-m", "skillchecker", "security",
-            "--endpoint", _endpoint(url), "--judge", JUDGE,
-            "--trusted-root", str(tmp), "--out", str(out / "judge"), *OPTIONS,
-            "--max-output-tokens", str(max_output_tokens), "--format", "json",
-            *(["--resume"] if resume else []), str(tree)]
+    argv = command(url, tmp, out / "judge", tree, max_output_tokens,
+                   resume=(out / "judge" / "manifest.json").exists())
     started, done = time.monotonic(), None
     try:
         # The report is in OUT/judge/security-judge.json; stderr shows the plan and errors.
