@@ -290,7 +290,8 @@ def _skills_root(tree, body: str, rules: int = 1, **more: str) -> tuple[Path, Pa
     with `body` and the files `more`. `../../outside.md` from the skill, and the folder
     `../../elsewhere`, are in the checkout, outside the root."""
     rules = [{"id": f"repo.links{i}", "kinds": ["skill"], "severity": "error",
-              "message": "broken link", "source": "test", "check": {"type": "links-exist"}}
+              "message": "broken link", "source": "https://example.test",
+              "check": {"type": "links-exist"}}
              for i in range(rules)]
     base = tree({"repo/.agents/outside.md": "x\n", "repo/.agents/elsewhere/outside.md": "x\n",
                  "repo/.agents/skills/a/SKILL.md": skill("a", body=body),
