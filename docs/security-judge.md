@@ -2,8 +2,9 @@
 
 Status: the command is in the package as a preview ([Delivery](#delivery) step 2), the
 measurement scripts are in [`bench/judge`](../bench/judge/README.md) (step 3, without the
-injection variants), and the configuration of the test run is fixed; the freeze waits for the
-two controls ([Freeze](#freeze), step 4). No test text has been judged. External pages were fetched, and numbers
+injection variants), and the configuration for the controls and the test run is chosen; the
+freeze waits for the two controls, which may change it ([Freeze](#freeze), step 4). No test text
+has been judged. External pages were fetched, and numbers
 marked "measured" were counted from the named files, on 2026-12-07; the second validation run's
 figures were counted from its run directory on 2026-12-08. "Computed" marks arithmetic on stated
 counts.
@@ -442,6 +443,7 @@ and the run's checks before and after its calls hold the same identity (measured
 
 | What | Frozen |
 |---|---|
+| Identity | SHA-256 `e7d5b435438f6dea5f971c8c9041df653bbd0f5e85de00d6eefb6b843e81a82e` of `identity` as JSON with sorted keys, separators `,` and `:`, and no escaping of non-ASCII; the same for each check of the second validation run (measured) |
 | Model | `gemma-4-26B_q4_0-it.gguf` from [`google/gemma-4-26B-A4B-it-qat-q4_0-gguf`](https://huggingface.co/google/gemma-4-26B-A4B-it-qat-q4_0-gguf) at revision `d1c082be9cf3c8a514acf63b8761f4b41935842e`; SHA-256 `3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d` |
 | Quantization | `Q4_0`, the type `GET /props` reports |
 | Server | llama.cpp release `b13045`, on CPU: `version: 1.1.1-dev (build 13045, commit 330e9e899)`, `build_info` `b13045-330e9e899` |

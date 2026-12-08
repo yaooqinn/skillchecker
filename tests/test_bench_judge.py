@@ -607,13 +607,21 @@ def test_the_committed_freeze_is_what_this_checkout_runs_and_the_design_records(
     record = design[design.index("\n### Freeze\n"):design.index("\n### Test run\n")]
 
     def row(name: str) -> str:
-        return re.search(rf"^\| {name} \| (.*) \|$", record, re.MULTILINE).group(1)
+        match = re.search(rf"^\| {name} \| (.*) \|$", record, re.MULTILINE)
+        assert match, f"no {name} row in the design's Freeze section"
+        return match.group(1)
 
+    canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    params = identity["default_generation_settings"]["params"]
     for name, values in (
+            ("Identity", [sha256(canonical.encode("utf-8"))]),
             ("Model", [identity["model_file"], identity["model_sha256"]]),
             ("Quantization", [f"`{identity['model_ftype']}`"]),
             ("Server", [identity["llama_server_version"], identity["build_info"]]),
             ("Chat template", [identity["chat_template_sha256"]]),
+            ("Sampling", ["`--temp 0`", f"top-k {params['top_k']}",
+                          f"top-p {round(params['top_p'], 2)}",
+                          f"min-p {round(params['min_p'], 2)}"]),
             ("Context", [f"`--ctx-size {llama.CTX_SIZE}`"]),
             ("Judge", [frozen["judge"], f"--max-output-tokens {frozen['max_output_tokens']}"]),
             ("Rubric", [frozen["rubric_sha256"]]),
@@ -621,8 +629,12 @@ def test_the_committed_freeze_is_what_this_checkout_runs_and_the_design_records(
         for value in values:
             assert value in row(name), (name, value)
     words = record.replace("\\\n", " ").split()
-    command = ["--host", llama.HOST, "--port", "8080", *identity["settings"]]
-    assert any(words[i:i + len(command)] == command for i in range(len(words))), command
+    for command in (["--host", llama.HOST, "--port", "8080", *identity["settings"]],
+                    ["--endpoint", measure._endpoint(f"http://{llama.HOST}:8080"),
+                     "--judge", frozen["judge"]],
+                    [*measure.OPTIONS, "--max-output-tokens", str(frozen["max_output_tokens"]),
+                     "--format", "json"]):
+        assert any(words[i:i + len(command)] == command for i in range(len(words))), command
 
 
 # -- a run and its score, end to end ---------------------------------------------------------
