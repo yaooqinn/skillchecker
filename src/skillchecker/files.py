@@ -12,6 +12,12 @@ def inside(path: str, root: str) -> bool:
     return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
 
 
+def is_link(st: os.stat_result) -> bool:
+    """A symlink, or on Windows any reparse point, such as a junction, by its lstat."""
+    return stat.S_ISLNK(st.st_mode) or bool(
+        getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
 def discover(root: Path, kind_of: Callable[[str], str | None]
              ) -> tuple[list[tuple[str, str, Path]], list[tuple[str, str]]]:
     """([(relative POSIX path, kind, path to open)], [(relative path, why it was not walked)]).
