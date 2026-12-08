@@ -20,10 +20,16 @@ _LABEL = re.compile(r"[a-z0-9-]{1,32}", re.ASCII)
 # quotes a bad value in its error, never sees one.
 _HEADER_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+", re.ASCII)
 _HEADER_VALUE = re.compile(r"[!-~]+", re.ASCII)
-# Set by the transport (urllib and http.client add Host, Content-Length and Connection) or by a
-# wire: an endpoint header would replace one, or send it twice.
-RESERVED_HEADERS = ("Authorization", "Content-Type", "Content-Length", "Host", "Transfer-Encoding",
-                    "Connection", "anthropic-version", "anthropic-workspace-id")
+# Headers an endpoint cannot set: those the transport or a wire sends, which one would replace
+# (urllib adds Host, Content-Length, Connection and User-Agent, http.client Accept-Encoding,
+# which a server could answer with a body the reader cannot decode); those that change the
+# message's framing or encoding, or the connection, which the transport does not implement;
+# and Proxy-Authorization, which urllib moves to the proxy's CONNECT, sent before TLS.
+RESERVED_HEADERS = (
+    "Authorization", "Content-Type", "Content-Length", "Host", "Connection", "User-Agent",
+    "Accept-Encoding", "anthropic-version", "anthropic-workspace-id",
+    "Transfer-Encoding", "Content-Encoding", "TE", "Trailer", "Upgrade", "Keep-Alive",
+    "Proxy-Connection", "Expect", "Proxy-Authorization")
 
 
 @dataclass(frozen=True)
@@ -35,7 +41,7 @@ class Endpoint:
     base_url: BaseURL
     key_variable: str | None = field(repr=False)  # None: the endpoint takes no key
     cap_field: str | None = None  # declared for openai-chat only; the other wires have one
-    # (name, value) pairs sent on every request. Not secrets: they come from the command line.
+    # Sent on every request. Literals from the command line, so never secrets.
     headers: tuple[tuple[str, str], ...] = field(default=(), repr=False)
 
     def __post_init__(self):
@@ -48,7 +54,7 @@ class Endpoint:
         names = [name.lower() for name, _ in self.headers]
         if {n.lower() for n in RESERVED_HEADERS} & set(names):
             raise SetupError(f"a header= field cannot set {', '.join(RESERVED_HEADERS)}: the "
-                             "transport or the wire sets them")
+                             "transport or the wire sets them, or they control the connection")
         if len(set(names)) != len(names):
             raise SetupError("a header= field names a header more than once, in any case")
         if self.key_variable is not None:

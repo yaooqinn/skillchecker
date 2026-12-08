@@ -111,8 +111,8 @@ ENDPOINT = "local=openai-responses,http://127.0.0.1:1/v1"
 
 
 def test_endpoint_headers_are_parsed_in_order():
-    [_, _, _, local] = endpoints([ENDPOINT + ",key=TEST_LLM_KEY,header=Copilot-Integration-Id:"
-                                  "copilot-developer-cli,header=X-Tag:a=b:c"]).values()
+    local = endpoints([ENDPOINT + ",key=TEST_LLM_KEY,header=Copilot-Integration-Id:"
+                       "copilot-developer-cli,header=X-Tag:a=b:c"])["local"]
     assert local.headers == (("Copilot-Integration-Id", "copilot-developer-cli"),
                              ("X-Tag", "a=b:c"))
 
@@ -129,8 +129,13 @@ def test_a_bad_endpoint_header_names_the_endpoint_and_quotes_nothing(header):
 
 
 @pytest.mark.parametrize("name", [
-    "Authorization", "authorization", "CONTENT-TYPE", "Content-Length", "Host",
-    "Transfer-Encoding", "Connection", "Anthropic-Version", "anthropic-workspace-id"])
+    "Authorization", "authorization", "CONTENT-TYPE", "Content-Length", "Host", "Connection",
+    "user-agent", "Accept-Encoding", "Anthropic-Version", "anthropic-workspace-id",
+    # Framing, encoding and connection controls the transport does not implement.
+    "Transfer-Encoding", "content-encoding", "TE", "Trailer", "Upgrade", "Keep-Alive",
+    "Proxy-Connection", "Expect",
+    # urllib moves it to the proxy's CONNECT, sent in plain text before TLS.
+    "proxy-Authorization"])
 def test_an_endpoint_header_cannot_replace_or_repeat_one_the_transport_or_a_wire_sets(name):
     with pytest.raises(RunError, match="endpoint 1: .*the transport or the wire sets them"):
         endpoints([f"{ENDPOINT},header={name}:v"])

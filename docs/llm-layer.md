@@ -204,12 +204,18 @@ wires reject it. `header=NAME:VALUE`, any number of times, adds a header to ever
 the endpoint, for a provider that requires one (see
 [GitHub Copilot API](#github-copilot-api-with-a-personal-access-token)). Its `NAME` is an RFC 9110
 token ([section 5.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.1)), given once in
-any case, and not one the transport or a wire sets: `Authorization`, `Content-Type`,
-`Content-Length`, `Host`, `Transfer-Encoding`, `Connection`, `anthropic-version` or
-`anthropic-workspace-id`, in any case. Its `VALUE` is visible ASCII with no space, so no CR or
-LF reaches the request, and, split at the commas of the option, no comma. The value is a
-literal, not read from a variable, and is not a secret: the manifest records the header's name,
-not its value, and a value or name that holds a loaded key is an error at setup. `NAME`
+any case, and none of these, in any case: a header the transport or a wire sends, which it
+would replace (`Authorization`, `Content-Type`, `Content-Length`, `Host`, `Connection`,
+`User-Agent`, `Accept-Encoding`, `anthropic-version`, `anthropic-workspace-id`); one that
+changes the framing or encoding of a message, or the connection, which the transport does not
+implement (`Transfer-Encoding`, `Content-Encoding`, `TE`, `Trailer`, `Upgrade`, `Keep-Alive`,
+`Proxy-Connection`, `Expect`); or `Proxy-Authorization`, which `urllib` moves to the proxy's
+`CONNECT`, sent in plain text before TLS. Its `VALUE` is visible ASCII with no space, so no CR
+or LF reaches the request, and, split at the commas of the option, no comma. The value is a
+literal, not read from a variable, and is not a secret: it is on the command line. The
+manifest records the header's name, not its value, so a resume does not see a changed value:
+start a new run after changing one. A value or name that holds a loaded key is an error at
+setup. `NAME`
 is 1 to 32 of `a-z`, `0-9` and `-`; `VAR` is `A-Z`, `0-9` and `_`, not starting with a digit;
 the URL's host is a DNS name of `a-z`, `0-9`, `-` and `_`, or an IP address with no zone, and is
 lower-cased once: that one form is checked, sent (in the request and in a proxy's `CONNECT`) and
@@ -762,8 +768,10 @@ Limits of the corpus:
   no manifest exits `2`. The run recomputes the manifest from its inputs. Any difference exits
   `2` before any call, so a changed candidate, request file, label, router or gate never pairs
   with old answers; so does a category change the index does not print, which still decides
-  whether a skill changed. A resumed run takes neither shortcut of a fresh run (no visible
-  change, a listed skill quarantined in the candidate): its manifest is compared first. A
+  whether a skill changed. An endpoint's `header=` values are not in the manifest, so a
+  changed value is not caught: start a new run. A resumed run takes neither shortcut of a
+  fresh run (no visible change, a listed skill quarantined in the candidate): its manifest is
+  compared first. A
   matching run sends only the calls not yet stored. A call whose answer could not be stored is
   sent again on resume; the provider may bill it twice. A long pause or a moving model alias can
   still split a run across model versions; the stored calls' returned model field shows it, and

@@ -50,8 +50,10 @@ All notable changes to this project are listed here. The format follows
 - `--endpoint` takes `header=NAME:VALUE`, any number of times, for a provider that requires a
   header beyond `Authorization`: the GitHub Copilot API takes a fine-grained personal access
   token only with `Copilot-Integration-Id` (observed, not documented). `NAME` is an HTTP token
-  and cannot be one the transport or a wire sets; `VALUE` is visible ASCII with no space. The
-  manifest records the name, not the value. There is still no Copilot preset (#107).
+  and cannot be one the transport or a wire sends, one that controls framing, encoding or the
+  connection, or `Proxy-Authorization`; `VALUE` is visible ASCII with no space. The manifest
+  records the name, not the value, so start a new run after changing a value. There is still no
+  Copilot preset (#107).
 
 ### Changed
 

@@ -111,7 +111,8 @@ def _endpoint(option: str) -> Endpoint:
     wire, _, rest = rest.partition(",")
     url, *extras = rest.split(",")
     if not eq or not url:
-        raise SetupError("an --endpoint is NAME=WIRE,URL[,key=VAR][,cap=FIELD][,header=NAME:VALUE]")
+        raise SetupError("an --endpoint is "
+                         "NAME=WIRE,URL[,key=VAR][,cap=FIELD][,header=NAME:VALUE...]")
     if wire not in {w.value for w in Wire}:
         raise SetupError(f"the wire is one of {', '.join(w.value for w in Wire)}")
     given: dict[str, str] = {}
