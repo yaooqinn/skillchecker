@@ -1,11 +1,13 @@
-import ipaddress
-import socket
+import os
 from pathlib import Path
 
 import pytest
 import yaml
 
+from netguard.sitecustomize import install as install_network_guard
+
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
+NETGUARD = Path(__file__).resolve().parent / "netguard"
 
 
 @pytest.fixture
@@ -21,33 +23,9 @@ def tree(tmp_path):
     return make
 
 
-def _loopback(host) -> bool:
-    if host in (None, "localhost"):
-        return True
-    try:
-        return ipaddress.ip_address(str(host).split("%")[0]).is_loopback
-    except ValueError:
-        return False
-
-
 @pytest.fixture(autouse=True)
 def no_network(monkeypatch):
-    """Fail any name lookup or connection to an address that is not loopback, in every test."""
-    real_getaddrinfo = socket.getaddrinfo
-    real_connect, real_connect_ex = socket.socket.connect, socket.socket.connect_ex
-
-    def getaddrinfo(host, *args, **kwargs):
-        if not _loopback(host):
-            raise OSError(f"test guard: no lookup of {host}")
-        return real_getaddrinfo(host, *args, **kwargs)
-
-    def guarded(real):
-        def connect(self, address):
-            if self.family in (socket.AF_INET, socket.AF_INET6) and not _loopback(address[0]):
-                raise OSError(f"test guard: no connection to {address[0]}")
-            return real(self, address)
-        return connect
-
-    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
-    monkeypatch.setattr(socket.socket, "connect", guarded(real_connect))
-    monkeypatch.setattr(socket.socket, "connect_ex", guarded(real_connect_ex))
+    """Fail any name lookup or connection to an address that is not loopback, in every test and
+    in each Python process it starts with its environment (see netguard/sitecustomize.py)."""
+    install_network_guard(monkeypatch.setattr)
+    monkeypatch.setenv("PYTHONPATH", str(NETGUARD), prepend=os.pathsep)
