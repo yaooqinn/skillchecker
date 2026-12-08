@@ -1,8 +1,8 @@
 # Files read in more than one role: design
 
-Status: design only; nothing here is implemented yet. Tracks issue #32. External pages were
-fetched, and the commands below were run with skillchecker at `9cc5d33` (the runs in
-[Baselines](#baselines) at `1594c16`), on 2026-12-08.
+Status: step 1 of [Delivery](#delivery), exclusions in kinds, is implemented; step 2 is not.
+Tracks issue #32. External pages were fetched, and the commands below were run with
+skillchecker at `9cc5d33` (the runs in [Baselines](#baselines) at `1594c16`), on 2026-12-08.
 
 ## Problem
 

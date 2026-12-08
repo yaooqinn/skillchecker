@@ -1,4 +1,5 @@
 """One test per check kind, run through the public entry point on a temporary tree."""
+import os
 import time
 
 import pytest
@@ -62,6 +63,55 @@ def test_repo_rules_are_data_text_and_schema_checks(tree):
                  ".skillchecker.yaml": {"version": 1, "kinds": KINDS, "rules": rules}})
     assert found(run(root, ["spec"])) == [
         ("repo.no-tabs", "AGENTS.md", 2), ("repo.owner", ".agents/skills/a/SKILL.md", 1)]
+
+
+TODO_RULE = {"id": "repo.todo", "severity": "warning", "message": "todo", "source": "test",
+             "check": {"type": "text-absent", "pattern": "TODO"}}
+NOT_VENDOR = {"version": 1, "kinds": {"note": {"globs": ["**/*.md"], "exclude": ["vendor/**"]}},
+              "rules": [{**TODO_RULE, "kinds": ["note"]}]}
+
+
+def test_a_kinds_exclude_takes_a_file_out_of_it_seen_from_the_root_or_above_it(tree):
+    base = tree({"repo/.git/HEAD": "ref: refs/heads/main\n", "repo/.skillchecker.yaml": NOT_VENDOR,
+                 "repo/a.md": "TODO\n", "repo/vendor/b.md": "TODO\n",
+                 "repo/vendor/.skillchecker.yaml": NOT_VENDOR})
+    assert found(run(base / "repo", ["spec"])) == [("repo.todo", "a.md", 1)]
+    # Linted on its own, vendor/b.md is b.md from the root and vendor/b.md from the repository.
+    assert run(base / "repo/vendor", ["spec"]) == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a file name cannot hold a newline on Windows")
+def test_a_kinds_exclude_covers_a_newline_in_a_name(tree):
+    root = tree({".git/HEAD": "ref: refs/heads/main\n", ".skillchecker.yaml": NOT_VENDOR,
+                 "a.md": "TODO\n", "vendor/a\nb.md": "TODO\n"})
+    assert found(run(root, ["spec"])) == [("repo.todo", "a.md", 1)]
+
+
+def test_a_kind_without_globs_to_include_is_a_config_error(tree):
+    root = tree({".skillchecker.yaml": {"version": 1, "kinds": {"note": {"exclude": ["vendor/**"]}}}})
+    with pytest.raises(ConfigError, match=r"kinds\.note"):
+        run(root, ["spec"])
+
+
+def test_a_glob_that_starts_with_a_bang_matches_that_name(tree):
+    root = tree({".skillchecker.yaml": {"version": 1, "kinds": {"docs": ["!guide.md", "!"]},
+                                        "rules": [{**TODO_RULE, "kinds": ["docs"]}]},
+                 "!guide.md": "TODO\n", "!": "TODO\n", "guide.md": "TODO\n"})
+    assert found(run(root, ["spec"])) == [("repo.todo", "!", 1), ("repo.todo", "!guide.md", 1)]
+
+
+def test_the_globs_after_the_one_that_matches_a_file_are_not_tried(tree, monkeypatch):
+    # Discovery tries the kinds on every file of the checkout, so the work for a file must
+    # not grow with the globs that follow the one that matches it.
+    tried = []
+    real = engine.glob_match
+    monkeypatch.setattr(engine, "glob_match",
+                        lambda glob, path: tried.append((path, glob)) or real(glob, path))
+    globs = ["**/*.md"] + [f"other/{i}.txt" for i in range(1000)]
+    root = tree({".git/HEAD": "ref: refs/heads/main\n", "a.md": "x\n", ".skillchecker.yaml": {
+        "version": 1, "kinds": {"note": {"globs": globs, "exclude": ["vendor/**"]}}}})
+    run(root, ["spec"])
+    assert [glob for path, glob in tried if path == "a.md"] == ["**/*.md", "vendor/**"]
 
 
 def test_a_new_host_is_data_only(tree):

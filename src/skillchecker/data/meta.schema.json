@@ -123,7 +123,10 @@
         "version": {"const": 1},
         "hosts": {"type": "array", "items": {"type": "string"}, "minItems": 1},
         "host-dirs": {"type": "array", "items": {"type": "string"}},
-        "kinds": {"type": "object", "minProperties": 1, "additionalProperties": {"$ref": "#/$defs/globs"}},
+        "kinds": {"type": "object", "minProperties": 1, "additionalProperties": {"oneOf": [
+          {"$ref": "#/$defs/globs"},
+          {"type": "object", "required": ["globs"], "additionalProperties": false,
+           "properties": {"globs": {"$ref": "#/$defs/globs"}, "exclude": {"$ref": "#/$defs/globs"}}}]}},
         "allowed-keys": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}},
         "rules": {"type": "array", "items": {"$ref": "#/$defs/repo-rule"}},
         "rule-packs": {"type": "array", "items": {"$ref": "#/$defs/pack-name"}, "uniqueItems": true},
