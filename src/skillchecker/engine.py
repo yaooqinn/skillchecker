@@ -1,4 +1,5 @@
 """Walk the tree, classify files by kind and run the data-defined rules on each file."""
+import hashlib
 import json
 import os
 import posixpath
@@ -807,8 +808,11 @@ def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
     """Relative markdown link targets in the body, outside code, must exist on disk. A target
     that leaves the lint root is not looked up: it gets one LINK_OUTSIDE_ROOT finding."""
     folder = PurePosixPath(ctx.path).parent.parts
+    links: dict[int, int] = {}  # line number -> links read on it so far
+    digests: dict[int, str] = {}  # line number -> the digest of its text, hashed once
     for paragraph in _paragraphs(ctx.doc):
         for number, target in _links(paragraph):
+            links[number] = links.get(number, 0) + 1
             href = _ESCAPE.sub(r"\1", target)
             if href.startswith("#") or _SCHEME.match(href):
                 continue  # an anchor or a URL: not a file link
@@ -823,10 +827,15 @@ def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
             # it is resolved as the OS resolves it, so '..' goes to the parent of its target.
             found = None if rooted else exists_inside(ctx.real_root, [*folder, *path.split("/")])
             if found is None:
-                # The path only: a query or a fragment may hold a credential.
+                if number not in digests:
+                    text = ctx.doc.lines[number - 1].strip()
+                    digests[number] = hashlib.sha256(
+                        text.encode("utf-8", "surrogateescape")).hexdigest()
+                # The path only: a query or a fragment may hold a credential. The anchor is
+                # the line and the link's place on it, so each link is one finding.
                 shown = re.split("[?#]", target, maxsplit=1)[0]
                 yield Finding.make(LINK_OUTSIDE_ROOT, ctx.path, number, ctx.doc.lines,
-                                   f"'{shown}'", line_anchor(ctx.doc.lines, number, target))
+                                   f"'{shown}'", f"{digests[number]}\0{links[number]}")
             elif not found:
                 yield number, f"'{target}'"
 

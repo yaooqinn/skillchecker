@@ -1,5 +1,6 @@
 """One test per check kind, run through the public entry point on a temporary tree."""
 import builtins
+import hashlib
 import io
 import os
 import time
@@ -335,6 +336,28 @@ def test_links_exist_shows_only_the_path_of_a_target_outside_the_lint_root(tree)
     assert _link_findings(run(root, ["spec"])) == [
         ("repo.link-outside-root", "info", f"{LEAVES}: '../../outside.md'"),
         ("repo.link-outside-root", "info", f"{LEAVES}: '/x.md'")]
+
+
+def test_links_exist_reports_each_link_outside_the_lint_root_once(tree):
+    # Two rules read each link; the same target twice on a line is two links.
+    root, _ = _skills_root(tree, "[x](../../outside.md) [y](../../outside.md)\n", rules=2)
+    assert _link_findings(run(root, ["spec"])) == [
+        ("repo.link-outside-root", "info", f"{LEAVES}: '../../outside.md'")] * 2
+
+
+def test_links_exist_hashes_a_line_once_however_many_links_on_it_leave_the_root(tree,
+                                                                                 monkeypatch):
+    sizes, sha256 = [], hashlib.sha256
+    monkeypatch.setattr(hashlib, "sha256", lambda data=b"": sizes.append(len(data)) or sha256(data))
+    totals = []
+    for count in range(1, 5):
+        root, _ = _skills_root(tree, " ".join(["[x](../../outside.md)"] * count) + "\n")
+        sizes.clear()
+        assert len(run(root, ["spec"])) == count
+        totals.append(sum(sizes))
+    # Each link adds as many bytes as the last one did: hashing grows linearly with the links.
+    steps = [after - before for before, after in zip(totals, totals[1:])]
+    assert steps == [steps[0]] * 3, totals
 
 
 @pytest.mark.parametrize("links, target", [
