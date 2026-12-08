@@ -55,9 +55,10 @@ def test_frontmatter_parse_error_is_a_spec_finding(tree):
 def test_repo_rules_are_data_text_and_schema_checks(tree):
     rules = [
         {"id": "repo.no-tabs", "kinds": ["agents-md"], "severity": "warning", "message": "tab",
-         "source": "test", "check": {"type": "text-absent", "pattern": "\t"}},
+         "source": "https://example.test", "check": {"type": "text-absent", "pattern": "\t"}},
         {"id": "repo.owner", "kinds": ["skill"], "severity": "error", "message": "owner",
-         "source": "test", "check": {"type": "schema", "schema": {"required": ["owner"]}}},
+         "source": "https://example.test",
+         "check": {"type": "schema", "schema": {"required": ["owner"]}}},
     ]
     root = tree({"AGENTS.md": "ok\n\tbad\n", ".agents/skills/a/SKILL.md": skill("a"),
                  ".skillchecker.yaml": {"version": 1, "kinds": KINDS, "rules": rules}})
@@ -65,8 +66,8 @@ def test_repo_rules_are_data_text_and_schema_checks(tree):
         ("repo.no-tabs", "AGENTS.md", 2), ("repo.owner", ".agents/skills/a/SKILL.md", 1)]
 
 
-TODO_RULE = {"id": "repo.todo", "severity": "warning", "message": "todo", "source": "test",
-             "check": {"type": "text-absent", "pattern": "TODO"}}
+TODO_RULE = {"id": "repo.todo", "severity": "warning", "message": "todo",
+             "source": "https://example.test", "check": {"type": "text-absent", "pattern": "TODO"}}
 NOT_VENDOR = {"version": 1, "kinds": {"note": {"globs": ["**/*.md"], "exclude": ["vendor/**"]}},
               "rules": [{**TODO_RULE, "kinds": ["note"]}]}
 
@@ -124,7 +125,7 @@ kinds:
       - id: host.acme.no-license
         severity: error
         message: license is not supported
-        source: test
+        source: https://example.test
 """
     schema = '{"properties": {"license": {"not": {}, "x-rule": "host.acme.no-license"}}}'
     root = tree({"hosts/acme/profile.yaml": profile, "hosts/acme/skill.schema.json": schema,
@@ -207,7 +208,7 @@ def test_hermes_name_format_allows_underscores_but_not_uppercase(tree):
 
 def test_links_exist_check_ignores_urls_anchors_and_code_fences(tree):
     rules = [{"id": "repo.links", "kinds": ["skill"], "severity": "error", "message": "broken link",
-              "source": "test", "check": {"type": "links-exist"}}]
+              "source": "https://example.test", "check": {"type": "links-exist"}}]
     body = ("[ok](references/a.md) [web](https://example.test) [top](#top)\n"
             "```\n[in fence](missing.md)\n```\n[broken](references/missing.md)\n")
     root = tree({".agents/skills/a/SKILL.md": skill("a", body=body),
@@ -218,7 +219,7 @@ def test_links_exist_check_ignores_urls_anchors_and_code_fences(tree):
 
 def test_links_exist_skips_a_target_that_decodes_to_an_absolute_path(tree):
     rules = [{"id": "repo.links", "kinds": ["skill"], "severity": "error", "message": "broken link",
-              "source": "test", "check": {"type": "links-exist"}}]
+              "source": "https://example.test", "check": {"type": "links-exist"}}]
     body = "[abs](%2Fno-such-dir%2Fx.md) [rel](no%20such.md)\n"
     root = tree({".agents/skills/a/SKILL.md": skill("a", body=body),
                  ".skillchecker.yaml": {"version": 1, "rules": rules}})
@@ -227,7 +228,7 @@ def test_links_exist_skips_a_target_that_decodes_to_an_absolute_path(tree):
 
 def test_links_exist_reports_each_broken_link_on_a_line(tree):
     rules = [{"id": "repo.links", "kinds": ["skill"], "severity": "error", "message": "broken link",
-              "source": "test", "check": {"type": "links-exist"}}]
+              "source": "https://example.test", "check": {"type": "links-exist"}}]
     root = tree({".agents/skills/a/SKILL.md": skill("a", body="[a](missing.md) [b](missing.md)\n"),
                  ".skillchecker.yaml": {"version": 1, "rules": rules}})
     assert [f.message for f in run(root, ["spec"])] == ["broken link: 'missing.md'"] * 2
@@ -236,7 +237,7 @@ def test_links_exist_reports_each_broken_link_on_a_line(tree):
 def test_links_exist_skips_a_rooted_target_the_same_way_on_every_os(tree):
     # Rooted on Windows only: a leading backslash, or a drive with no slash after it.
     rules = [{"id": "repo.links", "kinds": ["skill"], "severity": "error", "message": "broken link",
-              "source": "test", "check": {"type": "links-exist"}}]
+              "source": "https://example.test", "check": {"type": "links-exist"}}]
     body = ("[a](\\missing.md) [b](%5Cmissing.md) [c](c:missing.md) [d](C:/missing.md)"
             " [e](c%3Amissing.md) [f](x.md)\n")
     root = tree({".agents/skills/a/SKILL.md": skill("a", body=body),
@@ -278,7 +279,8 @@ def test_a_parse_error_is_reported_once_when_a_host_reports_it(tree):
 
 def test_repo_schema_rules_skip_frontmatter_that_does_not_parse(tree):
     rules = [{"id": "repo.owner", "kinds": ["skill"], "severity": "error", "message": "owner",
-              "source": "test", "check": {"type": "schema", "schema": {"required": ["owner"]}}}]
+              "source": "https://example.test",
+              "check": {"type": "schema", "schema": {"required": ["owner"]}}}]
     root = tree({".agents/skills/a/SKILL.md": MALFORMED,
                  ".skillchecker.yaml": {"version": 1, "rules": rules}})
     assert found(run(root, ["spec"])) == [("spec.frontmatter-yaml", ".agents/skills/a/SKILL.md", 3)]
@@ -295,7 +297,7 @@ def test_repeated_parent_key_reports_only_the_parent(tree):
 def test_a_type_error_points_at_the_value_that_counts(tree):
     root = tree({".agents/skills/a/SKILL.md": skill("a", "license: MIT", "license: [MIT]")})
     rules = [{"id": "repo.license", "kinds": ["skill"], "severity": "error", "message": "license",
-              "source": "test",
+              "source": "https://example.test",
               "check": {"type": "schema", "schema": {"properties": {"license": {"type": "string"}}}}}]
     tree({".skillchecker.yaml": {"version": 1, "rules": rules}})
     assert ("repo.license", ".agents/skills/a/SKILL.md", 5) in found(run(root, ["spec"]))
@@ -303,7 +305,7 @@ def test_a_type_error_points_at_the_value_that_counts(tree):
 
 def _links_tree(tree, body: str, **files):
     rules = [{"id": "repo.links", "kinds": ["skill"], "severity": "error", "message": "broken link",
-              "source": "test", "check": {"type": "links-exist"}}]
+              "source": "https://example.test", "check": {"type": "links-exist"}}]
     return tree({".agents/skills/a/SKILL.md": skill("a", body=body),
                  ".skillchecker.yaml": {"version": 1, "rules": rules}, **files})
 
@@ -417,7 +419,7 @@ def test_links_exist_skips_code_and_frontmatter_but_not_text_after_them(tree):
             "```inline``` is not a fence: [broken](missing-3.md)\n"
             "Use `[label](missing-4.md)` to link.\n")
     rules = [{"id": "repo.links", "kinds": ["skill"], "severity": "error", "message": "broken link",
-              "source": "test", "check": {"type": "links-exist"}}]
+              "source": "https://example.test", "check": {"type": "links-exist"}}]
     root = tree({".agents/skills/a/SKILL.md": skill("a", "license: see [file](missing-0.md)", body=body),
                  ".skillchecker.yaml": {"version": 1, "rules": rules}})
     assert [(f.id, f.line) for f in run(root, ["spec"]) if f.id == "repo.links"] == [
@@ -437,7 +439,8 @@ def test_codex_bom_is_only_reported_at_the_start_of_the_file(tree):
 
 def test_text_absent_shows_invisible_characters_escaped(tree):
     rules = [{"id": "repo.zwsp", "kinds": ["skill"], "severity": "warning", "message": "invisible",
-              "source": "test", "check": {"type": "text-absent", "pattern": "\u200b"}}]
+              "source": "https://example.test",
+              "check": {"type": "text-absent", "pattern": "\u200b"}}]
     root = tree({".agents/skills/a/SKILL.md": skill("a", body="a\u200bb\n"),
                  ".skillchecker.yaml": {"version": 1, "rules": rules}})
     [finding] = run(root, ["spec"])
@@ -450,7 +453,7 @@ def test_a_file_is_parsed_once_per_yaml_parser(tree, monkeypatch):
     monkeypatch.setattr(engine, "parse_bytes",
                         lambda data, parser: parsed.append(parser) or real(data, parser))
     rules = [{"id": "repo.links", "kinds": ["skill"], "severity": "error", "message": "broken link",
-              "source": "test", "check": {"type": "links-exist"}}]
+              "source": "https://example.test", "check": {"type": "links-exist"}}]
     root = tree({".agents/skills/a/SKILL.md": skill("a"),
                  ".skillchecker.yaml": {"version": 1, "rules": rules}})
     # spec follows strictyaml; the other hosts and the repository rules follow PyYAML.
@@ -460,7 +463,8 @@ def test_a_file_is_parsed_once_per_yaml_parser(tree, monkeypatch):
 
 def test_each_schema_rule_validates_its_own_schema(tree):
     rules = [{"id": f"repo.{key}", "kinds": ["skill"], "severity": "error", "message": key,
-              "source": "test", "check": {"type": "schema", "schema": {"required": [key]}}}
+              "source": "https://example.test",
+              "check": {"type": "schema", "schema": {"required": [key]}}}
              for key in ("owner", "team")]
     root = tree({".agents/skills/a/SKILL.md": skill("a", "owner: alice"),
                  ".skillchecker.yaml": {"version": 1, "allowed-keys": {"skill": ["owner"]},
@@ -473,7 +477,8 @@ def test_a_schema_rule_builds_its_validator_once_per_run(tree, monkeypatch):
     monkeypatch.setattr(engine, "Draft202012Validator",
                         lambda *args, **kwargs: built.append(1) or real(*args, **kwargs))
     rules = [{"id": "repo.owner", "kinds": ["skill"], "severity": "error", "message": "owner",
-              "source": "test", "check": {"type": "schema", "schema": {"required": ["owner"]}}}]
+              "source": "https://example.test",
+              "check": {"type": "schema", "schema": {"required": ["owner"]}}}]
     counts = []
     for names in (["a"], ["a", "b", "c"]):
         built.clear()

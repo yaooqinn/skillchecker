@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -19,7 +20,7 @@ kinds:
       - id: host.acme.name-type
         severity: error
         message: name must be a string
-        source: test
+        source: https://example.test
 """
 
 
@@ -45,7 +46,7 @@ def test_a_baseline_that_is_not_utf8_exits_2(tree, capsys):
 
 def test_utf8_data_files_do_not_depend_on_the_locale(tree):
     rules = [{"id": "repo.x", "kinds": ["skill"], "severity": "error", "message": "caf\u00e9",
-              "source": "test", "check": {"type": "max-lines", "max": 1}}]
+              "source": "https://example.test", "check": {"type": "max-lines", "max": 1}}]
     root = tree({".agents/skills/a/SKILL.md": skill("a"),
                  ".skillchecker.yaml": {"version": 1, "rules": rules}})
     (root / ".skillchecker.yaml").write_text(
@@ -98,7 +99,7 @@ def test_a_schema_reference_is_a_config_error(tree, ref, keyword):
     with pytest.raises(ConfigError, match=r"\$ref and \$dynamicRef are not supported"):
         run(_acme(tree, json.dumps(schema), (".agents/skills/a/SKILL.md", skill("a"))), ["acme"])
     rules = [{"id": "repo.x", "kinds": ["skill"], "severity": "error", "message": "m",
-              "source": "test", "check": {"type": "schema", "schema": schema}}]
+              "source": "https://example.test", "check": {"type": "schema", "schema": schema}}]
     root = tree({".skillchecker.yaml": {"version": 1, "rules": rules}})
     with pytest.raises(ConfigError, match=r"\$ref and \$dynamicRef are not supported"):
         run(root, ["spec"])
@@ -119,7 +120,7 @@ def test_an_empty_kinds_map_is_a_config_error(tree):
 ])
 def test_a_sibling_must_be_a_file_name_not_a_path(tree, check):
     rule = {"id": "repo.sibling", "kinds": ["agents-md"], "severity": "warning",
-            "message": "m", "source": "test", "check": check}
+            "message": "m", "source": "https://example.test", "check": check}
     root = tree({"AGENTS.md": "# A\n", ".skillchecker.yaml": {"version": 1, "rules": [rule]}})
     with pytest.raises(ConfigError, match=r"\$\.rules\[0\]"):
         run(root, ["spec"])
@@ -133,7 +134,7 @@ def test_a_sibling_must_be_a_file_name_not_a_path(tree, check):
 ])
 def test_a_config_error_in_a_check_names_the_bad_property(tree, check, error):
     rule = {"id": "repo.check", "kinds": ["skill"], "severity": "error", "message": "m",
-            "source": "test", "check": check}
+            "source": "https://example.test", "check": check}
     root = tree({".skillchecker.yaml": {"version": 1, "rules": [rule]}})
     with pytest.raises(ConfigError) as exc:
         run(root, ["spec"])
@@ -142,7 +143,7 @@ def test_a_config_error_in_a_check_names_the_bad_property(tree, check, error):
 
 def test_an_error_in_one_rule_does_not_hide_a_typo_in_an_earlier_rule(tree):
     rule = {"id": "repo.check", "kinds": ["skill"], "severity": "error", "message": "m",
-            "source": "test", "check": {"type": "text-absent", "pattern": "x"}}
+            "source": "https://example.test", "check": {"type": "text-absent", "pattern": "x"}}
     bad = {**rule, "id": "repo.other", "check": {"type": "text-absent", "pattern": "x",
                                                  "redact": "true"}}
     root = tree({".skillchecker.yaml": {"version": 1, "rules": [{**rule, "typo": True}, bad]}})
@@ -212,7 +213,7 @@ def test_a_host_rule_with_an_inline_schema_reference_is_a_config_error(tree):
     profile = ACME + """      - id: host.acme.inline
         severity: error
         message: m
-        source: test
+        source: https://example.test
         check: {type: schema, schema: {properties: {name: {$ref: "#/missing"}}}}
 """
     root = tree({"hosts/acme/profile.yaml": profile,
@@ -230,7 +231,7 @@ def test_a_subschema_in_another_dialect_is_a_config_error(tree):
     schema = {"properties": {"name": {"$schema": "http://json-schema.org/draft-07/schema#",
                                       "dependencies": {"x": {"$ref": "#/missing"}}}}}
     rules = [{"id": "repo.x", "kinds": ["skill"], "severity": "error", "message": "m",
-              "source": "test", "check": {"type": "schema", "schema": schema}}]
+              "source": "https://example.test", "check": {"type": "schema", "schema": schema}}]
     root = tree({".skillchecker.yaml": {"version": 1, "rules": rules},
                  ".agents/skills/a/SKILL.md": skill("a")})
     with pytest.raises(ConfigError, match="draft 2020-12"):
@@ -252,10 +253,10 @@ kinds:
     kind: skill
     paths: ["**/strict/**"]
     rules:
-      - {id: host.acme.strict, severity: error, message: m, source: test, check: {type: max-lines, max: 1}}
+      - {id: host.acme.strict, severity: error, message: m, source: https://example.test, check: {type: max-lines, max: 1}}
   skill:
     rules:
-      - {id: host.acme.loose, severity: error, message: m, source: test, check: {type: max-lines, max: 2}}
+      - {id: host.acme.loose, severity: error, message: m, source: https://example.test, check: {type: max-lines, max: 2}}
 """
     root = tree({"hosts/acme/profile.yaml": profile,
                  ".skillchecker.yaml": {"version": 1, "host-dirs": ["hosts"]},
@@ -279,7 +280,7 @@ kinds:
   "":
     kind: skill
     rules:
-      - {id: host.acme.short, severity: error, message: m, source: test, check: {type: max-lines, max: 1}}
+      - {id: host.acme.short, severity: error, message: m, source: https://example.test, check: {type: max-lines, max: 1}}
 """
     root = tree({"hosts/acme/profile.yaml": profile,
                  ".skillchecker.yaml": {"version": 1, "host-dirs": ["hosts"]},
@@ -291,7 +292,7 @@ def _acme_inline(tree, check_schema_yaml: str, *files):
     profile = ACME + f"""      - id: host.acme.closed
         severity: error
         message: unexpected field
-        source: test
+        source: https://example.test
         check: {{type: schema, schema: {check_schema_yaml}}}
 """
     return tree({"hosts/acme/profile.yaml": profile,
@@ -327,7 +328,7 @@ def test_a_recursive_inline_schema_is_a_config_error(tree, capsys):
 def test_the_2020_12_dialect_uri_may_end_with_an_empty_fragment(tree):
     schema = {"$schema": "https://json-schema.org/draft/2020-12/schema#"}
     rules = [{"id": "repo.x", "kinds": ["skill"], "severity": "error", "message": "m",
-              "source": "test", "check": {"type": "schema", "schema": schema}}]
+              "source": "https://example.test", "check": {"type": "schema", "schema": schema}}]
     root = tree({".skillchecker.yaml": {"version": 1, "rules": rules},
                  ".agents/skills/a/SKILL.md": skill("a")})
     assert list(run(root, ["spec"])) == []
@@ -336,7 +337,7 @@ def test_the_2020_12_dialect_uri_may_end_with_an_empty_fragment(tree):
 def test_a_definition_in_another_dialect_is_a_config_error(tree):
     schema = {"$defs": {"unused": {"$schema": "http://json-schema.org/draft-07/schema#"}}}
     rules = [{"id": "repo.x", "kinds": ["skill"], "severity": "error", "message": "m",
-              "source": "test", "check": {"type": "schema", "schema": schema}}]
+              "source": "https://example.test", "check": {"type": "schema", "schema": schema}}]
     root = tree({".skillchecker.yaml": {"version": 1, "rules": rules},
                  ".agents/skills/a/SKILL.md": skill("a")})
     with pytest.raises(ConfigError, match="draft 2020-12"):
@@ -346,7 +347,7 @@ def test_a_definition_in_another_dialect_is_a_config_error(tree):
 def test_a_content_schema_in_another_dialect_is_a_config_error(tree):
     schema = {"contentSchema": {"$schema": "http://json-schema.org/draft-07/schema#"}}
     rules = [{"id": "repo.x", "kinds": ["skill"], "severity": "error", "message": "m",
-              "source": "test", "check": {"type": "schema", "schema": schema}}]
+              "source": "https://example.test", "check": {"type": "schema", "schema": schema}}]
     root = tree({".skillchecker.yaml": {"version": 1, "rules": rules},
                  ".agents/skills/a/SKILL.md": skill("a")})
     with pytest.raises(ConfigError, match="draft 2020-12"):
@@ -357,3 +358,126 @@ def test_a_schema_that_contains_itself_through_an_annotation_is_a_config_error(t
     root = _acme_inline(tree, "&s {default: *s}", (".agents/skills/a/SKILL.md", skill("a")))
     assert main(["lint", str(root), "--hosts", "spec"]) == 2
     assert "contains itself" in capsys.readouterr().err
+
+
+def _citing(source: str) -> dict:
+    return {"id": "repo.x", "kinds": ["skill"], "severity": "error", "message": "m",
+            "source": source, "check": {"type": "max-lines", "max": 9}}
+
+
+@pytest.mark.parametrize("source", [
+    "https://example.test/guide#rules (the rule)", "http://example.test/guide",
+    "HTTPS://example.test/guide", "docs/rules.md#L3", "docs/rules.md and the review that set it",
+    "docs/Team%20Guide.md", "docs/../docs/rules.md"])
+def test_a_rule_source_may_cite_a_url_or_a_file_from_the_config_directory(tree, source):
+    root = tree({"repo/docs/rules.md": "# Rules\n", "repo/docs/Team Guide.md": "# Guide\n",
+                 "repo/.agents/skills/a/SKILL.md": skill("a"),
+                 "repo/.skillchecker.yaml": {"version": 1, "rules": [_citing(source)]}}) / "repo"
+    assert run(root, ["spec"]) == []
+
+
+NOT_CITED = "does not start with an http(s) URL or a relative path"
+NOT_A_FILE = "does not cite a regular file"
+OUTSIDE = "cites a path outside the lint root"
+
+
+@pytest.mark.parametrize("source, error", [
+    ("TODO", NOT_A_FILE), ("docs/missing.md", NOT_A_FILE), ("docs", NOT_A_FILE),
+    ("docs/rules.md/", NOT_A_FILE), ("docs/rules.md/.", NOT_A_FILE), (" ", NOT_CITED),
+    ("ftp://example.test/guide", NOT_CITED), ("https:///guide", NOT_CITED),
+    ("https://#L3", NOT_CITED), ("https://?q=1", NOT_CITED), ("https://:443/guide", NOT_CITED),
+    ("docs/\0.md", NOT_CITED), ("bad?token=CANARY", NOT_A_FILE)])
+def test_a_rule_source_that_cites_nothing_is_a_config_error(tree, capsys, source, error):
+    root = tree({"repo/docs/rules.md": "# Rules\n",
+                 "repo/.skillchecker.yaml": {"version": 1, "rules": [_citing(source)]}}) / "repo"
+    assert main(["lint", str(root), "--hosts", "spec"]) == 2
+    err = capsys.readouterr().err
+    assert "CANARY" not in err  # the source may hold what was pasted by mistake, such as a token
+    assert f"rule repo.x: source {error}" in err
+
+
+@pytest.fixture
+def lookups(monkeypatch):
+    """The paths os.stat and os.lstat are asked about."""
+    seen = []
+    for name in ("stat", "lstat"):
+        real = getattr(os, name)
+        monkeypatch.setattr(os, name, lambda path, *a, _real=real, **k:
+                            seen.append(os.fspath(path)) or _real(path, *a, **k))
+    return seen
+
+
+@pytest.mark.parametrize("source, error", [
+    ("../escape.md", OUTSIDE), ("docs/../../escape.md", OUTSIDE), ("%2E%2E/escape.md", OUTSIDE),
+    ("{tmp}/escape.md", NOT_CITED), ("//server/share/escape.md", NOT_CITED),
+    ("\\\\server\\share\\escape.md", NOT_CITED), ("%5C%5Cserver%5Cshare%5Cescape.md", NOT_CITED),
+    ("C:/escape.md", NOT_CITED), ("C:escape.md", NOT_CITED), ("docs/C%3A/escape.md", NOT_CITED)])
+def test_a_source_outside_the_lint_root_is_refused_before_any_lookup(tree, capsys, lookups,
+                                                                     source, error):
+    base = tree({"escape.md": "# Outside\n", "repo/docs/rules.md": "# Rules\n"})
+    rule = _citing(source.replace("{tmp}", base.as_posix()))
+    (base / "repo/.skillchecker.yaml").write_text(json.dumps({"version": 1, "rules": [rule]}),
+                                                 encoding="utf-8")
+    assert main(["lint", str(base / "repo"), "--hosts", "spec"]) == 2
+    assert not [p for p in lookups if "escape.md" in p]
+    assert f"rule repo.x: source {error}" in capsys.readouterr().err
+
+
+def _link(link: Path, target: Path) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=target.is_dir())
+    except OSError:
+        pytest.skip("cannot make a symlink")
+
+
+@pytest.mark.parametrize("source", ["docs/link.md", "linked/rules.md"])
+def test_a_source_in_the_checkout_does_not_go_through_a_link(tree, capsys, source):
+    root = tree({"repo/docs/rules.md": "# Rules\n",
+                 "repo/.skillchecker.yaml": {"version": 1, "rules": [_citing(source)]}}) / "repo"
+    _link(root / "docs/link.md", root / "docs/rules.md")
+    _link(root / "linked", root / "docs")
+    assert main(["lint", str(root), "--hosts", "spec"]) == 2
+    assert "rule repo.x: source goes through a link" in capsys.readouterr().err
+
+
+def test_a_source_shared_by_many_rules_is_looked_up_once(tree, lookups):
+    prose = "docs/rules.md " + "and the review that set it " * 100
+    counts = []
+    for n in (1, 50):
+        rules = [{**_citing(prose), "id": f"repo.x{i}"} for i in range(n)]
+        root = tree({f"repo{n}/docs/rules.md": "# Rules\n",
+                     f"repo{n}/.skillchecker.yaml": {"version": 1, "rules": rules}}) / f"repo{n}"
+        lookups.clear()
+        run(root, ["spec"])
+        counts.append(len([p for p in lookups if p.endswith("rules.md")]))
+    assert counts[0] == counts[1] > 0
+
+
+def test_a_rule_source_in_a_named_config_is_a_path_from_that_config(tree):
+    base = tree({"ci/rules.md": "# Rules\n", "docs/guide.md": "# Guide\n",
+                 "repo/.agents/skills/a/SKILL.md": skill("a"),
+                 "ci/lint.yaml": {"version": 1, "rules": [_citing("rules.md"),
+                                                          {**_citing("../docs/guide.md"),
+                                                           "id": "repo.y"}]}})
+    assert run(base / "repo", ["spec"], base / "ci" / "lint.yaml") == []
+
+
+def test_a_named_config_in_the_checkout_cites_files_in_the_checkout(tree, capsys):
+    base = tree({"outside.md": "# Outside\n",
+                 "repo/.skillchecker.yaml": {"version": 1, "rules": [_citing("../outside.md")]}})
+    config = base / "repo" / ".skillchecker.yaml"
+    assert main(["lint", str(base / "repo"), "--hosts", "spec", "--config", str(config)]) == 2
+    assert f"rule repo.x: source {OUTSIDE}" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("source, error", [("notes.md", None), ("TODO", NOT_A_FILE)])
+def test_a_host_rule_source_is_a_url_or_a_path_from_its_profile(tree, source, error):
+    schema = '{"properties": {"name": {"type": "string", "x-rule": "host.acme.name-type"}}}'
+    root = _acme(tree, schema, ("hosts/acme/notes.md", "# Notes\n"))
+    profile = ACME.replace("source: https://example.test", f"source: {source}")
+    (root / "hosts/acme/profile.yaml").write_text(profile, encoding="utf-8")
+    if error is None:
+        assert run(root, ["acme"]) == []
+    else:
+        with pytest.raises(ConfigError, match=f"rule host.acme.name-type: source {error}"):
+            run(root, ["acme"])

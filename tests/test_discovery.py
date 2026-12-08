@@ -10,10 +10,10 @@ from helpers import needs_fifo, needs_symlinks, skill
 from skillchecker.cli import main, run
 
 HOME_RULE = [{"id": "repo.no-home-path", "kinds": ["skill", "skill-file"], "severity": "warning",
-              "message": "home path", "source": "test",
+              "message": "home path", "source": "https://example.test",
               "check": {"type": "text-absent", "pattern": "/home/"}}]
 TODO_RULE = {"id": "repo.todo", "kinds": ["note"], "severity": "warning", "message": "todo",
-             "source": "test", "check": {"type": "text-absent", "pattern": "TODO"}}
+             "source": "https://example.test", "check": {"type": "text-absent", "pattern": "TODO"}}
 
 
 def found(findings):

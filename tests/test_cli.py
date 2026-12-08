@@ -130,7 +130,8 @@ def test_output_is_utf8_whatever_the_stream_encoding(tree):
 
 def test_a_shared_config_resolves_its_paths_from_its_own_directory(tree, capsys, monkeypatch):
     acme = ("host: acme\ntitle: Acme\nkinds:\n  skill:\n    rules:\n      - id: host.acme.lines\n"
-            "        severity: warning\n        message: long\n        source: test\n"
+            "        severity: warning\n        message: long\n"
+            "        source: https://example.test\n"
             "        check: {type: max-lines, max: 100}\n")
     base = tree({"ci/.skillchecker.yaml": "version: 1\nhost-dirs: [hosts]\nbaseline: baseline.yaml\n",
                  "ci/hosts/acme/profile.yaml": acme,
@@ -197,8 +198,8 @@ FAKE_TOKEN = "skc_FAKE_0123456789abcdefABCDEF"
 
 def _token_rule(tree, body=f"key = {FAKE_TOKEN}\n", **check):
     rules = [{"id": "repo.token", "kinds": ["skill"], "severity": "error", "message": "token",
-              "source": "test", "check": {"type": "text-absent", "pattern": "skc_[A-Za-z0-9_]+",
-                                          **check}}]
+              "source": "https://example.test",
+              "check": {"type": "text-absent", "pattern": "skc_[A-Za-z0-9_]+", **check}}]
     return tree({".agents/skills/a/SKILL.md": skill("a", body=body),
                  ".skillchecker.yaml": {"version": 1, "rules": rules}})
 
@@ -261,7 +262,7 @@ def test_different_redacted_matches_on_one_line_have_distinct_fingerprints(tree)
 # A credential in each place where a finding used to quote frontmatter text: a value, a key, a
 # key below a map, and the alias or tag a YAML parser error names.
 _KEY_RULE = {"id": "repo.key-case", "kinds": ["skill"], "severity": "error", "message": "key case",
-             "source": "test", "check": {"type": "schema",
+             "source": "https://example.test", "check": {"type": "schema",
                                          "schema": {"propertyNames": {"pattern": "^[a-z-]+$"}}}}
 _MASKED = f"'skc_***' ({len(FAKE_TOKEN)} characters)"
 _REJECTED = "frontmatter is not a YAML mapping; rejected on write: "

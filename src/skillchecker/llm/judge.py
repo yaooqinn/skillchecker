@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
 
+from ..files import is_link
 from . import run
 from .client import Client
 from .run import (Exchange, Model, RunError, RunFiles, add_call_options, call_policy,
@@ -172,7 +173,7 @@ def _walk(directory: str, shown: str, owner: str | None, found: dict,
     except OSError as exc:
         raise JudgeError(f"cannot list {shown or '.'}: {exc.strerror}") from None
     for entry in entries:
-        if _is_link(entry):
+        if is_link(entry.stat(follow_symlinks=False)):
             raise JudgeError(f"{_join(shown, entry.name)} is a symlink; nothing below PATH may "
                              "be a link")
     for entry in entries:
@@ -188,13 +189,6 @@ def _walk(directory: str, shown: str, owner: str | None, found: dict,
                 _walk(entry.path, _join(shown, entry.name), owner, found, others)
         elif owner is not None and entry.name != "SKILL.md":
             others[owner] += 1
-
-
-def _is_link(entry: os.DirEntry) -> bool:
-    """A symlink, or on Windows any reparse point, such as a junction, by its lstat."""
-    st = entry.stat(follow_symlinks=False)
-    return stat.S_ISLNK(st.st_mode) or bool(
-        getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
 def _read(path: str, shown: str) -> bytes:

@@ -335,7 +335,7 @@ def test_an_invisible_character_is_shown_as_one_escape(tree, capsys):
 
 def test_a_repository_rule_cannot_take_a_pack_prefix(tree, capsys):
     rule = {"id": "security.mine", "kinds": ["skill"], "severity": "error", "message": "m",
-            "source": "test", "check": {"type": "text-absent", "pattern": "x"}}
+            "source": "https://example.test", "check": {"type": "text-absent", "pattern": "x"}}
     root = _one_skill(tree, "# A\n", {"version": 1, "rules": [rule]})
     assert main(["lint", str(root), "--hosts", "spec"]) == 2
     assert "$.rules[0].id: 'security.mine' does not match" in capsys.readouterr().err
@@ -350,10 +350,26 @@ def _acme_pack(tmp_path, monkeypatch, rule: str):
 
 def test_a_pack_rule_must_take_the_pack_prefix(tree, monkeypatch, tmp_path):
     _acme_pack(tmp_path, monkeypatch, "{id: repo.x, kinds: [skill], severity: error, message: m, "
-               "source: test, check: {type: text-absent, pattern: x}}")
+               "source: https://example.test, check: {type: text-absent, pattern: x}}")
     root = _one_skill(tree, "# A\n", {"version": 1, "rule-packs": ["acme"]})
     with pytest.raises(ConfigError, match=r"rule ids must start with 'acme\.': \['repo\.x'\]"):
         run(root, ["spec"])
+
+
+def test_a_pack_rule_source_must_cite_a_url_or_a_file(tree, monkeypatch, tmp_path):
+    _acme_pack(tmp_path, monkeypatch, "{id: acme.x, kinds: [skill], severity: error, message: m, "
+               "source: TODO, check: {type: text-absent, pattern: x}}")
+    root = _one_skill(tree, "# A\n", {"version": 1, "rule-packs": ["acme"]})
+    with pytest.raises(ConfigError, match=r"rule acme\.x: source does not cite a regular file"):
+        run(root, ["spec"])
+
+
+def test_a_pack_rule_source_is_a_path_from_the_pack(tree, monkeypatch, tmp_path):
+    _acme_pack(tmp_path, monkeypatch, "{id: acme.x, kinds: [skill], severity: error, message: m, "
+               "source: acme.md, check: {type: text-absent, pattern: x}}")
+    (tmp_path / "packs" / "acme.md").write_text("# Acme\n", encoding="utf-8")
+    root = _one_skill(tree, "# A\n", {"version": 1, "rule-packs": ["acme"]})
+    assert run(root, ["spec"]) == []
 
 
 def test_a_pack_file_is_validated(tree, monkeypatch, tmp_path):
