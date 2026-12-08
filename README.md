@@ -350,7 +350,7 @@ Check types:
 | `frontmatter-closed` | Frontmatter with no closing `---`. |
 | `frontmatter-parses` | Frontmatter that is not a valid YAML mapping. With `redact: true`, the finding leaves out the parser's message, which can quote a field value. |
 | `duplicate-keys` | A frontmatter key that appears twice in one mapping. |
-| `links-exist` | Relative Markdown links in the body, outside fenced code and inline code, whose target does not exist. A target that is rooted on Linux, macOS or Windows (`/x`, `\x`, `c:x`), even once decoded, is skipped on every OS. |
+| `links-exist` | Relative Markdown links in the body, outside fenced code and inline code, whose target does not exist. It checks only links inside the lint root. A target that leaves the root, once `..` is resolved or through a link in the root, or that is rooted on Linux, macOS or Windows (`/x`, `\x`, `c:x`, `\\server\share`), even once decoded, is not looked up: it gets one `repo.link-outside-root` finding (info). |
 | `bom` | A file that starts with a UTF-8 byte order mark. |
 | `symlink` | A file that is itself a symbolic link (a linked folder on its path does not count). |
 | `body-present` | Closed frontmatter with nothing but whitespace after it. |
@@ -566,6 +566,8 @@ without a reason is an error (`repo.baseline-reason`) and hides nothing.
   (`[text][label]`). It ends a block quote or list item at a line without its marker or indent
   (CommonMark continues a paragraph on such a lazy line), reads block quotes and list items
   nested more than 32 deep as text, and does not expand tabs.
+- `links-exist` resolves `..` in a link before any link in the root on the way, as a relative
+  URL is resolved, so `linked/../x.md` is `x.md` even when `linked` links to another folder.
 - Hermes keeps a legacy description over 60 characters when an edit leaves it unchanged. The
   linter cannot tell a legacy description from a new one, so it reports both; put a legacy
   one in the baseline.

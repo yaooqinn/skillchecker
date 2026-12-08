@@ -13,7 +13,7 @@ from urllib.parse import unquote
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker, ValidationError
 
-from .files import discover, file_state, inside, read
+from .files import discover, exists_inside, file_state, inside, read
 from .frontmatter import Document, parse_bytes
 from .model import Finding, HostProfile, KindGlobs, RepoConfig, Rule, Severity, line_anchor
 
@@ -32,6 +32,12 @@ NOT_CHECKED = Rule(
     source="https://github.com/yaooqinn/skillchecker#files-it-checks (only regular files inside "
            "the lint root are read)",
     message="not checked", check=None)
+
+LINK_OUTSIDE_ROOT = Rule(
+    id="repo.link-outside-root", host="repo", severity=Severity.INFO,
+    source="https://github.com/yaooqinn/skillchecker#add-a-repository-rule (links-exist checks "
+           "only links inside the lint root)",
+    message="link leaves the lint root and is not checked", check=None)
 
 FORMATS = FormatChecker()
 
@@ -797,20 +803,28 @@ def _links(paragraph: list[tuple[int, str]]) -> Iterator[tuple[int, str]]:
 
 
 def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
-    """Relative markdown link targets in the body, outside code, must exist on disk."""
-    base = (ctx.root / ctx.path).parent
+    """Relative markdown link targets in the body, outside code, must exist on disk. A target
+    that leaves the lint root is not looked up: it gets one LINK_OUTSIDE_ROOT finding."""
+    root = os.path.realpath(ctx.root)
+    base = os.path.realpath((ctx.root / ctx.path).parent)
     for paragraph in _paragraphs(ctx.doc):
         for number, target in _links(paragraph):
             href = _ESCAPE.sub(r"\1", target)
-            if href.startswith(("#", "/")) or _SCHEME.match(href):
-                continue  # an anchor, an absolute path or a URL: not a relative file link
+            if href.startswith("#") or _SCHEME.match(href):
+                continue  # an anchor or a URL: not a file link
             path = unquote(href.split("#", 1)[0].split("?", 1)[0])
-            if PurePosixPath(path).anchor or PureWindowsPath(path).anchor:
-                # '%2F...' decodes to a rooted path, not checked either. Rooted by the rules of
-                # either OS ('\x', 'c:x'), so every machine gives the same findings. Not
-                # os.path.isabs: on Windows, Python 3.13 and later count '/x' as relative.
+            if not path:
                 continue
-            if path and not (base / path).exists():
+            # Rooted by the rules of either OS ('/x', '\x', 'c:x'), even once decoded, so every
+            # machine gives the same findings. Not os.path.isabs: on Windows, Python 3.13 and
+            # later count '/x' as relative.
+            rooted = PurePosixPath(path).anchor or PureWindowsPath(path).anchor
+            full = os.path.normpath(os.path.join(base, path))
+            found = None if rooted or not inside(full, root) else exists_inside(full, root)
+            if found is None:
+                yield Finding.make(LINK_OUTSIDE_ROOT, ctx.path, number, ctx.doc.lines,
+                                   f"'{target}'")
+            elif not found:
                 yield number, f"'{target}'"
 
 

@@ -18,6 +18,54 @@ def is_link(st: os.stat_result) -> bool:
         getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
+def _redirects(st: os.stat_result) -> bool:
+    """A symlink, or on Windows a junction, by its lstat: a name the OS resolves to another path."""
+    return stat.S_ISLNK(st.st_mode) or (
+        os.name == "nt" and st.st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT)
+
+
+MAX_LINKS = 40  # links one lookup follows, as on Linux; more fail with ELOOP
+
+
+def exists_inside(path: str, root: str) -> bool | None:
+    """Whether `path`, normalized and inside the real path `root`, exists as the OS resolves it,
+    or None when resolving it leaves `root`. Each name is looked up with lstat and a link's
+    target is read, not followed, so nothing outside `root` is looked up."""
+    names = path[len(root):].split(os.sep)[::-1]
+    here, links = root, 0
+    while names:
+        name = names.pop()
+        if name in ("", os.curdir):
+            continue
+        if name == os.pardir:
+            here = os.path.dirname(here)
+            if not inside(here, root):
+                return None
+            continue
+        here = os.path.join(here, name)
+        try:
+            if not _redirects(os.lstat(here)):
+                continue
+            target = os.readlink(here)
+        except (OSError, ValueError):  # ValueError: a NUL in the name
+            return False
+        links += 1
+        if links > MAX_LINKS:
+            return False
+        if target.startswith("\\\\?\\") and target[5:6] == ":":
+            target = target[4:]  # a junction's target on Windows: \\?\C:\...
+        target = target.replace(os.altsep or os.sep, os.sep)
+        if target.startswith(os.sep) or os.path.splitdrive(target)[0]:  # rooted
+            target = os.path.normpath(target)
+            if not inside(target, root):
+                return None
+            here, target = root, target[len(root):]
+        else:
+            here = os.path.dirname(here)
+        names.extend(target.split(os.sep)[::-1])
+    return True
+
+
 def discover(root: Path, kind_of: Callable[[str], str | None]
              ) -> tuple[list[tuple[str, str, Path]], list[tuple[str, str]]]:
     """([(relative POSIX path, kind, path to open)], [(relative path, why it was not walked)]).

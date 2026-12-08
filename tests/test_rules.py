@@ -1,11 +1,13 @@
 """One test per check kind, run through the public entry point on a temporary tree."""
+import builtins
 import os
 import time
+from pathlib import Path
 
 import pytest
 
-from helpers import skill
-from skillchecker import engine
+from helpers import link_chain, needs_symlinks, skill
+from skillchecker import engine, files
 from skillchecker.cli import main, run
 from skillchecker.config import ConfigError
 
@@ -217,15 +219,6 @@ def test_links_exist_check_ignores_urls_anchors_and_code_fences(tree):
     assert found(run(root, ["spec"])) == [("repo.links", ".agents/skills/a/SKILL.md", 9)]
 
 
-def test_links_exist_skips_a_target_that_decodes_to_an_absolute_path(tree):
-    rules = [{"id": "repo.links", "kinds": ["skill"], "severity": "error", "message": "broken link",
-              "source": "https://example.test", "check": {"type": "links-exist"}}]
-    body = "[abs](%2Fno-such-dir%2Fx.md) [rel](no%20such.md)\n"
-    root = tree({".agents/skills/a/SKILL.md": skill("a", body=body),
-                 ".skillchecker.yaml": {"version": 1, "rules": rules}})
-    assert [f.message for f in run(root, ["spec"])] == ["broken link: 'no%20such.md'"]
-
-
 def test_links_exist_reports_each_broken_link_on_a_line(tree):
     rules = [{"id": "repo.links", "kinds": ["skill"], "severity": "error", "message": "broken link",
               "source": "https://example.test", "check": {"type": "links-exist"}}]
@@ -234,15 +227,139 @@ def test_links_exist_reports_each_broken_link_on_a_line(tree):
     assert [f.message for f in run(root, ["spec"])] == ["broken link: 'missing.md'"] * 2
 
 
-def test_links_exist_skips_a_rooted_target_the_same_way_on_every_os(tree):
-    # Rooted on Windows only: a leading backslash, or a drive with no slash after it.
-    rules = [{"id": "repo.links", "kinds": ["skill"], "severity": "error", "message": "broken link",
-              "source": "https://example.test", "check": {"type": "links-exist"}}]
-    body = ("[a](\\missing.md) [b](%5Cmissing.md) [c](c:missing.md) [d](C:/missing.md)"
-            " [e](c%3Amissing.md) [f](x.md)\n")
-    root = tree({".agents/skills/a/SKILL.md": skill("a", body=body),
-                 ".skillchecker.yaml": {"version": 1, "rules": rules}})
-    assert [f.message for f in run(root, ["spec"])] == ["broken link: 'x.md'"]
+LEAVES = "link leaves the lint root and is not checked"
+
+
+@pytest.fixture
+def lookups(monkeypatch):
+    """The paths the file system is asked about while a links-exist check runs."""
+    seen, running = [], []
+
+    def spy(real):
+        def call(path, *args, **kwargs):
+            if running and not isinstance(path, int):
+                seen.append(os.path.abspath(os.fsdecode(path)))
+            return real(path, *args, **kwargs)
+        return call
+
+    for module, name in [(os, "stat"), (os, "lstat"), (os, "readlink"), (os, "open"),
+                         (os.path, "exists"), (builtins, "open")]:
+        monkeypatch.setattr(module, name, spy(getattr(module, name)))
+    check = engine.CHECKS["links-exist"]
+
+    def spied(*args):
+        running.append(True)
+        try:
+            yield from check(*args)
+        finally:
+            running.pop()
+
+    monkeypatch.setitem(engine.CHECKS, "links-exist", spied)
+    return seen
+
+
+def _outside(paths: list[str], root: Path) -> list[str]:
+    """The paths neither inside `root` nor above it: finding the root's real path looks above."""
+    top = os.path.realpath(root)
+    return [p for p in paths if not (files.inside(p, top) or files.inside(top, p))]
+
+
+def _skills_root(tree, body: str, rules: int = 1, **more: str) -> tuple[Path, Path]:
+    """(lint root, checkout): the root is the checkout's `.agents/skills`, which holds skill `a`
+    with `body` and the files `more`. `../../outside.md` from the skill, and the folder
+    `../../elsewhere`, are in the checkout, outside the root."""
+    rules = [{"id": f"repo.links{i}", "kinds": ["skill"], "severity": "error",
+              "message": "broken link", "source": "test", "check": {"type": "links-exist"}}
+             for i in range(rules)]
+    base = tree({"repo/.agents/outside.md": "x\n", "repo/.agents/elsewhere/outside.md": "x\n",
+                 "repo/.agents/skills/a/SKILL.md": skill("a", body=body),
+                 "repo/.agents/skills/.skillchecker.yaml": {"version": 1, "rules": rules},
+                 **{f"repo/.agents/skills/{rel}": text for rel, text in more.items()}})
+    return base / "repo/.agents/skills", base / "repo/.agents"
+
+
+def _link_findings(findings) -> list[tuple[str, str, str]]:
+    return sorted((f.id, f.severity.value, f.message) for f in findings
+                  if f.id.startswith(("repo.links", "repo.link-outside-root")))
+
+
+def _dir_link(target: Path | str, link: Path) -> None:
+    """A link to a directory: a junction on Windows, where a symlink needs a privilege."""
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
+# Rooted by the rules of either OS, so every machine gives the same findings.
+@pytest.mark.parametrize("target", [
+    "../../outside.md", "%2E%2E/%2E%2E/outside.md", "a/../../../outside.md",
+    "{checkout}/outside.md", "/outside.md", "%2Foutside.md", "\\outside.md", "%5Coutside.md",
+    "C:/outside.md", "c:outside.md", "c%3Aoutside.md", "\\\\server\\share\\outside.md",
+    "%5C%5Cserver%5Cshare%5Coutside.md", "//server/share/outside.md"])
+def test_links_exist_does_not_look_up_a_target_outside_the_lint_root(tree, lookups, target):
+    root, checkout = _skills_root(tree, "", rules=2)
+    target = target.replace("{checkout}", checkout.as_posix())
+    (root / "a/SKILL.md").write_text(skill("a", body=f"[x]({target})\n"), encoding="utf-8")
+    findings = _link_findings(run(root, ["spec"]))
+    assert _outside(lookups, root) == []
+    # Two rules read the link, which is reported once.
+    assert findings == [("repo.link-outside-root", "info", f"{LEAVES}: '{target}'")]
+
+
+@pytest.mark.parametrize("links, target", [
+    pytest.param({"linked": "{checkout}/elsewhere"}, "linked/outside.md",
+                 id="a folder link to an absolute path"),
+    pytest.param({"linked": "../../elsewhere"}, "linked/outside.md", marks=needs_symlinks,
+                 id="a folder link to a relative path"),
+    pytest.param({"link.md": "../../outside.md"}, "link.md", marks=needs_symlinks,
+                 id="a file link"),
+    pytest.param({"linked": "{checkout}/elsewhere", "hop": "linked/outside.md"}, "hop",
+                 marks=needs_symlinks, id="a link to a link")])
+def test_links_exist_does_not_follow_a_link_in_the_root_out_of_it(tree, lookups, links, target):
+    root, checkout = _skills_root(tree, f"[x]({target})\n")
+    for name, to in links.items():
+        to = to.replace("{checkout}", str(checkout))
+        (_dir_link if name == "linked" else os.symlink)(to, root / "a" / name)
+    findings = _link_findings(run(root, ["spec"]))
+    assert _outside(lookups, root) == []
+    assert findings == [("repo.link-outside-root", "info", f"{LEAVES}: '{target}'")]
+
+
+def test_links_exist_checks_a_link_inside_the_lint_root_as_before(tree, lookups):
+    # From skill a, ../../skills/a is a again: the target is inside the root once normalized.
+    body = ("[a](missing.md) [b](present.md) [c](sub/../missing-2.md)"
+            " [d](../../skills/a/present.md) [e](no%20such.md)\n")
+    root, _ = _skills_root(tree, body, **{"a/present.md": "x\n"})
+    assert _link_findings(run(root, ["spec"])) == [
+        ("repo.links0", "error", "broken link: 'missing.md'"),
+        ("repo.links0", "error", "broken link: 'no%20such.md'"),
+        ("repo.links0", "error", "broken link: 'sub/../missing-2.md'")]
+    assert os.path.join(os.path.realpath(root), "a", "missing.md") in lookups
+    assert _outside(lookups, root) == []
+
+
+@pytest.mark.parametrize("relative", [False, pytest.param(True, marks=needs_symlinks)])
+def test_links_exist_follows_a_link_that_stays_in_the_lint_root(tree, lookups, relative):
+    root, _ = _skills_root(tree, "[ok](linked/present.md) [broken](linked/missing.md)\n",
+                           **{"docs/present.md": "x\n"})
+    _dir_link("../docs" if relative else root / "docs", root / "a/linked")
+    assert _link_findings(run(root, ["spec"])) == [
+        ("repo.links0", "error", "broken link: 'linked/missing.md'")]
+    assert _outside(lookups, root) == []
+
+
+@needs_symlinks
+@pytest.mark.parametrize("make", [
+    pytest.param(lambda a: (os.symlink("loop-2", a / "loop"), os.symlink("loop", a / "loop-2")),
+                 id="a loop"),
+    pytest.param(lambda a: link_chain(a / "loop", "present.md"),
+                 id="more links than the OS follows")])
+def test_links_exist_reports_a_link_the_os_cannot_resolve_as_broken(tree, make):
+    root, _ = _skills_root(tree, "[x](loop)\n", **{"a/present.md": "x\n"})
+    make(root / "a")
+    assert _link_findings(run(root, ["spec"])) == [("repo.links0", "error", "broken link: 'loop'")]
 
 
 MALFORMED = "---\nname: a\ndescription: a: b\n---\n# A\n"
