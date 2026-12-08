@@ -48,6 +48,9 @@ All notable changes to this project are listed here. The format follows
 - A baseline finds its line breaks once, and the line of only the entries it reports; it
   counted the line breaks before every entry, so the time grew with the square of the
   entries. The findings do not change.
+- Frontmatter finds the line of each key after one pass over its line breaks; it counted the
+  line breaks before every key, so the time grew with the square of the keys. The findings do
+  not change.
 
 ### Fixed
 

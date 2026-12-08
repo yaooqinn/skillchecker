@@ -276,9 +276,10 @@ def _load(block: str, parser: str) -> tuple[object, dict[KeyPath, int], list[tup
     """(value, key lines, repeated keys). Repeats come from the nodes as written, lines from
     the nodes as built, where each '<<' merge key is replaced with the pairs PyYAML keeps."""
     loader = PARSERS[parser](block)
+    line_in_block = line_numbers(block)  # counting from the start for each mark is quadratic
 
     def line_of(mark: yaml.Mark) -> int:
-        return _file_line(block, mark.index)
+        return line_in_block(mark.index) + 1  # the block starts on file line 2
 
     def key_of(key: yaml.Node) -> Hashable:
         return _built_key(loader, key)
