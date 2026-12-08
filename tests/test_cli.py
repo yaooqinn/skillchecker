@@ -256,3 +256,71 @@ def test_different_redacted_matches_on_one_line_have_distinct_fingerprints(tree)
     body = "key = skc_FAKE_AAAA skc_FAKE_BBBB\n"
     assert _fingerprint(tree, body, pattern="skc_FAKE_AAAA", redact=True) \
         != _fingerprint(tree, body, pattern="skc_FAKE_BBBB", redact=True)
+
+
+# A credential in each place where a finding used to quote frontmatter text: a value, a key, a
+# key below a map, and the alias or tag a YAML parser error names.
+_KEY_RULE = {"id": "repo.key-case", "kinds": ["skill"], "severity": "error", "message": "key case",
+             "source": "test", "check": {"type": "schema",
+                                         "schema": {"propertyNames": {"pattern": "^[a-z-]+$"}}}}
+# The fingerprint each finding had before this text was masked: baselines store fingerprints.
+QUOTED = [
+    ("spec", skill(FAKE_TOKEN), "spec.name-matches-dir", "fbfb0cb5bc8c4efb"),
+    ("hermes", skill(FAKE_TOKEN), "host.hermes.name-format", "8da997ea8cd8d609"),
+    ("spec", skill("a", f"{FAKE_TOKEN}: x"), "spec.unknown-key", "5e88684cfe8f7bb8"),
+    ("spec", skill("a", f"{FAKE_TOKEN}: x"), "repo.key-case", "674e726516303cf3"),
+    ("spec", skill("a", f"{FAKE_TOKEN}: x", f"{FAKE_TOKEN}: y"), "spec.duplicate-key",
+     "060f156ce140b190"),
+    ("spec", skill("a", "metadata:", f"  {FAKE_TOKEN}:", "    - x"), "spec.metadata-string-map",
+     "dff6fcff23bedebb"),
+    ("hermes", skill("a", f"license: *{FAKE_TOKEN}"), "host.hermes.frontmatter-yaml",
+     "100b373039423bae"),
+    ("hermes", skill("a", f"license: !{FAKE_TOKEN} x"), "host.hermes.frontmatter-yaml",
+     "f2050723c7f26ded"),
+    ("claude-code", skill("a", f"license: *{FAKE_TOKEN}"), "repo.frontmatter-unchecked",
+     "61744361fca8f4e2"),
+]
+QUOTED_IDS = ["name-value", "name-pattern", "unknown-key", "repo-schema-key", "repeated-key",
+              "map-key", "yaml-alias", "yaml-tag", "unchecked-yaml-alias"]
+
+
+def _quoted_tree(tree, text, rule):
+    files = {".agents/skills/a/SKILL.md": text}
+    if rule == _KEY_RULE["id"]:
+        files[".skillchecker.yaml"] = {"version": 1, "rules": [_KEY_RULE]}
+    return tree(files)
+
+
+@pytest.mark.parametrize("hosts, text, rule, _", QUOTED, ids=QUOTED_IDS)
+@pytest.mark.parametrize("fmt", list(EMITTERS))
+def test_no_finding_quotes_frontmatter_text(tree, capsys, fmt, hosts, text, rule, _):
+    root = _quoted_tree(tree, text, rule)
+    main(["lint", str(root), "--hosts", hosts, "--format", fmt, "--fail-on", "never"])
+    out, err = capsys.readouterr()
+    assert rule in out and FAKE_TOKEN[4:] not in out + err
+
+
+@pytest.mark.parametrize("hosts, text, rule, fingerprint", QUOTED, ids=QUOTED_IDS)
+def test_masking_frontmatter_text_keeps_its_fingerprint(tree, hosts, text, rule, fingerprint):
+    findings = run(_quoted_tree(tree, text, rule), [hosts])
+    assert [f.fingerprint for f in findings if f.id == rule] == [fingerprint]
+
+
+def test_a_key_the_schema_names_is_shown(tree):
+    root = tree({".agents/skills/a/SKILL.md": skill("a", "metadata: x")})
+    assert [f.message for f in run(root, ["spec"])] == [
+        "metadata must map string keys to string values: metadata (type)"]
+
+
+@pytest.mark.parametrize("line, message", [
+    (f"license: *{FAKE_TOKEN}", f"found undefined alias 'skc_***' ({len(FAKE_TOKEN)} characters)"),
+    ("license: !<tag:a'b> x", "could not determine a constructor for the tag '***' (7 characters)"),
+    # One character, a token name or the reader's name holds no text worth hiding.
+    ("license: \"a\\q\"", "found unknown escape character 'q'"),
+    ("license: [a, b", "expected ',' or ']', but got '<stream end>'"),
+    ("license: a\x01b", "unacceptable character #x0001: special characters are not allowed\n"
+                        "  in \"<unicode string>\", position 56"),
+])
+def test_a_yaml_error_masks_the_text_it_quotes(tree, line, message):
+    [finding] = run(tree({".agents/skills/a/SKILL.md": skill("a", line)}), ["hermes"])
+    assert finding.message.endswith(f"rejected on write: {message}"), finding.message

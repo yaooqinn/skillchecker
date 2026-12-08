@@ -253,6 +253,19 @@ the hosts whose checks did not run, so the file cannot pass unchecked.
 Like the reference parser, the frontmatter ends at the first later line that is `---`, even
 when that line was meant as a thematic break in the body.
 
+## Frontmatter text in findings
+
+Frontmatter can hold a credential, and reports leave the repository, so a finding masks the
+frontmatter text it quotes: a value (a `name` that differs from its directory or fails a
+pattern), a key that no schema names (an unknown key, a key of a map such as `metadata`), a
+repeated key, and the text a YAML error quotes, such as an alias or a tag. It shows them as
+`redact: true` shows a match, such as `'skc_***' (31 characters)`; the line number points to
+the text. A YAML error still shows a single character, such as `found character '\t'`, and
+PyYAML's own names, such as `'<stream end>'`. Masking does not change a finding's fingerprint.
+
+Body text is not masked: `links-exist` quotes the link target, and a `text-absent` rule
+without `redact` quotes its match.
+
 ## Configure a repository
 
 Put `.skillchecker.yaml` at the root you lint. Every key except `version` is optional.
@@ -300,7 +313,7 @@ Check types:
 | Type | Finds |
 |---|---|
 | `schema` | Frontmatter that fails an inline JSON Schema (draft 2020-12). |
-| `text-absent` | Lines that match a regular expression. With `redact: true`, a finding shows only `***` and the match length, plus the first 4 characters when the match has 12 or more, such as `'skc_***' (30 characters)`: use it when a match can hold a credential. Only this check's findings are masked. |
+| `text-absent` | Lines that match a regular expression. With `redact: true`, a finding shows only `***` and the match length, plus the first 4 characters when the match has 12 or more, such as `'skc_***' (30 characters)`: use it when a match can hold a credential. Other checks mask the frontmatter text they quote this way ([Frontmatter text in findings](#frontmatter-text-in-findings)). |
 | `max-lines` | Files longer than `max` lines. |
 | `in-root` | Files whose path matches none of the `roots` globs. The globs are matched against the path from the root and from each directory above it, up to the nearest directory that holds `.git` (the root included), so linting `.agents/skills` or a single skill directory keeps the location, and a checkout inside another tree's folder does not count as inside it. An optional `plugin-roots` also accepts a file at one of those globs below a directory of the lint root that holds a Claude Code plugin manifest, `.claude-plugin/plugin.json`, as a regular file inside the root (of any size: it is not read). |
 | `name-matches-dir` | A `field` (default `name`) not equal to the parent directory (the root's name for a file at the root). An empty value is skipped. |
@@ -355,8 +368,9 @@ are off unless the config names the pack, read every `skill`, `skill-file`, `age
 | `security.decode-and-run` | warning | Base64 text decoded and piped, in the same command, to a shell or interpreter that reads its program from the pipe, or passed to `eval`, `sh -c`, `exec()` |
 
 `download-and-run` and `decode-and-run` set `redact: true`, so their findings never print the
-matched text, such as a header on the same line. Other selected rules can still quote file
-content, so a report is not safe to publish because the pack is on.
+matched text, such as a header on the same line. Other selected rules can still quote body text
+([Frontmatter text in findings](#frontmatter-text-in-findings)), so a report is not safe to
+publish because the pack is on.
 
 On five public skill collections (531 `SKILL.md` files), the pack reports 18 lines, each a
 vendor installer piped to a shell: 16 are commands to run and 2 are commented out. On the test
@@ -448,8 +462,9 @@ and it already covers the rule id and the path.
 Take the fingerprint from the JSON or SARIF output. It hashes the rule id, the path, the host,
 the text of the line and the finding's detail, such as the missing key, but not the line
 number. So an entry still matches after edits above it, and does not hide a different finding
-on the same line. A line-limit finding hashes neither, so it survives edits to the file. An
-entry without a reason is an error (`repo.baseline-reason`) and hides nothing.
+on the same line. A masked detail is hashed as it was before masking, so masking keeps
+entries. A line-limit finding hashes neither, so it survives edits to the file. An entry
+without a reason is an error (`repo.baseline-reason`) and hides nothing.
 
 ## Limitations
 
@@ -476,6 +491,9 @@ entry without a reason is an error (`repo.baseline-reason`) and hides nothing.
   linter cannot tell a legacy description from a new one, so it reports both; put a legacy
   one in the baseline.
 - A rule's `source` must not be empty, but is not checked to be a link.
+- A fingerprint is 16 hex digits of a SHA-256 over the text of the finding's line, among
+  others. If that line holds a short credential and the rest of the line can be guessed, the
+  credential can be found by trying values against a fingerprint in a report.
 - On Windows, a baseline on another drive than the lint root has no path relative to the root,
   so its findings carry its absolute path. The tests of FIFOs and unreadable directories, and
   of links through a missing directory, are skipped on Windows; the other symlink tests are

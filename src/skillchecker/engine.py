@@ -1,4 +1,5 @@
 """Walk the tree, classify files by kind and run the data-defined rules on each file."""
+import ast
 import os
 import posixpath
 import re
@@ -120,8 +121,45 @@ class Context:
 Hit = tuple[int | None, str] | tuple[int | None, str, str] | Finding
 
 
-def _schema_errors(validator: Draft202012Validator, doc: Document,
-                   allowed: frozenset[str]) -> Iterator[tuple[ValidationError, int, str]]:
+def redact(text: str) -> str:
+    """`text` as a report shows text that may be a credential: `***` and its length, plus its
+    first 4 characters when it has 12 or more, so that they are a small part of it. Reports
+    leave the file's access boundary."""
+    shown = text[:4] if len(text) >= 12 else ""
+    return f"{shown + '***'!r} ({len(text)} characters)"
+
+
+# What a YAML error quotes, with repr(): the alias, anchor or tag it failed on, a character,
+# or a name of PyYAML's own, a token's or the reader's, which is not text from the file.
+_QUOTED = re.compile(r"'(?:[^'\\]|\\.)*'|" r'"(?:[^"\\]|\\.)*"')
+_YAML_NAMES = frozenset({t.id for t in yaml.tokens.Token.__subclasses__()}
+                        | {yaml.reader.Reader("").name})
+
+
+def redact_quoted(message: str) -> str:
+    """A YAML error message with each text it quotes redacted, but for one character and
+    PyYAML's names."""
+    def mask(quoted: re.Match) -> str:
+        try:
+            text = ast.literal_eval(quoted.group(0))
+        except (ValueError, SyntaxError):
+            text = quoted.group(0)[1:-1]
+        return quoted.group(0) if len(text) == 1 or text in _YAML_NAMES else redact(text)
+    return _QUOTED.sub(mask, message)
+
+
+def _named(err: ValidationError, path: tuple) -> bool:
+    """Every key in `path` is a name the schema gives under `properties`, not one the file chose,
+    as under `additionalProperties`."""
+    schema_path = list(err.absolute_schema_path)
+    named = {k for keyword, k in zip(schema_path, schema_path[1:]) if keyword == "properties"}
+    return all(k in named for k in path if isinstance(k, str))
+
+
+def _schema_errors(validator: Draft202012Validator, doc: Document, allowed: frozenset[str]
+                   ) -> Iterator[tuple[ValidationError, int, str, str]]:
+    """(error, line, detail, fingerprint anchor). A key that the schema does not name is
+    redacted in the detail, but not in the anchor, so baselines keep matching."""
     for err in validator.iter_errors(doc.frontmatter):
         path = tuple(err.absolute_path)
         if "propertyNames" in err.absolute_schema_path:
@@ -129,11 +167,14 @@ def _schema_errors(validator: Draft202012Validator, doc: Document,
             if not path and err.instance in allowed:
                 continue
             path += (err.instance,)
-            detail = f"'{err.instance}'"
+            detail, shown = f"'{err.instance}'", redact(str(err.instance))
         else:
             field = ".".join(map(str, path)) or "frontmatter"
             detail = err.message if err.validator == "required" else f"{field} ({err.validator})"
-        yield err, doc.line_of(path), detail
+            shown = detail if err.validator == "required" or _named(err, path) \
+                else f"{redact(field)} ({err.validator})"
+        line = doc.line_of(path)
+        yield err, line, shown, line_anchor(doc.lines, line, detail)
 
 
 def _x_rule(err: ValidationError) -> str:
@@ -144,7 +185,7 @@ def _x_rule(err: ValidationError) -> str:
 def check_frontmatter_parses(check: dict, ctx: Context) -> Iterator[Hit]:
     if ctx.doc.error and not ctx.doc.unclosed:  # frontmatter-closed reports the unclosed case
         message, line = ctx.doc.error
-        yield line, message
+        yield line, redact_quoted(message), line_anchor(ctx.doc.lines, line, message)
 
 
 def check_frontmatter_closed(check: dict, ctx: Context) -> Iterator[Hit]:
@@ -201,12 +242,8 @@ def check_text_absent(check: dict, ctx: Context) -> Iterator[Hit]:
         if match:
             found = match.group(0)
             if check.get("redact", False):
-                # The match may be a credential: reports leave the file's access boundary. A prefix
-                # is shown only when it is a small part of the match.
-                shown = found[:4] if len(found) >= 12 else ""
                 # Hashed as if unredacted: the hashed line text already holds the match anyway.
-                yield (number, f"{shown + '***'!r} ({len(found)} characters)",
-                       line_anchor(ctx.doc.lines, number, repr(found)))
+                yield number, redact(found), line_anchor(ctx.doc.lines, number, repr(found))
             else:
                 # repr(): an invisible match (a zero-width space, a tab) shows as an escape.
                 yield number, repr(found)
@@ -302,13 +339,16 @@ def check_name_matches_dir(check: dict, ctx: Context) -> Iterator[Hit]:
     if check.get("coerce") == "strip-nfkc":
         directory = unicodedata.normalize("NFKC", directory)  # validator.py#L61 does too
     if value != directory:
-        yield ctx.doc.line_of((check.get("field", "name"),)), f"'{value}' vs directory '{directory}'"
+        line = ctx.doc.line_of((check.get("field", "name"),))
+        yield (line, f"{redact(value)} vs directory '{directory}'",
+               line_anchor(ctx.doc.lines, line, f"'{value}' vs directory '{directory}'"))
 
 
 def check_field_pattern(check: dict, ctx: Context) -> Iterator[Hit]:
     present, value = _field(check, ctx)
     if present and isinstance(value, str) and not re.search(check["pattern"], value):
-        yield ctx.doc.line_of((check["field"],)), repr(value)
+        line = ctx.doc.line_of((check["field"],))
+        yield line, redact(value), line_anchor(ctx.doc.lines, line, repr(value))
 
 
 def check_field_max_length(check: dict, ctx: Context) -> Iterator[Hit]:
@@ -351,7 +391,8 @@ def check_field_true(check: dict, ctx: Context) -> Iterator[Hit]:
 
 def check_duplicate_keys(check: dict, ctx: Context) -> Iterator[Hit]:
     for path, line in ctx.doc.duplicate_keys:
-        yield line, f"'{'.'.join(map(str, path))}' repeated"
+        key = ".".join(map(str, path))
+        yield line, f"{redact(key)} repeated", line_anchor(ctx.doc.lines, line, f"'{key}' repeated")
 
 
 # [text](target) or ![alt](target): a <...> target may hold spaces, a bare one balanced
@@ -404,8 +445,8 @@ def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
 def check_schema(check: dict, ctx: Context) -> Iterator[Hit]:
     if ctx.doc.error:
         return  # nothing to validate; the parse error is reported once per file
-    for _, line, detail in _schema_errors(ctx.validators[id(check)], ctx.doc, frozenset()):
-        yield line, detail
+    for _, line, detail, anchor in _schema_errors(ctx.validators[id(check)], ctx.doc, frozenset()):
+        yield line, detail, anchor
 
 
 CHECKS: dict[str, Callable[[dict, Context], Iterator[Hit]]] = {
@@ -500,8 +541,10 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
             continue
         docs = {parser: parse_bytes(data, parser) for parser in {owner[3] for owner in owners}}
         for doc, lost in _unchecked(docs, owners):
-            findings.append(Finding.make(FRONTMATTER_UNCHECKED, rel, doc.error[1], doc.lines,
-                                         f"{doc.error[0]} ({', '.join(lost)})"))
+            (message, line), hosts = doc.error, ", ".join(lost)
+            findings.append(Finding.make(FRONTMATTER_UNCHECKED, rel, line, doc.lines,
+                                         f"{redact_quoted(message)} ({hosts})",
+                                         line_anchor(doc.lines, line, f"{message} ({hosts})")))
         for host, rules, _, parser in owners:
             doc = docs[parser]
             # A profile that reports a missing frontmatter does not also report each missing key.
@@ -510,8 +553,9 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
                     and (doc.present or not reports_absent)):
                 validator, by_id = validators[(host, kind)]
                 allowed = config.allowed_keys.get(kind, frozenset())
-                for err, line, detail in _schema_errors(validator, doc, allowed):
-                    findings.append(Finding.make(by_id[_x_rule(err)], rel, line, doc.lines, detail))
+                for err, line, detail, anchor in _schema_errors(validator, doc, allowed):
+                    findings.append(Finding.make(by_id[_x_rule(err)], rel, line, doc.lines, detail,
+                                                 anchor))
             findings.extend(_run_checks(rules, Context(rel, doc, root, above, len(data), checks),
                                         reported))
     return sorted(findings, key=Finding.sort_key)

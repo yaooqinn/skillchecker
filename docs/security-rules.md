@@ -136,10 +136,10 @@ such as `'curl***' (52 characters)`. Redacting a match does not change its finge
   yields at most one finding per rule, since `check_text_absent` takes the first match.
 
 What this covers: a finding of the pack shows at most 4 characters of its match. It does not
-make a whole report free of file content. Other selected rules quote frontmatter values
-(`name-format` and `name-matches-dir` rules quote `name`, unknown-key rules quote key
-names), and parser errors can quote the text they failed on; issue 47 tracks these.
-Enabling the pack does not make a report safe to publish.
+make a whole report free of file content. Since issue 47, findings of other rules mask the
+frontmatter values, keys and YAML parser quotes they show in the same way (README, Frontmatter
+text in findings), but `links-exist` and a `text-absent` rule without `redact` still quote
+body text. Enabling the pack does not make a report safe to publish.
 
 The prototype ran the rules with `redact: true` on skillchecker at pull request 46. A check
 read every report and failed if a finding of a text rule other than `invisible-unicode`
