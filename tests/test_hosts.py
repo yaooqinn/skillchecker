@@ -1,4 +1,5 @@
 """Host rule data checked against its cited sources, one test per behaviour."""
+import json
 import os
 import sys
 
@@ -7,6 +8,7 @@ import pytest
 import pytest
 
 from helpers import link_chain, needs_symlinks, skill
+from skillchecker import engine
 from skillchecker.cli import run
 
 
@@ -567,6 +569,103 @@ def test_vscode_accepts_every_documented_skill_field(tree):
         "a", "argument-hint: '[test file] [options]'", "user-invocable: false",
         "disable-model-invocation: true", "context: fork")})
     assert run(root, ["vscode"]) == []
+
+
+def chat_skills(*paths, **manifest) -> str:
+    """A VS Code extension manifest (package.json) that contributes `paths` with chatSkills;
+    `manifest` replaces or adds top-level keys."""
+    return json.dumps({"name": "ext", "version": "1.0.0", "engines": {"vscode": "^1.100.0"},
+                       "contributes": {"chatSkills": [{"path": p} for p in paths]}, **manifest})
+
+
+def test_vscode_loads_a_skill_that_an_extension_lists_in_chat_skills(tree):
+    root = tree({"package.json": chat_skills("./skills/a/SKILL.md"),
+                 "skills/a/SKILL.md": skill("a"), "skills/b/SKILL.md": skill("b")})
+    got = [(f.id, f.path, f.line, f.severity.value) for f in run(root, ["vscode"])]
+    assert got == [("host.vscode.not-in-root", "skills/b/SKILL.md", None, "warning")]
+
+
+def test_vscode_still_checks_the_fields_of_a_skill_listed_in_chat_skills(tree):
+    root = tree({"package.json": chat_skills("skills/a/SKILL.md"),
+                 "skills/a/SKILL.md": skill("other"), "skills/b/SKILL.md": skill("b")})
+    assert found(run(root, ["vscode"])) == [("host.vscode.name-matches-dir", "skills/a/SKILL.md", 2),
+                                            ("host.vscode.not-in-root", "skills/b/SKILL.md", None)]
+
+
+def test_vscode_resolves_chat_skills_paths_from_an_extension_in_a_subfolder(tree):
+    root = tree({"ext/package.json": chat_skills("skills/a/SKILL.md", "./skills/x/../b/SKILL.md",
+                                                 "../ext/skills/c/SKILL.md"),
+                 "ext/skills/a/SKILL.md": skill("a"), "ext/skills/b/SKILL.md": skill("b"),
+                 "ext/skills/c/SKILL.md": skill("c")})
+    assert run(root, ["vscode"]) == []
+
+
+def test_vscode_chat_skills_findings_do_not_depend_on_the_lint_root(tree):
+    # VS Code joins a path to the extension folder as path.posix.join does, so a leading '/'
+    # does not make it absolute.
+    root = tree({"ext/package.json": chat_skills("../ext/skills/a/SKILL.md", "/skills/b/SKILL.md"),
+                 "ext/skills/a/SKILL.md": skill("a"), "ext/skills/b/SKILL.md": skill("b"),
+                 "ext/skills/c/SKILL.md": skill("c")})
+    from_parent = [(f.id, f.path) for f in run(root, ["vscode"])]
+    from_extension = [(f.id, "ext/" + f.path) for f in run(root / "ext", ["vscode"])]
+    assert from_parent == from_extension == [("host.vscode.not-in-root", "ext/skills/c/SKILL.md")]
+
+
+def test_vscode_does_not_load_a_chat_skills_path_outside_the_extension(tree):
+    root = tree({"ext/package.json": chat_skills("../skills/a/SKILL.md"),
+                 "skills/a/SKILL.md": skill("a")})
+    got = [(f.id, f.path) for f in run(root, ["vscode"])]
+    assert got == [("host.vscode.not-in-root", "skills/a/SKILL.md")]
+
+
+@needs_symlinks
+def test_vscode_checks_a_chat_skills_path_inside_the_extension_without_resolving_links(tree):
+    # VS Code tests the joined path, not the file a link leads to (isEqualOrParent).
+    root = tree({"ext/package.json": chat_skills("skills/a/SKILL.md"),
+                 "shared/a/SKILL.md": skill("a")})
+    os.symlink("../shared", root / "ext" / "skills")
+    got = [(f.id, f.path) for f in run(root, ["vscode"])]
+    assert got == [("host.vscode.not-in-root", "shared/a/SKILL.md")]
+
+
+def test_vscode_does_not_load_a_chat_skills_entry_whose_when_is_false(tree):
+    root = tree({"package.json": json.dumps({
+        "name": "ext", "version": "1.0.0", "engines": {"vscode": "^1.100.0"},
+        "contributes": {"chatSkills": [{"path": "skills/a/SKILL.md", "when": " false "},
+                                       {"path": "skills/b/SKILL.md", "when": "isWeb"}]}}),
+                 "skills/a/SKILL.md": skill("a"), "skills/b/SKILL.md": skill("b")})
+    got = [(f.id, f.path) for f in run(root, ["vscode"])]
+    assert got == [("host.vscode.not-in-root", "skills/a/SKILL.md")]
+
+
+def test_vscode_treats_a_manifest_without_usable_chat_skills_as_no_extension(tree):
+    listed = {"path": "skills/{n}/SKILL.md"}
+    entries = {"a": "{not json", "b": json.dumps([1]), "c": json.dumps({"contributes": []}),
+               "d": chat_skills(contributes={"chatSkills": listed}),
+               "e": chat_skills(contributes={"chatSkills": [1, {}, {"path": 5}]}),
+               "f": chat_skills(contributes={"chatSkills": 5}),
+               # VS Code does not load an extension without a string engines.vscode.
+               "g": chat_skills("skills/g/SKILL.md", engines=None),
+               "h": chat_skills("skills/h/SKILL.md", engines={"vscode": 1}),
+               "i": json.dumps({"contributes": {"chatSkills": [{"path": "skills/i/SKILL.md"}]}}),
+               # NaN is not JSON.
+               "j": chat_skills("skills/j/SKILL.md", other=float("nan"))}
+    files = {f"{n}/package.json": text.replace("{n}", n) for n, text in entries.items()}
+    files.update({f"{n}/skills/{n}/SKILL.md": skill(n) for n in entries})
+    got = sorted((f.id, f.path) for f in run(tree(files), ["vscode"]))
+    assert got == [("host.vscode.not-in-root", f"{n}/skills/{n}/SKILL.md") for n in sorted(entries)]
+
+
+def test_vscode_reads_each_extension_manifest_once_per_run(tree, monkeypatch):
+    reads = []
+    real = engine.read
+    monkeypatch.setattr(engine, "read", lambda path, root: reads.append(path) or real(path, root))
+    files = {f"skills/s{i}/SKILL.md": skill(f"s{i}") for i in range(10)}
+    root = tree({"package.json": chat_skills(*(f"skills/x{i}/SKILL.md" for i in range(10))),
+                 **files})
+    assert len(run(root, ["vscode"])) == 10
+    manifests = [p for p in reads if p.name == "package.json"]
+    assert root / "package.json" in manifests and len(manifests) == len(set(manifests)), manifests
 
 
 def vsc_agent(*lines: str) -> str:
