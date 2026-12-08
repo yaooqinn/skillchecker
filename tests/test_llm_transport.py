@@ -21,6 +21,7 @@ from helpers import needs_openssl
 from llm_server import (Certs, RawServer, RefusingProxy, Reply, Server, TunnelProxy, drip,
                         make_certs, recorded)
 from skillchecker.llm.client import Client, Endpoint
+from skillchecker.llm.run import RunError, endpoints
 from skillchecker.llm.transport import (Attempts, BaseURL, Keyring, LLMError, Policy,
                                         ProtocolError, RequestCeiling, Secret, SetupError,
                                         TransportError)
@@ -104,6 +105,62 @@ def test_a_key_variable_name_is_upper_case(monkeypatch, variable):
     with pytest.raises(SetupError, match="variable name"):
         Endpoint("local", Wire.OPENAI_RESPONSES, BaseURL.parse("http://127.0.0.1:1/v1"),
                  variable)
+
+
+ENDPOINT = "local=openai-responses,http://127.0.0.1:1/v1"
+
+
+def test_endpoint_headers_are_parsed_in_order():
+    local = endpoints([ENDPOINT + ",key=TEST_LLM_KEY,header=Copilot-Integration-Id:"
+                       "copilot-developer-cli,header=X-Tag:a=b:c"])["local"]
+    assert local.headers == (("Copilot-Integration-Id", "copilot-developer-cli"),
+                             ("X-Tag", "a=b:c"))
+
+
+@pytest.mark.parametrize("header", [
+    "X-Tag", ":v", "X Tag:v", "X(Tag):v", "X-Tag:", "X-Tag:a b", "X-Tag:a\rb", "X-Tag:a\nb",
+    "X-Tag:a\tb", "X-Tag:caf\u00e9", "X-T\u00e4g:v",
+], ids=["no-colon", "no-name", "space-in-name", "separator-in-name", "no-value",
+        "space-in-value", "cr", "lf", "tab", "non-ascii-value", "non-ascii-name"])
+def test_a_bad_endpoint_header_names_the_endpoint_and_quotes_nothing(header):
+    with pytest.raises(RunError, match="endpoint 1: a header= field is") as err:
+        endpoints([f"{ENDPOINT},header={header}"])
+    assert header not in str(err.value) and "Tag" not in str(err.value)
+
+
+@pytest.mark.parametrize("name", [
+    "Authorization", "authorization", "CONTENT-TYPE", "Content-Length", "Host", "Connection",
+    "user-agent", "Accept-Encoding", "Anthropic-Version", "anthropic-workspace-id",
+    # Framing, encoding and connection controls the transport does not implement.
+    "Transfer-Encoding", "content-encoding", "TE", "Trailer", "Upgrade", "Keep-Alive",
+    "Proxy-Connection", "Expect",
+    # urllib moves it to the proxy's CONNECT, sent in plain text before TLS.
+    "proxy-Authorization"])
+def test_an_endpoint_header_cannot_replace_or_repeat_one_the_transport_or_a_wire_sets(name):
+    with pytest.raises(RunError, match="endpoint 1: .*the transport or the wire sets them"):
+        endpoints([f"{ENDPOINT},header={name}:v"])
+
+
+def test_an_endpoint_header_name_given_twice_in_any_case_is_an_error():
+    with pytest.raises(RunError, match="endpoint 1: .*more than once"):
+        endpoints([f"{ENDPOINT},header=X-Tag:a,header=x-tag:b"])
+
+
+def test_endpoint_headers_are_sent_on_every_attempt_and_named_not_valued(monkeypatch):
+    monkeypatch.setenv("TEST_LLM_KEY", KEY)
+    endpoint = Endpoint("local", Wire.OPENAI_RESPONSES, BaseURL.parse("http://127.0.0.1:1/v1"),
+                        "TEST_LLM_KEY", headers=(("Copilot-Integration-Id", "cli"),))
+    keyring = Keyring()
+    keyring.load("TEST_LLM_KEY")
+    busy = Reply(503, b"{}")
+    with Server([busy, ANSWER]) as server:
+        client = Client(dataclasses.replace(endpoint, base_url=BaseURL.parse(server.url)),
+                        "test-model", keyring, Attempts(), sleep=lambda seconds: None)
+        assert client.call("system", "user", parse_skills).kind is Kind.ANSWER
+    assert [r.headers.get("copilot-integration-id") for r in server.requests] == ["cli", "cli"]
+    assert server.requests[1].headers["authorization"] == f"Bearer {KEY}"
+    assert client.header_names == ("Authorization", "Content-Type", "Copilot-Integration-Id")
+    assert "cli" not in repr(client.endpoint) + repr(client)
 
 
 # TLS
@@ -1100,11 +1157,13 @@ def _echo_raw(key: str) -> dict[str, bytes]:
 
 def _echo_client(url: str, key: str, monkeypatch, logged: list, wire=Wire.OPENAI_RESPONSES,
                  retries=0, label="local", variable="TEST_LLM_KEY", model="test-model",
-                 cap="the wire's") -> Client:
+                 cap="the wire's", header_name=None, header_value=None) -> Client:
     monkeypatch.setenv("TEST_LLM_KEY", key)
     if cap == "the wire's":
         cap = "max_tokens" if wire is Wire.OPENAI_CHAT else None
-    endpoint = Endpoint(label, wire, BaseURL.parse(url), variable, cap)
+    headers = () if header_name is header_value is None else (
+        (header_name or "X-Tag", header_value or "v"),)
+    endpoint = Endpoint(label, wire, BaseURL.parse(url), variable, cap, headers)
     keyring = Keyring()
     keyring.load("TEST_LLM_KEY")
     return Client(endpoint, model, keyring, Attempts(log=logged.append),
@@ -1200,10 +1259,11 @@ TYPED_KEYS = ECHO_KEYS + [f"sk-{CANARY}-lower-case-1", f"SK{CANARY.upper()}0123A
 
 
 @pytest.mark.parametrize("field, settings", [
-    ("label", {}), ("variable", {}), ("model", {}),
+    ("label", {}), ("variable", {}), ("model", {}), ("header_name", {}), ("header_value", {}),
     ("label", {"wire": Wire.OPENAI_CHAT, "cap": None}),
     ("label", {"wire": Wire.ANTHROPIC, "cap": "max_tokens"}),
-], ids=["label", "variable", "model", "label-missing-cap", "label-unwanted-cap"])
+], ids=["label", "variable", "model", "header-name", "header-value", "label-missing-cap",
+        "label-unwanted-cap"])
 def test_a_key_typed_as_a_label_never_shows(monkeypatch, capsys, caplog, field, settings):
     found = {}
     for key in TYPED_KEYS:
@@ -1225,7 +1285,8 @@ LATER_KEY = f"sk-{CANARY}-later-1"  # lower case, so it fits an endpoint label
 
 
 @pytest.mark.parametrize("whose", ["own", "another-endpoints"])
-@pytest.mark.parametrize("field", ["label", "model", "url-path", "workspace-id"])
+@pytest.mark.parametrize("field", ["label", "model", "url-path", "workspace-id", "header-name",
+                                   "header-value"])
 def test_a_value_holding_a_loaded_key_is_refused_at_setup(monkeypatch, field, whose):
     # Every key is loaded before the first client, so the check sees another endpoint's too.
     keyring = Keyring()
@@ -1237,7 +1298,9 @@ def test_a_value_holding_a_loaded_key_is_refused_at_setup(monkeypatch, field, wh
     monkeypatch.setenv("ANTHROPIC_WORKSPACE_ID", LATER_KEY if field == "workspace-id" else "w")
     endpoint = Endpoint(LATER_KEY if field == "label" else "local", Wire.ANTHROPIC,
                         BaseURL.parse("http://127.0.0.1:1/v1" + (
-                            f"/{LATER_KEY}" if field == "url-path" else "")), "TEST_LLM_KEY")
+                            f"/{LATER_KEY}" if field == "url-path" else "")), "TEST_LLM_KEY",
+                        headers=(((LATER_KEY, "v"),) if field == "header-name" else
+                                 (("X-Tag", LATER_KEY),) if field == "header-value" else ()))
     with pytest.raises(SetupError, match="holds a key") as err:
         Client(endpoint, LATER_KEY if field == "model" else "test-model", keyring, Attempts())
     # With locals, but for the model: Client's own frame holds the model the caller passed in.

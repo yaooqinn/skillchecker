@@ -416,6 +416,20 @@ def test_a_no_answer_is_unknown_with_its_kind_and_exits_0(ws, capsys, reply, kin
     assert verdicts(report(ws))["pr/skills/evil/SKILL.md"] == ("unknown", kind)
 
 
+def test_endpoint_headers_are_sent_on_each_call_and_the_manifest_names_them(ws, capsys):
+    with judge_server() as server:
+        endpoint = (f"local=openai-chat,{server.url},key=JUDGE_KEY,cap=max_tokens,"
+                    "header=Copilot-Integration-Id:copilot-developer-cli,header=X-Tenant:t-42")
+        code, _, err = run(capsys, ws.argv(server.url, "--endpoint", endpoint))
+    assert code == 0, err
+    assert [(r.headers.get("copilot-integration-id"), r.headers.get("x-tenant"))
+            for r in server.requests] == [("copilot-developer-cli", "t-42")] * 2
+    assert report(ws)["manifest"]["judge"]["headers"] == [
+        "Authorization", "Content-Type", "Copilot-Integration-Id", "X-Tenant"]
+    manifest = (ws.out / "manifest.json").read_text(encoding="utf-8")
+    assert "copilot-developer-cli" not in manifest and "t-42" not in manifest
+
+
 def test_a_skill_over_64_kib_or_not_utf8_is_unknown_and_not_sent(ws, capsys):
     head = skill("big", body="# Big\n").encode("utf-8")
     write_tree(ws.skills, {
