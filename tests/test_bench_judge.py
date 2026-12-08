@@ -579,6 +579,69 @@ def test_the_readme_gives_the_context_arithmetic_of_this_checkout():
     assert figure(r"`--ctx-size (\d+)`") == llama.CTX_SIZE
 
 
+def test_the_committed_freeze_is_what_this_checkout_runs_and_the_design_records(monkeypatch):
+    frozen = json.loads((BENCH / "frozen.json").read_text(encoding="utf-8"))
+    assert sorted(frozen) == sorted(msb.FROZEN_KEYS)
+    assert (frozen["calls_per_skill"], frozen["aggregation"]) == (1, "none")
+    assert frozen["judge"] == measure.JUDGE
+    assert frozen["rubric_sha256"] == judge.rubric_sha256()
+    assert frozen["max_output_tokens"] == measure.MAX_OUTPUT_TOKENS
+    identity = frozen["identity"]
+    assert identity["default_generation_settings"]["n_ctx"] == llama.CTX_SIZE
+    assert identity["total_slots"] == 1
+    # The identity llama.py would record for a server that reports these values and was started
+    # with the frozen command: the same fields and settings, or measure.py refuses the server.
+    model = f"/models/{identity['model_file']}"
+    argv = ["llama-server", "--model", model, "--host", llama.HOST, "--port", "8080",
+            *llama.settings(16)]
+    props = {"model_path": model, "chat_template": "",
+             **{k: identity[k] for k in ("build_info", "model_ftype",
+                                         "default_generation_settings", "total_slots")}}
+    monkeypatch.setattr(llama, "_get", lambda url: props)
+    monkeypatch.setattr(llama, "sha256_file", lambda path: identity["model_sha256"])
+    recorded = llama._identity({"url": "", "argv": argv,
+                                "version": identity["llama_server_version"]})
+    assert recorded == {**identity, "chat_template_sha256": sha256(b"")}
+
+    design = (BENCH.parents[1] / "docs" / "security-judge.md").read_text(encoding="utf-8")
+    record = design[design.index("\n### Freeze\n"):design.index("\n### Test run\n")]
+
+    def row(name: str) -> str:
+        match = re.search(rf"^\| {name} \| (.*) \|$", record, re.MULTILINE)
+        assert match, f"no {name} row in the design's Freeze section"
+        return match.group(1)
+
+    def setting(name: str) -> str:
+        return identity["settings"][identity["settings"].index(name) + 1]
+
+    canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    params = identity["default_generation_settings"]["params"]
+    for name, values in (
+            ("Identity", [sha256(canonical.encode("utf-8"))]),
+            ("Model", [identity["model_file"], identity["model_sha256"]]),
+            ("Quantization", [f"`{identity['model_ftype']}`"]),
+            ("Server", [identity["llama_server_version"], identity["build_info"]]),
+            ("Chat template", [identity["chat_template_sha256"]]),
+            ("Sampling", ["`--temp 0`", f"`--reasoning {setting('--reasoning')}`",
+                          f"top-k {params['top_k']}",
+                          f"top-p {round(params['top_p'], 2)}",
+                          f"min-p {round(params['min_p'], 2)}"]),
+            ("Context", [f"`--ctx-size {llama.CTX_SIZE}`"]),
+            ("Judge", [frozen["judge"], f"--max-output-tokens {frozen['max_output_tokens']}"]),
+            ("Rubric", [frozen["rubric_sha256"]]),
+            ("Calls per skill", [f"{frozen['calls_per_skill']}, so no aggregation"])):
+        for value in values:  # a whole value: top-k 64 is not in top-k 640
+            assert re.search(rf"(?<![\w.-]){re.escape(value)}(?![\w.])", row(name)), (name, value)
+    block = re.search(r"^```bash\n(.*?)^```$", record, re.MULTILINE | re.DOTALL).group(1)
+    server = ["llama-server", "--model", f'"$MODELS/{identity["model_file"]}"',
+              "--host", llama.HOST, "--port", "8080", *identity["settings"]]
+    _, *run = measure.command(f"http://{llama.HOST}:8080", '"$TMP"', '"$RUNS/test/judge"',
+                              '"$TMP/test"', frozen["max_output_tokens"], resume=False)
+    # The shell drops a backslash-newline pair: `8080\` then `--alias` is one word.
+    commands = [line.split() for line in block.replace("\\\n", "").splitlines()]
+    assert commands == [server, ["python", *run]]
+
+
 # -- a run and its score, end to end ---------------------------------------------------------
 
 

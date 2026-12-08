@@ -30,7 +30,7 @@ python bench/judge/msb.py split --data "$DATA" --tmp "$TMP"
 python bench/judge/llama.py start --llama-server "$LLAMA/llama-server" \
 	--model "$MODELS/gemma-4-26B_q4_0-it.gguf" \
 	--model-sha256 3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d \
-	--record "$RUNS/server.json" --log "$RUNS/server.log"
+	--threads 16 --record "$RUNS/server.json" --log "$RUNS/server.log"
 python bench/judge/measure.py --server "$RUNS/server.json" \
 	--manifest "$TMP/validation.manifest.json" --out "$RUNS/validation"
 python bench/judge/score.py --data "$DATA" --manifest "$TMP/validation.manifest.json" \
@@ -67,14 +67,14 @@ python bench/judge/score.py --data "$DATA" --manifest "$TMP/validation.manifest.
 
 ## The test run
 
-The freeze is a JSON file committed in this checkout, for example `bench/judge/frozen.json`:
-
-```json
-{"judge": "llamacpp:gemma-4-26b-a4b", "identity": {...}, "rubric_sha256": "...",
- "max_output_tokens": 512, "calls_per_skill": 1, "aggregation": "none"}
-```
-
-`identity` is the one `llama.py start` printed. `msb.py split --split test --frozen FILE`,
+The freeze is [`frozen.json`](frozen.json): the judge, the server identity `llama.py start`
+printed for the second validation run, the rubric's SHA-256, the output cap, one call per skill
+and no aggregation. [docs/security-judge.md](../../docs/security-judge.md#freeze) records it with
+the figures it rests on. The freeze commit is the commit that records the template control and
+the injection check there; run the test split in a clean checkout of that commit, with the server
+started as above from the same CPU-only build. The scripts check neither: they accept the file at
+any clean commit, and the identity does not record the compute backend.
+`msb.py split --split test --frozen FILE`,
 `measure.py` and `score.py` each check, before they read the split, that the file is tracked in
 this checkout and that no tracked file differs from `HEAD`; the test manifest records the file
 with that commit, and all three must run at it. The test run uses the frozen output cap and
