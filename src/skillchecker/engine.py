@@ -13,7 +13,7 @@ from urllib.parse import unquote
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker, ValidationError
 
-from .files import discover, file_state, read
+from .files import discover, file_state, inside, read
 from .frontmatter import Document, parse_bytes
 from .model import Finding, HostProfile, KindGlobs, RepoConfig, Rule, Severity, line_anchor
 
@@ -137,6 +137,9 @@ class Context:
     validators: dict[int, Draft202012Validator]
     # The paths each (extension manifest, contribution point) lists, read once per lint run.
     contributions: dict[tuple[Path, str], frozenset[str]]
+    # The skill folders of each plugin by its path from the root, filled as files need them:
+    # a manifest is read once per lint run, however many skills it loads.
+    plugins: dict[str, "PluginSkills"]
 
 
 # (line or None, detail), or (line, detail, fingerprint anchor) when the line text and the
@@ -276,6 +279,74 @@ def _contributed(point: str, ctx: Context) -> bool:
     return False
 
 
+@dataclass(frozen=True)
+class PluginSkills:
+    """The folders of a plugin, as normalized paths from its root, whose own SKILL.md
+    (`direct`) or whose subfolders' SKILL.md (`parents`) Claude Code loads."""
+    direct: frozenset[str] = frozenset()
+    parents: frozenset[str] = frozenset()
+
+
+def _no_constant(name: str) -> object:
+    raise ValueError(f"{name} is not JSON")  # Python's decoder accepts NaN and Infinity
+
+
+def _plugin_manifest(plugin: Path, root: Path) -> dict | None:
+    """The manifest of `plugin`, or None when Claude Code would not install the plugin by it:
+    it cannot be read, is not JSON, or is not an object with a non-empty string `name`."""
+    data = read(plugin / PLUGIN_MANIFEST, root)
+    try:
+        manifest = (json.loads(data.decode("utf-8"), parse_constant=_no_constant)
+                    if isinstance(data, bytes) else None)
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return None
+    name = manifest.get("name") if isinstance(manifest, dict) else None
+    return manifest if isinstance(name, str) and name else None
+
+
+def _plugin_skills(plugin: Path, root: Path) -> PluginSkills:
+    """The skills that the manifest of `plugin` loads: the folders its `skills` key lists
+    (paths that start with './', or '.') and that resolve inside the plugin, each holding one
+    SKILL.md or <name>/SKILL.md folders; or, with no `skills` key and no skills/ folder, the
+    SKILL.md at the plugin root. A manifest Claude Code does not install, or a `skills` value
+    that is not a list of such paths, loads none."""
+    manifest = _plugin_manifest(plugin, root)
+    if manifest is None:
+        return PluginSkills()
+    if "skills" not in manifest:
+        has_folder = os.path.isdir(plugin / "skills")
+        return PluginSkills() if has_folder else PluginSkills(frozenset({"."}))
+    listed = manifest["skills"]
+    listed = [listed] if isinstance(listed, str) else listed
+    if not isinstance(listed, list) or not all(
+            isinstance(p, str) and (p == "." or p.startswith("./")) for p in listed):
+        return PluginSkills()
+    # Containment is checked on the resolved path: a listed link out of the plugin is dropped.
+    real = os.path.realpath(plugin)
+    folders = frozenset(folder for folder in map(posixpath.normpath, listed)
+                        if inside(os.path.realpath(plugin / folder), real))
+    return PluginSkills(folders, folders)
+
+
+def _plugin_skill(ctx: Context) -> bool:
+    """A SKILL.md that the manifest of a plugin above it, inside the lint root, loads."""
+    parts = ctx.path.split("/")
+    if parts[-1] != "SKILL.md":
+        return False
+    for i in range(len(parts)):
+        plugin = "/".join(parts[:i])
+        if plugin not in ctx.plugins:
+            path = ctx.root.joinpath(*parts[:i])
+            ctx.plugins[plugin] = (_plugin_skills(path, ctx.root)
+                                   if file_state(path / PLUGIN_MANIFEST, ctx.root) is True
+                                   else PluginSkills())
+        skills = ctx.plugins[plugin]
+        folder = posixpath.dirname("/".join(parts[i:])) or "."
+        if folder in skills.direct or (posixpath.dirname(folder) or ".") in skills.parents:
+            return True
+    return False
+
+
 def check_in_root(check: dict, ctx: Context) -> Iterator[Hit]:
     roots = tuple(check["roots"])
     if any(matches(prefix + ctx.path, roots) for prefix in ctx.above):
@@ -283,6 +354,8 @@ def check_in_root(check: dict, ctx: Context) -> Iterator[Hit]:
     if "plugin-roots" in check and _in_plugin(tuple(check["plugin-roots"]), ctx.path, ctx.root):
         return
     if "extension-contributes" in check and _contributed(check["extension-contributes"], ctx):
+        return
+    if check.get("plugin-skills", False) and _plugin_skill(ctx):
         return
     yield None, f"roots {', '.join(roots)}"
 
@@ -766,6 +839,7 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
                             *config.rules.values()]
               for r in rules if r.check and r.check["type"] == "schema"}
     above = prefixes(root)
+    plugins: dict[str, PluginSkills] = {}
     files, problems = discover(root, lambda rel: kind_of(rel, above, config.kinds))
     findings = [Finding.make(NOT_CHECKED, rel, None, [], reason) for rel, reason in problems]
     reported: set[Finding] = set()
@@ -801,7 +875,6 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
                 for err, line, detail, anchor in _schema_errors(validator, doc, allowed):
                     findings.append(Finding.make(by_id[_x_rule(err)], rel, line, doc.lines, detail,
                                                  anchor))
-            findings.extend(_run_checks(rules, Context(rel, doc, root, above, len(data), checks,
-                                                          contributions),
-                                        reported))
+            ctx = Context(rel, doc, root, above, len(data), checks, contributions, plugins)
+            findings.extend(_run_checks(rules, ctx, reported))
     return sorted(findings, key=Finding.sort_key)

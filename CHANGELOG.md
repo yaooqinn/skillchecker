@@ -33,6 +33,11 @@ All notable changes to this project are listed here. The format follows
   the manifest needs a string `engines.vscode`, and an entry whose `when` is `false` does not
   count. The `in-root` check takes this as an optional `extension-contributes: chatSkills`
   (#44).
+- The `claude-code` host accepts the plugin skills that Claude Code loads from the plugin
+  manifest: a `SKILL.md` at the plugin root when the plugin has no `skills/` folder and no
+  `skills` key, and skills in the folders the `skills` key lists. They got a location warning.
+  The `in-root` check takes `plugin-skills: true` for this, and reads the manifest once per
+  run (#14).
 
 ### Changed
 
