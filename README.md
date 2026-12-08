@@ -432,7 +432,8 @@ style, anchors, aliases, tags and sibling mappings indented differently (the val
 mapping that are mappings must start in the same column), as a schema-less strictyaml 1.7.3
 load does. Like strictyaml, it reads a plain `<<` key as a merge key, whose value must be a
 mapping or a list of mappings, but merges nothing: neither the key nor what it merges is in the
-value.
+value. An empty frontmatter, or one that holds only comments, is not a mapping: strictyaml reads
+it as a string.
 
 Rule ids start with `host.<host>.`. A rule with a `check` runs that check. A rule without one
 is raised by the schema: the `x-rule` next to a schema keyword names the rule it raises. Use
@@ -482,8 +483,9 @@ without a reason is an error (`repo.baseline-reason`) and hides nothing.
 - Each host profile covers one version of the host.
 - Outside a Git checkout (no `.git` at or above the lint root), kinds and location rules match
   the directory names above the lint root up to the file system root.
-- The `strictyaml` parser mode does not model that strictyaml reads an empty frontmatter as a
-  string, not a mapping.
+- The `strictyaml` parser mode ends a line at NEL, U+2028 and U+2029, as PyYAML and YAML 1.1
+  do, so a plain scalar or key that holds one is an error in this mode; strictyaml's YAML 1.2
+  parser reads it as text.
 - The `in-root` globs do not model that Codex skips hidden folders, or that Hermes skips a
   `SKILL.md` inside another skill's `references/`, `templates/`, `scripts/` or `assets/`.
 - A Claude Code plugin is recognised by its `.claude-plugin/plugin.json`, at or below the lint

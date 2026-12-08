@@ -71,6 +71,8 @@ All notable changes to this project are listed here. The format follows
   a value other than a mapping or a list of mappings is an error, and neither the key nor what
   it merges is in the value, since strictyaml merges nothing (#12). It read `<<` as an ordinary
   key, so the `spec` profile reported it as an unknown field.
+- The `strictyaml` parser mode reads an empty frontmatter, or one that holds only comments, as
+  a string, as strictyaml 1.7.3 does, so it is not a mapping; it was an empty mapping (#12).
 - `eval trigger` refuses an arm root reached through a symlink to the trusted root itself, such
   as an alias of the checkout outside it; only links below the trusted root, or leading below
   it, were refused.

@@ -218,3 +218,10 @@ def test_strictyaml_still_checks_what_a_merge_key_merges():
         strictyaml.load(block)
     assert strict_parse(block).error == (
         "strictyaml does not allow sibling mappings indented differently", 6)
+
+
+@pytest.mark.parametrize("text", ["---\n---\n", "---\n\n---\n", "---\n# a comment\n---\n"])
+def test_strictyaml_reads_an_empty_frontmatter_as_text_not_a_mapping(text):
+    assert isinstance(strictyaml.load(text.split("---", 2)[1]).data, str)
+    assert parse(text).error is None  # PyYAML's None is an empty mapping
+    assert parse(text, "strictyaml").error == ("frontmatter is not a mapping", 2)

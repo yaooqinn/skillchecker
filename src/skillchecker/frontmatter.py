@@ -168,6 +168,8 @@ class _Bounded:
 class _PyYAMLLoader(_Bounded, yaml.SafeLoader):
     """YAML 1.1 types, as PyYAML's safe_load builds them."""
 
+    empty_value = None  # of a document without a node, as safe_load returns it
+
 
 class _StrictYAMLLoader(_Bounded, yaml.BaseLoader):
     """A schema-less strictyaml load: every scalar a string, and flow style, anchors, aliases,
@@ -177,6 +179,9 @@ class _StrictYAMLLoader(_Bounded, yaml.BaseLoader):
     strictyaml ships (ruamel/resolver.py), but merges nothing: strictyaml builds a merged
     mapping only after the merge (ruamel/constructor.py construct_yaml_map, comments.py
     add_yaml_merge), so neither the key nor what it merges is in the value."""
+
+    # strictyaml.load returns the text itself, a string, for a document without a node.
+    empty_value = ""
 
     def construct_mapping(self, node, deep=False):
         pairs, merged = [], []
@@ -237,7 +242,7 @@ def _load(block: str, parser: str) -> tuple[object, dict[KeyPath, int], list[tup
         repeats: list[tuple[KeyPath, int]] = []
         # Raises before any value is built if the graph has a cycle or an alias bomb.
         key_lines(node, line_of, repeats, key_of)
-        value = loader.construct_document(node) if node is not None else None
+        value = loader.construct_document(node) if node is not None else loader.empty_value
         return value, key_lines(node, line_of, key_of=key_of), repeats
     finally:
         loader.dispose()
