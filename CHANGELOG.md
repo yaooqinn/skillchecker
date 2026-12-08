@@ -38,13 +38,15 @@ All notable changes to this project are listed here. The format follows
   `skills` key, and skills in the folders the `skills` key lists. They got a location warning.
   The `in-root` check takes `plugin-skills: true` for this, and reads the manifest once per
   run (#14).
-- Claude Code rules for subagents in a plugin's `agents/` folder, from the plugin components
-  docs: a new file kind, `plugin-agent`, for every other `*.md` under the `agents/` folder of a
-  folder that holds `.claude-plugin/plugin.json`, and warnings for the fields a plugin subagent
-  ignores (`permissionMode`, `hooks`, `mcpServers`, `initialPrompt`), unknown fields, field
-  values outside the reference, a `name` over 256 characters (ignored), and frontmatter that is
-  not closed or does not parse (the subagent loads under its file name). A kind glob that starts
-  with `plugin:` matches from the root of such a plugin (#33).
+- Claude Code rules for plugin subagents, from the plugin components docs: a new file kind,
+  `plugin-agent`, for the files a plugin loads as subagents that no other kind claims (every
+  `*.md` under its `agents/` folder, or the files its manifest's `agents` key lists instead), and
+  warnings for the fields a plugin subagent ignores (`permissionMode`, `hooks`, `mcpServers`,
+  `initialPrompt`), unknown fields (also in `experimental`), field values outside the
+  reference, a `name` over 256 characters (ignored) or with `:`, and frontmatter that is not
+  closed or does not parse (the subagent loads under its file name; the parser's message is
+  left out, since it can quote a value). A kind's list takes `{claude-plugin: agents}` for
+  these files, and `frontmatter-parses` takes `redact: true` (#33).
 
 ### Changed
 

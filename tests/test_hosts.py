@@ -7,6 +7,8 @@ import pytest
 
 import pytest
 
+import pytest
+
 from helpers import link_chain, needs_symlinks, skill
 from skillchecker import engine
 from skillchecker.cli import run
@@ -484,7 +486,6 @@ def test_claude_code_checks_every_markdown_file_in_a_plugin_agents_folder(tree):
 
 
 def test_claude_code_loads_a_plugin_subagent_without_a_name_or_whose_yaml_does_not_parse(tree):
-    # It loads under its file name; with YAML that does not parse, every field is ignored.
     root = tree({**PLUGIN, "plug/agents/nameless.md": agent(""),
                  "plug/agents/README.md": "# Our agents\n",
                  "plug/agents/bad.md": "---\nname: [x\n---\nBody\n",
@@ -514,10 +515,116 @@ def test_claude_code_checks_the_values_of_plugin_subagent_fields(tree):
         "background: true", "omitClaudeMd: true", "effort: xhigh", "isolation: worktree",
         "color: cyan", "experimental:", "  cacheTtl: 1h"),
         "plug/agents/b.md": agent("b", "isolation: container", "color: black", "experimental:",
-                                  "  cacheTtl: 2h")})
+                                  "  cacheTtl: 2h", "tools: 5", "disallowedTools: [Read, 3]",
+                                  "model: 7", "autoCompactWindow: 99999", "memory: team",
+                                  "background: maybe", "omitClaudeMd: 1", "effort: extreme")})
     got = sorted((f.id, f.path, f.line, f.severity.value) for f in run(root, ["claude-code"]))
     assert got == [("host.claude-code.plugin-agent-field-value", "plug/agents/b.md", line, "warning")
-                   for line in (4, 5, 7)]
+                   for line in (4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15)]
+
+
+def test_claude_code_reports_an_unknown_experimental_key_in_a_plugin_subagent(tree):
+    root = tree({**PLUGIN, "plug/agents/a.md": agent("a", "experimental:", "  cacheTTL: 1h")})
+    assert found(run(root, ["claude-code"])) == [
+        ("host.claude-code.plugin-agent-unknown-key", "plug/agents/a.md", 5)]
+
+
+def test_claude_code_reports_a_colon_in_a_plugin_subagent_name(tree):
+    root = tree({**PLUGIN, "plug/agents/a.md": agent('"review:dev"'),
+                 "plug/agents/review/b.md": agent("b")})
+    assert found(run(root, ["claude-code"])) == [
+        ("host.claude-code.plugin-agent-name-format", "plug/agents/a.md", 2)]
+
+
+def test_claude_code_does_not_quote_frontmatter_values_when_plugin_yaml_does_not_parse(tree):
+    root = tree({**PLUGIN, "plug/agents/a.md": agent("a", "initialPrompt: !!int SECRETMARKER")})
+    [finding] = run(root, ["claude-code"])
+    assert (finding.id, finding.line) == ("host.claude-code.plugin-agent-frontmatter-yaml", 4)
+    assert "SECRETMARKER" not in finding.message
+
+
+def test_plugin_subagents_keep_the_findings_other_hosts_and_packs_have(tree):
+    # A file another kind claims keeps that kind (one kind per file, #32).
+    root = tree({**PLUGIN, ".skillchecker.yaml": {"version": 1, "rule-packs": ["security"]},
+                 "plug/agents/AGENTS.md": "",
+                 "plug/agents/skills/helper/guide.md": "Read\u200bme.\n"})
+    assert found(run(root, ["claude-code", "codex"])) == [
+        ("host.codex.agents-md-empty", "plug/agents/AGENTS.md", None),
+        ("security.invisible-unicode", "plug/agents/skills/helper/guide.md", 1)]
+
+
+def test_claude_code_checks_the_subagents_a_plugin_manifest_lists_instead_of_agents(tree):
+    ignored = "hooks: {}"
+    root = tree({"plug/.claude-plugin/plugin.json":
+                 '{"name": "plug", "agents": ["./custom/real.md"]}\n',
+                 "plug/custom/real.md": agent("real", ignored),
+                 "plug/custom/other.md": agent("other", ignored),
+                 "plug/agents/control.md": agent("control", ignored)})
+    assert found(run(root, ["claude-code"])) == [
+        ("host.claude-code.plugin-agent-ignored-key", "plug/custom/real.md", 4)]
+
+
+@needs_symlinks
+def test_claude_code_checks_no_listed_subagent_that_resolves_outside_the_plugin(tree):
+    root = tree({"plug/.claude-plugin/plugin.json":
+                 '{"name": "plug", "agents": ["./linked/a.md", "./in/b.md"]}\n',
+                 "shared/a.md": agent("a", "hooks: {}"), "plug/real/b.md": agent("b", "hooks: {}")})
+    os.symlink("../shared", root / "plug/linked")
+    os.symlink("real", root / "plug/in")
+    assert found(run(root, ["claude-code"])) == [
+        ("host.claude-code.plugin-agent-ignored-key", "plug/in/b.md", 4)]
+
+
+def test_claude_code_checks_no_subagent_of_a_plugin_manifest_that_fails_validation(tree):
+    root = tree({"plug/.claude-plugin/plugin.json": '{"agents": "./custom/a.md"}\n',
+                 "plug/custom/a.md": agent("a", "hooks: {}"),
+                 "plug/agents/b.md": agent("b", "hooks: {}")})
+    assert run(root, ["claude-code"]) == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a file name on Windows cannot hold ':'")
+def test_a_kind_glob_that_starts_with_plugin_is_a_literal_glob(tree):
+    rules = [{"id": "repo.note", "kinds": ["note"], "severity": "warning", "message": "note",
+              "source": "test", "check": {"type": "text-present"}}]
+    root = tree({".skillchecker.yaml": {"version": 1, "kinds": {"note": ["plugin:*.md"]},
+                                        "rules": rules},
+                 "plugin:review.md": "", **PLUGIN, "plug/review.md": ""})
+    assert found(run(root, ["spec"])) == [("repo.note", "plugin:review.md", None)]
+
+
+def test_kind_discovery_looks_for_a_plugin_manifest_once_per_directory(tree, monkeypatch):
+    looked = []
+    real = engine.file_state
+    monkeypatch.setattr(engine, "file_state",
+                        lambda path, at: looked.append(path) or real(path, at))
+    root = tree({f"a/b/c/note{i}.md": "x\n" for i in range(10)})
+    run(root, ["spec"])
+    assert sorted(looked) == [root.joinpath(*d, ".claude-plugin/plugin.json")
+                              for d in ([], ["a"], ["a", "b"], ["a", "b", "c"])]
+
+
+def test_claude_code_reads_a_plugin_manifest_once_for_all_its_subagents(tree, monkeypatch):
+    reads = []
+    real = engine.read
+    monkeypatch.setattr(engine, "read", lambda path, at: reads.append(path) or real(path, at))
+    root = tree({**PLUGIN, **{f"plug/agents/a{i}.md": agent(f"a{i}") for i in range(10)}})
+    assert run(root, ["claude-code"]) == []
+    assert reads.count(root / "plug/.claude-plugin/plugin.json") == 1
+
+
+def test_kind_discovery_work_grows_linearly_with_path_depth(tree, monkeypatch):
+    matched = []
+    real = engine.matches
+    monkeypatch.setattr(engine, "matches",
+                        lambda path, globs: matched.append(len(path)) or real(path, globs))
+    counted = []
+    for depth in (32, 128):
+        matched.clear()
+        root = tree({f"t{depth}/" + "d/" * depth + "notes.md": "x\n"}) / f"t{depth}"
+        run(root, ["spec"])
+        counted.append(sum(matched))
+    # Four times the depth, at most four times the characters matched: not every suffix.
+    assert 0 < counted[1] <= 4 * counted[0], counted
 
 
 def test_every_markdown_file_under_claude_agents_is_a_subagent(tree):

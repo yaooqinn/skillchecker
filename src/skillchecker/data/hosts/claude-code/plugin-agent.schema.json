@@ -31,13 +31,11 @@
       "not": {},
       "x-rule": "host.claude-code.plugin-agent-ignored-key"
     },
-    "maxTurns": {},
     "autoCompactWindow": {
       "type": "integer",
       "minimum": 100000,
       "x-rule": "host.claude-code.plugin-agent-field-value"
     },
-    "skills": {},
     "mcpServers": {
       "not": {},
       "x-rule": "host.claude-code.plugin-agent-ignored-key"
@@ -106,7 +104,13 @@
           "x-rule": "host.claude-code.plugin-agent-field-value"
         }
       },
-      "x-rule": "host.claude-code.plugin-agent-field-value"
+      "x-rule": "host.claude-code.plugin-agent-field-value",
+      "propertyNames": {
+        "enum": [
+          "cacheTtl"
+        ],
+        "x-rule": "host.claude-code.plugin-agent-unknown-key"
+      }
     }
   },
   "propertyNames": {

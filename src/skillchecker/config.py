@@ -300,6 +300,15 @@ def load_pack(name: str) -> list[dict]:
     return raw["rules"]
 
 
+def _kind_globs(value: list | dict) -> KindGlobs:
+    """A `kinds` entry: a list of globs, or {globs, exclude}. An item {claude-plugin: agents}
+    of the globs stands for the files a Claude Code plugin loads as subagents."""
+    globs = value if isinstance(value, list) else value["globs"]
+    exclude = () if isinstance(value, list) else tuple(value.get("exclude", ()))
+    return KindGlobs(tuple(g for g in globs if isinstance(g, str)), exclude,
+                     any(isinstance(g, dict) for g in globs))
+
+
 def load_config(root: Path, path: Path | None = None) -> RepoConfig:
     """Read <root>/.skillchecker.yaml, or `path` for every root; a missing default file means
     the defaults. The config's paths are relative to its own directory."""
@@ -324,9 +333,7 @@ def load_config(root: Path, path: Path | None = None) -> RepoConfig:
     return RepoConfig(
         hosts=tuple(raw.get("hosts", ())),
         host_dirs=tuple(path.parent / d for d in raw.get("host-dirs", ())),
-        kinds={k: KindGlobs(tuple(v)) if isinstance(v, list)
-               else KindGlobs(tuple(v["globs"]), tuple(v.get("exclude", ())))
-               for k, v in kinds.items()},
+        kinds={k: _kind_globs(v) for k, v in kinds.items()},
         allowed_keys={k: frozenset(v) for k, v in raw.get("allowed-keys", {}).items()},
         rules={k: tuple(v) for k, v in rules.items()},
         baseline=path.parent / raw["baseline"] if "baseline" in raw else None,

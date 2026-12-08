@@ -74,7 +74,8 @@ kinds:
         severity: warning
         message: Claude Code loads a plugin subagent whose frontmatter is not valid YAML under its file name, with every field ignored
         source: "https://code.claude.com/docs/en/plugins/components#frontmatter-fields-in-plugin-agents (frontmatter that doesn't parse: the agent still loads with every field ignored, named after the file); https://code.claude.com/docs/en/sub-agents#subagent-files-claude-code-skips (a plugin subagent whose frontmatter has no name or doesn't parse still loads, under its filename)"
-        check: {type: frontmatter-parses}
+        # The parser's message can quote a field value, such as a mistyped credential.
+        check: {type: frontmatter-parses, redact: true}
       - id: host.claude-code.plugin-agent-frontmatter-closed
         severity: warning
         message: Claude Code reads no frontmatter without a closing '---', so the plugin subagent loads under its file name with no fields
@@ -85,6 +86,11 @@ kinds:
         message: Claude Code ignores a plugin subagent name over 256 characters and names the subagent after its file
         source: "https://code.claude.com/docs/en/plugins/components#frontmatter-fields-in-plugin-agents (a name longer than 256 characters: Claude Code ignores it and names the agent after its file, as it does when the field is missing)"
         check: {type: field-max-length, field: name, max: 256}
+      - id: host.claude-code.plugin-agent-name-format
+        severity: warning
+        message: a Claude Code subagent name can't contain ':', which the plugin-scoped name uses as its separator
+        source: "https://code.claude.com/docs/en/sub-agents#supported-frontmatter-fields (name: names can't contain ':', which is reserved for plugin-scoped identifiers such as my-plugin:reviewer); https://code.claude.com/docs/en/plugins/components#organize-agents-in-subfolders (the scoped name joins the plugin name, each subfolder name and the agent name with colons; frontmatter name replaces only the file name)"
+        check: {type: field-pattern, field: name, pattern: "\\A[^:]*\\Z"}
       - id: host.claude-code.plugin-agent-ignored-key
         severity: warning
         message: Claude Code ignores this field in a plugin subagent

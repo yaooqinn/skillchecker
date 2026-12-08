@@ -117,22 +117,15 @@ def prefixes(root: Path) -> tuple[str, ...]:
     return tuple(out)
 
 
-PLUGIN_GLOB = "plugin:"
-
-
 def kind_of(rel: str, above: tuple[str, ...], kinds: dict[str, KindGlobs],
-            root: Path) -> str | None:
+            plugins: "Plugins") -> str | None:
     """The first kind whose globs match the file's path from the root or a directory above it
-    (`above`: the root's prefixes), or, for a glob that starts with PLUGIN_GLOB, from a plugin
-    root inside the lint root (see _in_plugin); and whose `exclude` matches none of the paths
-    from the root or above it."""
+    (`above`: the root's prefixes), or, for a kind of plugin subagents, that a plugin loads;
+    and whose `exclude` matches none of the paths from the root or above it."""
     paths = [p + rel for p in above]
-
-    def hit(glob: str) -> bool:
-        if glob.startswith(PLUGIN_GLOB):
-            return _in_plugin((glob[len(PLUGIN_GLOB):],), rel, root)
-        return any(matches(p, (glob,)) for p in paths)
-    return next((k for k, spec in kinds.items() if any(hit(g) for g in spec.globs)
+    return next((k for k, spec in kinds.items()
+                 if (spec.globs and any(matches(p, spec.globs) for p in paths)
+                     or spec.plugin_agents and plugins.loads_agent(rel))
                  and not any(matches(p, spec.exclude) for p in paths)), None)
 
 
@@ -216,7 +209,8 @@ def _x_rule(err: ValidationError) -> str:
 def check_frontmatter_parses(check: dict, ctx: Context) -> Iterator[Hit]:
     if ctx.doc.error and not ctx.doc.unclosed:  # frontmatter-closed reports the unclosed case
         message, line = ctx.doc.error
-        yield line, message, line_anchor(ctx.doc.lines, line, ctx.doc.error_text or message)
+        yield (line, "" if check.get("redact", False) else message,  # it can quote a value
+               line_anchor(ctx.doc.lines, line, ctx.doc.error_text or message))
 
 
 def check_frontmatter_closed(check: dict, ctx: Context) -> Iterator[Hit]:
@@ -356,6 +350,68 @@ def _plugin_skill(ctx: Context) -> bool:
         if folder in skills.direct or (posixpath.dirname(folder) or ".") in skills.parents:
             return True
     return False
+
+
+@dataclass(frozen=True)
+class PluginAgents:
+    """The files a plugin loads as subagents: every .md under agents/ (`scan`), or the paths
+    from the plugin root that its manifest's `agents` key lists instead."""
+    scan: bool
+    listed: frozenset[str] = frozenset()
+
+
+def _plugin_agents(plugin: Path, root: Path) -> PluginAgents:
+    manifest = _plugin_manifest(plugin, root)
+    if manifest is None:
+        return PluginAgents(False)
+    if "agents" not in manifest:
+        return PluginAgents(True)
+    listed = manifest["agents"]
+    listed = [listed] if isinstance(listed, str) else listed
+    if not isinstance(listed, list) or not all(
+            isinstance(p, str) and p.startswith("./") for p in listed):
+        return PluginAgents(False)
+    # A listed path that resolves outside the plugin, through '..' or a link, is dropped.
+    real = os.path.realpath(plugin)
+    return PluginAgents(False, frozenset(
+        path for path in map(posixpath.normpath, listed)
+        if inside(os.path.realpath(plugin / path), real)))
+
+
+class Plugins:
+    """The Claude Code plugins inside the lint root, found as the files ask: each directory is
+    looked at once, and each manifest is read once."""
+
+    def __init__(self, root: Path):
+        self.root = root
+        self._above: dict[str, tuple[str, ...]] = {}  # directory -> plugin roots at or above it
+        self._agents: dict[str, PluginAgents] = {}
+
+    def roots(self, directory: str) -> tuple[str, ...]:
+        missing = []
+        while directory not in self._above:
+            missing.append(directory)
+            if not directory:
+                break
+            directory = posixpath.dirname(directory)
+        for directory in reversed(missing):
+            above = self._above.get(posixpath.dirname(directory), ()) if directory else ()
+            manifest = self.root.joinpath(*directory.split("/"), PLUGIN_MANIFEST)
+            here = (directory,) if file_state(manifest, self.root) is True else ()
+            self._above[directory] = above + here
+        return self._above[missing[0] if missing else directory]
+
+    def loads_agent(self, rel: str) -> bool:
+        if not rel.endswith(".md"):
+            return False
+        for plugin in self.roots(posixpath.dirname(rel)):
+            if plugin not in self._agents:
+                self._agents[plugin] = _plugin_agents(self.root.joinpath(*plugin.split("/")),
+                                                      self.root)
+            agents, path = self._agents[plugin], rel[len(plugin) + 1:] if plugin else rel
+            if path in agents.listed or agents.scan and path.startswith("agents/"):
+                return True
+        return False
 
 
 def check_in_root(check: dict, ctx: Context) -> Iterator[Hit]:
@@ -851,7 +907,8 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
               for r in rules if r.check and r.check["type"] == "schema"}
     above = prefixes(root)
     plugins: dict[str, PluginSkills] = {}
-    files, problems = discover(root, lambda rel: kind_of(rel, above, config.kinds, root))
+    claude_plugins = Plugins(root)
+    files, problems = discover(root, lambda rel: kind_of(rel, above, config.kinds, claude_plugins))
     findings = [Finding.make(NOT_CHECKED, rel, None, [], reason) for rel, reason in problems]
     reported: set[Finding] = set()
     contributions: dict[tuple[Path, str], frozenset[str]] = {}

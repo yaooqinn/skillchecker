@@ -6,9 +6,6 @@ skill: ["**/SKILL.md"]
 # Copilot CLI also reads a plain <name>.md in an agents folder ('copilot help agents'), and
 # Claude Code reads every .md under .claude/agents, whatever its name or folder.
 agent: ["**/*.agent.md", "**/.github/agents/**/*.md", "**/.claude/agents/**/*.md"]
-# Claude Code reads every .md in a plugin's agents/ folder, subfolders included, as a subagent
-# under the plugin rules. A *.agent.md there stays an agent: a file has one kind.
-plugin-agent: ["plugin:agents/**/*.md"]
 agents-md: ["**/AGENTS.md"]
 # VS Code reads the instructions files in .github/instructions and its subfolders, a
 # skills/<name>/ subfolder too.
@@ -17,3 +14,6 @@ skill-file: {globs: ["**/skills/*/**"], exclude: ["**/.github/instructions/**/*.
 # VS Code does not read as instructions, so skill-file comes first. VS Code reads every .md file
 # under .claude/rules in the Claude rules format instead, whatever its name.
 instructions: {globs: ["**/*.instructions.md"], exclude: ["**/.claude/rules/**"]}
+# {claude-plugin: agents} is not a glob: it stands for the files a Claude Code plugin inside the
+# lint root loads as subagents. Last, so a file that another kind claims keeps that kind (#32).
+plugin-agent: [{claude-plugin: agents}]
