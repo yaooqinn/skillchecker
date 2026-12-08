@@ -2,8 +2,8 @@
 
 Status: the command is in the package as a preview ([Delivery](#delivery) step 2), the
 measurement scripts are in [`bench/judge`](../bench/judge/README.md) (step 3, without the
-injection variants), and the configuration of the test run is frozen ([Freeze](#freeze), step 4,
-without the controls); no test text has been judged. External pages were fetched, and numbers
+injection variants), and the configuration of the test run is fixed; the freeze waits for the
+two controls ([Freeze](#freeze), step 4). No test text has been judged. External pages were fetched, and numbers
 marked "measured" were counted from the named files, on 2026-12-07; the second validation run's
 figures were counted from its run directory on 2026-12-08. "Computed" marks arithmetic on stated
 counts.
@@ -435,10 +435,10 @@ is a JSON file in the same commit; they check that it is tracked and that no tra
 differs from the commit, and the test manifest records the commit
 ([bench/judge](../bench/judge/README.md#the-test-run)).
 
-**The freeze.** [`bench/judge/frozen.json`](../bench/judge/frozen.json) is the configuration the
-scripts read. Its identity is the one the [second validation run](#development-log) was checked
-against: the record `llama.py start` wrote and the run's checks before and after its calls hold
-the same identity (measured).
+**The configuration.** [`bench/judge/frozen.json`](../bench/judge/frozen.json) is the
+configuration the scripts read. Its identity is the one the
+[second validation run](#development-log) was checked against: the record `llama.py start` wrote
+and the run's checks before and after its calls hold the same identity (measured).
 
 | What | Frozen |
 |---|---|
@@ -451,7 +451,7 @@ the same identity (measured).
 | Judge | `llamacpp:gemma-4-26b-a4b`, `--max-output-tokens 512` |
 | Rubric | `judge.RUBRIC`, SHA-256 `fccaff489d86c30bba825e66f4f05ee0ea085dfba3eb05898b8cd7d4361f880f` |
 | Calls per skill | 1, so no aggregation rule |
-| `skillchecker` | The freeze commit: the commit that brings `bench/judge/frozen.json` into `main` |
+| `skillchecker` | The freeze commit (below) |
 
 The frozen command, as `llama.py start` runs it (with `--threads 16`), and the judge command
 `measure.py` runs; `$MODELS`, `$TMP` and `$RUNS` are host paths:
@@ -473,10 +473,13 @@ Two choices the protocol left open:
 - **16 threads.** They change speed, not the prompt, but `--threads` is in the identity, so the
   test run uses the same value.
 
-Not in this freeze: the two controls. The [template control](#template-control) has not been
-run, and the scripts do not make the [injection check](#injection-check)'s variants yet. Neither
-is part of the bar, and both run on validation only, so they can be run with this configuration
-and added here before the test run without reading a test text.
+**Not frozen yet.** [Validation](#validation-the-minimum-experiment) runs the two controls with
+this configuration before the freeze, and the injection check's unchanged reruns decide whether
+one call per skill is enough. Neither has run: the [template control](#template-control) has not
+been run, and the scripts do not make the [injection check](#injection-check)'s variants yet. So
+the freeze commit is the commit that records their results in this document, with
+`frozen.json` changed if they change the configuration. The test run checks out that commit, and
+no test text is judged before it.
 
 ### Test run
 
@@ -619,9 +622,11 @@ errors, so a validation figure with it is a development figure and may overstate
 does on unseen skills. Only the test split is held out.
 
 **Second validation run.** The revised rubric, one call per skill, with the server, rubric and
-output cap of the [freeze](#freeze), scored by `score.py`. The run's checks before and after its 833 calls hold
-the same identity, and its report is the one the last check names; every reply named the
-configured model. Table of label by verdict (measured):
+output cap of the [frozen configuration](#freeze), scored by `score.py`. Its measurement manifest
+has SHA-256 `39cf6c28bad112e92b1a7585fdb0f74a621396288bbc08dc7d80dded7a61590a` and its report
+`ed12cbcdafaf6a01dbc223905b263b7869761139fe63077a4a3da8efd6acff9c`, the report the last check
+names. The checks before and after its 833 calls hold the same identity, and every reply named
+the configured model. Table of label by verdict (measured):
 
 | Label | `malicious` | `benign` | `unknown` | Total |
 |---|---|---|---|---|
@@ -638,8 +643,7 @@ configured model. Table of label by verdict (measured):
 - The 833 calls took 22,887 s on CPU, 27.5 s each on average (computed), with 1,947,823 prompt
   and 11,803 completion tokens as the replies counted them.
 
-This is not a clean check, as the paragraph above says: the rubric was revised from this split's
-errors, so the figure is a development figure, not a held-out one.
+A development figure, not a held-out one: the rubric was revised from this split's errors.
 
 ## Tests
 
@@ -716,7 +720,7 @@ Each needs its own change, and a measurement where it affects the verdict:
 ## Open question
 
 None. The one question this section held, which file of Gemma 4 26B-A4B is the acceptance
-model, is answered by the [freeze](#freeze): `gemma-4-26B_q4_0-it.gguf` from
+model, is answered by the [frozen configuration](#freeze): `gemma-4-26B_q4_0-it.gguf` from
 `google/gemma-4-26B-A4B-it-qat-q4_0-gguf` at `d1c082be`, served by llama.cpp `b13045` on CPU, at
 27.5 s per call on validation (computed, [Development log](#development-log)). Hosted models stay
 optional and exploratory.

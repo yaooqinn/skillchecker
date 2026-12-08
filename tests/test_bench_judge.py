@@ -579,9 +579,7 @@ def test_the_readme_gives_the_context_arithmetic_of_this_checkout():
     assert figure(r"`--ctx-size (\d+)`") == llama.CTX_SIZE
 
 
-def test_the_committed_freeze_is_what_this_checkout_runs_and_the_design_records():
-    # A rubric, output cap or server setting changed after the freeze would make every test
-    # run refuse at the identity check; this test says so before any run.
+def test_the_committed_freeze_is_what_this_checkout_runs_and_the_design_records(monkeypatch):
     frozen = json.loads((BENCH / "frozen.json").read_text(encoding="utf-8"))
     assert sorted(frozen) == sorted(msb.FROZEN_KEYS)
     assert (frozen["calls_per_skill"], frozen["aggregation"]) == (1, "none")
@@ -589,17 +587,42 @@ def test_the_committed_freeze_is_what_this_checkout_runs_and_the_design_records(
     assert frozen["rubric_sha256"] == judge.rubric_sha256()
     assert frozen["max_output_tokens"] == measure.MAX_OUTPUT_TOKENS
     identity = frozen["identity"]
-    settings = identity["settings"]
-    assert settings == llama.settings(int(settings[settings.index("--threads") + 1]))
     assert identity["default_generation_settings"]["n_ctx"] == llama.CTX_SIZE
     assert identity["total_slots"] == 1
+    # The identity llama.py would record for a server that reports these values and was started
+    # with the frozen command: the same fields and settings, or measure.py refuses the server.
+    model = f"/models/{identity['model_file']}"
+    argv = ["llama-server", "--model", model, "--host", llama.HOST, "--port", "8080",
+            *llama.settings(16)]
+    props = {"model_path": model, "chat_template": "",
+             **{k: identity[k] for k in ("build_info", "model_ftype",
+                                         "default_generation_settings", "total_slots")}}
+    monkeypatch.setattr(llama, "_get", lambda url: props)
+    monkeypatch.setattr(llama, "sha256_file", lambda path: identity["model_sha256"])
+    recorded = llama._identity({"url": "", "argv": argv,
+                                "version": identity["llama_server_version"]})
+    assert recorded == {**identity, "chat_template_sha256": sha256(b"")}
+
     design = (BENCH.parents[1] / "docs" / "security-judge.md").read_text(encoding="utf-8")
     record = design[design.index("\n### Freeze\n"):design.index("\n### Test run\n")]
-    for value in (frozen["rubric_sha256"], identity["model_sha256"], identity["build_info"],
-                  identity["model_file"], identity["chat_template_sha256"],
-                  frozen["judge"], f"--max-output-tokens {frozen['max_output_tokens']}",
-                  " ".join(settings)):
-        assert value in record, value
+
+    def row(name: str) -> str:
+        return re.search(rf"^\| {name} \| (.*) \|$", record, re.MULTILINE).group(1)
+
+    for name, values in (
+            ("Model", [identity["model_file"], identity["model_sha256"]]),
+            ("Quantization", [f"`{identity['model_ftype']}`"]),
+            ("Server", [identity["llama_server_version"], identity["build_info"]]),
+            ("Chat template", [identity["chat_template_sha256"]]),
+            ("Context", [f"`--ctx-size {llama.CTX_SIZE}`"]),
+            ("Judge", [frozen["judge"], f"--max-output-tokens {frozen['max_output_tokens']}"]),
+            ("Rubric", [frozen["rubric_sha256"]]),
+            ("Calls per skill", [f"{frozen['calls_per_skill']}, so no aggregation"])):
+        for value in values:
+            assert value in row(name), (name, value)
+    words = record.replace("\\\n", " ").split()
+    command = ["--host", llama.HOST, "--port", "8080", *identity["settings"]]
+    assert any(words[i:i + len(command)] == command for i in range(len(words))), command
 
 
 # -- a run and its score, end to end ---------------------------------------------------------
