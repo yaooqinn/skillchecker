@@ -128,17 +128,21 @@ def test_a_lint_root_inside_a_skills_folder_keeps_the_skills_location(tree):
 def test_a_host_root_in_the_config_is_where_only_that_host_loads_skills_from(tree):
     skills = {f".copilot/skills/s{i:02}/SKILL.md": skill(f"s{i:02}") for i in range(22)}
     skills[".copilot/skills/group/s/SKILL.md"] = skill("s")  # not one level below the root
+    skills[".copilot/agents/x.agent.md"] = "---\nname: x\n---\nBody\n"  # no description
     root = tree(skills)
     before = run(root, ["copilot", "claude-code"])
-    assert Counter(f.id for f in before) == {"host.copilot.not-in-root": 23,
-                                             "host.claude-code.not-in-root": 23}
-    tree({".skillchecker.yaml": {"version": 1,
-                                 "host-roots": {"copilot": [".copilot/skills/*/SKILL.md"]}}})
+    assert Counter(f.id for f in before if f.host == "copilot") == {
+        "host.copilot.not-in-root": 23, "host.copilot.agent-not-in-root": 1,
+        "host.copilot.agent-required-field": 1}
+    assert Counter(f.id for f in before)["host.claude-code.not-in-root"] == 23
+    roots = [".copilot/skills/*/SKILL.md", ".copilot/agents/*.agent.md"]
+    tree({".skillchecker.yaml": {"version": 1, "host-roots": {"copilot": roots}}})
     after = run(root, ["copilot", "claude-code"])
-    # A finding the declaration keeps is the same finding, so baselines still match it.
+    # Only location findings go, and a finding that stays is the same finding, fingerprint
+    # included, so baselines still match it.
     assert set(after) == {f for f in before if f.host == "claude-code"
+                          or f.id == "host.copilot.agent-required-field"
                           or f.path == ".copilot/skills/group/s/SKILL.md"}
-    assert len(after) == 24
 
 
 def test_host_roots_for_a_profile_named_repo_leave_repository_rules_alone(tree):
