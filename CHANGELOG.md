@@ -20,6 +20,10 @@ All notable changes to this project are listed here. The format follows
   `unknown`. An endpoint whose host is not loopback needs `--allow-remote`. It exits `0`
   whatever the verdicts are; `lint`, the Action and the Azure template never run it. The judge
   is not measured yet. Design: `docs/security-judge.md`.
+- An `instructions` file kind, `**/*.instructions.md`, and `vscode` host rules for it from the
+  VS Code custom instructions reference: a warning outside `.github/instructions` and its
+  subfolders, a warning when `name`, `description` or `applyTo` is not a string, and info for
+  a key other than those and `excludeAgent` (#43).
 
 ### Changed
 

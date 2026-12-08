@@ -8,3 +8,6 @@ skill: ["**/SKILL.md"]
 agent: ["**/*.agent.md", "**/.github/agents/**/*.md", "**/.claude/agents/**/*.md"]
 agents-md: ["**/AGENTS.md"]
 skill-file: ["**/skills/*/**"]
+# VS Code custom instructions files. One in a skill directory is a file of that skill, which
+# VS Code does not read as instructions, so skill-file comes first.
+instructions: ["**/*.instructions.md"]

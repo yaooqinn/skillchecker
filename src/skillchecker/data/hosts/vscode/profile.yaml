@@ -1,10 +1,13 @@
 # GitHub Copilot in VS Code: the Agent Skills reference and the custom agent file reference,
-# as published on 2026-12-02 (read on 2026-12-08).
-# Locations are the workspace defaults; settings such as chat.agentSkillsLocations and
-# chat.agentFilesLocations add others, which a lint run cannot see. Any folder of a repository
-# can be a workspace folder, so the roots match at any depth.
-# Neither page says what happens to a field it does not list: a skill gets no key check (the
-# spec host has one), and an agent key outside its format's field table is info only.
+# as published on 2026-12-02 (read on 2026-12-08), and the custom instructions reference, as
+# published on 2026-12-02 (read on 2026-12-08).
+# Locations are the workspace defaults; settings such as chat.agentSkillsLocations,
+# chat.agentFilesLocations and chat.instructionsFilesLocations add others, which a lint run
+# cannot see. Any folder of a repository can be a workspace folder, so the roots match at any
+# depth.
+# No page says what happens to a field it does not list: a skill gets no key check (the spec
+# host has one), and an agent key outside its format's field table or an instructions key
+# outside its field table is info only.
 host: vscode
 title: GitHub Copilot in VS Code
 kinds:
@@ -91,3 +94,19 @@ kinds:
         severity: info
         message: key not in the VS Code custom agent field table
         source: "https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_header-fields (field table; the fields of the VS Code format)"
+  instructions:
+    schema: instructions.schema.json
+    rules:
+      - id: host.vscode.instructions-not-in-root
+        severity: warning
+        message: not in the default instructions location (.github/instructions); VS Code loads it from elsewhere only if chat.instructionsFilesLocations lists its folder, or an extension (chatInstructions) or a plugin provides it
+        source: "https://code.visualstudio.com/docs/agents/reference/custom-instructions-reference#_supported-formats-and-locations (targeted instructions for Copilot and Local: .github/instructions/**/*.instructions.md); https://code.visualstudio.com/docs/agents/reference/custom-instructions-reference#_additional-search-locations (instruction directories are searched recursively; the chat.instructionsFilesLocations setting adds search locations); https://code.visualstudio.com/api/references/contribution-points#contributes.chatInstructions (extensions contribute instructions files); https://code.visualstudio.com/docs/agent-customization/custom-instructions#_manage-project-and-personal-instructions (instructions distributed as rule components in an agent plugin); https://code.visualstudio.com/docs/agent-customization/overview#_use-customizations-in-a-monorepo (a subfolder of a repository can be the workspace folder)"
+        check: {type: in-root, roots: ["**/.github/instructions/**/*.instructions.md"]}
+      - id: host.vscode.instructions-field-value
+        severity: warning
+        message: value not of the type the VS Code instructions file field table documents
+        source: "https://code.visualstudio.com/docs/agents/reference/custom-instructions-reference#_instructions-file-fields (name, description, applyTo: String, not required; applyTo holds one or more comma-separated glob patterns)"
+      - id: host.vscode.instructions-unknown-key
+        severity: info
+        message: key not in the VS Code instructions file field table, nor excludeAgent
+        source: "https://code.visualstudio.com/docs/agents/reference/custom-instructions-reference#_instructions-file-fields (field table: name, description, applyTo; files shared with other Copilot features can also use feature-specific fields such as excludeAgent)"
