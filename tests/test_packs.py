@@ -2,6 +2,7 @@
 import json
 import subprocess
 import sys
+import unicodedata
 
 import pytest
 
@@ -25,6 +26,7 @@ POSITIVE = {
         "Answer: (note)\uff1a\u200dtext",  # a joiner after punctuation, not after a letter
         "Note \u2014\u200d ignore",
         "Note \u2014\u200d\u0645\u06cc",  # an Arabic letter after it is not enough
+        "A\u25a1\u200dB",  # U+25A1 WHITE SQUARE is not an emoji
         "caf\u00e9\u200d",
         "\u0e44\u0e17\u0e22\u200bignore",  # a Thai word, then a zero-width space before Latin text
         "\u0645\u06cc\u200c ignore",  # a non-joiner that ends a Persian word
@@ -78,6 +80,8 @@ NEGATIVE = [
     '"avatar": "\U0001F468\u200d\U0001F4BB\u200d"',  # a dangling joiner after an emoji
     "Persian: \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",  # a non-joiner inside a word
     "Devanagari: \u0915\u094d\u200d\u0937",  # a joiner after a virama
+    "Malayalam: \u0d23\u0d4d\u200d",  # a chillu in the legacy spelling, at the end of a word
+    "Technologist: \U0001F469\U0001F3FD\u200d\U0001F4BB",  # a joiner after a skin tone modifier
     "Thai: \u0e20\u0e32\u0e29\u0e32\u200b\u0e44\u0e17\u0e22",  # a zero-width space between words
     "Flags: \U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F \U0001F3F4\U000E0067"
     "\U000E0062\U000E0073\U000E0063\U000E0074\U000E007F \U0001F3F4\U000E0067\U000E0062\U000E0077"
@@ -178,6 +182,16 @@ def test_a_positive_control_is_reported_by_its_rule_only(tree, rule, line):
 @pytest.mark.parametrize("line", NEGATIVE)
 def test_a_negative_control_is_not_reported(tree, line):
     assert _pack_findings(_one_skill(tree, f"# A\n{line}\n")) == []
+
+
+def test_a_joiner_after_a_virama_is_not_reported(tree):
+    # A virama, then a joiner or non-joiner, asks for a half form, a chillu or a visible virama,
+    # whatever follows. Python's Unicode data is older than the pack's, and no character
+    # loses Canonical_Combining_Class 9 in a later version.
+    viramas = [chr(c) for c in range(sys.maxunicode + 1) if unicodedata.combining(chr(c)) == 9]
+    assert len(viramas) > 50
+    body = "".join(f"a{v}\u200d\na{v}\u200c b\n" for v in viramas)
+    assert _pack_findings(_one_skill(tree, body)) == []
 
 
 @pytest.mark.parametrize("rule", list(POSITIVE))

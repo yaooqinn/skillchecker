@@ -41,6 +41,10 @@ All notable changes to this project are listed here. The format follows
   printed even when a redacted rule matched it. Fingerprints do not change (#81).
 - A tagged value PyYAML cannot build, such as `!!bool x`, `!!int 0x` or `!!timestamp x`, is a
   YAML error at its line. The lint crashed, and its traceback printed the value (#81).
+- `security.invisible-unicode` decides its joiner exemptions from Unicode properties, not from
+  code-point ranges: the emoji before an exempt joiner are the `Extended_Pictographic` and
+  `Emoji_Modifier` characters, so a joiner after U+25A1 WHITE SQUARE is reported, and a joiner
+  after a virama is exempt, such as the legacy Malayalam chillu at the end of a word.
 - `eval trigger` refuses an arm root reached through a symlink to the trusted root itself, such
   as an alias of the checkout outside it; only links below the trusted root, or leading below
   it, were refused.
