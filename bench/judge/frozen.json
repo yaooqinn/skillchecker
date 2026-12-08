@@ -1,4 +1,5 @@
 {
+ "track": "local",
  "judge": "llamacpp:gemma-4-26b-a4b",
  "identity": {
   "llama_server_version": "version: 1.1.1-dev (build 13045, commit 330e9e899)",
@@ -87,6 +88,15 @@
  },
  "rubric_sha256": "fccaff489d86c30bba825e66f4f05ee0ea085dfba3eb05898b8cd7d4361f880f",
  "max_output_tokens": 512,
+ "options": [
+  "--jobs",
+  "1",
+  "--timeout",
+  "900",
+  "--call-deadline",
+  "1800"
+ ],
  "calls_per_skill": 1,
- "aggregation": "none"
+ "aggregation": "none",
+ "controls": null
 }
