@@ -304,6 +304,8 @@ version: 1
 hosts: [spec, claude-code, copilot]
 allowed-keys:            # extra keys the hosts' unknown-key rules accept
   skill: [owner]
+host-roots:              # more roots the hosts' in-root rules accept, see below
+  copilot: [".copilot/skills/*/SKILL.md"]
 host-dirs: [lint/hosts]  # more host profiles, see "Add a host"
 baseline: lint/baseline.yaml
 rule-packs: [security]   # shipped rule packs, see "Security rule pack"
@@ -313,6 +315,21 @@ rules: []                # repository rules, see below
 `allowed-keys` only silences unknown-key findings (a host schema's `propertyNames`). It does
 not silence a rule about a known key, such as a host ignoring `allowed-tools`; use the baseline
 for that.
+
+`host-roots` maps a host to more roots for its `in-root` rules (the location warnings, such as
+`host.copilot.not-in-root`): globs written and matched as an `in-root` check's `roots`. Use it
+for a folder that no host loads in the repository but that a setup step installs where a host
+loads files for the user. For example, the
+[Copilot CLI skills docs](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills)
+say: "For personal skills, shared across projects, create a `~/.copilot/skills` or
+`~/.agents/skills` directory in your local home directory." A repository that keeps its skills
+in `.copilot/skills/<name>/SKILL.md` and copies that folder to `~/.copilot/skills` declares
+`copilot: [".copilot/skills/*/SKILL.md"]`. Then the `copilot` in-root rules accept those skills.
+The globs match the path from the lint root and from each directory above it up to the Git
+root, as `in-root` roots do, not the path from the config's directory. Other hosts' findings
+do not change, and a file that matches no root gets the same finding as without the key,
+fingerprint included. A host that is not a known profile, or a glob that is absolute, names a
+drive or has a `..` name, is a config error.
 
 ## Add a repository rule
 

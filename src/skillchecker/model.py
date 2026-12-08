@@ -51,6 +51,7 @@ class RepoConfig:
     host_dirs: tuple[Path, ...]  # like the baseline, relative to the config file's directory
     kinds: dict[str, KindGlobs]  # ordered: the first matching kind wins
     allowed_keys: dict[str, frozenset[str]]
+    host_roots: dict[str, tuple[str, ...]]  # host profile -> more roots of its in-root rules
     rules: dict[str, tuple[Rule, ...]]  # kind -> repository rules
     baseline: Path | None
     # Where the config's own files (host-dirs, baseline) must be: the lint root when the

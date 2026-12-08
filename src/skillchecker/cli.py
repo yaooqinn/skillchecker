@@ -51,6 +51,10 @@ def run(root: Path, hosts: list[str] | None = None, config: Path | None = None) 
     unknown = [h for h in cfg.hosts if h not in profiles]
     if unknown:
         raise ConfigError(f"unknown hosts {unknown}; known: {sorted(profiles)}")
+    unknown = [h for h in cfg.host_roots if h not in profiles]
+    if unknown:
+        raise ConfigError(f"{config or root / CONFIG_NAME}: host-roots: unknown host "
+                          f"{unknown[0]!r}; known: {sorted(profiles)}")
     findings = lint(root, cfg, profiles)
     if cfg.baseline is None:
         return findings

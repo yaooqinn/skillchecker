@@ -1,6 +1,7 @@
 """Load and validate the data: host profiles shipped with the tool and the repository config."""
 import json
 import os
+import re
 import stat
 from pathlib import Path
 from collections.abc import Iterable, Iterator
@@ -371,6 +372,20 @@ def _kind_globs(value: list | dict) -> KindGlobs:
                      any(isinstance(g, dict) for g in globs))
 
 
+def _host_roots(raw: dict, where: Path) -> dict[str, tuple[str, ...]]:
+    """`host-roots`, whose globs are matched as in-root roots are: against paths from the lint
+    root, so a rooted glob or a '..' name never matches."""
+    roots = {host: tuple(globs) for host, globs in raw.get("host-roots", {}).items()}
+    for host, globs in roots.items():
+        for glob in globs:
+            if re.match(r"[/\\]|[A-Za-z]:", glob):
+                raise ConfigError(f"{where}: host-roots: {host}: {glob!r} is absolute or names "
+                                  "a drive")
+            if ".." in re.split(r"[/\\]", glob):
+                raise ConfigError(f"{where}: host-roots: {host}: {glob!r} has a '..' name")
+    return roots
+
+
 def load_config(root: Path, path: Path | None = None) -> RepoConfig:
     """Read <root>/.skillchecker.yaml, or `path` for every root; a missing default file means
     the defaults. The config's paths are relative to its own directory."""
@@ -401,6 +416,7 @@ def load_config(root: Path, path: Path | None = None) -> RepoConfig:
         host_dirs=tuple(path.parent / d for d in raw.get("host-dirs", ())),
         kinds={k: _kind_globs(v) for k, v in kinds.items()},
         allowed_keys={k: frozenset(v) for k, v in raw.get("allowed-keys", {}).items()},
+        host_roots=_host_roots(raw, path),
         rules={k: tuple(v) for k, v in rules.items()},
         baseline=path.parent / raw["baseline"] if "baseline" in raw else None,
         data_root=within,

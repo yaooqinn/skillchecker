@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+from collections import Counter
 
 import pytest
 
@@ -122,6 +123,37 @@ def test_a_lint_root_inside_a_skills_folder_keeps_the_skills_location(tree):
     root = tree({".agents/skills/a/SKILL.md": skill("a")})
     for sub in (".agents/skills", ".agents/skills/a"):
         assert run(root / sub, ["spec", "codex", "copilot", "hermes"]) == [], sub
+
+
+def test_a_host_root_in_the_config_is_where_only_that_host_loads_skills_from(tree):
+    skills = {f".copilot/skills/s{i:02}/SKILL.md": skill(f"s{i:02}") for i in range(22)}
+    skills[".copilot/skills/group/s/SKILL.md"] = skill("s")  # not one level below the root
+    skills[".copilot/agents/x.agent.md"] = "---\nname: x\n---\nBody\n"  # no description
+    root = tree(skills)
+    before = run(root, ["copilot", "claude-code"])
+    assert Counter(f.id for f in before if f.host == "copilot") == {
+        "host.copilot.not-in-root": 23, "host.copilot.agent-not-in-root": 1,
+        "host.copilot.agent-required-field": 1}
+    assert Counter(f.id for f in before)["host.claude-code.not-in-root"] == 23
+    roots = [".copilot/skills/*/SKILL.md", ".copilot/agents/*.agent.md"]
+    tree({".skillchecker.yaml": {"version": 1, "host-roots": {"copilot": roots}}})
+    after = run(root, ["copilot", "claude-code"])
+    # Only location findings go, and a finding that stays is the same finding, fingerprint
+    # included, so baselines still match it.
+    assert set(after) == {f for f in before if f.host == "claude-code"
+                          or f.id == "host.copilot.agent-required-field"
+                          or f.path == ".copilot/skills/group/s/SKILL.md"}
+
+
+def test_host_roots_for_a_profile_named_repo_leave_repository_rules_alone(tree):
+    rule = {"id": "repo.location", "kinds": ["skill"], "severity": "warning", "message": "m",
+            "source": "https://example.test",
+            "check": {"type": "in-root", "roots": ["approved/**"]}}
+    root = tree({"profiles/repo/profile.yaml": "host: repo\ntitle: Repo\nkinds: {}\n",
+                 "staged/a/SKILL.md": skill("a"),
+                 ".skillchecker.yaml": {"version": 1, "host-dirs": ["profiles"], "rules": [rule],
+                                        "host-roots": {"repo": ["staged/**"]}}})
+    assert found(run(root, ["spec"])) == [("repo.location", "staged/a/SKILL.md", None)]
 
 
 def test_location_matching_stops_at_the_nearest_directory_holding_git(tree):

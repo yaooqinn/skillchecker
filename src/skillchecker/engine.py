@@ -166,6 +166,7 @@ class Context:
     # The skill folders of each plugin by its path from the root, filled as files need them:
     # a manifest is read once per lint run, however many skills it loads.
     plugins: dict[str, "PluginSkills"]
+    host_roots: tuple[str, ...]  # the config's more roots for the in-root rules being run
 
 
 # (line or None, detail), or (line, detail, fingerprint anchor) when the line text and the
@@ -438,7 +439,8 @@ class Plugins:
 
 def check_in_root(check: dict, ctx: Context) -> Iterator[Hit]:
     roots = tuple(check["roots"])
-    if any(matches(prefix + ctx.path, roots) for prefix in ctx.above):
+    # The finding names only the profile's roots: a config's roots do not change it.
+    if any(matches(prefix + ctx.path, roots + ctx.host_roots) for prefix in ctx.above):
         return
     if "plugin-roots" in check and _in_plugin(tuple(check["plugin-roots"]), ctx.path, ctx.root):
         return
@@ -899,12 +901,12 @@ def _run_checks(rules: tuple[Rule, ...], ctx: Context, reported: set[Finding]) -
 
 # (validator, rule by id) of a host's schema
 SchemaCheck = tuple[Draft202012Validator, dict[str, Rule]]
-# (host or "repo", rules, schema check, parser)
-Owner = tuple[str, tuple[Rule, ...], SchemaCheck | None, str]
+# (host or "repo", rules, schema check, parser, the config's more in-root roots for the rules)
+Owner = tuple[str, tuple[Rule, ...], SchemaCheck | None, str, tuple[str, ...]]
 
 
 def _needs_mapping(owner: Owner) -> bool:
-    _, rules, schema, _ = owner
+    _, rules, schema, _, _ = owner
     return schema is not None or any(r.check and r.check["type"] in MAPPING_CHECKS for r in rules)
 
 
@@ -956,10 +958,11 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
         entries = [(p, name) for p in selected
                    if (name := _entry(p, kind, rel, above)) is not None]
         owners: list[Owner] = [(p.host, p.kinds[name].rules, validators.get((p.host, name)),
-                                p.kinds[name].parser or p.parser) for p, name in entries
+                                p.kinds[name].parser or p.parser, config.host_roots.get(p.host, ()))
+                               for p, name in entries
                                if not _in_plugin(p.kinds[name].skip_in_plugin, rel, root)]
         if config.rules.get(kind):
-            owners.append(("repo", config.rules[kind], None, "pyyaml"))
+            owners.append(("repo", config.rules[kind], None, "pyyaml", ()))
         if not owners:
             continue  # no selected rule reads this file, so it is never opened
         data = read(path, root)
@@ -973,7 +976,7 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
             findings.append(Finding.make(FRONTMATTER_UNCHECKED, rel, line, doc.lines,
                                          f"{message} ({hosts})",
                                          line_anchor(doc.lines, line, f"{text} ({hosts})")))
-        for _, rules, schema, parser in owners:
+        for _, rules, schema, parser, host_roots in owners:
             doc = docs[parser]
             # A profile that reports a missing frontmatter does not also report each missing key.
             reports_absent = any(r.check and r.check["type"] == "frontmatter-present" for r in rules)
@@ -984,6 +987,6 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
                     findings.append(Finding.make(by_id[_x_rule(err)], rel, line, doc.lines, detail,
                                                  anchor))
             ctx = Context(rel, doc, root, real_root, above, len(data), checks, contributions,
-                          plugins)
+                          plugins, host_roots)
             findings.extend(_run_checks(rules, ctx, reported))
     return sorted(findings, key=Finding.sort_key)
