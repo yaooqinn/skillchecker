@@ -7,6 +7,7 @@ import os
 import posixpath
 import sys
 from dataclasses import replace
+from importlib import metadata
 from pathlib import Path
 
 from . import baseline
@@ -22,6 +23,18 @@ FAIL_ON = {
     "info": frozenset(Severity),
     "never": frozenset(),
 }
+
+
+class _Version(argparse.Action):
+    """--version, reading the package metadata only when given: lint and --help do not need it."""
+
+    def __init__(self, option_strings, dest, **kwargs):
+        super().__init__(option_strings, dest, nargs=0, default=argparse.SUPPRESS,
+                         help="show the installed version and exit")
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        print(f"{parser.prog} {metadata.version('skillchecker')}")
+        parser.exit()
 
 
 def run(root: Path, hosts: list[str] | None = None, config: Path | None = None) -> list[Finding]:
@@ -78,6 +91,7 @@ def main(argv: list[str] | None = None) -> int:
         from .llm.judge import main as security_main
         return security_main(argv[1:])
     parser = argparse.ArgumentParser(prog="skillchecker", description=__doc__)
+    parser.add_argument("--version", action=_Version)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("eval", help="evaluate skills with a model; see skillchecker eval "
                                      "trigger --help")

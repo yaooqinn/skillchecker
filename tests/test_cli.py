@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+from importlib import metadata
 from pathlib import Path
 
 import pytest
@@ -39,6 +40,28 @@ def test_a_path_that_is_not_a_directory_exits_2(tree, capsys):
     assert main(["lint", str(root / "file.txt"), "--hosts", "spec"]) == 2
     assert main(["lint", str(root / "missing"), "--hosts", "spec"]) == 2
     assert "not a directory" in capsys.readouterr().err
+
+
+def test_version_prints_the_installed_version_and_exits_0(capsys, monkeypatch):
+    monkeypatch.setattr(metadata, "version",
+                        lambda name: "9.8.7" if name == "skillchecker" else None)
+    with pytest.raises(SystemExit) as exc:
+        main(["--version"])
+    assert exc.value.code == 0
+    assert capsys.readouterr().out == "skillchecker 9.8.7\n"
+
+
+def test_lint_and_help_do_not_need_the_package_metadata(tree, capsys, monkeypatch):
+    # A source checkout run with PYTHONPATH=src has no installed distribution.
+    def not_installed(name):
+        raise metadata.PackageNotFoundError(name)
+    monkeypatch.setattr(metadata, "version", not_installed)
+    _, two = _two_roots(tree)
+    assert main(["lint", str(two), "--hosts", "spec"]) == 0
+    with pytest.raises(SystemExit) as exc:
+        main(["--help"])
+    assert exc.value.code == 0
+    assert "--version" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("paths", [[".", "pkg"], ["pkg", "."], [".", "."],
