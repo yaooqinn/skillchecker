@@ -48,13 +48,10 @@ def test_azure_logissue_escapes_and_keeps_info_out_of_issues():
 
 
 def test_azure_logissue_gives_every_part_of_the_position_the_run_shows():
-    # The agent shows an issue that has a sourcepath as 'path(line,column): type code: message',
-    # and a property not given as empty text: 'path(,)'. Azure has no issue for a whole file,
-    # so a finding without a line points at its start; the id is shown once, from code.
-    out = to_azure([_finding(Severity.WARNING, None), _finding(Severity.ERROR, 4)])
+    out = to_azure([_finding(Severity.WARNING, None, "50% bad\nkey"), _finding(Severity.ERROR, 4)])
     assert out.splitlines() == [
         "##vso[task.logissue type=warning;sourcepath=a b/SKILL.md;linenumber=1;columnnumber=1;"
-        "code=spec.unknown-key][spec] bad key",
+        "code=spec.unknown-key][spec] 50%AZP25 bad%0Akey",
         "##vso[task.logissue type=error;sourcepath=a b/SKILL.md;linenumber=4;columnnumber=1;"
         "code=spec.unknown-key][spec] bad key"]
 
@@ -78,8 +75,9 @@ def test_text_and_azure_info_lines_cannot_carry_a_runner_command():
     evil = "a\n::error::x\r\x1b[31m ##[warning]y ##vso[task.setvariable variable=v]z"
     text = to_text([_finding(Severity.ERROR, 4, evil, path="::warning::p/SKILL.md"),
                     _finding(Severity.WARNING, 1, evil, path=" ::notice::q/SKILL.md")])
-    info = to_azure([_finding(Severity.INFO, 2, evil, path="r##vso[task.complete]/SKILL.md")])
-    assert len(text.splitlines()) == 2 and len(info.splitlines()) == 1
+    info = to_azure([_finding(Severity.INFO, 2, evil, path="r##vso[task.complete]/SKILL.md"),
+                     _finding(Severity.INFO, None, evil, path="::warning::s/SKILL.md")])
+    assert len(text.splitlines()) == 2 and len(info.splitlines()) == 2
     for line in (text + info).splitlines():
         assert not line.lstrip().startswith("::")
         assert "##[" not in line and "##vso[" not in line and "\x1b" not in line

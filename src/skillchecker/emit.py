@@ -115,12 +115,12 @@ def to_azure(findings: list[Finding]) -> str:
         if f.severity is Severity.INFO:
             # task.logissue takes only error or warning; info stays a plain log line.
             where = f"{f.path}:{f.line}" if f.line is not None else f.path
-            out.append(plain(f"{where}: info [{f.host}] {f.id}: {f.message}"))
+            out.append(_line(plain(f"{where}: info [{f.host}] {f.id}: {f.message}")))
             continue
-        # The agent shows an issue with a sourcepath as 'path(line,column): type code: message'
-        # and a property not given as empty text, so both are given: Azure has no issue for a
-        # whole file, and a finding without a line points at the file's start. The id is
-        # shown from code, so the message does not repeat it.
+        # The agent shows an issue with a sourcepath as 'path(line,column): type code: message',
+        # with a part not given as empty text, as in 'path(,)'. So both are given, and a
+        # finding without a line points at the file's start. The id is shown from code, so the
+        # message does not repeat it.
         props = [f"type={f.severity.value}", f"sourcepath={_azure_escape(f.path, True)}",
                  f"linenumber={f.line or 1}", "columnnumber=1", f"code={_azure_escape(f.id, True)}"]
         out.append(f"##vso[task.logissue {';'.join(props)}]"
