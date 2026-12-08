@@ -360,8 +360,16 @@ def test_a_pack_rule_source_must_cite_a_url_or_a_file(tree, monkeypatch, tmp_pat
     _acme_pack(tmp_path, monkeypatch, "{id: acme.x, kinds: [skill], severity: error, message: m, "
                "source: TODO, check: {type: text-absent, pattern: x}}")
     root = _one_skill(tree, "# A\n", {"version": 1, "rule-packs": ["acme"]})
-    with pytest.raises(ConfigError, match=r"rule acme\.x: source 'TODO' is not"):
+    with pytest.raises(ConfigError, match=r"rule acme\.x: source does not cite a regular file"):
         run(root, ["spec"])
+
+
+def test_a_pack_rule_source_is_a_path_from_the_pack(tree, monkeypatch, tmp_path):
+    _acme_pack(tmp_path, monkeypatch, "{id: acme.x, kinds: [skill], severity: error, message: m, "
+               "source: acme.md, check: {type: text-absent, pattern: x}}")
+    (tmp_path / "packs" / "acme.md").write_text("# Acme\n", encoding="utf-8")
+    root = _one_skill(tree, "# A\n", {"version": 1, "rule-packs": ["acme"]})
+    assert run(root, ["spec"]) == []
 
 
 def test_a_pack_file_is_validated(tree, monkeypatch, tmp_path):

@@ -309,8 +309,12 @@ for that.
 
 Add an entry to `rules`. The id starts with `repo.`. Each rule names the kinds it applies
 to, a severity (`error`, `warning` or `info`), a message, a source and a check. The source
-starts with what it cites: an `http://` or `https://` URL, or the path, from the config's
-directory, of a file in the repository, such as `docs/skills.md#L12`. Any text may follow.
+starts with what it cites: an `http://` or `https://` URL, or the relative path, from the
+config's directory, of a file in the repository, such as `docs/skills.md#L12`. Any text may
+follow. The path is written as a relative URL: `/` separates names and a space is `%20`, as in
+`docs/Team%20Guide.md`. When the config is in the lint root, the file must be too, and no name
+on the way to it may be a link; this is decided from the path's text before the file is looked
+up. The error names the rule, not the source.
 
 ```yaml
 rules:

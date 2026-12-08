@@ -1,10 +1,11 @@
 """Load and validate the data: host profiles shipped with the tool and the repository config."""
 import json
 import os
-import re
+import stat
 from pathlib import Path
 from collections.abc import Iterable, Iterator
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
@@ -199,25 +200,61 @@ def check_x_rules(schema: dict, where: str) -> None:
             raise ConfigError(f"{where}: no x-rule names the rule for {missing} in {sub}")
 
 
-_URL = re.compile(r"https?://[^\s/]")
+NOT_CITED = "does not start with an http(s) URL or a relative path"
+NOT_A_FILE = "does not cite a regular file"
 
 
-def check_source(raw: dict, base: Path, within: Path | None, where: str) -> None:
-    """A rule's source starts with what it cites: an http(s) URL, or the path, from `base`, of
-    a regular file; `within` as for read_text. A '#' and what follows it, such as a line
-    anchor, are not part of the path. Any text may follow, such as what the source says."""
-    cited = (raw["source"].split() or [""])[0]
-    if _URL.match(cited):
-        return
-    path = base / cited.split("#", 1)[0]
+def check_sources(rules: list[dict], base: Path, within: Path | None, where: str) -> None:
+    """Each rule's source starts with what it cites: an http(s) URL with a host, or a relative
+    URL reference to a regular file, from `base`, such as docs/Team%20Guide.md#L3. Any text may
+    follow. With `within`, the checkout chose the rules: the file must be inside `within`, which
+    is decided from the text before any name is looked up, and no name below `within` on the way
+    to it may be a link. A source is checked once, however many rules share it. The error does
+    not quote the source: it may hold a token pasted by mistake."""
+    checked = set()
+    for raw in rules:
+        source = raw["source"]
+        if source not in checked:
+            why = _cited(source, base, within)
+            if why is not None:
+                raise ConfigError(f"{where}: rule {raw['id']}: source {why}")
+            checked.add(source)
+
+
+def _cited(source: str, base: Path, within: Path | None) -> str | None:
+    """Why `source` cites nothing, or None; as for check_sources."""
+    cited = (source.split(maxsplit=1) or [""])[0]
     try:
-        found = (files.file_state(path, within) is True if within is not None
-                 else os.path.isfile(path))
-    except ValueError:  # such as a NUL in the path
-        found = False
-    if not found:
-        raise ConfigError(f"{where}: rule {raw['id']}: source {cited!r} is not an http(s) URL or "
-                          "the path of a file")
+        url = urlsplit(cited)
+    except ValueError:  # such as an unclosed IPv6 bracket
+        return NOT_CITED
+    if url.scheme or url.netloc:
+        return None if url.scheme in ("http", "https") and url.hostname else NOT_CITED
+    path = unquote(url.path)
+    # Only '/' separates names: a backslash, a drive or a root could name another drive or a
+    # network share, whose lookup is a network request on Windows.
+    if not path or path.startswith("/") or any(c in path for c in "\\:\0"):
+        return NOT_CITED
+    if path.rsplit("/", 1)[-1] in (".", "..", ""):
+        return NOT_A_FILE
+    if within is None:
+        return None if os.path.isfile(os.path.join(base, path)) else NOT_A_FILE
+    top = os.path.realpath(within)
+    target = os.path.normpath(os.path.join(os.path.realpath(base), path))
+    if not files.inside(target, top):
+        return "cites a path outside the lint root"
+    here, mode = top, 0
+    for name in target[len(top):].split(os.sep):
+        if name:
+            here = os.path.join(here, name)
+            try:
+                st = os.lstat(here)
+            except OSError:
+                return NOT_A_FILE
+            if files.is_link(st):
+                return "goes through a link"
+            mode = st.st_mode
+    return None if stat.S_ISREG(mode) else NOT_A_FILE
 
 
 def _rule(raw: dict, host: str) -> Rule:
@@ -251,9 +288,9 @@ def load_profile(directory: Path, within: Path | None = None) -> HostProfile:
         raise ConfigError(f"{directory}: host '{host}' must equal the directory name")
     prefix = "spec." if host == "spec" else f"host.{host}."
     kinds = {}
+    check_sources([r for spec in raw["kinds"].values() for r in spec["rules"]], directory, within,
+                  str(directory))
     for name, spec in raw["kinds"].items():
-        for item in spec["rules"]:
-            check_source(item, directory, within, str(directory))
         rules = tuple(_rule(r, host) for r in spec["rules"])
         for rule in rules:
             if rule.check and rule.check["type"] == "schema":
@@ -321,8 +358,7 @@ def load_pack(name: str) -> list[dict]:
     stray = [r["id"] for r in raw["rules"] if not r["id"].startswith(f"{name}.")]
     if stray:
         raise ConfigError(f"{path}: rule ids must start with '{name}.': {stray}")
-    for item in raw["rules"]:
-        check_source(item, PACKS, None, str(path))
+    check_sources(raw["rules"], PACKS, None, str(path))
     return raw["rules"]
 
 
@@ -348,8 +384,10 @@ def load_config(root: Path, path: Path | None = None) -> RepoConfig:
     kinds = raw["kinds"] if "kinds" in raw else read_yaml(DATA / "kinds.yaml")
     rules: dict[str, list[Rule]] = {kind: [] for kind in kinds}
     packs = [item for name in raw.get("rule-packs", ()) for item in load_pack(name)]
-    for item in raw.get("rules", []):
-        check_source(item, path.parent, within, str(path))
+    # A config the user names is read as named, but one inside the root is still the checkout's.
+    in_root = within or (root if files.inside(os.path.realpath(path), os.path.realpath(root))
+                         else None)
+    check_sources(raw.get("rules", []), path.parent, in_root, str(path))
     for item in raw.get("rules", []) + packs:
         rule = _rule(item, "repo")
         if rule.check["type"] == "schema":

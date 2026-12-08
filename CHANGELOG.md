@@ -63,11 +63,12 @@ All notable changes to this project are listed here. The format follows
   `include-custom-instructions` in an agent with `target: vscode`: the Local schema does not
   accept them. The reference names these as Copilot schema fields, and the VS Code source has
   the complete field list of each target.
-- A rule's `source` must start with what it cites: an `http://` or `https://` URL, or the path
-  of a file, from the directory of the config, host profile or rule pack that holds the rule,
-  inside the lint root when the config or profile is in the checkout. A `#` anchor and any text
-  may follow. A source such as `TODO` loaded before; it now stops the run with exit code 2
-  (#6).
+- A rule's `source` must start with what it cites: an `http://` or `https://` URL with a host,
+  or the relative path, written as a relative URL, of a regular file, from the directory of the
+  config, host profile or rule pack that holds the rule. When the config or profile is in the
+  lint root, a `--config` one included, the file must be inside the root and not reached
+  through a link, which is decided before the file is looked up. A `#` anchor and any text may
+  follow. A source such as `TODO` loaded before; it now stops the run with exit code 2 (#6).
 - `eval trigger`'s accounting no longer lists the model names the replies returned (`models`,
   and the text line `returned models ...`). The server chooses that string, so it could carry
   any text, a skill's included, into a report meant for upload. The accounting now counts, as

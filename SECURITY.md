@@ -19,7 +19,10 @@ shows the problem.
 `skillchecker lint` reads the files under each lint root, the config file, the baseline and
 host profiles that the config names, and its own rule data. It does not read your home
 directory or any environment variable. It never fetches a URL: schemas cannot use `$ref`, and
-a rule's `source` is only printed.
+a rule's `source` URL is only parsed and printed. A `source` that cites a file by its path is
+looked up, not read: when the config or host profile is in the lint root, a path that leaves
+the root, is rooted or names a drive or a network share is refused from its text, and the
+lookup does not follow a link.
 
 `skillchecker eval trigger` reads the two skills directories, the request file, the Hermes
 repository given by `--hermes-src` (through git, objects only), and the key variables of the
