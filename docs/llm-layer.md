@@ -119,6 +119,19 @@ run described below used the `openai-responses` wire:
   loopback URL means local transport, not local inference.
 - [vLLM online serving](https://docs.vllm.ai/en/latest/serving/online_serving/) lists the
   "Chat Completions API (`/v1/chat/completions`)" and the "Responses API (`/v1/responses`, ...)".
+- A content filter can refuse with an error status instead of a refusal in a `200` reply.
+  OpenAI's [Agents API errors guide](https://developers.openai.com/api/docs/guides/agents-api/errors)
+  says "For structured errors, use `error.code` in application logic and `error.message` to
+  explain the failure", and lists the code `cyber_policy`: "Safety systems blocked the
+  request." In a CI run against the GitHub Copilot API (`openai-responses` wire, a fine-grained
+  PAT), some `security --judge` calls got HTTP 422 with the message "This content was flagged
+  for possible cybersecurity risk"; that run recorded the status and the message, not the code.
+  A [published Copilot API 422](https://github.com/daviddwlee84/dotfiles/blob/9b0b4b761136ddd7b8bbb85fe639d7eb808c5244/pitfalls/copilot-proxy-context-policy-and-request-body-errors.md)
+  has the body `{"error":{"message":"This content was flagged for possible cybersecurity risk.
+  ...","code":"cyber_policy"}}`. The adapters match the documented field, not the message: a
+  `422` whose JSON body has `error.code` equal to `"cyber_policy"` is a refusal (see
+  [One call](#one-call-from-request-to-outcome)). Any other `422`, and `cyber_policy` with any
+  other status, stays an error.
 - Azure OpenAI is not supported in the first version. Microsoft's
   [v1 API guide](https://learn.microsoft.com/en-us/azure/foundry/openai/api-version-lifecycle)
   takes a deployment name as `model`, and its REST example sends a resource key in an
@@ -283,8 +296,14 @@ or relax the bar.
   variables, repr, attempt record or log.
 - **Size and encoding.** A reply body must be UTF-8 JSON, without `NaN`, `Infinity` or
   `-Infinity`, which `json.loads` takes and JSON does not have. A reply body is read up to
-  4 MiB; a larger one is a protocol error. An error body is never read: the status decides
-  (see [Retries](#retries-deadlines-and-budget)), and the message would not quote it. A status
+  4 MiB; a larger one is a protocol error. An error body is not read: the status decides
+  (see [Retries](#retries-deadlines-and-budget)), and the message would not quote it. The one
+  exception is an endpoint's HTTP 422 (a proxy's refusal of `CONNECT` is decided by its status
+  alone): its body, if its framing is sound and it is at most 64 KiB, is read within the call
+  deadline to tell a content refusal from an error (see
+  [One call](#one-call-from-request-to-outcome)). Only its `error.code` is used, and nothing of
+  it is quoted or stored. A 422 whose head declares a longer body, or whose framing breaks the
+  rules below, is not read and stays an HTTP 422 transport error, not a protocol error. A status
   line or header that breaks HTTP or `http.client`'s limits (a line over 64 KiB, over 100
   headers) is a protocol error. So is bad framing, which `http.client` would read as a body
   that ends at the close or as a connection cut short. Checked before the body is read: a
@@ -374,7 +393,7 @@ of the adapter table. Each call ends in exactly one outcome:
 | answer | the "answer when" status, and the reply text parses | no | yes |
 | no answer: parse | the "answer when" status, and the reply text does not parse | no | yes |
 | no answer: truncated | `status: "incomplete"` with reason `max_output_tokens` (Responses), `finish_reason: "length"` (chat), or `stop_reason` `"max_tokens"` or `"model_context_window_exceeded"` (Anthropic) | no | yes |
-| no answer: refusal | a `refusal` part in a message (Responses), incomplete reason `content_filter` (Responses), `message.refusal` set, even to `""`, or `finish_reason: "content_filter"` (chat), `stop_reason: "refusal"` (Anthropic) | no | yes |
+| no answer: refusal | a `refusal` part in a message (Responses), incomplete reason `content_filter` (Responses), `message.refusal` set, even to `""`, or `finish_reason: "content_filter"` (chat), `stop_reason: "refusal"` (Anthropic); on any wire, an endpoint's HTTP `422` whose body is UTF-8 JSON, framed as a reply must be, of at most 64 KiB, with no name repeated in an object, holding an object `error` whose `code` is `"cyber_policy"` (stored with empty text, unknown usage and no model) | no | yes |
 | no answer: key | any outcome above whose stored call would hold a loaded key (see [Output, logs and run files](#output-logs-and-run-files)) | no | yes, as its outcome and reason only |
 | protocol error | a `200` whose `Content-Type` is not `application/json` (for example `text/plain` or `text/event-stream`), whose body is not UTF-8 JSON in the provider's envelope, or whose status is anything not listed above, such as Responses `failed`, a nonterminal status, `tool_calls` or `pause_turn`; a tool call or other tool activity in any wire's reply, whatever its status (a Responses item other than `message` or `reasoning`, such as `mcp_approval_request`; a chat `tool_calls` or `function_call` with an entry); a completed Responses reply with no `message` item, or whose answer message has a status other than `completed` or none, or a `phase` other than `final_answer`, null or none; an Anthropic reply whose `type` is not `message`; a message or reply whose role is not `assistant`; a chat reply with other than one choice; an Anthropic block other than `text`, `thinking` or `redacted_thinking`, such as `web_search_tool_result`; a chat `stop` with neither content nor refusal; a status line, headers or framing that break HTTP or its size limits; a command's reply parser that raises, reported with fixed text, since a parser's own message can quote the reply | no | no |
 | transport error | see [Retries](#retries-deadlines-and-budget) | yes, if retryable | no |
@@ -401,7 +420,9 @@ reports apart from `input_tokens`.
   headers or framing break HTTP or its size limits: the request was sent whole and answered,
   so sending it again would be answered, and billed, the same way. The status decides on its
   own: the error body is not read, so a slow or broken one changes neither the decision nor a
-  `Retry-After` already received.
+  `Retry-After` already received. A `422`'s body is read only to tell a refusal from an error
+  (see [One call](#one-call-from-request-to-outcome)), and neither is retried; a `422` body that
+  is slow, broken, over 64 KiB or anything but the refusal leaves the call an error.
 - `--retries` (default 3). Backoff is exponential from 1 second, capped at `--max-wait`, with
   no jitter. `Retry-After` in ASCII digits, or as an HTTP date in one of the three forms of
   RFC 9110 section 5.6.7 (always GMT), replaces the backoff; any other value falls back to it.

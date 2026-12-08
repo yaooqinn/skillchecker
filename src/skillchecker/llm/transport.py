@@ -12,7 +12,9 @@ it has one. A TLS error never is, nor another status, nor a reply whose status l
 framing break HTTP or http.client's size limits: a Content-Length that is not one whole number,
 a Transfer-Encoding other than one 'chunked', both together, a chunk-size line that is not
 hexadecimal, chunk data not followed by CRLF, or a trailer section after the last chunk whose
-lines are not HTTP fields ending in CRLF. Each attempt is counted and logged, then sent.
+lines are not HTTP fields ending in CRLF. Each attempt is counted and logged, then sent. An
+error body is not read, but for HTTP 422, whose body tells a refusal of the request's content
+from an error (see FLAGGED_STATUS); that reply is not retried either way.
 
 Deadlines: each socket operation has a timeout, and each attempt a wall-clock deadline;
 each is at most a day. Every connect, write, TLS handshake and read of the attempt waits at
@@ -51,6 +53,12 @@ from urllib.parse import urlsplit
 
 RETRY_STATUSES = frozenset({408, 429, 500, 502, 503, 504, 529})
 MAX_REPLY_BYTES = 4 * 1024 * 1024
+# A provider that refuses a request for its content can answer with an error status. Such a
+# reply is a refusal of that call, not an error: HTTP 422 whose body is JSON with an "error"
+# object whose "code" is "cyber_policy". Only that body is read, up to MAX_FLAGGED_BYTES.
+FLAGGED_STATUS = 422
+FLAGGED_CODE = "cyber_policy"
+MAX_FLAGGED_BYTES = 64 * 1024
 ERROR_TEXT_CHARS = 300
 _CHUNK = 64 * 1024
 
@@ -75,6 +83,17 @@ class TransportError(LLMError):
 
 class RequestCeiling(LLMError):
     """The request ceiling is reached: no more attempts are sent."""
+
+
+class Flagged:
+    """What Transport.post returns for a reply that refuses the request's content with an error
+    status (see FLAGGED_STATUS). It holds nothing the server sent."""
+
+    def __repr__(self) -> str:
+        return "FLAGGED"
+
+
+FLAGGED = Flagged()
 
 
 @dataclass(frozen=True)
@@ -624,6 +643,12 @@ def _not_json(constant: str):
     raise ValueError("not a JSON value")
 
 
+def _unique_names(pairs: list) -> dict:
+    if len({name for name, _ in pairs}) != len(pairs):
+        raise ValueError("a name repeats")
+    return dict(pairs)
+
+
 # OpenSSL's reason codes, such as CERTIFICATE_VERIFY_FAILED.
 _TLS_REASON = re.compile(r"[A-Z0-9_]{1,64}", re.ASCII)
 
@@ -718,7 +743,7 @@ class Transport:
     def post(self, path: str, headers: dict[str, str], body: dict, endpoint: str, model: str,
              key: Secret | None = None) -> object:
         """Send `body` to base URL + `path` with `key` as the bearer token, retrying what may
-        be retried."""
+        be retried. The parsed JSON of a 200 reply, or FLAGGED."""
         url = self.base.url + path
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         headers = {**headers, "Content-Type": "application/json"}
@@ -766,8 +791,8 @@ class Transport:
         return result
 
     def _exchange(self, request: _Request) -> object:
-        """The parsed JSON of the reply, or the error to raise. Errors are returned, not
-        raised, so none chains to the exception it was made from."""
+        """The parsed JSON of the reply, FLAGGED, or the error to raise. Errors are returned,
+        not raised, so none chains to the exception it was made from."""
         where = self._where
         try:
             response = self._opener.open(request, timeout=self.policy.timeout)
@@ -819,14 +844,37 @@ class Transport:
                           "arrived")
         return b"".join(chunks)
 
-    def _status_error(self, exc: urllib.error.HTTPError) -> Exception:
-        """The status decides what happens. The body is never read and the reason phrase never
-        quoted: the server chooses both."""
+    def _status_error(self, exc: urllib.error.HTTPError) -> Exception | Flagged:
+        """The status decides what happens. The reason phrase is never quoted, and the body is
+        never read but for a FLAGGED_STATUS, to tell a refusal: the server chooses both."""
+        flagged = exc.code == FLAGGED_STATUS and self._flagged(exc.fp)
         exc.close()
+        if flagged:
+            return FLAGGED
         status, where = exc.code, self._where
         if 300 <= status < 400:
             return TransportError(f"{where}: HTTP {status} redirect refused")
         return self._by_status(status, exc.headers.get("Retry-After"), f"HTTP {status}")
+
+    def _flagged(self, response) -> bool:
+        """Whether an error reply's body is JSON whose "error" object has the code
+        FLAGGED_CODE. A body that is larger than MAX_FLAGGED_BYTES, broken, cut short or not
+        read before the call deadline is not: the status then decides, as for any other."""
+        # A declared length over the cap rules a match out before a slow body is waited for.
+        if not _framed(response) or (response.length or 0) > MAX_FLAGGED_BYTES:
+            return False
+        body = self._read(response, MAX_FLAGGED_BYTES)
+        if not isinstance(body, bytes) or len(body) > MAX_FLAGGED_BYTES:
+            return False
+        try:
+            # A name given twice is ambiguous, so no match; integers stay text, so a long one
+            # elsewhere in the body does not trip int()'s digit limit.
+            reply = json.loads(body.decode("utf-8"), parse_constant=_not_json,
+                               parse_int=str, object_pairs_hook=_unique_names)
+        except (ValueError, RecursionError):
+            return False
+        error = reply.get("error") if isinstance(reply, dict) else None
+        return isinstance(error, dict) and error.get("code") == FLAGGED_CODE
 
     def _by_status(self, status: int, retry_after: str | None, message: str) -> Exception:
         """The status decides, from the endpoint or from a proxy refusing CONNECT: one that is

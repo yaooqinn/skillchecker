@@ -126,6 +126,11 @@ All notable changes to this project are listed here. The format follows
   without a line showed as `path(,)`, and one with a line as `path(4,)`. A finding without a
   line now points at line 1, column 1; one with a line, at column 1 of it. An info line
   without a line number reads `path: info`, not `path:: info` (#100).
+- A model call that the provider refuses for its content with HTTP 422 and the error code
+  `cyber_policy`, as the GitHub Copilot API does, is `no answer: refusal` (an `unknown` verdict
+  in `security --judge`), and the run goes on. It was a transport error that stopped the run.
+  Any other 422 is still an error. Only a body of at most 64 KiB is read, only its `error.code`
+  is used, and nothing of it is quoted or stored (#108).
 - Findings mask the frontmatter text they quote, as `redact: true` masks a match, in every
   output format: a `name` that differs from its directory or fails a pattern, an unknown or
   repeated key, and a key of a map such as `metadata`. A YAML error whose message could quote
