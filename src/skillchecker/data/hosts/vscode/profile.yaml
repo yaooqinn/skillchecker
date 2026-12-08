@@ -86,7 +86,7 @@ kinds:
       - id: host.vscode.agent-target-unsupported
         severity: warning
         message: the schema this file's target selects does not accept this field
-        source: "https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_harness-compatibility (target: github-copilot interprets the file with the Copilot schema, target: vscode with the Local schema; Local doesn't accept skills or mcp-servers, and Copilot doesn't accept handoffs, agents, argument-hint, or advancedOptions)"
+        source: "https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_harness-compatibility (target: github-copilot interprets the file with the Copilot schema, target: vscode with the Local schema; Local doesn't accept skills or mcp-servers, and Copilot doesn't accept handoffs, agents, argument-hint, or advancedOptions); https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_header-fields (deferred-tool-loading, strict-tools-list, include-custom-instructions: Copilot schema field); https://github.com/microsoft/vscode/blob/a0a27bd31de88356f7d2987455c630a646d66462/src/vs/workbench/contrib/chat/common/promptSyntax/languageProviders/promptFileAttributes.ts#L110-L285 (the complete field lists of the Local schema, lines 110-191, and of the Copilot schema, lines 193-285); https://github.com/microsoft/vscode/blob/a0a27bd31de88356f7d2987455c630a646d66462/src/vs/workbench/contrib/chat/common/promptSyntax/languageProviders/promptValidator.ts#L583-L595 (a field outside the target's list is reported)"
       - id: host.vscode.agent-unknown-key
         severity: info
         message: key not in the VS Code custom agent field table

@@ -250,6 +250,18 @@
           "mcp-servers": {
             "not": {},
             "x-rule": "host.vscode.agent-target-unsupported"
+          },
+          "deferred-tool-loading": {
+            "not": {},
+            "x-rule": "host.vscode.agent-target-unsupported"
+          },
+          "strict-tools-list": {
+            "not": {},
+            "x-rule": "host.vscode.agent-target-unsupported"
+          },
+          "include-custom-instructions": {
+            "not": {},
+            "x-rule": "host.vscode.agent-target-unsupported"
           }
         }
       }
