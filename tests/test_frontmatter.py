@@ -244,6 +244,24 @@ def test_strictyaml_still_checks_what_a_merge_key_merges():
         "strictyaml does not allow sibling mappings indented differently", 6)
 
 
+@pytest.mark.parametrize("block, path", [
+    ("description: <<", ("description",)),
+    ("metadata:\n  k: <<", ("metadata", "k")),
+    ("a:\n  - <<", ("a", 0)),
+])
+def test_strictyaml_builds_a_plain_merge_value_as_no_string(block, path):
+    # A plain '<<' resolves to the merge tag, so strictyaml builds a TaggedScalar, not a str.
+    def at(data):
+        for key in path:
+            data = data[key]
+        return data
+    assert not isinstance(at(strictyaml.load(block).data), str)
+    doc = strict_parse(block)
+    assert doc.error is None and not isinstance(at(doc.frontmatter), str)
+    quoted = block.replace("<<", "'<<'")
+    assert at(strictyaml.load(quoted).data) == at(strict_parse(quoted).frontmatter) == "<<"
+
+
 @pytest.mark.parametrize("text", ["---\n---\n", "---\n\n---\n", "---\n# a comment\n---\n"])
 def test_strictyaml_reads_an_empty_frontmatter_as_text_not_a_mapping(text):
     assert isinstance(strictyaml.load(text.split("---", 2)[1]).data, str)

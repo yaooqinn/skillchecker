@@ -224,6 +224,17 @@ class _StrictYAMLLoader(_Bounded, yaml.BaseLoader):
 
 _StrictYAMLLoader.add_implicit_resolver(_MERGE, re.compile(r"^(?:<<)$"), ["<"])
 
+
+@dataclass(frozen=True)
+class TaggedScalar:
+    """A plain '<<' that is not a key, as strictyaml builds it: its tag has no constructor, so
+    the value is a ruamel TaggedScalar, not a string (ruamel/constructor.py
+    construct_undefined)."""
+    value: str
+
+
+_StrictYAMLLoader.add_constructor(_MERGE, lambda loader, node: TaggedScalar(node.value))
+
 # A host profile's `yaml`: the parser whose behaviour its rules follow.
 PARSERS = {"pyyaml": _PyYAMLLoader, "strictyaml": _StrictYAMLLoader}
 

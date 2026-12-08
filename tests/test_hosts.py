@@ -63,6 +63,14 @@ def test_spec_checks_what_a_merge_key_below_the_root_merges(tree):
     assert found(run(root, ["spec"])) == [("spec.metadata-string-map", SKILL_A, 6)]
 
 
+def test_spec_reads_a_plain_merge_value_as_no_string(tree):
+    # strictyaml builds a plain '<<' value as a TaggedScalar; a quoted one is a string.
+    b = ".agents/skills/b/SKILL.md"
+    root = tree({SKILL_A: "---\nname: a\ndescription: <<\n---\n# A\n",
+                 b: "---\nname: b\ndescription: '<<'\n---\n# B\n"})
+    assert found(run(root, ["spec"])) == [("spec.description-type", SKILL_A, 3)]
+
+
 def test_spec_needs_the_file_to_start_with_the_fence_hermes_allows_a_bom(tree):
     root = tree({SKILL_A: "\ufeff" + skill("a")})
     assert found(run(root, ["spec", "hermes"])) == [("spec.missing-frontmatter", SKILL_A, 1)]

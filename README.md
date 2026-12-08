@@ -433,8 +433,9 @@ mapping that are mappings must start in the same column), as a schema-less stric
 load does. Like strictyaml, it reads a plain `<<` key as a merge key, whose value must be a
 mapping or a list of mappings. In the top-level mapping it merges nothing: neither the key nor
 what it merges is in the value. In any other mapping it merges: the mapping's own keys win, then
-those of the first mapping merged. An empty frontmatter, or one that holds only comments, is not a mapping: strictyaml reads
-it as a string.
+those of the first mapping merged. A plain `<<` that is not a key is not a string either:
+strictyaml builds it as a tagged scalar. An empty frontmatter, or one that holds only comments,
+is not a mapping: strictyaml reads it as a string.
 
 Rule ids start with `host.<host>.`. A rule with a `check` runs that check. A rule without one
 is raised by the schema: the `x-rule` next to a schema keyword names the rule it raises. Use
