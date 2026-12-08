@@ -15,7 +15,7 @@ holds each id's SKILL.md exactly once, with its digest. Every stored call names 
 model, or none where it has no reply (a refusal by HTTP status, a reply that held a key), and a
 hosted run's report has the endpoint its identity names. Any difference is refused. The score
 names the run directory and the freeze commit; the template control's names, under `record`,
-what the freeze records of it.
+what the freeze records of it (null for a sample or a report its checks do not name).
 
 The score is the table of label by verdict, and from it: recall, TP over the malicious skills;
 the charged false-positive rate, FP over the benign skills, where FP counts each benign skill
@@ -80,12 +80,18 @@ class Run:
     provenance: dict  # the run directory, the freeze commit, and whether the report is bound
     files: dict  # the SHA-256 of the measurement manifest and of the report
 
-    def record(self) -> dict:
-        """What a freeze records of the configuration this run judged with."""
-        return {"identity_sha256": msb.identity_sha256(self.identity),
-                "judge": self.config["judge"]["judge"],
-                "rubric_sha256": self.config["rubric_sha256"],
-                "max_output_tokens": self.config["max_output_tokens"]}
+
+def freeze_record(base: Run, control: Run) -> dict | None:
+    """What a freeze records of a control (msb.RECORD_KEYS): the configuration it ran with, and
+    the two runs. None for a sample, or for a report its run's checks do not name: such a
+    score is a diagnostic, not a control result."""
+    if any(r.manifest["sample"] is not None or not r.provenance["report_bound"]
+           for r in (base, control)):
+        return None
+    return {"identity_sha256": msb.identity_sha256(base.identity),
+            "judge": base.config["judge"]["judge"], "rubric_sha256": base.config["rubric_sha256"],
+            "max_output_tokens": base.config["max_output_tokens"],
+            "validation": base.files, "control": control.files}
 
 
 def _checks(run: Path, manifest_path: Path, frozen: dict | None) -> tuple[dict, bool]:
@@ -126,24 +132,42 @@ def _checks(run: Path, manifest_path: Path, frozen: dict | None) -> tuple[dict, 
     return identity, bound
 
 
-# The stored outcomes that name no model: a provider's refusal by HTTP status has no reply, and
-# a reply that held a loaded key is stored without it. Each is an unknown, against the judge.
+# The stored outcomes that may name no model: a refusal (the provider's refusal by HTTP status
+# has no reply at all) and a reply stored without its text because it held a loaded key. Each is
+# an unknown, counted against the judge, so a model-less one cannot raise a score.
 NO_MODEL = ("no answer: refusal", "no answer: key")
+# The unknowns that are not sent, so have no stored call.
+NOT_SENT = ("over 64 KiB", "not UTF-8")
 
 
-def _replies(calls: Path, judge: str, stored: int) -> None:
-    """Every stored call of the run names the configured model, or none where it has no reply
-    to name it in (NO_MODEL). For a hosted model this is the identity check: its weights are
-    the provider's, and the model its replies name is all a run can see of them. The strings
-    are compared, never quoted: the provider chooses them."""
-    model = judge.split(":", 1)[1]  # an endpoint label holds no ':'
-    records = ([json.loads(p.read_text(encoding="utf-8")) for p in sorted(calls.iterdir())]
-               if calls.is_dir() else [])
-    if len(records) != stored:
-        raise ScoreError(f"the report counts {stored} stored calls, the run directory holds "
-                         f"{len(records)}")
-    other = sum(not (r.get("model") == model
-                     or (r.get("model") is None and r["outcome"] in NO_MODEL)) for r in records)
+def _call_name(judge: str, skill: str, rubric: str) -> str:
+    """The file skillchecker stores a call under: the SHA-256 of its identity as JSON."""
+    canonical = json.dumps({"judge": judge, "skill": skill, "rubric": rubric}, sort_keys=True,
+                           separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest() + ".json"
+
+
+def _replies(calls: Path, report: dict, config: dict) -> None:
+    """The stored calls are the report's, and every one names the configured model, or none
+    where NO_MODEL allows. For a hosted model this is the identity check: its weights are the
+    provider's, and the model its replies name is all a run can see of them. The strings are
+    compared, never quoted: the provider chooses them."""
+    for a in report["accounting"]:
+        if a["returned_model"]["changed"]:
+            raise ScoreError(f"{a['returned_model']['changed']} reply names another model than "
+                             "the configured one; the run is invalid")
+    judge, rubric = config["judge"]["judge"], config["rubric_sha256"]
+    expected = {_call_name(judge, row["sha256"], rubric) for row in report["skills"]
+                if row["unknown"] not in NOT_SENT}
+    found = {p.name for p in calls.iterdir()} if calls.is_dir() else set()
+    if found != expected:
+        raise ScoreError(f"the stored calls are not the report's: {len(found - expected)} not "
+                         f"in it, {len(expected - found)} of it missing")
+    model, other = judge.split(":", 1)[1], 0  # an endpoint label holds no ':'
+    for name in sorted(found):
+        r = json.loads((calls / name).read_text(encoding="utf-8"))
+        returned, outcome = r.get("model"), r["outcome"]  # the rest, the reply, is dropped
+        other += not (returned == model or (returned is None and outcome in NO_MODEL))
     if other:
         raise ScoreError(f"{other} stored call names another model or none than the configured "
                          f"{model}; the run is invalid")
@@ -167,8 +191,6 @@ def _verdicts(manifest_path: Path, manifest: dict, run: Path,
         if differ:
             raise ScoreError(f"the report's {', '.join(differ)} differ from the frozen "
                              "configuration")
-    _replies(run / "judge" / "calls", config["judge"]["judge"],
-             sum(a["stored"] for a in report["accounting"]))
     expected = {f"{manifest['directory']}/{s['id']}/SKILL.md": s for s in manifest["skills"]}
     rows: dict[str, dict] = {}
     for row in report["skills"]:
@@ -184,6 +206,7 @@ def _verdicts(manifest_path: Path, manifest: dict, run: Path,
     missing = sorted(s["id"] for s in manifest["skills"] if s["id"] not in rows)
     if missing:
         raise ScoreError(f"the report is missing: {', '.join(missing[:5])}")
+    _replies(run / "judge" / "calls", report, config)
     return rows, config
 
 
@@ -320,7 +343,7 @@ def control(data: Path, manifest_path: Path, run: Path, control_manifest: Path,
             "per_source": {s: {"baseline": baseline["per_source"][s],
                                "control": transformed["per_source"][s]} for s in both},
             "baseline": baseline, "control": transformed,
-            "record": {**base.record(), "validation": base.files, "template": other.files}}
+            "record": freeze_record(base, other)}
 
 
 def main(argv: list[str]) -> int:

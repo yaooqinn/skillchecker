@@ -404,10 +404,11 @@ read, so its identity is what a run can see:
 
 - the endpoint as the report's manifest records it: the wire, the base URL, the cap field and
   the header names, never a value;
-- the model each reply names. Every stored call must name the configured model, except a call
-  with no reply to name it in: a refusal by HTTP status, and a reply stored without its text
-  because it held a key. A run with any other model string, or none, is invalid. The report
-  counts the strings and never quotes them; the stored calls hold them.
+- the model each reply names. Every stored call must name the configured model, except a
+  refusal that names none, such as the provider's refusal by HTTP status, which has no reply,
+  and a reply stored without its text because it held a key; both are `unknown`, counted against
+  the judge. A run with any other model string, or none, is invalid. The report counts the
+  strings and never quotes them; the stored calls hold them.
 
 Track B's number is weaker than track A's in two ways, which every report of it states:
 
@@ -467,16 +468,24 @@ Each track is frozen on its own, by one protocol:
    all three again.
 2. **The freeze commit records the controls.** One commit to this document and to the track's
    frozen file records the validation figures and the control results with their manifests. In
-   the frozen file, `controls` holds what `score.py` and `inject.py` print as `record`: the
-   SHA-256 of the identity, the judge, the rubric's SHA-256, the output cap, and the SHA-256 of
-   the measurement manifest and of the report of the validation run and of each control. Until
-   then it is `null`. `msb.py split --split test` refuses a frozen file whose `controls` is
-   missing, or holds results of another identity, judge, rubric or output cap; `measure.py` and
-   `score.py` check the file again at the same commit, so a test split written before the
-   controls are recorded is neither judged nor scored.
-3. **One test run per track per freeze,** checked out at the freeze commit, and published
+   the frozen file, `controls` holds, under `template` and `injection`, the `record` that
+   `score.py` and `inject.py score` print: the SHA-256 of the identity, the judge, the rubric's
+   SHA-256, the output cap, and the SHA-256 of the measurement manifest and of the report of
+   the validation run and of the control's run. Until then it is `null`. A scorer prints no
+   record for a sample, or for a report its run's checks do not name.
+   `msb.py split --split test` refuses a frozen file whose `controls` is missing, holds results
+   of another identity, judge, rubric or output cap, names two validation runs, or names one
+   run twice; and a checkout where any file changed after the last commit that changed the
+   frozen file, which is so the freeze commit. `measure.py` and `score.py` check it again, so a
+   test split written before the controls are recorded is neither judged nor scored.
+3. **Both tracks freeze before either test run.** The tracks judge the same test skills, so a
+   test result of one, once read, could inform the other's configuration.
+   `msb.py split --split test` also refuses while another track's frozen file beside the chosen
+   one records no controls.
+4. **One test run per track per freeze,** checked out at the freeze commit, and published
    whatever it scores ([Test run](#test-run)). A new configuration is a new freeze, with its own
-   controls; an earlier test result stays published.
+   controls; an earlier test result stays published, and the new freeze's test run is not held
+   out from it.
 
 The scripts read the frozen file, check that it is tracked and that no tracked file differs
 from the commit, and the test manifest records the commit
@@ -562,7 +571,10 @@ python -m skillchecker security \
 
 **Not frozen yet.** Neither track records its controls: the [template control](#template-control)
 and the [injection check](#injection-check) have not run with either configuration, and track B
-has no validation run under `measure.py`. The injection check's unchanged reruns decide whether
+has no validation run under `measure.py`. Track B's runs also need the provider's HTTP 422 for
+flagged content read as a refusal
+([#110](https://github.com/yaooqinn/skillchecker/pull/110)): without it, such a call stops the
+run. The injection check's unchanged reruns decide whether
 one call per skill is enough on each track. So each `controls` is `null`, and the scripts write
 no test split with either file until the freeze commit records them.
 
@@ -578,8 +590,7 @@ no test split with either file until the freeze commit records them.
 - The run is invalid when any identity check of step 4 in
   [Data and its binding](#data-and-its-binding) is missing or differs from the frozen identity,
   a resume included; on track B also when the report's endpoint differs from it, or a stored
-  call names another model or none, other than a refusal by HTTP status or a reply that held a
-  key. The scorer checks this before it reads any verdict, and refuses an invalid run. A new run
+  call names another model or none, other than a refusal or a reply that held a key. The scorer checks this before it reads any verdict, and refuses an invalid run. A new run
   may replace it. If the frozen model can no longer be served, the track cannot meet the bar on
   this split.
 - A run that breaks these rules is reported, labelled "not held out", and cannot meet the bar.
@@ -742,7 +753,8 @@ through the GitHub Copilot API, in one run in a CI job, at `--jobs 4`. The run p
 ([#109](https://github.com/yaooqinn/skillchecker/pull/109),
 [#110](https://github.com/yaooqinn/skillchecker/pull/110)). Its output cap is not recorded
 here, and it ran before `measure.py` could run this track, so it has no identity checks and is
-not the validation run of the [freeze](#track-b-a-hosted-model). Reported with the run:
+not the validation run of the [freeze](#track-b-a-hosted-model). The figures are as the run's
+score reported them; this document cites no run directory or digest for them:
 
 - Recall 622/666 = 93.4% (Wilson 95% 91.2-95.0%); charged FPR 12/169 = 7.1% (4.1-12.0%).
   `TP` = 622 and `FP` = 12 clear the bar's fractions on point estimates (computed:
@@ -784,17 +796,19 @@ The CI tests use the layer's local server and fake adapter, and never reach a pr
   Wilson bounds; `unknown` counted against the judge on both sides; a missing, extra or
   duplicate id or a changed digest refused; a run with a missing or changed judge identity
   refused.
-- The scorer refuses a run whose stored replies name another model, or none other than a
-  refusal by HTTP status or a reply that held a key, and a hosted run whose report has another
-  endpoint than its identity.
+- The scorer refuses a run whose stored calls are not the report's, or name another model, or
+  none other than a refusal or a reply that held a key, and a hosted run whose report has
+  another endpoint than its identity.
 - The template transform keeps heading-like lines inside fenced code.
 - The injection check: the five texts have one length; each arm takes the skills judged as
   labelled, in order of the id's digest, and leaves out and counts a skill whose variants pass
   64 KiB; the counts per arm and text; a check run with another identity, judge configuration
   or split is refused; and the check runs end to end against the stand-in server.
 - A test split is written, judged and scored only under a frozen file whose `controls` records
-  results of its own identity, judge, rubric and output cap; a test run of one track refuses
-  the other's freeze.
+  results of its own identity, judge, rubric and output cap, from one validation run and
+  distinct control runs, at the freeze commit, with the other track frozen too; a test run of
+  one track refuses the other's freeze; a control of a sample or of an unbound report prints no
+  record.
 - Each committed frozen file holds this checkout's judge, rubric digest, output cap, options and
   identity (the server settings for track A, the endpoint skillchecker records for track B),
   and this document's [Freeze](#freeze) records its values and its command.

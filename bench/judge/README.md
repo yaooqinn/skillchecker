@@ -96,8 +96,10 @@ python bench/judge/inject.py score --data "$DATA" --manifest "$TMP/validation.ma
 
 On track B, `measure.py --hosted` in place of `--server "$RUNS/server.json"`. Each scorer prints
 a `record`: the SHA-256 of the identity, the judge, the rubric's SHA-256, the output cap, and the
-SHA-256 of the manifest and the report of the validation run and of its control. The two records
-share the validation run; together they are the frozen file's `controls`.
+SHA-256 of the manifest and the report of the validation run and of the control's run; `null`
+for a sample, or for a report its run's checks do not name. The frozen file's `controls` holds
+the two records as printed, under `template` and `injection`; both name the same validation
+run.
 
 ## The test run
 
@@ -110,7 +112,9 @@ records them with the figures they rest on.
 
 The freeze commit is the commit that records the controls: `msb.py split --split test` refuses a
 frozen file whose `controls` is `null`, or holds results of another identity, judge, rubric or
-output cap. `msb.py split --split test --frozen FILE`, `measure.py` and `score.py` each check,
+output cap; a checkout where a file changed after the last commit that changed the frozen file;
+and any track's test split while another track's frozen file records no controls, since the
+tracks judge the same test skills. `msb.py split --split test --frozen FILE`, `measure.py` and `score.py` each check,
 before they read the split, that the file is tracked in this checkout, that no tracked file
 differs from `HEAD`, and that its controls are recorded; the test manifest records the file with
 that commit, and all three must run at it. The test run uses the frozen track, output cap,

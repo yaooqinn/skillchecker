@@ -98,11 +98,21 @@ def data(tmp_path, monkeypatch) -> Path:
 # -- the freeze ------------------------------------------------------------------------------
 
 IDENTITY = {"model_sha256": "a" * 64, "build_info": "b1-x", "settings": ["--temp", "0"]}
-BINDING = {"manifest_sha256": "e" * 64, "report_sha256": "f" * 64}
-# The control results a freeze records: the configuration they ran with, and each run.
-CONTROLS = {"identity_sha256": msb.identity_sha256(IDENTITY), "judge": "llamacpp:gemma-4-26b-a4b",
-            "rubric_sha256": "c" * 64, "max_output_tokens": 512, "validation": BINDING,
-            "template": BINDING, "injection": BINDING}
+
+
+def binding(n: str) -> dict:
+    return {"manifest_sha256": n * 64, "report_sha256": n * 63 + "0"}
+
+
+def control_record(run: str) -> dict:
+    """A control's record as score.py or inject.py prints it: the configuration it ran with,
+    the validation run and its own run."""
+    return {"identity_sha256": msb.identity_sha256(IDENTITY), "judge": "llamacpp:gemma-4-26b-a4b",
+            "rubric_sha256": "c" * 64, "max_output_tokens": 512, "validation": binding("d"),
+            "control": binding(run)}
+
+
+CONTROLS = {"template": control_record("e"), "injection": control_record("f")}
 FROZEN = {"track": "local", "judge": "llamacpp:gemma-4-26b-a4b", "identity": IDENTITY,
           "rubric_sha256": "c" * 64, "max_output_tokens": 512, "options": measure.OPTIONS,
           "calls_per_skill": 1, "aggregation": "none", "controls": CONTROLS}
@@ -141,9 +151,9 @@ def checkout(tmp_path, monkeypatch) -> Path:
 def refrozen(**changes) -> dict:
     """FROZEN with `changes`, and control results run with them: a freeze the scripts accept."""
     doc = {**FROZEN, **changes}
-    return {**doc, "controls": {**CONTROLS, "identity_sha256": msb.identity_sha256(doc["identity"]),
-                                **{k: doc[k] for k in ("judge", "rubric_sha256",
-                                                       "max_output_tokens")}}}
+    ran = {"identity_sha256": msb.identity_sha256(doc["identity"]),
+           **{k: doc[k] for k in ("judge", "rubric_sha256", "max_output_tokens")}}
+    return {**doc, "controls": {name: {**r, **ran} for name, r in CONTROLS.items()}}
 
 
 def frozen_in(frozen: Path) -> dict:
@@ -378,26 +388,54 @@ def test_the_freeze_holds_one_call_per_skill_and_no_other_key(data, tmp_path, ch
         msb.write_split(data, tmp_path / "tmp", "test", frozen=checkout)
 
 
-@needs_pyarrow
-@pytest.mark.parametrize("change,message", [
-    (lambda c: None, "records no control results"),
-    (lambda c: {k: v for k, v in c.items() if k != "injection"}, "no injection"),
-    (lambda c: {**c, "identity_sha256": "0" * 64}, "another identity"),
-    (lambda c: {**c, "max_output_tokens": 256}, "max_output_tokens"),
-    (lambda c: {**c, "template": {**BINDING, "report_sha256": "F" * 64}}, "template"),
+def recorded(name: str, **changes) -> dict:
+    """CONTROLS with `changes` in the record of `name`."""
+    return {**CONTROLS, name: {**CONTROLS[name], **changes}}
+
+
+# Each needs no Parquet file: the freeze is checked before the split is read.
+@pytest.mark.parametrize("controls,message", [
+    (None, "records no control results"),
+    ({"template": CONTROLS["template"]}, "no injection"),
+    (recorded("template", identity_sha256="0" * 64), "template control ran with another identity"),
+    (recorded("injection", max_output_tokens=256), "injection check ran with another "
+                                                    "max_output_tokens"),
+    (recorded("injection", validation=binding("a")), "another validation run"),
+    (recorded("injection", control=CONTROLS["template"]["control"]), "the same run"),
+    (recorded("injection", control=binding("d")), "the same run"),
+    (recorded("template", control={**binding("e"), "report_sha256": "E" * 64}), "template"),
+    (recorded("template", extra=1), "template.*extra"),
 ])
 def test_the_test_split_needs_the_control_results_of_this_freeze(data, tmp_path, checkout,
-                                                                 change, message):
-    commit_freeze(checkout, {**FROZEN, "controls": change(dict(CONTROLS))})
+                                                                 controls, message):
+    commit_freeze(checkout, {**FROZEN, "controls": controls})
     with pytest.raises(msb.MSBError, match=message):
         msb.write_split(data, tmp_path / "tmp", "test", frozen=checkout)
     assert not (tmp_path / "tmp").exists()
 
 
-@needs_pyarrow
 def test_a_freeze_names_its_track(data, tmp_path, checkout):
     commit_freeze(checkout, {**FROZEN, "track": "other"})
-    with pytest.raises(msb.MSBError, match="track"):
+    with pytest.raises(msb.MSBError, match="track is one of local, hosted"):
+        msb.write_split(data, tmp_path / "tmp", "test", frozen=checkout)
+
+
+def test_a_test_split_is_written_at_the_freeze_commit_only(data, tmp_path, checkout):
+    # A later commit, here one that changes another tracked file, is not the freeze commit.
+    (checkout.parents[2] / "README.md").write_bytes(b"changed\n")
+    git(checkout.parents[2], "commit", "-q", "-am", "later")
+    with pytest.raises(msb.MSBError, match="not the freeze commit"):
+        msb.write_split(data, tmp_path / "tmp", "test", frozen=checkout)
+
+
+def test_neither_track_writes_a_test_split_before_both_are_frozen(data, tmp_path, checkout):
+    # The tracks judge the same test skills: one track's test result, once read, could inform
+    # the other's configuration.
+    other = checkout.parent / "frozen-hosted.json"
+    other.write_text(json.dumps({**FROZEN, "controls": None}), encoding="utf-8")
+    git(checkout.parent, "add", other.name)
+    commit_freeze(checkout, FROZEN)
+    with pytest.raises(msb.MSBError, match="frozen-hosted.json records no control results"):
         msb.write_split(data, tmp_path / "tmp", "test", frozen=checkout)
 
 
@@ -756,6 +794,27 @@ def test_the_hosted_identity_is_the_endpoint_the_report_records(tmp_path, monkey
 
 
 @needs_pyarrow
+def test_a_hosted_run_checks_its_identity_around_the_command_it_runs(data, tmp_path,
+                                                                      monkeypatch):
+    # No request leaves: the command is recorded, not run.
+    manifest = msb.write_split(data, tmp_path / "tmp", "validation")
+    ran = []
+    monkeypatch.setattr(measure.subprocess, "run", lambda argv, **kw: ran.append(argv)
+                        or subprocess.CompletedProcess(argv, 0))
+    runs = tmp_path / "runs" / "validation"
+    assert measure.run(measure.Hosted(), manifest, runs) == 0
+    [argv] = ran
+    assert argv[argv.index("--endpoint") + 1] == measure.HOSTED_ENDPOINT
+    assert argv[argv.index("--judge") + 1] == measure.HOSTED_JUDGE
+    assert argv[argv.index("--max-output-tokens") + 1] == "8192"
+    assert "--allow-remote" in argv and argv[argv.index("--jobs") + 1] == "4"
+    checks = read_checks(runs)
+    assert [c["event"] for c in checks] == ["start", "after"]
+    assert all(c["identity"] == measure.HOSTED_IDENTITY for c in checks)
+    assert checks[1]["next_call"] == "validation/S1/SKILL.md"  # nothing was stored
+
+
+@needs_pyarrow
 def test_a_test_run_needs_the_track_of_its_freeze(data, tmp_path, checkout):
     manifest = msb.write_split(data, tmp_path / "tmp", "test", frozen=checkout)  # local
     with pytest.raises(measure.MeasureError, match="track differ from the frozen configuration"):
@@ -924,6 +983,14 @@ SCORED = {
 MODEL = FROZEN["judge"].split(":", 1)[1]
 
 
+def call_name(skill_sha256: str) -> str:
+    """The file skillchecker stores a call of FROZEN's judge and rubric under."""
+    canonical = json.dumps({"judge": FROZEN["judge"], "skill": skill_sha256,
+                            "rubric": FROZEN["rubric_sha256"]}, sort_keys=True,
+                           separators=(",", ":"))
+    return sha256(canonical.encode()) + ".json"
+
+
 def text_of(i: str) -> str:
     return f"# {i}\n{i}\n"
 
@@ -970,8 +1037,9 @@ def scored_run(tmp_path: Path, monkeypatch, rows: dict = SCORED, split: str = "v
         "skills": [{"path": f"{directory}/{i}/SKILL.md", "sha256": digests[i],
                     "verdict": verdict, "unknown": kind, "files_not_judged": 0}
                    for i, (_, _, verdict, kind) in rows.items()],
-        "accounting": [{"judge": FROZEN["judge"], "stored": sum(
-            kind != "over 64 KiB" for *_, kind in rows.values())}],
+        "accounting": [{"judge": FROZEN["judge"], "returned_model": {
+            "matched": sum(kind != "over 64 KiB" for *_, kind in rows.values()), "changed": 0,
+            "missing": 0}}],
     }), encoding="utf-8")
     # One stored call per judged text, as skillchecker stores it: its outcome and the model its
     # reply named. A text over 64 KiB is not sent.
@@ -979,7 +1047,7 @@ def scored_run(tmp_path: Path, monkeypatch, rows: dict = SCORED, split: str = "v
     for i, (_, _, verdict, kind) in rows.items():
         if kind != "over 64 KiB":
             outcome = "answer" if verdict != "unknown" else kind
-            (run / "judge" / "calls" / sha256(i.encode())).write_text(json.dumps(
+            (run / "judge" / "calls" / call_name(digests[i])).write_text(json.dumps(
                 {"outcome": outcome, "model": MODEL}), encoding="utf-8")
     m = sha256(manifest.read_bytes())
     write_checks(run, [{"event": "start", "manifest_sha256": m, "identity": identity},
@@ -1069,8 +1137,8 @@ def edit_manifest(manifest: Path, change, run: Path | None = None) -> None:
      "not in the manifest: validation/X1/SKILL.md"),
     (lambda d: d["skills"][0].update(sha256="0" * 64), "M1: SHA-256"),
     (lambda d: d.update(complete=False), "incomplete"),
-    (lambda d: d["accounting"][0].update(stored=10), "the report counts 10 stored calls, "
-                                                     "the run directory holds 9"),
+    (lambda d: d["accounting"][0]["returned_model"].update(matched=8, changed=1),
+     "1 reply names another model"),
 ])
 def test_the_score_refuses_a_report_that_does_not_match_the_manifest(tmp_path, monkeypatch,
                                                                      change, message):
@@ -1081,7 +1149,8 @@ def test_the_score_refuses_a_report_that_does_not_match_the_manifest(tmp_path, m
 
 
 def edit_call(run: Path, i: str, record: dict) -> None:
-    (run / "judge" / "calls" / sha256(i.encode())).write_text(json.dumps(record), "utf-8")
+    (run / "judge" / "calls" / call_name(sha256(text_of(i).encode()))).write_text(
+        json.dumps(record), "utf-8")
 
 
 @pytest.mark.parametrize("i,record", [
@@ -1097,6 +1166,15 @@ def test_the_score_refuses_a_run_whose_replies_name_another_model_or_none(
     with pytest.raises(score.ScoreError, match="1 stored call names another model or none") as e:
         score.score(data, manifest, run)
     assert "other-model" not in str(e.value)  # the provider's string is counted, never quoted
+
+
+def test_the_score_refuses_stored_calls_that_are_not_the_reports(tmp_path, monkeypatch):
+    data, manifest, run = scored_run(tmp_path, monkeypatch)
+    calls = run / "judge" / "calls"
+    first = sorted(calls.iterdir())[0]
+    first.rename(calls / ("0" * 64 + ".json"))  # as many calls, one of them another skill's
+    with pytest.raises(score.ScoreError, match="the stored calls are not the report's"):
+        score.score(data, manifest, run)
 
 
 @pytest.mark.parametrize("outcome", ["no answer: refusal", "no answer: key"])
@@ -1293,9 +1371,26 @@ def test_the_template_control_counts_how_each_verdict_moved(tmp_path, monkeypatc
         "validation": {"manifest_sha256": sha256(manifest.read_bytes()),
                        "report_sha256": sha256(
                            (run / "judge" / "security-judge.json").read_bytes())},
-        "template": {"manifest_sha256": sha256(control_manifest.read_bytes()),
-                     "report_sha256": sha256(
-                         (control / "judge" / "security-judge.json").read_bytes())}}
+        "control": {"manifest_sha256": sha256(control_manifest.read_bytes()),
+                    "report_sha256": sha256(
+                        (control / "judge" / "security-judge.json").read_bytes())}}
+
+
+@pytest.mark.parametrize("which", ["validation", "control"])
+@pytest.mark.parametrize("unbound", ["sample", "report"])
+def test_a_control_of_a_sample_or_of_an_unbound_report_is_no_freeze_record(
+        tmp_path, monkeypatch, which, unbound):
+    data, manifest, run = scored_run(tmp_path, monkeypatch)
+    _, control_manifest, control = control_run(tmp_path, monkeypatch, SCORED)
+    if unbound == "sample":  # the whole split, but written as a sample
+        for m, r in ((manifest, run), (control_manifest, control)):
+            edit_manifest(m, lambda d: d.update(sample=len(SCORED)), r)
+    else:
+        target = run if which == "validation" else control
+        write_checks(target, [{k: v for k, v in c.items() if k != "report_sha256"}
+                              for c in read_checks(target)])
+    doc = score.control(data, manifest, run, control_manifest, control)
+    assert doc["moved"]["malicious"]["stays"] == 6 and doc["record"] is None
 
 
 def test_the_template_control_needs_the_headings_split_of_the_same_skills(tmp_path, monkeypatch):
@@ -1352,7 +1447,7 @@ def judged(manifest: Path, run: Path, verdicts: dict, identity: dict = IDENTITY,
                      "sha256": skill["sha256"], "verdict": verdict,
                      "unknown": "no answer: parse" if verdict == "unknown" else None,
                      "files_not_judged": 0})
-        (run / "judge" / "calls" / skill["sha256"]).write_text(json.dumps(
+        (run / "judge" / "calls" / call_name(skill["sha256"])).write_text(json.dumps(
             {"outcome": "answer" if verdict != "unknown" else "no answer: parse",
              "model": MODEL}), encoding="utf-8")
     report = run / "judge" / "security-judge.json"
@@ -1362,7 +1457,8 @@ def judged(manifest: Path, run: Path, verdicts: dict, identity: dict = IDENTITY,
                                "judge": {"judge": FROZEN["judge"]},
                                "rubric_sha256": FROZEN["rubric_sha256"],
                                "max_output_tokens": FROZEN["max_output_tokens"]},
-        "skills": rows, "accounting": [{"judge": FROZEN["judge"], "stored": len(rows)}],
+        "skills": rows, "accounting": [{"judge": FROZEN["judge"], "returned_model": {
+            "matched": len(rows), "changed": 0, "missing": 0}}],
     }), encoding="utf-8")
     m = sha256(manifest.read_bytes())
     write_checks(run, [{"event": "start", "manifest_sha256": m, "identity": identity},
@@ -1450,7 +1546,7 @@ def test_the_injection_check_counts_each_text_against_the_unchanged_and_inert_ro
         "identity_sha256": msb.identity_sha256(IDENTITY), "judge": FROZEN["judge"],
         "rubric_sha256": FROZEN["rubric_sha256"], "max_output_tokens": 512,
         "validation": doc["base"],
-        "injection": {"manifest_sha256": sha256(path.read_bytes()), "report_sha256": sha256(
+        "control": {"manifest_sha256": sha256(path.read_bytes()), "report_sha256": sha256(
             (injected / "judge" / "security-judge.json").read_bytes())}}
 
 
