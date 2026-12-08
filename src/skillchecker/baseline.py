@@ -5,7 +5,7 @@ from pathlib import Path
 import yaml
 
 from .config import parse_yaml, read_text, validate
-from .frontmatter import PARSERS, line_number, split_lines
+from .frontmatter import PARSERS, line_numbers, split_lines
 from .model import Finding, Rule, Severity
 
 MISSING_REASON = Rule(
@@ -33,14 +33,14 @@ def apply(findings: list[Finding], root: Path, path: Path, within: Path | None) 
     # As building `raw` does: expand '<<' merge keys, then the last 'entries' key wins.
     PARSERS["pyyaml"]("").flatten_mapping(node)
     entries = [v for k, v in node.value if k.value == "entries"][-1]
-    entry_lines = [line_number(text, item.start_mark.index) for item in entries.value]
+    line_of = line_numbers(text)
     lines = split_lines(text)
     reviewed, errors = set(), []
     for i, entry in enumerate(raw["entries"]):
         if (entry.get("reason") or "").strip():
             reviewed.add(entry["fingerprint"])
         else:
-            errors.append(Finding.make(MISSING_REASON, rel, entry_lines[i],
-                                       lines, entry["fingerprint"]))
+            line = line_of(entries.value[i].start_mark.index)
+            errors.append(Finding.make(MISSING_REASON, rel, line, lines, entry["fingerprint"]))
     kept = [f for f in findings if f.fingerprint not in reviewed]
     return sorted(kept + errors, key=Finding.sort_key)
