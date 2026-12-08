@@ -626,15 +626,17 @@ def test_the_committed_freeze_is_what_this_checkout_runs_and_the_design_records(
             ("Judge", [frozen["judge"], f"--max-output-tokens {frozen['max_output_tokens']}"]),
             ("Rubric", [frozen["rubric_sha256"]]),
             ("Calls per skill", [f"{frozen['calls_per_skill']}, so no aggregation"])):
-        for value in values:
-            assert value in row(name), (name, value)
-    words = record.replace("\\\n", " ").split()
-    for command in (["--host", llama.HOST, "--port", "8080", *identity["settings"]],
-                    ["--endpoint", measure._endpoint(f"http://{llama.HOST}:8080"),
-                     "--judge", frozen["judge"]],
-                    [*measure.OPTIONS, "--max-output-tokens", str(frozen["max_output_tokens"]),
-                     "--format", "json"]):
-        assert any(words[i:i + len(command)] == command for i in range(len(words))), command
+        for value in values:  # a whole value: top-k 64 is not in top-k 640
+            assert re.search(rf"(?<![\w.-]){re.escape(value)}(?![\w.])", row(name)), (name, value)
+    block = re.search(r"^```bash\n(.*?)^```$", record, re.MULTILINE | re.DOTALL).group(1)
+    server = ["llama-server", "--model", f'"$MODELS/{identity["model_file"]}"',
+              "--host", llama.HOST, "--port", "8080", *identity["settings"]]
+    run = ["python", "-m", "skillchecker", "security",
+           "--endpoint", measure._endpoint(f"http://{llama.HOST}:8080"), "--judge", frozen["judge"],
+           "--trusted-root", '"$TMP"', "--out", '"$RUNS/test/judge"', *measure.OPTIONS,
+           "--max-output-tokens", str(frozen["max_output_tokens"]), "--format", "json",
+           '"$TMP/test"']
+    assert block.replace("\\\n", " ").split() == server + run
 
 
 # -- a run and its score, end to end ---------------------------------------------------------

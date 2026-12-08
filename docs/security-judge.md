@@ -481,7 +481,11 @@ one call per skill is enough. Neither has run: the [template control](#template-
 been run, and the scripts do not make the [injection check](#injection-check)'s variants yet. So
 the freeze commit is the commit that records their results in this document, with
 `frozen.json` changed if they change the configuration. The test run checks out that commit, and
-no test text is judged before it.
+no test text is judged before it. Two parts of this are the operator's, not the scripts': they
+accept `frozen.json` at any clean commit, whether or not it records the controls
+([#105](https://github.com/yaooqinn/skillchecker/issues/105)), and the identity does not record
+the compute backend, so the test run uses the same CPU-only build of `b13045`
+([#106](https://github.com/yaooqinn/skillchecker/issues/106)).
 
 ### Test run
 

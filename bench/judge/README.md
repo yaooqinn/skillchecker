@@ -72,7 +72,8 @@ printed for the second validation run, the rubric's SHA-256, the output cap, one
 and no aggregation. [docs/security-judge.md](../../docs/security-judge.md#freeze) records it with
 the figures it rests on. The freeze commit is the commit that records the template control and
 the injection check there; run the test split in a clean checkout of that commit, with the server
-started as above.
+started as above from the same CPU-only build. The scripts check neither: they accept the file at
+any clean commit, and the identity does not record the compute backend.
 `msb.py split --split test --frozen FILE`,
 `measure.py` and `score.py` each check, before they read the split, that the file is tracked in
 this checkout and that no tracked file differs from `HEAD`; the test manifest records the file
