@@ -155,11 +155,13 @@ class _Bounded:
 
     def construct_object(self, node, deep=False):
         # Valid YAML can still fail to build (2024-02-31 as a date): report it with its mark.
+        # PyYAML raises a LookupError or an AttributeError for some tagged values (!!bool x,
+        # !!int 0x, !!timestamp x).
         try:
             return super().construct_object(node, deep)
         except yaml.YAMLError:
             raise
-        except (ValueError, OverflowError) as exc:
+        except (ValueError, OverflowError, LookupError, AttributeError) as exc:
             raise yaml.constructor.ConstructorError(None, None, str(exc), node.start_mark) from exc
 
 

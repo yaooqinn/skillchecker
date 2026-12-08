@@ -358,8 +358,10 @@ def test_a_schema_finding_shows_only_the_keys_the_schema_names(tree, hosts, path
     ("license: !!int SyntheticValue" + "x" * 210, "YAML error at line 4, column 10"),
     ("license: !!binary \u00e4", "YAML error at line 4, column 10"),
     ("license: !!int second occurrence", "YAML error at line 4, column 10"),
+    # PyYAML fails with a KeyError that quotes the value, in a traceback before this was caught.
+    (f"license: !!bool {FAKE_TOKEN}", "YAML error at line 4, column 10"),
 ], ids=["one-character", "token-name", "reader", "alias", "tag", "tag-spelled-as-a-token",
-        "value-cut-short", "binary", "holds-a-safe-message"])
+        "value-cut-short", "binary", "holds-a-safe-message", "bool-tag"])
 def test_a_yaml_error_shows_only_a_message_of_a_safe_shape(tree, line, message):
     [finding] = run(tree({".agents/skills/a/SKILL.md": skill("a", line)}), ["hermes"])
     assert finding.message == f"{_REJECTED}{message}"

@@ -73,6 +73,9 @@ def test_yaml_that_pyyaml_cannot_construct_is_an_error_not_a_crash():
         "invalid date": ("---\nname: a\ndescription: 2024-02-31\n---\n", 3),
         "NUL character": ("---\nname: a\x00\n---\n", 2),
         "recursive alias": ("---\na: &a\n  b: *a\n---\n", 3),
+        "bool tag on a word": ("---\nname: a\nlicense: !!bool x\n---\n", 3),
+        "int tag on a bare prefix": ("---\nname: a\nlicense: !!int 0x\n---\n", 3),
+        "timestamp tag on a word": ("---\nname: a\nlicense: !!timestamp x\n---\n", 3),
     }
     for label, (text, line) in cases.items():
         doc = parse(text)
