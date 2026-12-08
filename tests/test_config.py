@@ -193,19 +193,27 @@ def test_a_config_error_names_the_path_to_the_bad_value(tree, config, at):
 
 
 @pytest.mark.parametrize("roots, error", [
-    ({"acme": ["x/*/SKILL.md"]}, "host-roots: unknown host 'acme'"),
-    ({"copilot": ["../x/*/SKILL.md"]}, "'../x/*/SKILL.md' leaves the lint root"),
-    ({"copilot": ["x/../../*/SKILL.md"]}, "'x/../../*/SKILL.md' leaves the lint root"),
+    ({"acme": ["x/*/SKILL.md"]}, ".skillchecker.yaml: host-roots: unknown host 'acme'"),
+    ({"copilot": ["../x/*/SKILL.md"]}, "'../x/*/SKILL.md' has a '..' name"),
+    ({"copilot": ["x/../../*/SKILL.md"]}, "'x/../../*/SKILL.md' has a '..' name"),
     ({"copilot": ["/home/u/.copilot/skills/*/SKILL.md"]},
-     "'/home/u/.copilot/skills/*/SKILL.md' is absolute"),
-    ({"copilot": ["C:/skills/*/SKILL.md"]}, "'C:/skills/*/SKILL.md' is absolute"),
-    ({"copilot": ["\\\\server\\skills\\*\\SKILL.md"]}, "is absolute"),
+     "'/home/u/.copilot/skills/*/SKILL.md' is absolute or names a drive"),
+    ({"copilot": ["C:/skills/*/SKILL.md"]}, "'C:/skills/*/SKILL.md' is absolute or names a drive"),
+    ({"copilot": ["c:skills/*/SKILL.md"]}, "'c:skills/*/SKILL.md' is absolute or names a drive"),
+    ({"copilot": ["\\\\server\\skills\\*\\SKILL.md"]}, "is absolute or names a drive"),
 ])
 def test_a_host_root_must_be_a_known_host_and_a_glob_inside_the_lint_root(tree, capsys, roots,
                                                                           error):
     root = tree({".skillchecker.yaml": {"version": 1, "host-roots": roots}})
     assert main(["lint", str(root), "--hosts", "copilot"]) == 2
     assert error in capsys.readouterr().err
+
+
+def test_a_host_root_may_hold_a_colon_that_names_no_drive(tree):
+    roots = {"copilot": ["*:skills/*/SKILL.md", "1:skills/*/SKILL.md"]}
+    root = tree({".github/skills/a/SKILL.md": skill("a"),
+                 ".skillchecker.yaml": {"version": 1, "host-roots": roots}})
+    assert run(root, ["copilot"]) == []
 
 
 @pytest.mark.parametrize("schema", [

@@ -13,8 +13,8 @@ All notable changes to this project are listed here. The format follows
   copies it at setup time to where a host loads them for the user (such as `.copilot/skills`
   copied to `~/.copilot/skills` for Copilot CLI), declares the folder there; that host's
   location warnings then accept those skills. Other hosts, and files that match no root, are
-  reported as before, with the same fingerprints. An unknown host, or a glob that is absolute
-  or has a `..` name, is a config error (#101).
+  reported as before, with the same fingerprints. An unknown host, or a glob that is absolute,
+  names a drive or has a `..` name, is a config error (#101).
 - `skillchecker --version` prints the installed version and exits `0`, so a CI log or a bug
   report can name it without `pip show`.
 - A kind in the config's `kinds` map can exclude paths: `{globs: [...], exclude: [...]}` in

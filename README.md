@@ -317,10 +317,11 @@ loads files for the user. For example, the
 say: "For personal skills, shared across projects, create a `~/.copilot/skills` or
 `~/.agents/skills` directory in your local home directory." A repository that keeps its skills
 in `.copilot/skills/<name>/SKILL.md` and copies that folder to `~/.copilot/skills` declares
-`copilot: [".copilot/skills/*/SKILL.md"]`. Then the `copilot` in-root rules accept those skills;
-other hosts' rules still report them, and a file that matches no root gets the same finding as
-without the key, fingerprint included. A host that is not a known profile, or a glob that is
-absolute or has a `..` name, is a config error.
+`copilot: [".copilot/skills/*/SKILL.md"]`. Then the `copilot` in-root rules accept those skills.
+The globs match paths from the lint root, not from the config's directory. Other hosts' findings
+do not change, and a file that matches no root gets the same finding as without the key,
+fingerprint included. A host that is not a known profile, or a glob that is absolute, names a
+drive or has a `..` name, is a config error.
 
 ## Add a repository rule
 

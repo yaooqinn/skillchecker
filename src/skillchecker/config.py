@@ -3,7 +3,7 @@ import json
 import os
 import re
 import stat
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from collections.abc import Iterable, Iterator
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -373,16 +373,16 @@ def _kind_globs(value: list | dict) -> KindGlobs:
 
 
 def _host_roots(raw: dict, where: Path) -> dict[str, tuple[str, ...]]:
-    """`host-roots`: globs matched as in-root roots are, so each is relative to the lint root.
-    A glob that is rooted or has a '..' name could only name a file outside the root, which a
-    lint never matches: it is an error, not a declaration that silently does nothing."""
+    """`host-roots`, whose globs are matched as in-root roots are: against paths from the lint
+    root, so a rooted glob or a '..' name never matches."""
     roots = {host: tuple(globs) for host, globs in raw.get("host-roots", {}).items()}
     for host, globs in roots.items():
         for glob in globs:
-            if glob.startswith(("/", "\\")) or PureWindowsPath(glob).drive:
-                raise ConfigError(f"{where}: host-roots: {host}: {glob!r} is absolute")
+            if re.match(r"[/\\]|[A-Za-z]:", glob):
+                raise ConfigError(f"{where}: host-roots: {host}: {glob!r} is absolute or names "
+                                  "a drive")
             if ".." in re.split(r"[/\\]", glob):
-                raise ConfigError(f"{where}: host-roots: {host}: {glob!r} leaves the lint root")
+                raise ConfigError(f"{where}: host-roots: {host}: {glob!r} has a '..' name")
     return roots
 
 

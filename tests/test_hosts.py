@@ -126,8 +126,6 @@ def test_a_lint_root_inside_a_skills_folder_keeps_the_skills_location(tree):
 
 
 def test_a_host_root_in_the_config_is_where_only_that_host_loads_skills_from(tree):
-    # A setup step copies .copilot/skills to ~/.copilot/skills, where Copilot CLI loads
-    # personal skills.
     skills = {f".copilot/skills/s{i:02}/SKILL.md": skill(f"s{i:02}") for i in range(22)}
     skills[".copilot/skills/group/s/SKILL.md"] = skill("s")  # not one level below the root
     root = tree(skills)
@@ -137,10 +135,21 @@ def test_a_host_root_in_the_config_is_where_only_that_host_loads_skills_from(tre
     tree({".skillchecker.yaml": {"version": 1,
                                  "host-roots": {"copilot": [".copilot/skills/*/SKILL.md"]}}})
     after = run(root, ["copilot", "claude-code"])
-    assert Counter(f.id for f in after) == {"host.copilot.not-in-root": 1,
-                                            "host.claude-code.not-in-root": 23}
     # A finding the declaration keeps is the same finding, so baselines still match it.
-    assert set(after) <= set(before)
+    assert set(after) == {f for f in before if f.host == "claude-code"
+                          or f.path == ".copilot/skills/group/s/SKILL.md"}
+    assert len(after) == 24
+
+
+def test_host_roots_for_a_profile_named_repo_leave_repository_rules_alone(tree):
+    rule = {"id": "repo.location", "kinds": ["skill"], "severity": "warning", "message": "m",
+            "source": "https://example.test",
+            "check": {"type": "in-root", "roots": ["approved/**"]}}
+    root = tree({"profiles/repo/profile.yaml": "host: repo\ntitle: Repo\nkinds: {}\n",
+                 "staged/a/SKILL.md": skill("a"),
+                 ".skillchecker.yaml": {"version": 1, "host-dirs": ["profiles"], "rules": [rule],
+                                        "host-roots": {"repo": ["staged/**"]}}})
+    assert found(run(root, ["spec"])) == [("repo.location", "staged/a/SKILL.md", None)]
 
 
 def test_location_matching_stops_at_the_nearest_directory_holding_git(tree):
