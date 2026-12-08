@@ -391,26 +391,48 @@ def check_duplicate_keys(check: dict, ctx: Context) -> Iterator[Hit]:
 # A backslash escapes the ASCII punctuation character after it (2.4).
 _ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
 # An inline link after its text (6.3): '(', a destination, which may be in '<...>', an
-# optional title and ')'.
+# optional title and ')'. A title in parentheses holds a parenthesis only escaped, so each
+# pattern stops at the next unescaped delimiter of its kind.
 _OPEN = re.compile(r"\(\s*")
-_ANGLE = re.compile(r"<([^<>\n]*)>")
-_TITLE = re.compile(r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)""")
+_ANGLE = re.compile(r"<((?:[^<>\\\n]|\\.)*)>")
+_BARE = re.compile(r"[^\x00-\x20\x7f()\\]+")  # a run of a bare destination's other characters
+_TITLE = re.compile(r"""(?:\s+(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'"""
+                    r"""|\((?:[^()\\]|\\[\s\S])*\)))?\s*\)""")
 _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:")
+# What the inline scan acts on, left to right as CommonMark parses (6): an escape, a backtick
+# string, which opens a code span (6.1), and the brackets of a link or image (6.3, 6.4).
+_INLINE = re.compile(_ESCAPE.pattern + r"|`+|!?\[|\]")
 # A fence opens with 3+ backticks or tildes after at most 3 spaces; a backtick fence's info
 # string has no backtick (4.5). It closes with a run of the same character at least as long,
 # and nothing else, or with the block quote or list item that holds it.
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-_CODE_SPAN = re.compile(r"(`+)(?!`).*?(?<!`)\1(?!`)", re.DOTALL)
-# A block quote marker (5.1), and a list item marker with the spaces after it, whose width is
-# the indent of the item's other lines (5.2). Tabs are not expanded.
+# Leaf blocks of one line, which end a paragraph: a thematic break (4.1), an ATX heading
+# (4.2) and a setext heading underline (4.3).
+_BREAK = re.compile(r" {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$")
+_ATX = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)")
+_SETEXT = re.compile(r" {0,3}(?:=+|-+)[ \t]*$")
+# A block quote marker (5.1), and a list item marker with the spaces after it (5.2). Tabs are
+# not expanded.
 _QUOTE = re.compile(r" {0,3}> ?")
-_ITEM = re.compile(r" {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?: {1,4}(?! )| ?$)")
+_ITEM = re.compile(r"( {0,3}(?:[-+*]|([0-9]{1,9})[.)]))( +|$)")
 # How deep parentheses nest in a destination, as markdown-it and cmark limit it (6.3 allows a
 # limit), and block quotes and list items, which a blank line continues: so a line takes time
 # in proportion to its length.
 _MAX_NESTING = 32
-# What the link scan stops at: an escape or a bracket.
-_BRACKET = re.compile(_ESCAPE.pattern + r"|[\[\]]")
+
+
+def _item(text: str, interrupts: bool) -> int | None:
+    """The width of the list item that `text` starts, which its other lines are indented by,
+    or None (5.2). Past a blank start or more than 4 spaces, the marker and one space. An item
+    that `interrupts` a paragraph starts with text, and an ordered one at 1."""
+    match = _ITEM.match(text)
+    if not match:
+        return None
+    blank = not text[match.end():].strip()
+    if interrupts and (blank or int(match.group(2) or 1) != 1):
+        return None
+    spaces = len(match.group(3))
+    return match.end(1) + (1 if blank or spaces > 4 else spaces)
 
 
 def _continued(text: str, containers: list[str | int]) -> tuple[int, str]:
@@ -430,24 +452,20 @@ def _continued(text: str, containers: list[str | int]) -> tuple[int, str]:
     return len(containers), text
 
 
-def _prose_lines(doc: Document) -> Iterator[tuple[int, str]]:
-    """(line number, text) of body lines outside fenced code, with code spans removed. A code
-    span may continue onto the next line of its paragraph (6.1), here a run of non-blank lines
-    in the same blocks."""
+def _paragraphs(doc: Document) -> Iterator[list[tuple[int, str]]]:
+    """The (line number, text) lines of each paragraph or heading in the body, which hold the
+    inline content, outside fenced code and without block quote and list item markers."""
     containers: list[str | int] = []
     fence, depth = "", 0  # an open fence, and how many containers hold it
-    run: list[tuple[int, str, str]] = []  # the paragraph: (line number, markers, text after)
+    run: list[tuple[int, str]] = []  # the open paragraph
 
-    def paragraph() -> Iterator[tuple[int, str]]:
-        code = _CODE_SPAN.sub(lambda m: re.sub(r"[^\n]", " ", m.group()),
-                              "\n".join(text for *_, text in run))
-        yield from ((number, markers + line) for (number, markers, _), line
-                    in zip(run, code.split("\n")))
-        run.clear()
+    def paragraph() -> Iterator[list[tuple[int, str]]]:
+        if run:
+            yield run[:]
+            run.clear()
 
     for number in range(doc.body_line, len(doc.lines) + 1):
-        line = doc.lines[number - 1]
-        count, text = _continued(line, containers)
+        count, text = _continued(doc.lines[number - 1], containers)
         if fence and count >= depth:
             match = _FENCE.match(text)
             if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence) \
@@ -455,38 +473,52 @@ def _prose_lines(doc: Document) -> Iterator[tuple[int, str]]:
                 fence = ""
             continue
         fence = ""  # if open, it ends with the block quote or list item that holds it (4.5)
-        ended = count < len(containers)
-        del containers[count:]
-        while len(containers) < _MAX_NESTING and (match := _QUOTE.match(text) or _ITEM.match(text)):
-            containers.append(">" if match.re is _QUOTE else match.end())
-            text = text[match.end():]
-        match = _FENCE.match(text)
-        opens = match and not (match.group(1)[0] == "`" and "`" in match.group(2))
-        if ended or len(containers) > count or opens or not text.strip():
+        if count < len(containers):
             yield from paragraph()
-        if opens:
+            del containers[count:]
+        while len(containers) < _MAX_NESTING and not _BREAK.match(text):
+            if match := _QUOTE.match(text):
+                containers.append(">")
+                text = text[match.end():]
+            elif (width := _item(text, interrupts=bool(run))) is not None:
+                containers.append(width)
+                text = text[width:]
+            else:
+                break
+            yield from paragraph()
+        match = _FENCE.match(text)
+        if match and not (match.group(1)[0] == "`" and "`" in match.group(2)):
+            yield from paragraph()
             fence, depth = match.group(1), len(containers)
-        elif text.strip():
-            run.append((number, line[:len(line) - len(text)], text))
+        elif not text.strip() or _BREAK.match(text) or (run and _SETEXT.match(text)):
+            yield from paragraph()
+        elif _ATX.match(text):
+            yield from paragraph()
+            yield [(number, text)]
+        else:
+            run.append((number, text))
     yield from paragraph()
 
 
-def _destination(text: str, i: int) -> tuple[str, int] | None:
-    """(destination, end) of the '(destination "title")' at text[i] after a link text, or None
-    (6.3). A bare destination includes a parenthesis only when it is escaped or balanced, up
-    to _MAX_NESTING deep."""
+def _destination(text: str, i: int) -> tuple[str, int, int] | None:
+    """(destination, its start, end) of the '(destination "title")' at text[i] after a link
+    text, or None (6.3). A bare destination includes a parenthesis only when it is escaped or
+    balanced, up to _MAX_NESTING deep."""
     match = _OPEN.match(text, i)
     if not match:
         return None
-    i = match.end()
+    start = i = match.end()
     if text[i:i + 1] == "<":
         match = _ANGLE.match(text, i)
         if not match:
             return None
-        target, i = match.group(1), match.end()
+        target, start, i = match.group(1), i + 1, match.end()
     else:
-        start, nested = i, 0
+        nested = 0
         while i < len(text) and " " < text[i] != "\x7f":  # no space or ASCII control
+            if match := _BARE.match(text, i):
+                i = match.end()
+                continue
             if _ESCAPE.match(text, i):
                 i += 2
                 continue
@@ -503,31 +535,59 @@ def _destination(text: str, i: int) -> tuple[str, int] | None:
             return None
         target = text[start:i]
     match = _TITLE.match(text, i)
-    return (target, match.end()) if match else None
+    return (target, start, match.end()) if match else None
 
 
-def _links(text: str) -> Iterator[str]:
-    """The destinations of the inline links and images ('![alt](...)') on a line (6.3, 6.4).
-    A ']' closes the nearest open '[' before it, so link text may hold matched brackets, and
-    an escaped bracket is text."""
-    opened, i = 0, 0
-    while match := _BRACKET.search(text, i):
-        i = match.end()
-        if match.group() == "[":
-            opened += 1
-        elif match.group() == "]" and opened:
-            opened -= 1
-            link = _destination(text, i)
+def _links(paragraph: list[tuple[int, str]]) -> Iterator[tuple[int, str]]:
+    """(line number, destination) of the inline links and images ('![alt](...)') in a
+    paragraph, read left to right (6). A code span starts at a backtick string and ends at the
+    next one as long (6.1). A ']' closes the nearest open '[' or '![' before it, and a link
+    holds no link: one deactivates the '[' openers before it (6.3, 6.4)."""
+    text = "\n".join(line for _, line in paragraph)
+    # The start of each backtick string, by its length: a code span's closer is the first one
+    # as long after its opener, and openers come in order, so each list is read once.
+    strings: dict[int, list[int]] = {}
+    for match in re.finditer("`+", text):
+        strings.setdefault(len(match.group()), []).append(match.start())
+    read: dict[int, int] = {}  # how many of each list are before the scan
+    openers: list[bool] = []  # an open '[' or, if True, '!['
+    inactive = 0  # how many openers at the bottom of the stack can no longer open a link
+    line, ends = 0, [len(row) for _, row in paragraph]
+    offset = ends[0] + 1  # where the next line of the paragraph starts
+    i = 0
+    while match := _INLINE.search(text, i):
+        token, i = match.group(), match.end()
+        if token[0] == "\\":
+            continue  # an escaped character is text
+        if token[0] == "`":
+            starts, k = strings.get(len(token), []), read.get(len(token), 0)
+            while k < len(starts) and starts[k] < i:
+                k += 1
+            read[len(token)] = k
+            if k < len(starts):
+                i = starts[k] + len(token)
+        elif token[-1] == "[":
+            openers.append(token[0] == "!")
+        elif token == "]" and openers:
+            image = openers.pop()
+            active = image or len(openers) >= inactive
+            inactive = min(inactive, len(openers))
+            link = _destination(text, i) if active else None
             if link:
-                yield link[0]
-                i = link[1]
+                target, start, i = link
+                while start >= offset:
+                    line += 1
+                    offset += ends[line] + 1
+                yield paragraph[line][0], target
+                if not image:
+                    inactive = len(openers)
 
 
 def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
     """Relative markdown link targets in the body, outside code, must exist on disk."""
     base = (ctx.root / ctx.path).parent
-    for number, text in _prose_lines(ctx.doc):
-        for target in _links(text):
+    for paragraph in _paragraphs(ctx.doc):
+        for number, target in _links(paragraph):
             href = _ESCAPE.sub(r"\1", target)
             if href.startswith(("#", "/")) or _SCHEME.match(href):
                 continue  # an anchor, an absolute path or a URL: not a relative file link

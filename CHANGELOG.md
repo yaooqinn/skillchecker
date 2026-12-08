@@ -59,9 +59,10 @@ All notable changes to this project are listed here. The format follows
   title in parentheses now holds a parenthesis only escaped, as CommonMark 0.31.2 reads it
   (6.3).
 - `links-exist` reads more Markdown as CommonMark 0.31.2 does: link text that holds matched or
-  escaped brackets, a destination that nests parentheses up to 32 deep or escapes one, a code
-  span that continues onto the next line, and a fenced block in a block quote or a list item.
-  It missed such links, and reported links inside such code (#5).
+  escaped brackets or spans lines, a destination that nests parentheses up to 32 deep or
+  escapes a character, a title that escapes its delimiter, a code span that continues onto the
+  next line of its paragraph, and a fenced block in a block quote or a list item. It missed
+  such links, and reported links inside such code (#5).
 - `eval trigger` refuses an arm root reached through a symlink to the trusted root itself, such
   as an alias of the checkout outside it; only links below the trusted root, or leading below
   it, were refused.

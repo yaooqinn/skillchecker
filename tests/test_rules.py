@@ -283,7 +283,9 @@ def test_links_exist_scans_crafted_text_in_linear_time(tree, body):
     start = time.perf_counter()
     assert [f for f in run(root, ["spec"]) if f.id == "repo.links"] == []
     assert time.perf_counter() - start < 2
-# One case per form, as CommonMark 0.31.2 reads it; the body starts at line 5.
+
+
+# The body starts at line 5.
 @pytest.mark.parametrize("body, files, expected", [
     pytest.param("[see [1]](missing.md)\n", {}, [(5, "missing.md")],
                  id="6.3: link text holds a matched pair of brackets"),
@@ -309,11 +311,54 @@ def test_links_exist_scans_crafted_text_in_linear_time(tree, body):
                  id="6.3: parentheses nested past 32 levels, as cmark and markdown-it limit them"),
     pytest.param(">" * 33 + " ```\n" + ">" * 33 + " [in](missing.md)\n", {}, [(6, "missing.md")],
                  id="5.1: block quotes nested past 32 levels are text"),
+    pytest.param("[outer [inner](SKILL.md)](ghost.md)\n", {}, [],
+                 id="6.3, example 518: a link holds no link, so the inner one is the link"),
+    pytest.param("![outer [inner](SKILL.md)](ghost.png)\n", {}, [(5, "ghost.png")],
+                 id="6.4, example 520: an image may hold a link"),
+    pytest.param("\\[literal](ghost.md)\n", {}, [], id="2.4, example 14: an escaped bracket opens no link"),
+    pytest.param("[a\nb](missing.md)\n", {}, [(6, "missing.md")], id="6.3: link text spans the lines of its paragraph"),
+    pytest.param("Use ``\n[x](ghost.md)`\n", {}, [(6, "ghost.md")],
+                 id="6.1: a code span opens with a whole backtick string"),
+    pytest.param("Use \\`\n[x](ghost.md)`\n", {}, [(6, "ghost.md")],
+                 id="2.4, example 14: an escaped backtick opens no code span"),
+    pytest.param("[x](a`b.md)\n[y](other.md) literal `\n", {}, [(5, "a`b.md"), (6, "other.md")],
+                 id="6.3: a destination is read before a backtick in it can open a code span"),
+    pytest.param("# Heading `\n[x](ghost.md)`\n", {}, [(6, "ghost.md")],
+                 id="4.2: a heading is a block of its own line"),
+    pytest.param("Heading `\n===\n[x](ghost.md)`\n", {}, [(7, "ghost.md")],
+                 id="4.3: a setext underline ends its heading"),
+    pytest.param("Foo `\n***\n[x](ghost.md)`\n", {}, [(7, "ghost.md")],
+                 id="4.1, example 58: a thematic break ends a paragraph"),
+    pytest.param("Paragraph\n2. ~~~\n   [x](ghost.md)\n", {}, [(7, "ghost.md")],
+                 id="5.2, example 304: an ordered list interrupts a paragraph only at 1"),
+    pytest.param("-     sample\n\n  paragraph\n\n     ~~~\n     [x](ghost.md)\n     ~~~\n", {}, [],
+                 id="5.2, example 273: an item that starts with indented code is one space wider than its marker"),
+    pytest.param("[x](<missing\\>file.md>)\n", {}, [(5, "missing\\>file.md")],
+                 id="6.3, example 493: a destination in angle brackets escapes '>'"),
+    pytest.param('[x](foo(a(b)).md "a\\"b")\n', {}, [(5, "foo(a(b)).md")],
+                 id="6.3, example 506: a title escapes its quote"),
+    pytest.param("[x](missing.md (a(b)))\n", {}, [],
+                 id="6.3: a title in parentheses holds a parenthesis only escaped"),
 ])
 def test_links_exist_reads_commonmark_link_and_code_forms(tree, body, files, expected):
     root = _links_tree(tree, body, **{f".agents/skills/a/{name}": text for name, text in files.items()})
     assert [(f.line, f.message) for f in run(root, ["spec"])] == [
         (line, f"broken link: '{target}'") for line, target in expected]
+
+
+# Each would take time in the square of its length if a scan restarted at every opener.
+@pytest.mark.parametrize("body", [
+    pytest.param("".join("[" + "`" * k + "a" for k in range(1, 300)),
+                 id="6.1: backtick strings of every length, none closed"),
+    pytest.param("[](a (" * 40_000, id="6.3: titles in parentheses, none closed"),
+    pytest.param("[" * 200_000, id="6.3: link texts, none closed"),
+    pytest.param("`a` " * 50_000, id="6.1: code spans, one after another"),
+])
+def test_links_exist_scans_crafted_text_in_linear_time(tree, body):
+    root = _links_tree(tree, body + "\n")
+    start = time.perf_counter()
+    assert [f for f in run(root, ["spec"]) if f.id == "repo.links"] == []
+    assert time.perf_counter() - start < 2
 
 
 def test_links_exist_skips_code_and_frontmatter_but_not_text_after_them(tree):
