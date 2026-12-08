@@ -239,7 +239,8 @@ def test_a_link_below_the_path_exits_2_and_names_it(ws, capsys, monkeypatch, tmp
     rel, target, is_dir = LINKS[where]
     (ws.skills / rel).parent.mkdir(parents=True, exist_ok=True)
     (ws.skills / rel).unlink(missing_ok=True)
-    (ws.skills / rel).symlink_to(target, target_is_directory=is_dir)
+    # normpath: Windows follows a relative link only with its own separators.
+    (ws.skills / rel).symlink_to(os.path.normpath(target), target_is_directory=is_dir)
     assert (ws.skills / rel).exists()  # the link resolves
     err = _refused(ws, capsys)
     assert f"pr/skills/{rel} is a symlink" in err

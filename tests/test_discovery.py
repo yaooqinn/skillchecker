@@ -44,7 +44,8 @@ def test_a_dangling_symlink_is_reported_not_a_crash(tree):
 def test_a_symlink_inside_the_root_is_read(tree):
     root = tree({"shared/a.md": skill("a", "platforms: linux")})
     (root / ".agents/skills/a").mkdir(parents=True)
-    os.symlink("../../../shared/a.md", root / ".agents/skills/a/SKILL.md")
+    # normpath: Windows follows a relative link only with its own separators.
+    os.symlink(os.path.normpath("../../../shared/a.md"), root / ".agents/skills/a/SKILL.md")
     assert [f.id for f in run(root, ["spec"])] == ["spec.unknown-key"]
 
 
@@ -100,8 +101,10 @@ def test_a_manifest_that_is_not_utf8_fails(tree):
 def test_a_directory_symlink_inside_the_root_is_followed_once(tree):
     root = tree({"shared/a/SKILL.md": skill("a", "platforms: linux")})
     (root / ".claude/skills").mkdir(parents=True)
-    os.symlink("../../shared/a", root / ".claude/skills/a")
-    os.symlink("..", root / ".claude/skills/loop")  # a cycle must not hang the walk
+    os.symlink(os.path.normpath("../../shared/a"), root / ".claude/skills/a",
+               target_is_directory=True)
+    # A cycle must not hang the walk.
+    os.symlink("..", root / ".claude/skills/loop", target_is_directory=True)
     assert [(f.id, f.path) for f in run(root, ["spec"])] == [
         ("spec.unknown-key", ".claude/skills/a/SKILL.md"), ("spec.unknown-key", "shared/a/SKILL.md")]
 
@@ -109,7 +112,7 @@ def test_a_directory_symlink_inside_the_root_is_followed_once(tree):
 @needs_symlinks
 def test_a_directory_symlink_outside_the_root_is_reported(tree):
     base = tree({"outside/a/SKILL.md": skill("a"), "root/.agents/skills/b/SKILL.md": skill("b")})
-    os.symlink(base / "outside/a", base / "root/.agents/skills/a")
+    os.symlink(base / "outside/a", base / "root/.agents/skills/a", target_is_directory=True)
     assert found(run(base / "root", ["spec"])) == [
         ("repo.not-checked", ".agents/skills/a", None,
          "not checked: symlink to a directory outside the lint root")]
@@ -154,7 +157,7 @@ def _data_file_cases():
         # An empty folder: no profile in it would be read, but listing it reads outside.
         (root / ".skillchecker.yaml").write_text("version: 1\nhost-dirs: [hosts]\n")
         (base / "outside/hosts").mkdir()
-        os.symlink(base / "outside/hosts", root / "hosts")
+        os.symlink(base / "outside/hosts", root / "hosts", target_is_directory=True)
 
     def unreadable_host_dirs(root, base):
         (root / ".skillchecker.yaml").write_text("version: 1\nhost-dirs: [hosts]\n")

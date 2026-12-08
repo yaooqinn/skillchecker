@@ -477,8 +477,9 @@ entry without a reason is an error (`repo.baseline-reason`) and hides nothing.
   one in the baseline.
 - A rule's `source` must not be empty, but is not checked to be a link.
 - On Windows, a baseline on another drive than the lint root has no path relative to the root,
-  so its findings carry its absolute path. The tests of symlinks, FIFOs and unreadable
-  directories are skipped on Windows.
+  so its findings carry its absolute path. The tests of FIFOs and unreadable directories, and
+  of links through a missing directory, are skipped on Windows; the other symlink tests are
+  skipped only where creating a link needs a privilege the user lacks (no developer mode).
 - Codex budgets the combined size of every `AGENTS.md` from the project root to the working
   directory; `host.codex.agents-md-max-bytes` reports only a single file over the budget.
 - The `claude-code` host does not check subagents in a Claude Code plugin's `agents/` folder.
