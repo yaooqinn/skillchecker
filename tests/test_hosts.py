@@ -128,8 +128,9 @@ def test_codex_does_not_load_a_skill_below_its_scan_depth(tree):
 def test_codex_skips_a_linked_skill_md_but_follows_a_linked_folder(tree):
     root = tree({"shared/a.md": skill("a"), "shared/b/SKILL.md": skill("b")})
     (root / ".agents/skills/a").mkdir(parents=True)
-    os.symlink("../../../shared/a.md", root / ".agents/skills/a/SKILL.md")
-    os.symlink("../../shared/b", root / ".agents/skills/b")
+    # normpath: Windows follows a relative link only with its own separators.
+    os.symlink(os.path.normpath("../../../shared/a.md"), root / ".agents/skills/a/SKILL.md")
+    os.symlink(os.path.normpath("../../shared/b"), root / ".agents/skills/b")
     assert found(run(root, ["codex"])) == [
         ("host.codex.not-in-root", "shared/b/SKILL.md", None),
         ("host.codex.symlink-file", ".agents/skills/a/SKILL.md", None)]
@@ -420,7 +421,7 @@ def test_codex_override_link_outside_the_root_is_not_checked_rather_than_absent(
     # reports the override as not checked and skips the AGENTS.md checks the override decides.
     # A dangling link is absent to Codex (its metadata is NotFound), so b/AGENTS.md is checked.
     base = tree({"shared.md": "# Shared\n", "pkg/AGENTS.md": "", "pkg/b/AGENTS.md": ""})
-    os.symlink("../shared.md", base / "pkg/AGENTS.override.md")
+    os.symlink(os.path.normpath("../shared.md"), base / "pkg/AGENTS.override.md")
     os.symlink("missing.md", base / "pkg/b/AGENTS.override.md")
     got = [(f.id, f.path, f.line, f.message) for f in run(base / "pkg", ["codex"])]
     assert got == [("repo.not-checked", "AGENTS.override.md", None,
