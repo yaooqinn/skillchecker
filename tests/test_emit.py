@@ -38,11 +38,25 @@ def test_github_workflow_commands_escape_properties_and_data():
 
 
 def test_azure_logissue_escapes_and_keeps_info_out_of_issues():
-    out = to_azure([_finding(Severity.WARNING, 4, path="x;y]/SKILL.md"), _finding(Severity.INFO, 2)])
+    out = to_azure([_finding(Severity.WARNING, 4, path="x;y]/SKILL.md"), _finding(Severity.INFO, 2),
+                    _finding(Severity.INFO, None)])
     assert out.splitlines() == [
-        "##vso[task.logissue type=warning;sourcepath=x%3By%5D/SKILL.md;linenumber=4;"
-        "code=spec.unknown-key][spec] spec.unknown-key: bad key",
-        "a b/SKILL.md:2: info [spec] spec.unknown-key: bad key"]
+        "##vso[task.logissue type=warning;sourcepath=x%3By%5D/SKILL.md;linenumber=4;columnnumber=1;"
+        "code=spec.unknown-key][spec] bad key",
+        "a b/SKILL.md:2: info [spec] spec.unknown-key: bad key",
+        "a b/SKILL.md: info [spec] spec.unknown-key: bad key"]
+
+
+def test_azure_logissue_gives_every_part_of_the_position_the_run_shows():
+    # The agent shows an issue that has a sourcepath as 'path(line,column): type code: message',
+    # and a property not given as empty text: 'path(,)'. Azure has no issue for a whole file,
+    # so a finding without a line points at its start; the id is shown once, from code.
+    out = to_azure([_finding(Severity.WARNING, None), _finding(Severity.ERROR, 4)])
+    assert out.splitlines() == [
+        "##vso[task.logissue type=warning;sourcepath=a b/SKILL.md;linenumber=1;columnnumber=1;"
+        "code=spec.unknown-key][spec] bad key",
+        "##vso[task.logissue type=error;sourcepath=a b/SKILL.md;linenumber=4;columnnumber=1;"
+        "code=spec.unknown-key][spec] bad key"]
 
 
 def test_text_is_one_line_per_finding_with_the_line_when_known():

@@ -199,6 +199,13 @@ steps:
 | `version` | `0.6.0` | The skillchecker version installed from PyPI. |
 | `pythonVersion` | `3.13` | The Python version `UsePythonVersion@0` selects. |
 
+Each error or warning is a `task.logissue` command with the file, line, column and rule id,
+which the run shows as `path(line,column): warning id: [host] message`. Azure has no issue for
+a whole file, so a finding without a line, such as a location warning, points at line 1,
+column 1; the `github` format gives such a finding the file and no line. A finding with a line
+points at column 1 of it. Info findings are plain log lines, as `task.logissue` takes only
+errors and warnings.
+
 Without a service connection, copy the template's two steps into your pipeline and replace each
 `${{ parameters.<name> }}` with its value. The template is for Linux and macOS agents. Its
 script is tested on Linux and macOS with bash; it has not yet run on Azure Pipelines itself.
