@@ -1,5 +1,6 @@
 """Parse a file into its lines and its YAML frontmatter, with the file line of every key."""
 import re
+from bisect import bisect_right
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field
 
@@ -25,9 +26,10 @@ def split_lines(text: str) -> list[str]:
     return lines
 
 
-def line_number(text: str, index: int) -> int:
-    """1-based line of the character at `index` in `text`."""
-    return len(_LINE_BREAK.findall(text, 0, index)) + 1
+def line_numbers(text: str) -> Callable[[int], int]:
+    """The 1-based line of the character at an index in `text`; finds the line breaks once."""
+    ends = [match.end() for match in _LINE_BREAK.finditer(text)]
+    return lambda index: bisect_right(ends, index) + 1
 
 
 @dataclass(frozen=True)

@@ -26,6 +26,9 @@ All notable changes to this project are listed here. The format follows
   any text, a skill's included, into a report meant for upload. The accounting now counts, as
   `returned_model`, the calls whose reply named the configured model (`matched`), another one
   (`changed`) or none (`missing`); each stored call still holds the string.
+- A baseline finds its line breaks once, and the line of only the entries it reports; it
+  counted the line breaks before every entry, so the time grew with the square of the
+  entries. The findings do not change.
 
 ### Fixed
 

@@ -1,6 +1,7 @@
 import pytest
 
 from helpers import skill
+from skillchecker import baseline, frontmatter
 from skillchecker.cli import main, run
 
 
@@ -81,6 +82,8 @@ def test_a_large_baseline_applies(tree):
     # YAML keeps the last of two keys: its entries are the ones that count and get reported.
     ("entries: []\nentries:\n  - fingerprint: 0123456789abcdef\n", 3),
     ("entries:\n  - fingerprint: 0123456789abcdef\nentries:\n  - fingerprint: 0123456789abcdef\n", 4),
+    # An entry that starts a line belongs to that line, not to the one before.
+    ("entries: [\n{fingerprint: 0123456789abcdef}]\n", 2),
 ])
 def test_entries_are_read_and_reported_as_yaml_builds_them(tree, text, line):
     root = tree({".agents/skills/a/SKILL.md": skill("a"),
@@ -88,3 +91,40 @@ def test_entries_are_read_and_reported_as_yaml_builds_them(tree, text, line):
                  "baseline.yaml": text})
     got = [(f.id, f.line) for f in run(root, ["spec"])]
     assert got == ([] if line is None else [("repo.baseline-reason", line)])
+
+
+class _CountingPattern:
+    """A compiled pattern that counts the matches it finds."""
+
+    def __init__(self, pattern):
+        self.pattern, self.matches = pattern, 0
+
+    def findall(self, *args):
+        found = self.pattern.findall(*args)
+        self.matches += len(found)
+        return found
+
+    def finditer(self, *args):
+        for match in self.pattern.finditer(*args):
+            self.matches += 1
+            yield match
+
+    def split(self, *args):
+        parts = self.pattern.split(*args)
+        self.matches += len(parts) - 1
+        return parts
+
+
+def test_entry_lines_are_found_in_time_linear_in_the_baseline(tmp_path, monkeypatch):
+    counted = []
+    for size in (500, 1000):
+        entries = "".join(f"  - fingerprint: '{i:016x}'\n    reason: r\n" for i in range(size))
+        path = tmp_path / f"{size}.yaml"
+        path.write_text(f"entries:\n{entries}  - fingerprint: 0123456789abcdef\n", encoding="utf-8")
+        pattern = _CountingPattern(frontmatter._LINE_BREAK)
+        monkeypatch.setattr(frontmatter, "_LINE_BREAK", pattern)
+        [finding] = baseline.apply([], tmp_path, path, tmp_path)
+        assert (finding.id, finding.line) == ("repo.baseline-reason", 2 * size + 2)
+        counted.append(pattern.matches)
+    # Twice the entries, at most twice the line breaks matched: not once per entry.
+    assert 0 < counted[1] <= 2 * counted[0], counted
