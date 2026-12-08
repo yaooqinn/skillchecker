@@ -1,6 +1,7 @@
 """Load and validate the data: host profiles shipped with the tool and the repository config."""
 import json
 import os
+import re
 from pathlib import Path
 from collections.abc import Iterable, Iterator
 from typing import Any
@@ -198,6 +199,27 @@ def check_x_rules(schema: dict, where: str) -> None:
             raise ConfigError(f"{where}: no x-rule names the rule for {missing} in {sub}")
 
 
+_URL = re.compile(r"https?://[^\s/]")
+
+
+def check_source(raw: dict, base: Path, within: Path | None, where: str) -> None:
+    """A rule's source starts with what it cites: an http(s) URL, or the path, from `base`, of
+    a regular file; `within` as for read_text. A '#' and what follows it, such as a line
+    anchor, are not part of the path. Any text may follow, such as what the source says."""
+    cited = (raw["source"].split() or [""])[0]
+    if _URL.match(cited):
+        return
+    path = base / cited.split("#", 1)[0]
+    try:
+        found = (files.file_state(path, within) is True if within is not None
+                 else os.path.isfile(path))
+    except ValueError:  # such as a NUL in the path
+        found = False
+    if not found:
+        raise ConfigError(f"{where}: rule {raw['id']}: source {cited!r} is not an http(s) URL or "
+                          "the path of a file")
+
+
 def _rule(raw: dict, host: str) -> Rule:
     return Rule(raw["id"], host, Severity(raw["severity"]), raw["source"], raw["message"],
                 raw.get("check"))
@@ -230,6 +252,8 @@ def load_profile(directory: Path, within: Path | None = None) -> HostProfile:
     prefix = "spec." if host == "spec" else f"host.{host}."
     kinds = {}
     for name, spec in raw["kinds"].items():
+        for item in spec["rules"]:
+            check_source(item, directory, within, str(directory))
         rules = tuple(_rule(r, host) for r in spec["rules"])
         for rule in rules:
             if rule.check and rule.check["type"] == "schema":
@@ -297,6 +321,8 @@ def load_pack(name: str) -> list[dict]:
     stray = [r["id"] for r in raw["rules"] if not r["id"].startswith(f"{name}.")]
     if stray:
         raise ConfigError(f"{path}: rule ids must start with '{name}.': {stray}")
+    for item in raw["rules"]:
+        check_source(item, PACKS, None, str(path))
     return raw["rules"]
 
 
@@ -322,6 +348,8 @@ def load_config(root: Path, path: Path | None = None) -> RepoConfig:
     kinds = raw["kinds"] if "kinds" in raw else read_yaml(DATA / "kinds.yaml")
     rules: dict[str, list[Rule]] = {kind: [] for kind in kinds}
     packs = [item for name in raw.get("rule-packs", ()) for item in load_pack(name)]
+    for item in raw.get("rules", []):
+        check_source(item, path.parent, within, str(path))
     for item in raw.get("rules", []) + packs:
         rule = _rule(item, "repo")
         if rule.check["type"] == "schema":

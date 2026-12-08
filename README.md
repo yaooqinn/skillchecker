@@ -308,7 +308,9 @@ for that.
 ## Add a repository rule
 
 Add an entry to `rules`. The id starts with `repo.`. Each rule names the kinds it applies
-to, a severity (`error`, `warning` or `info`), a message, a source and a check.
+to, a severity (`error`, `warning` or `info`), a message, a source and a check. The source
+starts with what it cites: an `http://` or `https://` URL, or the path, from the config's
+directory, of a file in the repository, such as `docs/skills.md#L12`. Any text may follow.
 
 ```yaml
 rules:
@@ -388,8 +390,8 @@ way a host's Python code does: `none` (default; a non-string value is skipped), 
 reads a name; a non-string value is skipped). With `strip-nfkc`, `name-matches-dir` also
 NFKC-normalizes the directory name.
 
-The config is checked before any file is read. A rule without a source, or with an unknown
-kind or check type, stops the run with exit code 2.
+The config is checked before any file is read. A rule whose source cites neither a URL nor a
+file, or with an unknown kind or check type, stops the run with exit code 2.
 
 A new check type is code: one function in `CHECKS` in
 [`engine.py`](src/skillchecker/engine.py) and its shape in
@@ -496,9 +498,10 @@ another document, which is an error, and a `:` where a key should be has an empt
 the frontmatter declares `%YAML 1.1`. `text` keeps every scalar's text as a string and ignores
 tags. A kind's own `yaml` overrides the profile's for that kind.
 
-Rule ids start with `host.<host>.`. A rule with a `check` runs that check. A rule without one
-is raised by the schema: the `x-rule` next to a schema keyword names the rule it raises. Use
-a string for one rule, or a map from keyword to rule id, such as
+Rule ids start with `host.<host>.`. A rule's source cites a URL, or a file by its path from the
+profile's directory, as a repository rule's does. A rule with a `check` runs that check. A rule
+without one is raised by the schema: the `x-rule` next to a schema keyword names the rule it
+raises. Use a string for one rule, or a map from keyword to rule id, such as
 `{"type": "host.acme.name-type", "maxLength": "host.acme.name-length"}`.
 
 The profile does not load if the `x-rule` ids in the schema differ from the rules without a
@@ -562,7 +565,7 @@ without a reason is an error (`repo.baseline-reason`) and hides nothing.
 - Hermes keeps a legacy description over 60 characters when an edit leaves it unchanged. The
   linter cannot tell a legacy description from a new one, so it reports both; put a legacy
   one in the baseline.
-- A rule's `source` must not be empty, but is not checked to be a link.
+- A rule's source URL is not fetched, so a dead link is not found.
 - A fingerprint is 16 hex digits of a SHA-256 over the text of the finding's line, among
   others. If that line holds a short credential and the rest of the line can be guessed, the
   credential can be found by trying values against a fingerprint in a report.

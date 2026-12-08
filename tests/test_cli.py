@@ -130,7 +130,8 @@ def test_output_is_utf8_whatever_the_stream_encoding(tree):
 
 def test_a_shared_config_resolves_its_paths_from_its_own_directory(tree, capsys, monkeypatch):
     acme = ("host: acme\ntitle: Acme\nkinds:\n  skill:\n    rules:\n      - id: host.acme.lines\n"
-            "        severity: warning\n        message: long\n        source: test\n"
+            "        severity: warning\n        message: long\n"
+            "        source: https://example.test\n"
             "        check: {type: max-lines, max: 100}\n")
     base = tree({"ci/.skillchecker.yaml": "version: 1\nhost-dirs: [hosts]\nbaseline: baseline.yaml\n",
                  "ci/hosts/acme/profile.yaml": acme,
@@ -197,8 +198,8 @@ FAKE_TOKEN = "skc_FAKE_0123456789abcdefABCDEF"
 
 def _token_rule(tree, body=f"key = {FAKE_TOKEN}\n", **check):
     rules = [{"id": "repo.token", "kinds": ["skill"], "severity": "error", "message": "token",
-              "source": "test", "check": {"type": "text-absent", "pattern": "skc_[A-Za-z0-9_]+",
-                                          **check}}]
+              "source": "https://example.test",
+              "check": {"type": "text-absent", "pattern": "skc_[A-Za-z0-9_]+", **check}}]
     return tree({".agents/skills/a/SKILL.md": skill("a", body=body),
                  ".skillchecker.yaml": {"version": 1, "rules": rules}})
 
