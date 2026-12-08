@@ -823,8 +823,10 @@ def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
             # it is resolved as the OS resolves it, so '..' goes to the parent of its target.
             found = None if rooted else exists_inside(ctx.real_root, [*folder, *path.split("/")])
             if found is None:
+                # The path only: a query or a fragment may hold a credential.
+                shown = re.split("[?#]", target, maxsplit=1)[0]
                 yield Finding.make(LINK_OUTSIDE_ROOT, ctx.path, number, ctx.doc.lines,
-                                   f"'{target}'")
+                                   f"'{shown}'", line_anchor(ctx.doc.lines, number, target))
             elif not found:
                 yield number, f"'{target}'"
 

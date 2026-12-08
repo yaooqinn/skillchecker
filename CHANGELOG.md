@@ -54,9 +54,9 @@ All notable changes to this project are listed here. The format follows
   time from the root, reading a link in the root rather than following it. A target that
   leaves the root, by `..` or through such a link, or that is rooted (`/x`, `\x`, `c:x`,
   `\\server\share\x`), is not looked up; it gets an info finding, `repo.link-outside-root`,
-  which does not change the exit code unless `--fail-on info`. A rooted target was skipped
-  without a finding before, and one that left the root by `..` was looked up and could be
-  reported as a broken link.
+  which shows the target's path without its query or fragment and does not change the exit
+  code unless `--fail-on info`. A rooted target was skipped without a finding before, and one
+  that left the root by `..` was looked up and could be reported as a broken link.
 - `lint` parses each file's frontmatter once per YAML parser, not once per selected host that
   reads it, and builds the validator of each `schema` check once per run, not once per file.
   The findings do not change.

@@ -329,6 +329,14 @@ def test_links_exist_does_not_look_up_a_target_outside_the_lint_root(tree, looku
     assert findings == [("repo.link-outside-root", "info", f"{LEAVES}: '{target}'")]
 
 
+def test_links_exist_shows_only_the_path_of_a_target_outside_the_lint_root(tree):
+    # A query or a fragment may hold a credential; the path is what the finding is about.
+    root, _ = _skills_root(tree, "[x](../../outside.md?token=s3cret#part) [y](/x.md#s3cret)\n")
+    assert _link_findings(run(root, ["spec"])) == [
+        ("repo.link-outside-root", "info", f"{LEAVES}: '../../outside.md'"),
+        ("repo.link-outside-root", "info", f"{LEAVES}: '/x.md'")]
+
+
 @pytest.mark.parametrize("links, target", [
     pytest.param({"linked": "{checkout}/elsewhere"}, "linked/outside.md",
                  id="a folder link to an absolute path"),

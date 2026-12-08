@@ -283,8 +283,9 @@ start any token` or `expected ',' or ']', but got '<stream end>'`. Any other, su
 undefined alias, an unknown tag or a value Python cannot convert, shows only where it is, such
 as `YAML error at line 4, column 10`. Masking does not change a finding's fingerprint.
 
-Other file text is not masked: `links-exist` quotes the link target, and a `text-absent` rule
-without `redact` quotes its match on any line, frontmatter included.
+Other file text is not masked: `links-exist` quotes the link target (the path only, for a
+target outside the lint root), and a `text-absent` rule without `redact` quotes its match on
+any line, frontmatter included.
 
 ## Configure a repository
 
