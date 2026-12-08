@@ -23,7 +23,9 @@ def _step(tmp_path: Path, paths: str, fail_on: str = "error") -> subprocess.Comp
            # The template's UsePythonVersion task puts a `python` first on PATH.
            "PATH": os.path.dirname(sys.executable) + os.pathsep + os.environ["PATH"],
            "SC_PATHS": paths, "SC_HOSTS": "spec", "SC_CONFIG": "", "SC_FAIL_ON": fail_on,
-           "SC_PACKAGE": str(REPO)}
+           "SC_PACKAGE": str(REPO),
+           # The step installs from the package index, so it runs without the test network guard.
+           "PYTHONPATH": ""}
     return subprocess.run([BASH, "--noprofile", "--norc", "-eo", "pipefail", str(script)],
                           cwd=REPO, env=env, capture_output=True, text=True, timeout=600)
 

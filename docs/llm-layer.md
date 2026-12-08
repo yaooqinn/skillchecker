@@ -937,8 +937,15 @@ CI runs its commands against a local server.
   receive no request.
 - A fake adapter for unit tests answers from a fixture and fails on any request the fixture
   does not hold. It is a test helper, not a user option.
-- A test fixture makes any socket connection to a non-loopback address fail, so the suite never
-  reaches a real provider.
+- A test fixture makes `socket.getaddrinfo` of a name that is not loopback, and
+  `socket.connect` or `connect_ex` to an address that is not loopback, fail, so the suite never
+  reaches a real provider. Other resolver calls, such as `socket.gethostbyname`, are not
+  guarded. It applies too in each Python process a test starts with the test's environment and
+  a normal startup, through a `sitecustomize` on `PYTHONPATH` that then runs any
+  `sitecustomize` it hides. A process given another environment, or started with `python -I`,
+  `-E` or `-S`, which skip `PYTHONPATH` or `sitecustomize`, runs without it: the install steps
+  of the action and of the Azure Pipelines template, which tests run, install from the package
+  index that way.
 - An arm root that is a symlink out of the trusted root, and one whose parent is, exit `2` with
   zero calls; so do a candidate root, or its parent, that links into the baseline checkout, an
   arm root reached through a link inside the trusted root, and arm roots that are equal or
