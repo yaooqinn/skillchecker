@@ -72,6 +72,26 @@ The CLI wraps our prompt in its own agent system prompt, so the router it measur
 router the host runs. A Copilot CLI provider is not in the first version. See
 [Later](#later).
 
+### GitHub Copilot API with a personal access token
+
+There is no Copilot preset. The GitHub Copilot API at `https://api.githubcopilot.com` is an
+`--endpoint` with one extra header (see [How a model is chosen](#how-a-model-is-chosen)); the
+run described below used the `openai-responses` wire:
+
+```
+--endpoint copilot=openai-responses,https://api.githubcopilot.com,key=COPILOT_TOKEN,header=Copilot-Integration-Id:copilot-developer-cli
+```
+
+- Observed behaviour, not documented by GitHub for this API: in a CI run with a fine-grained
+  personal access token, every request without a `Copilot-Integration-Id` header got HTTP 400,
+  "Personal Access Tokens are not supported for this endpoint"; with
+  `Copilot-Integration-Id: copilot-developer-cli` the same token was accepted.
+- The header and that value appear in GitHub's
+  [Copilot SDK multi-tenancy guide](https://docs.github.com/en/copilot/how-tos/copilot-sdk/setup/multi-tenancy#integration-id),
+  for the runtime's own requests: "The runtime reads `GITHUB_COPILOT_INTEGRATION_ID` and stamps
+  it as the `Copilot-Integration-Id` HTTP header on every Mission Control request." and "The
+  default integration ID is `copilot-developer-cli`."
+
 ### OpenAI, and servers that speak its formats
 
 - [OpenAI Responses reference](https://developers.openai.com/api/reference/resources/responses/methods/create):
@@ -140,7 +160,8 @@ router the host runs. A Copilot CLI provider is not in the first version. See
   `urllib` labels POST data `application/x-www-form-urlencoded`.
 - The OpenAI wires send `Authorization: Bearer <key>` when the endpoint has a key. The
   `anthropic` wire sends `Authorization: Bearer`, `anthropic-version: 2026-10-21` and, when the
-  variable `ANTHROPIC_WORKSPACE_ID` is set, `anthropic-workspace-id`.
+  variable `ANTHROPIC_WORKSPACE_ID` is set, `anthropic-workspace-id`. Every wire also sends
+  each `header=` of its endpoint (see [How a model is chosen](#how-a-model-is-chosen)).
 - `store: false` asks OpenAI not to store the response "for later retrieval via API", in the
   reference's words. Ollama's field list does not name `store`. See
   [Open questions](#open-questions).
@@ -176,9 +197,19 @@ works. Built-in endpoints:
 | `anthropic` | `anthropic` | `https://api.anthropic.com/v1` | `ANTHROPIC_API_KEY` | `max_tokens` |
 | `ollama` | `openai-chat` | `http://localhost:11434/v1` | none | `max_tokens` |
 
-`--endpoint NAME=WIRE,URL[,key=VAR][,cap=FIELD]` adds or replaces one, for example `--endpoint
-vllm=openai-responses,https://gpu-box.example:8000/v1,key=VLLM_API_KEY`. `cap` is required for
-`openai-chat` and is `max_tokens` or `max_completion_tokens`; the other wires reject it. `NAME`
+`--endpoint NAME=WIRE,URL[,key=VAR][,cap=FIELD][,header=NAME:VALUE...]` adds or replaces one,
+for example `--endpoint vllm=openai-responses,https://gpu-box.example:8000/v1,key=VLLM_API_KEY`.
+`cap` is required for `openai-chat` and is `max_tokens` or `max_completion_tokens`; the other
+wires reject it. `header=NAME:VALUE`, any number of times, adds a header to every request to
+the endpoint, for a provider that requires one (see
+[GitHub Copilot API](#github-copilot-api-with-a-personal-access-token)). Its `NAME` is an RFC 9110
+token ([section 5.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.1)), given once in
+any case, and not one the transport or a wire sets: `Authorization`, `Content-Type`,
+`Content-Length`, `Host`, `Transfer-Encoding`, `Connection`, `anthropic-version` or
+`anthropic-workspace-id`, in any case. Its `VALUE` is visible ASCII with no space, so no CR or
+LF reaches the request, and, split at the commas of the option, no comma. The value is a
+literal, not read from a variable, and is not a secret: the manifest records the header's name,
+not its value, and a value or name that holds a loaded key is an error at setup. `NAME`
 is 1 to 32 of `a-z`, `0-9` and `-`; `VAR` is `A-Z`, `0-9` and `_`, not starting with a digit;
 the URL's host is a DNS name of `a-z`, `0-9`, `-` and `_`, or an IP address with no zone, and is
 lower-cased once: that one form is checked, sent (in the request and in a proxy's `CONNECT`) and
@@ -186,8 +217,9 @@ named. A key typed into one of these by mistake is refused without being quoted.
 the shape of a `NAME` (lower case) or a `VAR` (upper case), so no error or repr shows either:
 the command line names an `--endpoint` by its position ("endpoint 2: ...") and a router by its
 position ("router 2: the key variable is not set"), and the repr of an endpoint or a client
-shows its wire and host. A `NAME`, model name, URL or `ANTHROPIC_WORKSPACE_ID` that holds a
-loaded key, in any case, is an error when the client is set up. Every key is loaded before the
+shows its wire and host. No error quotes a `header=` field either. A `NAME`, model name, URL,
+`header=` name or value, or `ANTHROPIC_WORKSPACE_ID` that holds a loaded key, in any case, is
+an error when the client is set up. Every key is loaded before the
 first client (see [Keys](#keys)), so that check sees every key the run holds, and needs no
 repeat before an attempt. No frame of the error's traceback holds the workspace id in a local
 variable. There is no default model. A run with no `--router` exits `2`.

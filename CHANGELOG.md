@@ -47,6 +47,11 @@ All notable changes to this project are listed here. The format follows
   closed or does not parse (the subagent loads under its file name; the parser's message is
   left out, since it can quote a value). A kind's list takes `{claude-plugin: agents}` for
   these files, and `frontmatter-parses` takes `redact: true` (#33).
+- `--endpoint` takes `header=NAME:VALUE`, any number of times, for a provider that requires a
+  header beyond `Authorization`: the GitHub Copilot API takes a fine-grained personal access
+  token only with `Copilot-Integration-Id` (observed, not documented). `NAME` is an HTTP token
+  and cannot be one the transport or a wire sets; `VALUE` is visible ASCII with no space. The
+  manifest records the name, not the value. There is still no Copilot preset (#107).
 
 ### Changed
 

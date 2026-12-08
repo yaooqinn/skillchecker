@@ -64,7 +64,8 @@ def add_call_options(add: Callable) -> None:
     add("--deadline", type=float, help="seconds for the run: no attempt starts after it")
     add("--jobs", type=int, default=4, help="calls at once (default: 4)")
     add("--max-output-tokens", type=int, default=DEFAULT_MAX_OUTPUT_TOKENS)
-    add("--endpoint", action="append", default=[], metavar="NAME=WIRE,URL[,key=VAR][,cap=FIELD]",
+    add("--endpoint", action="append", default=[],
+        metavar="NAME=WIRE,URL[,key=VAR][,cap=FIELD][,header=NAME:VALUE...]",
         help="add or replace an endpoint")
     add("--log", type=Path,
         help="a file for the request body of each call, outside the trusted root")
@@ -110,16 +111,23 @@ def _endpoint(option: str) -> Endpoint:
     wire, _, rest = rest.partition(",")
     url, *extras = rest.split(",")
     if not eq or not url:
-        raise SetupError("an --endpoint is NAME=WIRE,URL[,key=VAR][,cap=FIELD]")
+        raise SetupError("an --endpoint is NAME=WIRE,URL[,key=VAR][,cap=FIELD][,header=NAME:VALUE]")
     if wire not in {w.value for w in Wire}:
         raise SetupError(f"the wire is one of {', '.join(w.value for w in Wire)}")
     given: dict[str, str] = {}
+    headers: list[tuple[str, str]] = []
     for extra in extras:
         field, eq, value = extra.partition("=")
+        if eq and field == "header":
+            header, _, header_value = value.partition(":")
+            headers.append((header, header_value))
+            continue
         if not eq or field not in ("key", "cap") or field in given:
-            raise SetupError("after the URL come key=VAR and cap=FIELD, each at most once")
+            raise SetupError("after the URL come key=VAR and cap=FIELD, each at most once, and "
+                             "header=NAME:VALUE, any number of times")
         given[field] = value
-    return Endpoint(name, Wire(wire), BaseURL.parse(url), given.get("key"), given.get("cap"))
+    return Endpoint(name, Wire(wire), BaseURL.parse(url), given.get("key"), given.get("cap"),
+                    tuple(headers))
 
 
 @dataclass(frozen=True)

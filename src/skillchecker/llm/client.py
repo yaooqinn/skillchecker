@@ -15,6 +15,15 @@ DEFAULT_MAX_OUTPUT_TOKENS = 8192
 
 # A label goes into attempt records, so it holds nothing to escape.
 _LABEL = re.compile(r"[a-z0-9-]{1,32}", re.ASCII)
+# An endpoint header: an RFC 9110 token as its name (section 5.1), and visible ASCII as its
+# value, so no CR, LF or other control character reaches the request, and http.client, which
+# quotes a bad value in its error, never sees one.
+_HEADER_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+", re.ASCII)
+_HEADER_VALUE = re.compile(r"[!-~]+", re.ASCII)
+# Set by the transport (urllib and http.client add Host, Content-Length and Connection) or by a
+# wire: an endpoint header would replace one, or send it twice.
+RESERVED_HEADERS = ("Authorization", "Content-Type", "Content-Length", "Host", "Transfer-Encoding",
+                    "Connection", "anthropic-version", "anthropic-workspace-id")
 
 
 @dataclass(frozen=True)
@@ -26,10 +35,22 @@ class Endpoint:
     base_url: BaseURL
     key_variable: str | None = field(repr=False)  # None: the endpoint takes no key
     cap_field: str | None = None  # declared for openai-chat only; the other wires have one
+    # (name, value) pairs sent on every request. Not secrets: they come from the command line.
+    headers: tuple[tuple[str, str], ...] = field(default=(), repr=False)
 
     def __post_init__(self):
         if not _LABEL.fullmatch(self.name):
             raise SetupError("an endpoint label is 1 to 32 of a-z, 0-9 and '-'")
+        if not all(_HEADER_NAME.fullmatch(name) and _HEADER_VALUE.fullmatch(value)
+                   for name, value in self.headers):
+            raise SetupError("a header= field is NAME:VALUE, NAME an HTTP token and VALUE visible "
+                             "ASCII with no space")
+        names = [name.lower() for name, _ in self.headers]
+        if {n.lower() for n in RESERVED_HEADERS} & set(names):
+            raise SetupError(f"a header= field cannot set {', '.join(RESERVED_HEADERS)}: the "
+                             "transport or the wire sets them")
+        if len(set(names)) != len(names):
+            raise SetupError("a header= field names a header more than once, in any case")
         if self.key_variable is not None:
             check_variable_name(self.key_variable)
         if self.wire is not Wire.OPENAI_CHAT:
@@ -59,7 +80,7 @@ class Client:
         self.max_output_tokens = max_output_tokens
         self._keyring = keyring
         self._key = keyring.back_client(endpoint.key_variable)
-        self._headers = {}
+        self._headers = dict(endpoint.headers)
         if endpoint.wire is Wire.ANTHROPIC:
             self._headers["anthropic-version"] = ANTHROPIC_VERSION
             if "ANTHROPIC_WORKSPACE_ID" in os.environ:
@@ -69,7 +90,7 @@ class Client:
         # proxy's CONNECT, as they are; the URL is checked in the one form that is sent. The
         # keyring is frozen, so no key loads after this check. Raised here, where no local
         # variable holds the workspace id.
-        if keyring.holds_key(endpoint.name, model, endpoint.base_url.url,
+        if keyring.holds_key(endpoint.name, model, endpoint.base_url.url, *self._headers,
                              *self._headers.values()):
             raise SetupError("an endpoint label, model name, URL or header holds a key")
         self._transport = Transport(endpoint.base_url, attempts, policy, sleep)
