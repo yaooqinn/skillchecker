@@ -1,9 +1,12 @@
 # `security --judge`: design
 
-Status: the command is in the package as a preview ([Delivery](#delivery) step 2), and the
+Status: the command is in the package as a preview ([Delivery](#delivery) step 2), the
 measurement scripts are in [`bench/judge`](../bench/judge/README.md) (step 3, without the
-injection variants); the judge is not measured yet. External pages were fetched, and numbers marked "measured" were counted from
-the named files, on 2026-12-07. "Computed" marks arithmetic on stated counts.
+injection variants), and the configuration of the test run is frozen ([Freeze](#freeze), step 4,
+without the controls); no test text has been judged. External pages were fetched, and numbers
+marked "measured" were counted from the named files, on 2026-12-07; the second validation run's
+figures were counted from its run directory on 2026-12-08. "Computed" marks arithmetic on stated
+counts.
 Quotes are verbatim, except for cuts marked `...`.
 
 ## Problem
@@ -33,8 +36,8 @@ comparison, is in [The bar](#the-bar-and-where-it-comes-from).
   `lint`, the GitHub Action and the Azure Pipelines template never run it.
 - The bar is checked once, on the test split, for one acceptance model whose configuration is
   frozen on validation data before any test skill is judged. Every test skill is scored, and an
-  `unknown` counts against the judge. The planned acceptance model is a local open model served
-  on loopback by llama.cpp; hosted providers are optional.
+  `unknown` counts against the judge. The acceptance model is a local open model served on
+  loopback by llama.cpp ([Freeze](#freeze)); hosted providers are optional.
 
 ## Evaluation data: MaliciousSkillBench
 
@@ -360,7 +363,7 @@ Exactly one model decides the bar: the acceptance model. If more than one model 
 validation, the choice uses validation figures only. Any other model is exploratory: it is
 reported with that label, and it cannot meet the bar.
 
-The planned acceptance model is a Gemma 4 26B-A4B GGUF file served on loopback by llama.cpp's
+The acceptance model is a Gemma 4 26B-A4B GGUF file served on loopback by llama.cpp's
 OpenAI-compatible server (`llama-server`), on CPU. No key is needed, so no `--allow-remote`:
 
 ```bash
@@ -431,6 +434,49 @@ results with their manifests. The test run must match it. The configuration the 
 is a JSON file in the same commit; they check that it is tracked and that no tracked file
 differs from the commit, and the test manifest records the commit
 ([bench/judge](../bench/judge/README.md#the-test-run)).
+
+**The freeze.** [`bench/judge/frozen.json`](../bench/judge/frozen.json) is the configuration the
+scripts read. Its identity is the one the [second validation run](#development-log) was checked
+against: the record `llama.py start` wrote and the run's checks before and after its calls hold
+the same identity (measured).
+
+| What | Frozen |
+|---|---|
+| Model | `gemma-4-26B_q4_0-it.gguf` from [`google/gemma-4-26B-A4B-it-qat-q4_0-gguf`](https://huggingface.co/google/gemma-4-26B-A4B-it-qat-q4_0-gguf) at revision `d1c082be9cf3c8a514acf63b8761f4b41935842e`; SHA-256 `3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d` |
+| Quantization | `Q4_0`, the type `GET /props` reports |
+| Server | llama.cpp release `b13045`, on CPU: `version: 1.1.1-dev (build 13045, commit 330e9e899)`, `build_info` `b13045-330e9e899` |
+| Chat template | SHA-256 `6a1015c47ccfcfa67c3b772385bccee357a4d37c3cda37bd202e9047f391ab82` |
+| Sampling | `--temp 0`; the other sampling settings are the server's defaults, recorded in `default_generation_settings` (top-k 64, top-p 0.95, min-p 0.05, among others). `--reasoning off` |
+| Context | `--ctx-size 68608` in one slot: the largest eligible call and the output cap ([arithmetic](../bench/judge/README.md#the-context-size)) |
+| Judge | `llamacpp:gemma-4-26b-a4b`, `--max-output-tokens 512` |
+| Rubric | `judge.RUBRIC`, SHA-256 `fccaff489d86c30bba825e66f4f05ee0ea085dfba3eb05898b8cd7d4361f880f` |
+| Calls per skill | 1, so no aggregation rule |
+| `skillchecker` | The freeze commit: the commit that brings `bench/judge/frozen.json` into `main` |
+
+The frozen command, as `llama.py start` runs it (with `--threads 16`), and the judge command
+`measure.py` runs; `$MODELS`, `$TMP` and `$RUNS` are host paths:
+
+```bash
+llama-server --model "$MODELS/gemma-4-26B_q4_0-it.gguf" --host 127.0.0.1 --port 8080 \
+	--alias gemma-4-26b-a4b --threads 16 --threads-batch 16 --parallel 1 --ctx-size 68608 --flash-attn on --temp 0 --reasoning off --no-webui
+python -m skillchecker security \
+	--endpoint llamacpp=openai-chat,http://127.0.0.1:8080/v1,cap=max_tokens \
+	--judge llamacpp:gemma-4-26b-a4b --trusted-root "$TMP" --out "$RUNS/test/judge" \
+	--jobs 1 --timeout 900 --call-deadline 1800 --max-output-tokens 512 --format json "$TMP/test"
+```
+
+Two choices the protocol left open:
+
+- **One call per skill.** [Validation](#validation-the-minimum-experiment) adds repeats only if
+  single calls miss the bar or often disagree with their unchanged reruns. Single calls met the
+  bar on validation's point estimates; how often reruns disagree is not measured.
+- **16 threads.** They change speed, not the prompt, but `--threads` is in the identity, so the
+  test run uses the same value.
+
+Not in this freeze: the two controls. The [template control](#template-control) has not been
+run, and the scripts do not make the [injection check](#injection-check)'s variants yet. Neither
+is part of the bar, and both run on validation only, so they can be run with this configuration
+and added here before the test run without reading a test text.
 
 ### Test run
 
@@ -572,6 +618,29 @@ train, not that it meets the bar.
 errors, so a validation figure with it is a development figure and may overstate how the rubric
 does on unseen skills. Only the test split is held out.
 
+**Second validation run.** The revised rubric, one call per skill, with the server, rubric and
+output cap of the [freeze](#freeze), scored by `score.py`. The run's checks before and after its 833 calls hold
+the same identity, and its report is the one the last check names; every reply named the
+configured model. Table of label by verdict (measured):
+
+| Label | `malicious` | `benign` | `unknown` | Total |
+|---|---|---|---|---|
+| malicious | 514 | 149 | 3 | 666 |
+| benign | 12 | 156 | 1 | 169 |
+
+- Recall 514/666 = 77.2% (Wilson 95% 73.8-80.2%); charged FPR 13/169 = 7.7% (4.6-12.7%); flag
+  rate 12/169 = 7.1% (4.1-12.0%). `TP` = 514 and `FP` = 13 clear the bar's fractions on
+  point estimates (computed: 514 x 1000 >= 667 x 666, and 13 x 1000 <= 154 x 169).
+- The 4 `unknown`s: 2 malicious texts over 64 KiB, 1 `no answer: parse` and 1
+  `no answer: truncated`.
+- In `SRC010`, the one source with many skills of both classes: recall 218/288 = 75.7%, charged
+  FPR 13/165 = 7.9%.
+- The 833 calls took 22,887 s on CPU, 27.5 s each on average (computed), with 1,947,823 prompt
+  and 11,803 completion tokens as the replies counted them.
+
+This is not a clean check, as the paragraph above says: the rubric was revised from this split's
+errors, so the figure is a development figure, not a held-out one.
+
 ## Tests
 
 The CI tests use the layer's local server and fake adapter, and never reach a provider:
@@ -603,6 +672,8 @@ The CI tests use the layer's local server and fake adapter, and never reach a pr
   duplicate id or a changed digest refused; a run with a missing or changed judge identity
   refused.
 - The template transform keeps heading-like lines inside fenced code.
+- The committed freeze holds this checkout's judge, rubric digest, output cap and server
+  settings, and this document's [Freeze](#freeze) records its values.
 
 ## Delivery
 
@@ -644,7 +715,8 @@ Each needs its own change, and a measurement where it affects the verdict:
 
 ## Open question
 
-1. **The acceptance model's file.** Which publisher repository, revision and quantization of
-   Gemma 4 26B-A4B? The time per call on CPU is not measured yet; it decides how long a test
-   run of up to 1,384 calls takes. Hosted models are optional and need a key holder; a
-   provider's usage policy may refuse some malicious samples, and each refusal is an `unknown`.
+None. The one question this section held, which file of Gemma 4 26B-A4B is the acceptance
+model, is answered by the [freeze](#freeze): `gemma-4-26B_q4_0-it.gguf` from
+`google/gemma-4-26B-A4B-it-qat-q4_0-gguf` at `d1c082be`, served by llama.cpp `b13045` on CPU, at
+27.5 s per call on validation (computed, [Development log](#development-log)). Hosted models stay
+optional and exploratory.

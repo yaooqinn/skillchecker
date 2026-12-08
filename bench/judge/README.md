@@ -67,14 +67,12 @@ python bench/judge/score.py --data "$DATA" --manifest "$TMP/validation.manifest.
 
 ## The test run
 
-The freeze is a JSON file committed in this checkout, for example `bench/judge/frozen.json`:
-
-```json
-{"judge": "llamacpp:gemma-4-26b-a4b", "identity": {...}, "rubric_sha256": "...",
- "max_output_tokens": 512, "calls_per_skill": 1, "aggregation": "none"}
-```
-
-`identity` is the one `llama.py start` printed. `msb.py split --split test --frozen FILE`,
+The freeze is [`frozen.json`](frozen.json): the judge, the server identity `llama.py start`
+printed for the second validation run, the rubric's SHA-256, the output cap, one call per skill
+and no aggregation. [docs/security-judge.md](../../docs/security-judge.md#freeze) records it with
+the figures it rests on. The freeze commit is the commit that brings `frozen.json` into `main`;
+run the test split in a clean checkout of that commit, with the server started as above.
+`msb.py split --split test --frozen FILE`,
 `measure.py` and `score.py` each check, before they read the split, that the file is tracked in
 this checkout and that no tracked file differs from `HEAD`; the test manifest records the file
 with that commit, and all three must run at it. The test run uses the frozen output cap and

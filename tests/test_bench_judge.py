@@ -579,6 +579,29 @@ def test_the_readme_gives_the_context_arithmetic_of_this_checkout():
     assert figure(r"`--ctx-size (\d+)`") == llama.CTX_SIZE
 
 
+def test_the_committed_freeze_is_what_this_checkout_runs_and_the_design_records():
+    # A rubric, output cap or server setting changed after the freeze would make every test
+    # run refuse at the identity check; this test says so before any run.
+    frozen = json.loads((BENCH / "frozen.json").read_text(encoding="utf-8"))
+    assert sorted(frozen) == sorted(msb.FROZEN_KEYS)
+    assert (frozen["calls_per_skill"], frozen["aggregation"]) == (1, "none")
+    assert frozen["judge"] == measure.JUDGE
+    assert frozen["rubric_sha256"] == judge.rubric_sha256()
+    assert frozen["max_output_tokens"] == measure.MAX_OUTPUT_TOKENS
+    identity = frozen["identity"]
+    settings = identity["settings"]
+    assert settings == llama.settings(int(settings[settings.index("--threads") + 1]))
+    assert identity["default_generation_settings"]["n_ctx"] == llama.CTX_SIZE
+    assert identity["total_slots"] == 1
+    design = (BENCH.parents[1] / "docs" / "security-judge.md").read_text(encoding="utf-8")
+    record = design[design.index("\n### Freeze\n"):design.index("\n### Test run\n")]
+    for value in (frozen["rubric_sha256"], identity["model_sha256"], identity["build_info"],
+                  identity["model_file"], identity["chat_template_sha256"],
+                  frozen["judge"], f"--max-output-tokens {frozen['max_output_tokens']}",
+                  " ".join(settings)):
+        assert value in record, value
+
+
 # -- a run and its score, end to end ---------------------------------------------------------
 
 
