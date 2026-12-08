@@ -109,6 +109,9 @@ class Context:
     root: Path
     above: tuple[str, ...]  # prefixes(root)
     size: int  # bytes in the file
+    # The validator of each `schema` check, by id() of the check: built once per lint run,
+    # while the rules that hold the checks are alive.
+    validators: dict[int, Draft202012Validator]
 
 
 # (line or None, detail), or (line, detail, fingerprint anchor) when the line text and the
@@ -401,8 +404,7 @@ def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
 def check_schema(check: dict, ctx: Context) -> Iterator[Hit]:
     if ctx.doc.error:
         return  # nothing to validate; the parse error is reported once per file
-    validator = Draft202012Validator(check["schema"], format_checker=FORMATS)
-    for _, line, detail in _schema_errors(validator, ctx.doc, frozenset()):
+    for _, line, detail in _schema_errors(ctx.validators[id(check)], ctx.doc, frozenset()):
         yield line, detail
 
 
@@ -476,6 +478,10 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
     validators = {(p.host, kind): (Draft202012Validator(kp.schema, format_checker=FORMATS),
                                    {r.id: r for r in kp.rules})
                   for p in selected for kind, kp in p.kinds.items() if kp.schema}
+    checks = {id(r.check): Draft202012Validator(r.check["schema"], format_checker=FORMATS)
+              for rules in [*(kp.rules for p in selected for kp in p.kinds.values()),
+                            *config.rules.values()]
+              for r in rules if r.check and r.check["type"] == "schema"}
     above = prefixes(root)
     files, problems = discover(root, lambda rel: kind_of(rel, above, config.kinds))
     findings = [Finding.make(NOT_CHECKED, rel, None, [], reason) for rel, reason in problems]
@@ -492,7 +498,7 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
         if isinstance(data, str):
             findings.append(Finding.make(NOT_CHECKED, rel, None, [], data))
             continue
-        docs = {parser: parse_bytes(data, parser) for *_, parser in owners}
+        docs = {parser: parse_bytes(data, parser) for parser in {owner[3] for owner in owners}}
         for doc, lost in _unchecked(docs, owners):
             findings.append(Finding.make(FRONTMATTER_UNCHECKED, rel, doc.error[1], doc.lines,
                                          f"{doc.error[0]} ({', '.join(lost)})"))
@@ -506,5 +512,6 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
                 allowed = config.allowed_keys.get(kind, frozenset())
                 for err, line, detail in _schema_errors(validator, doc, allowed):
                     findings.append(Finding.make(by_id[_x_rule(err)], rel, line, doc.lines, detail))
-            findings.extend(_run_checks(rules, Context(rel, doc, root, above, len(data)), reported))
+            findings.extend(_run_checks(rules, Context(rel, doc, root, above, len(data), checks),
+                                        reported))
     return sorted(findings, key=Finding.sort_key)

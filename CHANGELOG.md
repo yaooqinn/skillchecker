@@ -18,6 +18,9 @@ All notable changes to this project are listed here. The format follows
 
 ### Changed
 
+- `lint` parses each file's frontmatter once per YAML parser, not once per selected host that
+  reads it, and builds the validator of each `schema` check once per run, not once per file.
+  The findings do not change.
 - `eval trigger`'s accounting no longer lists the model names the replies returned (`models`,
   and the text line `returned models ...`). The server chooses that string, so it could carry
   any text, a skill's included, into a report meant for upload. The accounting now counts, as
