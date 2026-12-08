@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+from collections import Counter
 
 import pytest
 
@@ -122,6 +123,24 @@ def test_a_lint_root_inside_a_skills_folder_keeps_the_skills_location(tree):
     root = tree({".agents/skills/a/SKILL.md": skill("a")})
     for sub in (".agents/skills", ".agents/skills/a"):
         assert run(root / sub, ["spec", "codex", "copilot", "hermes"]) == [], sub
+
+
+def test_a_host_root_in_the_config_is_where_only_that_host_loads_skills_from(tree):
+    # A setup step copies .copilot/skills to ~/.copilot/skills, where Copilot CLI loads
+    # personal skills.
+    skills = {f".copilot/skills/s{i:02}/SKILL.md": skill(f"s{i:02}") for i in range(22)}
+    skills[".copilot/skills/group/s/SKILL.md"] = skill("s")  # not one level below the root
+    root = tree(skills)
+    before = run(root, ["copilot", "claude-code"])
+    assert Counter(f.id for f in before) == {"host.copilot.not-in-root": 23,
+                                             "host.claude-code.not-in-root": 23}
+    tree({".skillchecker.yaml": {"version": 1,
+                                 "host-roots": {"copilot": [".copilot/skills/*/SKILL.md"]}}})
+    after = run(root, ["copilot", "claude-code"])
+    assert Counter(f.id for f in after) == {"host.copilot.not-in-root": 1,
+                                            "host.claude-code.not-in-root": 23}
+    # A finding the declaration keeps is the same finding, so baselines still match it.
+    assert set(after) <= set(before)
 
 
 def test_location_matching_stops_at_the_nearest_directory_holding_git(tree):

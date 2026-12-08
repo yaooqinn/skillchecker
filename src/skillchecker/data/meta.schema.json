@@ -139,6 +139,7 @@
           {"type": "object", "required": ["globs"], "additionalProperties": false,
            "properties": {"globs": {"$ref": "#/$defs/kind-globs"}, "exclude": {"$ref": "#/$defs/globs"}}}]}},
         "allowed-keys": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}},
+        "host-roots": {"type": "object", "additionalProperties": {"$ref": "#/$defs/globs"}},
         "rules": {"type": "array", "items": {"$ref": "#/$defs/repo-rule"}},
         "rule-packs": {"type": "array", "items": {"$ref": "#/$defs/pack-name"}, "uniqueItems": true},
         "baseline": {"type": "string", "minLength": 1}
