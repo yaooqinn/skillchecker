@@ -611,6 +611,9 @@ def test_the_committed_freeze_is_what_this_checkout_runs_and_the_design_records(
         assert match, f"no {name} row in the design's Freeze section"
         return match.group(1)
 
+    def setting(name: str) -> str:
+        return identity["settings"][identity["settings"].index(name) + 1]
+
     canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     params = identity["default_generation_settings"]["params"]
     for name, values in (
@@ -619,7 +622,8 @@ def test_the_committed_freeze_is_what_this_checkout_runs_and_the_design_records(
             ("Quantization", [f"`{identity['model_ftype']}`"]),
             ("Server", [identity["llama_server_version"], identity["build_info"]]),
             ("Chat template", [identity["chat_template_sha256"]]),
-            ("Sampling", ["`--temp 0`", f"top-k {params['top_k']}",
+            ("Sampling", ["`--temp 0`", f"`--reasoning {setting('--reasoning')}`",
+                          f"top-k {params['top_k']}",
                           f"top-p {round(params['top_p'], 2)}",
                           f"min-p {round(params['min_p'], 2)}"]),
             ("Context", [f"`--ctx-size {llama.CTX_SIZE}`"]),
@@ -631,9 +635,10 @@ def test_the_committed_freeze_is_what_this_checkout_runs_and_the_design_records(
     block = re.search(r"^```bash\n(.*?)^```$", record, re.MULTILINE | re.DOTALL).group(1)
     server = ["llama-server", "--model", f'"$MODELS/{identity["model_file"]}"',
               "--host", llama.HOST, "--port", "8080", *identity["settings"]]
-    python, *run = measure.command(f"http://{llama.HOST}:8080", '"$TMP"', '"$RUNS/test/judge"',
-                                   '"$TMP/test"', frozen["max_output_tokens"], resume=False)
-    commands = [line.split() for line in block.replace("\\\n", " ").splitlines()]
+    _, *run = measure.command(f"http://{llama.HOST}:8080", '"$TMP"', '"$RUNS/test/judge"',
+                              '"$TMP/test"', frozen["max_output_tokens"], resume=False)
+    # The shell drops a backslash-newline pair: `8080\` then `--alias` is one word.
+    commands = [line.split() for line in block.replace("\\\n", "").splitlines()]
     assert commands == [server, ["python", *run]]
 
 
