@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$comment": "One schema for both formats VS Code reads: the VS Code format, and the Claude agent format in .claude/agents. A field both share is typed only where the Claude format table agrees, so skills, which it does not type, has no value check.",
   "propertyNames": {
     "enum": [
       "name",
@@ -23,11 +22,7 @@
       "target",
       "mcp-servers",
       "handoffs",
-      "hooks",
-      "disallowedTools",
-      "permissionMode",
-      "mcpServers",
-      "memory"
+      "hooks"
     ],
     "x-rule": "host.vscode.agent-unknown-key"
   },
@@ -89,7 +84,14 @@
       "type": "string",
       "x-rule": "host.vscode.agent-field-value"
     },
-    "skills": {},
+    "skills": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "x-rule": "host.vscode.agent-field-value"
+      },
+      "x-rule": "host.vscode.agent-field-value"
+    },
     "deferred-tool-loading": {
       "type": "boolean",
       "x-rule": "host.vscode.agent-field-value"

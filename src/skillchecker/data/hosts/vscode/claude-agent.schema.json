@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "The Claude agent format of files in .claude/agents, as the VS Code custom agent file reference lists it. Its table gives no type to skills, disallowedTools or mcpServers, so they have no value check. model, permissionMode and memory are strings; their values are not an enum, since the Claude harness also takes others.",
+  "required": [
+    "name",
+    "description"
+  ],
+  "x-rule": {
+    "required": "host.vscode.claude-agent-required-field"
+  },
+  "propertyNames": {
+    "enum": [
+      "name",
+      "description",
+      "tools",
+      "disallowedTools",
+      "model",
+      "permissionMode",
+      "skills",
+      "mcpServers",
+      "hooks",
+      "memory"
+    ],
+    "x-rule": "host.vscode.claude-agent-unknown-key"
+  },
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "\\S",
+      "x-rule": "host.vscode.claude-agent-field-value"
+    },
+    "description": {
+      "type": "string",
+      "pattern": "\\S",
+      "x-rule": "host.vscode.claude-agent-field-value"
+    },
+    "tools": {
+      "type": [
+        "string",
+        "array"
+      ],
+      "items": {
+        "type": "string",
+        "x-rule": "host.vscode.claude-agent-field-value"
+      },
+      "x-rule": "host.vscode.claude-agent-field-value"
+    },
+    "model": {
+      "type": "string",
+      "x-rule": "host.vscode.claude-agent-field-value"
+    },
+    "permissionMode": {
+      "type": "string",
+      "x-rule": "host.vscode.claude-agent-field-value"
+    },
+    "hooks": {
+      "type": "object",
+      "x-rule": "host.vscode.claude-agent-field-value"
+    },
+    "memory": {
+      "type": "string",
+      "x-rule": "host.vscode.claude-agent-field-value"
+    }
+  }
+}

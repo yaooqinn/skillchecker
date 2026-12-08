@@ -23,9 +23,11 @@ class Rule:
 
 @dataclass(frozen=True)
 class KindProfile:
+    kind: str  # the file kind it checks
     schema: dict | None
     rules: tuple[Rule, ...]
     skip_in_plugin: tuple[str, ...] = ()  # globs from a plugin root of files these rules skip
+    paths: tuple[str, ...] = ()  # globs, as in-root roots, of the files it checks; () is all
 
 
 @dataclass(frozen=True)
@@ -37,7 +39,7 @@ class KindGlobs:
 @dataclass(frozen=True)
 class HostProfile:
     host: str
-    kinds: dict[str, KindProfile]
+    kinds: dict[str, KindProfile]  # ordered: a file gets the first entry that checks it
     parser: str = "pyyaml"  # a key of frontmatter.PARSERS: the YAML parser the host uses
 
 
