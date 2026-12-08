@@ -6,13 +6,19 @@
     "yaml": {"enum": ["pyyaml", "strictyaml", "text"]},
     "coerce": {"enum": ["none", "str", "str-strip", "str-strip-quotes", "strip-nfkc"]},
     "globs": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1},
+    "kind-globs": {"type": "array", "minItems": 1, "items": {"oneOf": [
+      {"type": "string", "minLength": 1},
+      {"type": "object", "required": ["claude-plugin"], "properties": {"claude-plugin": {"const": "agents"}},
+       "additionalProperties": false,
+       "$comment": "The files a Claude Code plugin inside the lint root loads as subagents."}]}},
     "file-name": {"type": "string", "pattern": "^(?!\\.\\.?$)[^/\\\\]+$",
                   "$comment": "One path component: a file in the same directory, not a path."},
     "check": {
       "type": "object",
       "required": ["type"],
       "oneOf": [
-        {"properties": {"type": {"const": "frontmatter-parses"}}, "additionalProperties": false},
+        {"properties": {"type": {"const": "frontmatter-parses"}, "redact": {"type": "boolean"}},
+         "additionalProperties": false},
         {"properties": {"type": {"const": "in-root"}, "roots": {"$ref": "#/$defs/globs"},
                         "plugin-roots": {"$ref": "#/$defs/globs"}, "plugin-skills": {"type": "boolean"},
                         "extension-contributes": {"enum": ["chatSkills"]}},
@@ -129,9 +135,9 @@
         "hosts": {"type": "array", "items": {"type": "string"}, "minItems": 1},
         "host-dirs": {"type": "array", "items": {"type": "string"}},
         "kinds": {"type": "object", "minProperties": 1, "additionalProperties": {"oneOf": [
-          {"$ref": "#/$defs/globs"},
+          {"$ref": "#/$defs/kind-globs"},
           {"type": "object", "required": ["globs"], "additionalProperties": false,
-           "properties": {"globs": {"$ref": "#/$defs/globs"}, "exclude": {"$ref": "#/$defs/globs"}}}]}},
+           "properties": {"globs": {"$ref": "#/$defs/kind-globs"}, "exclude": {"$ref": "#/$defs/globs"}}}]}},
         "allowed-keys": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}},
         "rules": {"type": "array", "items": {"$ref": "#/$defs/repo-rule"}},
         "rule-packs": {"type": "array", "items": {"$ref": "#/$defs/pack-name"}, "uniqueItems": true},

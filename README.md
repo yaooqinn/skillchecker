@@ -208,7 +208,7 @@ script is tested on Linux and macOS with bash; it has not yet run on Azure Pipel
 | Host id | Checks against |
 |---|---|
 | `spec` | The [Agent Skills specification](https://agentskills.io/specification) at agentskills/agentskills@83021e2: required fields, field types and lengths, name format, name equal to the directory, known fields only, under 500 lines. Like the reference parser (strictyaml), it reads every YAML scalar as a string and rejects flow style, anchors, aliases, tags, sibling mappings indented differently and a BOM before the frontmatter. |
-| `claude-code` | The [Claude Code skills docs](https://code.claude.com/docs/en/skills): the `.claude/skills` root, plugin skills and the frontmatter reference. The [subagents docs](https://code.claude.com/docs/en/sub-agents): the `.claude/agents` root and its subfolders, the subagent files Claude Code skips (no name or description, a bad name, frontmatter that is not closed or does not parse), and the frontmatter fields and values; not subagents in a plugin. |
+| `claude-code` | The [Claude Code skills docs](https://code.claude.com/docs/en/skills): the `.claude/skills` root, plugin skills and the frontmatter reference. The [subagents docs](https://code.claude.com/docs/en/sub-agents): the `.claude/agents` root and its subfolders, the subagent files Claude Code skips (no name or description, a bad name, frontmatter that is not closed or does not parse), and the frontmatter fields and values. The [plugin components docs](https://code.claude.com/docs/en/plugins/components#agents): the subagents a plugin loads (its `agents/` folder, or the files its manifest's `agents` key lists), with the fields a plugin subagent ignores, unknown fields, a name over 256 characters or with `:`, and frontmatter that is not closed or does not parse. |
 | `copilot` | [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills) 1.0.121: skill roots, and custom agent roots and fields. |
 | `vscode` | GitHub Copilot in VS Code: the [Agent Skills reference](https://code.visualstudio.com/docs/agents/reference/agent-skills-reference) (skill roots and skills an extension lists in `chatSkills`, required non-empty string `name` and `description`, name format and length, name equal to the directory, description length) and the [custom agent file reference](https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference) (agent roots, field types and values, the `github` toolsets array and permissions map, `description` for `target: github-copilot` (info without a `target`), the deprecated `infer`, fields an explicit `target` does not accept; in `.claude/agents`, the Claude agent format: its required `name` and `description` and its own fields) and the [custom instructions reference](https://code.visualstudio.com/docs/agents/reference/custom-instructions-reference) (`*.instructions.md` locations and fields). |
 | `codex` | OpenAI Codex CLI 0.166.0, as recorded in the [NVIDIA SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator) v1.3.1 Codex profile: roots, BOM, repeated keys, description rules, ignored fields. For `AGENTS.md`, the Codex 0.174.0 source and the [AGENTS.md guide](https://learn.chatgpt.com/docs/agent-configuration/agents-md): the 32 KiB default size budget, empty files, and an `AGENTS.override.md` in the same folder. |
@@ -230,6 +230,7 @@ plain `*.md` agents. The defaults:
 | `agents-md` | `**/AGENTS.md` |
 | `skill-file` | `**/skills/*/**` (other files in a skill directory), but not a `*.instructions.md` under `.github/instructions` |
 | `instructions` | `**/*.instructions.md` (VS Code custom instructions files), but not under `.claude/rules` |
+| `plugin-agent` | `{claude-plugin: agents}`: any other file a Claude Code plugin loads as a subagent |
 
 A non-empty `kinds` map in the config replaces this list. `**/` matches any number of directories,
 `**` matches anything, and `*` matches within one path segment.
@@ -239,6 +240,15 @@ file has the kind when its path, from the root or from a directory above it, mat
 `docs: {globs: ["**/*.md"], exclude: ["vendor/**"]}` gives every Markdown file outside `vendor`
 the kind `docs`. Other glob lists, such as the `roots` of an `in-root` check, have no
 `exclude`.
+
+`{claude-plugin: agents}` in a kind's list is not a glob. It stands for the files that a Claude
+Code plugin inside the lint root loads as subagents. A plugin is a directory of the lint root that
+holds `.claude-plugin/plugin.json` as a regular file inside the root. Its manifest is read, up to
+1 MiB and once per run. The plugin's subagents are the paths its `agents` key lists, which must
+start with `./`. A path that resolves outside the plugin, a link included, is dropped. Without the
+key, they are every `*.md` under its `agents/` folder. A manifest that Claude Code does not install
+loads no subagent: one that is not a JSON object, has no string `name`, or has an `agents` value
+that is not a path or a list of such paths.
 
 A file is opened only if a selected host or repository rule applies to its kind. Only regular
 files inside the root are read, up to 1 MiB. Directory links inside the root are followed, as
@@ -332,7 +342,7 @@ Check types:
 | `field-true` | A `field` that is `true` or the string `true`, unless the YAML file `unless.file` next to the file holds `unless.equals` at `unless.path`. |
 | `frontmatter-present` | A file whose first line is not `---`. With `allow-bom: false`, also a UTF-8 BOM before the `---`. |
 | `frontmatter-closed` | Frontmatter with no closing `---`. |
-| `frontmatter-parses` | Frontmatter that is not a valid YAML mapping. |
+| `frontmatter-parses` | Frontmatter that is not a valid YAML mapping. With `redact: true`, the finding leaves out the parser's message, which can quote a field value. |
 | `duplicate-keys` | A frontmatter key that appears twice in one mapping. |
 | `links-exist` | Relative Markdown links in the body, outside fenced code and inline code, whose target does not exist. A target that is rooted on Linux, macOS or Windows (`/x`, `\x`, `c:x`), even once decoded, is skipped on every OS. |
 | `bom` | A file that starts with a UTF-8 byte order mark. |
@@ -562,9 +572,12 @@ without a reason is an error (`repo.baseline-reason`) and hides nothing.
   skipped only where creating a link needs a privilege the user lacks (no developer mode).
 - Codex budgets the combined size of every `AGENTS.md` from the project root to the working
   directory; `host.codex.agents-md-max-bytes` reports only a single file over the budget.
-- The `claude-code` host does not check subagents in a Claude Code plugin's `agents/` folder.
-  A plugin subagent loads without a name or with YAML that does not parse, and ignores some
-  fields; those rules are not modeled. A plain `*.md` there is not a file kind either.
+- A file that a Claude Code plugin loads as a subagent gets the plugin subagent rules only when
+  no other kind claims it, since a file has one kind (#32). So the `claude-code` host does not
+  apply them to a `*.agent.md` (an `agent`, which the subagent rules skip in a plugin), an
+  `AGENTS.md` (`agents-md`), a `SKILL.md` (`skill`), or a file under a `skills/<name>/` folder
+  (`skill-file`) that a plugin loads as a subagent. The other hosts and rule packs read those
+  files as before. Of the manifest schema, only `name` and `agents` are checked.
 - Each file has one kind, so `.claude/agents/AGENTS.md` gets the agent rules but not the Codex
   `AGENTS.md` rules.
 - The `vscode` host checks `.claude/agents` files against VS Code's Claude agent format table,

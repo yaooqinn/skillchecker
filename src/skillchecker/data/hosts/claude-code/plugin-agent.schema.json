@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "tools": {
+      "type": [
+        "string",
+        "array"
+      ],
+      "items": {
+        "type": "string",
+        "x-rule": "host.claude-code.plugin-agent-field-value"
+      },
+      "x-rule": "host.claude-code.plugin-agent-field-value"
+    },
+    "disallowedTools": {
+      "type": [
+        "string",
+        "array"
+      ],
+      "items": {
+        "type": "string",
+        "x-rule": "host.claude-code.plugin-agent-field-value"
+      },
+      "x-rule": "host.claude-code.plugin-agent-field-value"
+    },
+    "model": {
+      "type": "string",
+      "x-rule": "host.claude-code.plugin-agent-field-value"
+    },
+    "permissionMode": {
+      "not": {},
+      "x-rule": "host.claude-code.plugin-agent-ignored-key"
+    },
+    "autoCompactWindow": {
+      "type": "integer",
+      "minimum": 100000,
+      "x-rule": "host.claude-code.plugin-agent-field-value"
+    },
+    "mcpServers": {
+      "not": {},
+      "x-rule": "host.claude-code.plugin-agent-ignored-key"
+    },
+    "hooks": {
+      "not": {},
+      "x-rule": "host.claude-code.plugin-agent-ignored-key"
+    },
+    "memory": {
+      "enum": [
+        "user",
+        "project",
+        "local"
+      ],
+      "x-rule": "host.claude-code.plugin-agent-field-value"
+    },
+    "background": {
+      "type": "boolean",
+      "x-rule": "host.claude-code.plugin-agent-field-value"
+    },
+    "omitClaudeMd": {
+      "type": "boolean",
+      "x-rule": "host.claude-code.plugin-agent-field-value"
+    },
+    "effort": {
+      "enum": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "x-rule": "host.claude-code.plugin-agent-field-value"
+    },
+    "isolation": {
+      "enum": [
+        "worktree"
+      ],
+      "x-rule": "host.claude-code.plugin-agent-field-value"
+    },
+    "color": {
+      "enum": [
+        "red",
+        "blue",
+        "green",
+        "yellow",
+        "purple",
+        "orange",
+        "pink",
+        "cyan"
+      ],
+      "x-rule": "host.claude-code.plugin-agent-field-value"
+    },
+    "initialPrompt": {
+      "not": {},
+      "x-rule": "host.claude-code.plugin-agent-ignored-key"
+    },
+    "experimental": {
+      "type": "object",
+      "properties": {
+        "cacheTtl": {
+          "enum": [
+            "5m",
+            "1h"
+          ],
+          "x-rule": "host.claude-code.plugin-agent-field-value"
+        }
+      },
+      "x-rule": "host.claude-code.plugin-agent-field-value",
+      "propertyNames": {
+        "enum": [
+          "cacheTtl"
+        ],
+        "x-rule": "host.claude-code.plugin-agent-unknown-key"
+      }
+    }
+  },
+  "propertyNames": {
+    "enum": [
+      "name",
+      "description",
+      "tools",
+      "disallowedTools",
+      "model",
+      "permissionMode",
+      "maxTurns",
+      "autoCompactWindow",
+      "skills",
+      "mcpServers",
+      "hooks",
+      "memory",
+      "background",
+      "omitClaudeMd",
+      "effort",
+      "isolation",
+      "color",
+      "initialPrompt",
+      "experimental"
+    ],
+    "x-rule": "host.claude-code.plugin-agent-unknown-key"
+  }
+}

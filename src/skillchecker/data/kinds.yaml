@@ -14,3 +14,6 @@ skill-file: {globs: ["**/skills/*/**"], exclude: ["**/.github/instructions/**/*.
 # VS Code does not read as instructions, so skill-file comes first. VS Code reads every .md file
 # under .claude/rules in the Claude rules format instead, whatever its name.
 instructions: {globs: ["**/*.instructions.md"], exclude: ["**/.claude/rules/**"]}
+# {claude-plugin: agents} is not a glob: it stands for the files a Claude Code plugin inside the
+# lint root loads as subagents. Last, so a file that another kind claims keeps that kind (#32).
+plugin-agent: [{claude-plugin: agents}]
