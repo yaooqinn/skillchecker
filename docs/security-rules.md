@@ -94,8 +94,8 @@ reason.
 A host profile selected with `--hosts spec,claude-code,security` does not fit:
 
 - `--hosts` selects the agents that load the files. Each selected profile is an owner with
-  its own YAML parser (`yaml:` in `profile.yaml`), and its findings carry its name as the
-  host. `security` is not an agent and has no parser of its own.
+  its own YAML parser (`yaml:` in `profile.yaml` or in one of its kinds), and its findings
+  carry its name as the host. `security` is not an agent and has no parser of its own.
 - `config.load_profile` requires the id prefix `spec.` for `spec` and `host.<host>.` for any
   other profile; a `security.` prefix would be a special case.
 - An owner whose rules need the parsed frontmatter, and that has no rule reporting the parse

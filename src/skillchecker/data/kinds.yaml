@@ -7,4 +7,10 @@ skill: ["**/SKILL.md"]
 # Claude Code reads every .md under .claude/agents, whatever its name or folder.
 agent: ["**/*.agent.md", "**/.github/agents/**/*.md", "**/.claude/agents/**/*.md"]
 agents-md: ["**/AGENTS.md"]
-skill-file: ["**/skills/*/**"]
+# VS Code reads the instructions files in .github/instructions and its subfolders, a
+# skills/<name>/ subfolder too.
+skill-file: {globs: ["**/skills/*/**"], exclude: ["**/.github/instructions/**/*.instructions.md"]}
+# VS Code custom instructions files. One in a skill directory is a file of that skill, which
+# VS Code does not read as instructions, so skill-file comes first. VS Code reads every .md file
+# under .claude/rules in the Claude rules format instead, whatever its name.
+instructions: {globs: ["**/*.instructions.md"], exclude: ["**/.claude/rules/**"]}

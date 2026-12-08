@@ -1,3 +1,5 @@
+import time
+
 import pytest
 import strictyaml
 
@@ -326,3 +328,19 @@ def test_strictyaml_needs_a_key_in_yaml_1_1():
     with pytest.raises(strictyaml.YAMLError, match="block mapping"):
         strictyaml.load(block)
     assert strict_parse(block).error == ("expected <block end>, but found ':'", 4)
+
+
+def test_key_lines_are_found_in_time_linear_in_the_frontmatter():
+    def cpu_seconds(size: int) -> float:
+        text = "---\nm:\n" + "".join(f"  k{i:06d}: {'v' * 80}\n" for i in range(size)) + "---\n"
+        best = float("inf")
+        for _ in range(3):
+            start = time.process_time()
+            doc = parse(text)
+            best = min(best, time.process_time() - start)
+        assert doc.key_lines[("m", f"k{size - 1:06d}")] == size + 2
+        return best
+    # Eight times the keys: about eight times the time when each key's line is found in
+    # constant time, over 20 times when each search counts the lines before the key.
+    ratio = cpu_seconds(8000) / cpu_seconds(1000)
+    assert ratio < 13, ratio

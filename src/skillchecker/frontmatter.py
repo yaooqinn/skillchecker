@@ -268,17 +268,24 @@ class TaggedScalar:
 
 _StrictYAMLLoader.add_constructor(_MERGE, lambda loader, node: TaggedScalar(node.value))
 
-# A host profile's `yaml`: the parser whose behaviour its rules follow.
-PARSERS = {"pyyaml": _PyYAMLLoader, "strictyaml": _StrictYAMLLoader}
+
+class _TextScalarLoader(_Bounded, yaml.BaseLoader):
+    """Every scalar its text, tags ignored, as VS Code's YAML parser keeps the text of a scalar
+    (https://github.com/microsoft/vscode/blob/a0a27bd31de88356f7d2987455c630a646d66462/src/vs/base/common/yaml.ts#L123-L125)."""
+
+
+# A host profile's or kind's `yaml`: the parser whose behaviour its rules follow.
+PARSERS = {"pyyaml": _PyYAMLLoader, "strictyaml": _StrictYAMLLoader, "text": _TextScalarLoader}
 
 
 def _load(block: str, parser: str) -> tuple[object, dict[KeyPath, int], list[tuple[KeyPath, int]]]:
     """(value, key lines, repeated keys). Repeats come from the nodes as written, lines from
     the nodes as built, where each '<<' merge key is replaced with the pairs PyYAML keeps."""
     loader = PARSERS[parser](block)
+    line_in_block = line_numbers(block)  # counting from the start for each mark is quadratic
 
     def line_of(mark: yaml.Mark) -> int:
-        return _file_line(block, mark.index)
+        return line_in_block(mark.index) + 1  # the block starts on file line 2
 
     def key_of(key: yaml.Node) -> Hashable:
         return _built_key(loader, key)

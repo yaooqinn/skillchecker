@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "The instructions file fields of the VS Code custom instructions reference, plus excludeAgent, which the reference names as a field of files shared with other Copilot features.",
+  "propertyNames": {
+    "enum": [
+      "name",
+      "description",
+      "applyTo",
+      "excludeAgent"
+    ],
+    "x-rule": "host.vscode.instructions-unknown-key"
+  },
+  "properties": {
+    "name": {
+      "type": "string",
+      "x-rule": "host.vscode.instructions-field-value"
+    },
+    "description": {
+      "type": "string",
+      "x-rule": "host.vscode.instructions-field-value"
+    },
+    "applyTo": {
+      "type": "string",
+      "x-rule": "host.vscode.instructions-field-value"
+    }
+  }
+}

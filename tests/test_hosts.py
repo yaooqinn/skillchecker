@@ -748,6 +748,90 @@ def test_vscode_limits_each_agent_format_to_its_own_keys(tree):
                       for line in (4, 5, 6, 7)])
 
 
+def test_vscode_loads_instructions_from_the_github_instructions_folder_and_its_subfolders(tree):
+    # Each file in the default location has a wrong field type, so a file the kind skips
+    # loses its finding.
+    bad = vsc_agent("applyTo: [x]")
+    root = tree({".github/instructions/a.instructions.md": bad,
+                 ".github/instructions/python/b.instructions.md": bad,
+                 "pkg/.github/instructions/c.instructions.md": bad,
+                 "misc/d.instructions.md": "Reuse the test fixtures.\n"})
+    got = [(f.id, f.path, f.line, f.severity.value) for f in run(root, ["vscode"])]
+    assert got == [
+        ("host.vscode.instructions-field-value", ".github/instructions/a.instructions.md", 2, "warning"),
+        ("host.vscode.instructions-field-value", ".github/instructions/python/b.instructions.md", 2,
+         "warning"),
+        ("host.vscode.instructions-not-in-root", "misc/d.instructions.md", None, "warning"),
+        ("host.vscode.instructions-field-value", "pkg/.github/instructions/c.instructions.md", 2,
+         "warning")]
+
+
+def test_vscode_instructions_location_finding_names_the_ways_to_add_a_location(tree):
+    root = tree({"misc/d.instructions.md": "Reuse the test fixtures.\n"})
+    [finding] = run(root, ["vscode"])
+    assert "default workspace" in finding.message and "~/.copilot/instructions" in finding.message
+    assert "chat.instructionsFilesLocations" in finding.message
+    assert "chatInstructions" in finding.message and "plugin" in finding.message
+
+
+def test_vscode_accepts_every_documented_instructions_field_and_no_header(tree):
+    root = tree({".github/instructions/a.instructions.md": vsc_agent(
+        "name: 'Python tests'", "description: 'Use when creating or updating Python tests.'",
+        "applyTo: '**/*.ts, **/*.tsx'", "excludeAgent: code-review"),
+                 ".github/instructions/b.instructions.md": "Reuse the test fixtures.\n"})
+    assert run(root, ["vscode"]) == []
+
+
+def test_vscode_reads_every_instructions_scalar_as_its_text(tree):
+    # VS Code's YAML parser keeps a scalar's text, so none of these is another type.
+    root = tree({".github/instructions/a.instructions.md": vsc_agent(
+        "name: on", "description: 2026-12-08", "applyTo: 5")})
+    assert run(root, ["vscode"]) == []
+
+
+def test_vscode_does_not_quote_an_instructions_value_a_yaml_tag_cannot_build(tree):
+    root = tree({".github/instructions/a.instructions.md": vsc_agent("name: !!int SECRET-VALUE")})
+    assert run(root, ["vscode"]) == []
+
+
+def test_vscode_warns_on_a_documented_instructions_field_of_the_wrong_type(tree):
+    root = tree({".github/instructions/a.instructions.md": vsc_agent(
+        "name: [Python tests]", "description: {text: Python tests}",
+        "applyTo: ['**/*.ts', '**/*.tsx']")})
+    got = sorted((f.id, f.line, f.severity.value) for f in run(root, ["vscode"]))
+    assert got == [("host.vscode.instructions-field-value", line, "warning") for line in (2, 3, 4)]
+
+
+def test_vscode_reports_an_instructions_key_outside_the_field_table_as_info(tree):
+    root = tree({".github/instructions/a.instructions.md": vsc_agent("applyto: '**'")})
+    got = [(f.id, f.line, f.severity.value) for f in run(root, ["vscode"])]
+    assert got == [("host.vscode.instructions-unknown-key", 2, "info")]
+
+
+def test_vscode_reads_an_instructions_file_in_a_skill_folder_as_a_file_of_the_skill(tree):
+    rule = {"id": "repo.skill-file", "kinds": ["skill-file"], "severity": "info",
+            "message": "skill file", "source": "test",
+            "check": {"type": "text-absent", "pattern": "applyTo"}}
+    root = tree({".github/skills/a/SKILL.md": skill("a"),
+                 ".github/skills/a/python.instructions.md": vsc_agent("applyTo: [x]"),
+                 ".skillchecker.yaml": {"version": 1, "rules": [rule]}})
+    assert found(run(root, ["vscode"])) == [
+        ("repo.skill-file", ".github/skills/a/python.instructions.md", 2)]
+
+
+def test_vscode_reads_a_skills_folder_inside_the_instructions_folder_as_instructions(tree):
+    root = tree({".github/instructions/skills/a/nested.instructions.md": vsc_agent("applyTo: [x]")})
+    assert found(run(root, ["vscode"])) == [
+        ("host.vscode.instructions-field-value", ".github/instructions/skills/a/nested.instructions.md", 2)]
+
+
+def test_vscode_does_not_read_claude_rules_as_instructions_files(tree):
+    # VS Code reads every .md under .claude/rules in the Claude rules format, which has paths.
+    root = tree({".claude/rules/policy.instructions.md": vsc_agent("paths: ['src/**']"),
+                 "pkg/.claude/rules/python/style.instructions.md": vsc_agent("paths: ['src/**']")})
+    assert run(root, ["vscode"]) == []
+
+
 # --- hermes: the write validator and the advisory linter -------------------------------------
 
 def test_hermes_rejects_on_write_a_description_over_60_and_an_empty_body(tree):

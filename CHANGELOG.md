@@ -20,6 +20,13 @@ All notable changes to this project are listed here. The format follows
   `unknown`. An endpoint whose host is not loopback needs `--allow-remote`. It exits `0`
   whatever the verdicts are; `lint`, the Action and the Azure template never run it. The judge
   is not measured yet. Design: `docs/security-judge.md`.
+- An `instructions` file kind, `**/*.instructions.md` outside `.claude/rules`, and `vscode`
+  host rules for it from the VS Code custom instructions reference: a warning outside
+  `.github/instructions` and its subfolders, a warning when `name`, `description` or `applyTo`
+  is not a scalar, and info for a key other than those and `excludeAgent` (#43). A
+  `*.instructions.md` under `.github/instructions` is no longer a `skill-file`.
+- A profile kind can name its own `yaml` parser. The new `text` parser keeps every scalar's
+  text, as VS Code's parser does; the `vscode` host reads instructions files with it.
 
 ### Changed
 
@@ -44,6 +51,9 @@ All notable changes to this project are listed here. The format follows
 - A baseline finds its line breaks once, and the line of only the entries it reports; it
   counted the line breaks before every entry, so the time grew with the square of the
   entries. The findings do not change.
+- Frontmatter finds the line of each key after one pass over its line breaks; it counted the
+  line breaks before every key, so the time grew with the square of the keys. The findings do
+  not change.
 
 ### Fixed
 

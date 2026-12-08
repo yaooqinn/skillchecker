@@ -722,7 +722,7 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
         entries = [(p, name) for p in selected
                    if (name := _entry(p, kind, rel, above)) is not None]
         owners: list[Owner] = [(p.host, p.kinds[name].rules, validators.get((p.host, name)),
-                                p.parser) for p, name in entries
+                                p.kinds[name].parser or p.parser) for p, name in entries
                                if not _in_plugin(p.kinds[name].skip_in_plugin, rel, root)]
         if config.rules.get(kind):
             owners.append(("repo", config.rules[kind], None, "pyyaml"))
