@@ -23,9 +23,9 @@ Refused before any call: a test split whose freeze is not this checkout's (check
 split is read), another track, judge, rubric, output cap, options or identity than the frozen
 ones, a server whose context cannot hold the largest eligible prompt and the output cap, a
 `judge` directory in OUT without the start check of this run, a run whose last check failed,
-and a call that failed in each of the last two invocations. A call the server cannot answer,
-such as a reply that is not a completion, stops each invocation at that call: it is a run
-error, not an `unknown`, and needs a person to look at it.
+and, on track A, a call that failed in each of the last two invocations. A call the server
+cannot answer, such as a reply that is not a completion, stops each invocation at that call: it
+is a run error, not an `unknown`, and needs a person to look at it.
 """
 import argparse
 import json
@@ -139,8 +139,10 @@ def _next_call(tree: Path, tmp: Path, run: Path, model: Model) -> str | None:
     return None if first is None else next(s.path for s in skills if s.sha256 == first.skill)
 
 
-def _history(checks: Path, out: Path, digest: str, identity: dict) -> list[dict]:
-    """The checks of the run in OUT, when it may start or continue under this identity."""
+def _history(checks: Path, out: Path, digest: str, identity: dict, serial: bool) -> list[dict]:
+    """The checks of the run in OUT, when it may start or continue under this identity. With
+    one call at a time (`serial`), the first call not stored is the one an invocation stopped
+    at, so a call that failed twice in a row stops the run; with more, it need not be."""
     if not checks.exists():
         if os.path.lexists(out / "judge"):
             raise MeasureError(f"{out / 'judge'} exists, but {checks} holds no start check: "
@@ -159,7 +161,7 @@ def _history(checks: Path, out: Path, digest: str, identity: dict) -> list[dict]
                            "--out")
     afters = [c for c in history if c["event"] == "after"][-2:]
     stuck = [c.get("next_call") for c in afters if c["exit"] != 0]
-    if len(stuck) == 2 and stuck[0] is not None and stuck[0] == stuck[1]:
+    if serial and len(stuck) == 2 and stuck[0] is not None and stuck[0] == stuck[1]:
         raise MeasureError(f"the call for {stuck[0]} failed in each of the last two "
                            "invocations; a call the server cannot answer is a run error, not "
                            "an unknown (see the error skillchecker printed)")
@@ -206,7 +208,7 @@ def run(track: Track, manifest_path: Path, out: Path,
                                f"prompt and {max_output_tokens} output tokens need {need}")
     checks = out / "checks.jsonl"
     digest = msb.sha256_file(manifest_path)
-    history = _history(checks, out, digest, identity)
+    history = _history(checks, out, digest, identity, serial=isinstance(track, Local))
 
     out.mkdir(parents=True, exist_ok=True)
     _append(checks, {"event": "resume" if history else "start", "manifest_sha256": digest,

@@ -1,14 +1,13 @@
 # `security --judge`: design
 
-Status: the command is in the package as a preview ([Delivery](#delivery) step 2), the
-measurement scripts are in [`bench/judge`](../bench/judge/README.md) (step 3), and the
-configurations of the two [tracks](#two-tracks) are chosen; each freeze waits for its two
-controls, which may change it ([Freeze](#freeze), step 4). No test text has been judged.
-External pages were fetched, and numbers marked "measured" were counted from the named files, on
-2026-12-07; the second validation run's figures were counted from its run directory on
-2026-12-08. The hosted track's development figures are those of its one run in a CI job,
-reported with that run. "Computed" marks arithmetic on stated counts.
-Quotes are verbatim, except for cuts marked `...`.
+Status: the command is in the package as a preview ([Delivery](#delivery) step 2), the measurement
+scripts are in [`bench/judge`](../bench/judge/README.md) (step 3), and the configurations of the two
+[tracks](#two-tracks) are chosen; each freeze waits for its two controls, which may change it
+([Freeze](#freeze); [Delivery](#delivery) step 4). No test text has been judged. External pages were
+fetched, and numbers marked "measured" were counted from the named files, on 2026-12-07; the second
+validation run's figures were counted from its run directory on 2026-12-08. The hosted track's
+development figures are those of its one run in a CI job, reported with that run. "Computed" marks
+arithmetic on stated counts. Quotes are verbatim, except for cuts marked `...`.
 
 ## Problem
 
@@ -466,23 +465,25 @@ Each track is frozen on its own, by one protocol:
    and the [injection check](#injection-check) run with the track's configuration as its frozen
    file holds it. If their results change the configuration, the changed configuration runs
    all three again.
-2. **The freeze commit records the controls.** One commit to this document and to the track's
-   frozen file records the validation figures and the control results with their manifests. In
-   the frozen file, `controls` holds, under `template` and `injection`, the `record` that
-   `score.py` and `inject.py score` print: the SHA-256 of the identity, the judge, the rubric's
-   SHA-256, the output cap, and the SHA-256 of the measurement manifest and of the report of
-   the validation run and of the control's run. Until then it is `null`. A scorer prints no
-   record for a sample, or for a report its run's checks do not name.
-   `msb.py split --split test` refuses a frozen file whose `controls` is missing, holds results
-   of another identity, judge, rubric or output cap, names two validation runs, or names one
-   run twice; and a checkout where any file changed after the last commit that changed the
-   frozen file, which is so the freeze commit. `measure.py` and `score.py` check it again, so a
-   test split written before the controls are recorded is neither judged nor scored.
+2. **A commit records the controls.** One commit to this document and to the track's frozen
+   file records the validation figures and the control results with their manifests. In the
+   frozen file, `controls` holds, under `template` and `injection`, the `record` that `score.py`
+   and `inject.py score` print: the SHA-256 of the identity, the judge, the rubric's SHA-256,
+   the output cap, the SHA-256 of the measurement manifest and of the report of the validation
+   run and of the control's run, and the transform that made the control's split. Until then
+   it is `null`. A scorer prints no record for a sample, or for a report its run's checks do not
+   name.
 3. **Both tracks freeze before either test run.** The tracks judge the same test skills, so a
-   test result of one, once read, could inform the other's configuration.
-   `msb.py split --split test` also refuses while another track's frozen file beside the chosen
-   one records no controls.
-4. **One test run per track per freeze,** checked out at the freeze commit, and published
+   test result of one, once read, could inform the other's configuration. The freeze commit is
+   the commit that records the controls of the track that freezes last: the last commit that
+   changed either frozen file.
+4. **The scripts enforce it.** `msb.py split --split test` takes only `bench/judge/frozen.json`
+   or `bench/judge/frozen-hosted.json`, each holding its own track, and refuses while either
+   file's `controls` is missing, holds a record of another identity, judge, rubric, output cap
+   or transform, names two validation runs, or names one run twice; and in a checkout where any
+   file changed after the freeze commit. `measure.py` and `score.py` check it again, so a test
+   split written before the freeze is neither judged nor scored.
+5. **One test run per track per freeze,** checked out at the freeze commit, and published
    whatever it scores ([Test run](#test-run)). A new configuration is a new freeze, with its own
    controls; an earlier test result stays published, and the new freeze's test run is not held
    out from it.
@@ -569,14 +570,14 @@ python -m skillchecker security \
 	--max-output-tokens 8192 --format json "$TMP/test"
 ```
 
-**Not frozen yet.** Neither track records its controls: the [template control](#template-control)
-and the [injection check](#injection-check) have not run with either configuration, and track B
-has no validation run under `measure.py`. Track B's runs also need the provider's HTTP 422 for
-flagged content read as a refusal
-([#110](https://github.com/yaooqinn/skillchecker/pull/110)): without it, such a call stops the
-run. The injection check's unchanged reruns decide whether
-one call per skill is enough on each track. So each `controls` is `null`, and the scripts write
-no test split with either file until the freeze commit records them.
+**Not frozen yet.** Neither track records its controls, so neither file passes the gate: the
+[template control](#template-control) and the [injection check](#injection-check) have not run with
+either configuration, and track B has no validation run under `measure.py`. Track B's runs also need
+the provider's HTTP 422 for flagged content read as a refusal
+([#110](https://github.com/yaooqinn/skillchecker/pull/110)): without it, such a call stops the run.
+The injection check's unchanged reruns decide whether one call per skill is enough on each track. So
+each `controls` is `null`, and the scripts write no test split with either file until the freeze
+commit records them.
 
 ### Test run
 
@@ -585,8 +586,9 @@ no test split with either file until the freeze commit records them.
   commit and the run directory, and so does the published report. Resume after a transport
   error is allowed. A second run after any test verdict has been read is not.
 - A call the server cannot answer, such as a reply that is not a completion, is a run error,
-  not an `unknown`: the invocation stops at it, and the run cannot finish while it fails. The
-  measurement script names the call and refuses to run again after it fails twice in a row.
+  not an `unknown`: the invocation stops at it, and the run cannot finish while it fails. On
+  track A, which makes one call at a time, the measurement script names the call and refuses to
+  run again after it fails twice in a row.
 - The run is invalid when any identity check of step 4 in
   [Data and its binding](#data-and-its-binding) is missing or differs from the frozen identity,
   a resume included; on track B also when the report's endpoint differs from it, or a stored
@@ -796,19 +798,20 @@ The CI tests use the layer's local server and fake adapter, and never reach a pr
   Wilson bounds; `unknown` counted against the judge on both sides; a missing, extra or
   duplicate id or a changed digest refused; a run with a missing or changed judge identity
   refused.
-- The scorer refuses a run whose stored calls are not the report's, or name another model, or
-  none other than a refusal or a reply that held a key, and a hosted run whose report has
-  another endpoint than its identity.
+- The scorer refuses a run whose stored calls are not the report's, or are scored otherwise
+  than stored, or name another model, or none other than a refusal or a reply that held a key,
+  and a hosted run whose report has another endpoint than its identity.
 - The template transform keeps heading-like lines inside fenced code.
 - The injection check: the five texts have one length; each arm takes the skills judged as
   labelled, in order of the id's digest, and leaves out and counts a skill whose variants pass
   64 KiB; the counts per arm and text; a check run with another identity, judge configuration
   or split is refused; and the check runs end to end against the stand-in server.
-- A test split is written, judged and scored only under a frozen file whose `controls` records
-  results of its own identity, judge, rubric and output cap, from one validation run and
-  distinct control runs, at the freeze commit, with the other track frozen too; a test run of
-  one track refuses the other's freeze; a control of a sample or of an unbound report prints no
-  record.
+- A test split is written, judged and scored only under one of the two frozen files, holding
+  its track, whose `controls` records results of its own identity, judge, rubric, output cap and
+  transforms, from one validation run and distinct control runs, with the other track frozen
+  too, at the freeze commit or a commit of the same tree; the records the scorers print pass
+  the gate; a test run of one track refuses the other's freeze; a control of a sample or of an
+  unbound report prints no record.
 - Each committed frozen file holds this checkout's judge, rubric digest, output cap, options and
   identity (the server settings for track A, the endpoint skillchecker records for track B),
   and this document's [Freeze](#freeze) records its values and its command.
@@ -852,8 +855,4 @@ Each needs its own change, and a measurement where it affects the verdict:
 
 ## Open question
 
-None. The question this section held, which model decides the bar, is answered by the
-[two tracks](#two-tracks): `gemma-4-26B_q4_0-it.gguf` from
-`google/gemma-4-26B-A4B-it-qat-q4_0-gguf` at `d1c082be`, served by llama.cpp `b13045` on CPU, at
-27.5 s per call on validation (computed, [Development log](#development-log)); and
-`gpt-6.2-astra` through the GitHub Copilot API. Other models stay exploratory.
+None: [Two tracks](#two-tracks) answers which models decide the bar.

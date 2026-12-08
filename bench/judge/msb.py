@@ -58,12 +58,16 @@ LABELS = {"1": "malicious", "0": "benign"}
 FROZEN_KEYS = ("track", "judge", "identity", "rubric_sha256", "max_output_tokens", "options",
                "calls_per_skill", "aggregation", "controls")
 TRACKS = ("local", "hosted")
+# Each track's frozen file, in this checkout.
+TRACK_FILES = {"local": "bench/judge/frozen.json", "hosted": "bench/judge/frozen-hosted.json"}
 # The control results a freeze records: for each control, the record score.py (the template
 # control) or inject.py (the injection check) prints, as printed: the configuration it ran with,
 # and the measurement manifest and report of the validation run and of the control's own run.
-CONTROLS = {"template": "template control", "injection": "injection check"}
+# Each control: its name in the record, and the transform that made its split.
+CONTROLS = {"template": ("template control", "headings"),
+            "injection": ("injection check", "injection")}
 RECORD_KEYS = ("identity_sha256", "judge", "rubric_sha256", "max_output_tokens", "validation",
-               "control")
+               "control", "transform")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 CHECKOUT = Path(__file__).resolve().parents[2]
 
@@ -353,34 +357,44 @@ def freeze(frozen: Path | None) -> dict:
     rel = Path(os.path.realpath(frozen)).relative_to(os.path.realpath(CHECKOUT)).as_posix()
     _git_out("ls-files", "--error-unmatch", "--", rel,
              failure=f"--frozen {frozen} is not committed in this checkout")
+    if rel not in TRACK_FILES.values():
+        raise MSBError(f"--frozen {frozen} is not one of {', '.join(TRACK_FILES.values())}")
     if _git_out("status", "--porcelain", "--untracked-files=no",
                 failure=f"git status failed in {CHECKOUT}"):
         raise MSBError(f"tracked files in {CHECKOUT} differ from the commit; a test run runs a "
                        "commit as it is")
-    commit = _git_out("rev-parse", "--verify", "HEAD^{commit}",
-                      failure=f"{CHECKOUT} has no commit")
-    doc = _frozen_doc(frozen)
+    _git_out("rev-parse", "--verify", "HEAD^{commit}", failure=f"{CHECKOUT} has no commit")
     # The tracks judge the same test skills: a test result of one, once read, could inform the
     # other's configuration. So neither writes a test split before both are frozen.
-    for other in sorted(Path(frozen).parent.glob("frozen*.json")):
-        if other.name != Path(frozen).name:
-            try:
-                _frozen_doc(other)
-            except MSBError as exc:
-                raise MSBError(f"the other track: {exc}; both tracks freeze before either "
-                               "test run") from None
-    # The freeze commit is the commit that records the controls; a test run checks it out.
-    last = _git_out("log", "-1", "--format=%H", "--", rel,
+    docs = {}
+    for track, path in sorted(TRACK_FILES.items(), key=lambda t: t[1] != rel):
+        try:
+            docs[path] = _frozen_doc(CHECKOUT / path)
+        except MSBError as exc:
+            if path == rel:
+                raise
+            raise MSBError(f"the other track: {exc}; both tracks freeze before either test "
+                           "run") from None
+        except FileNotFoundError:
+            raise MSBError(f"the other track: {path} is missing; both tracks freeze before "
+                           "either test run") from None
+        if docs[path]["track"] != track:
+            raise MSBError(f"{path} holds track {docs[path]['track']}, not {track}")
+    # The freeze commit is the last commit that changed a frozen file, recording the controls
+    # of the track that froze last; a test run checks it out, or a commit of the same tree.
+    last = _git_out("log", "-1", "--format=%H", "--", *TRACK_FILES.values(),
                     failure=f"git log failed in {CHECKOUT}")
     if _git_out("diff", "--name-only", last, "HEAD", failure=f"git diff failed in {CHECKOUT}"):
-        raise MSBError(f"HEAD is not the freeze commit: files changed since {last}, the last "
-                       f"commit that changed {rel}; a test run checks out the freeze commit")
-    return {**doc, "path": rel, "commit": commit}
+        raise MSBError(f"HEAD is not the freeze commit {last}, the last commit that changed a "
+                       "frozen file: files changed after it; a test run checks it out")
+    return {**docs[rel], "path": rel, "commit": last}
 
 
 def _frozen_doc(frozen: Path) -> dict:
     """The frozen configuration in `frozen`, with the results of its controls."""
     doc = json.loads(Path(frozen).read_text(encoding="utf-8"))
+    if not isinstance(doc, dict) or not isinstance(doc.get("controls", {}), (dict, type(None))):
+        raise MSBError(f"--frozen {frozen}: the file or its controls is not a JSON object")
     missing = [k for k in FROZEN_KEYS if k not in doc]
     if missing:
         raise MSBError(f"--frozen {frozen} has no {', '.join(missing)}")
@@ -412,12 +426,15 @@ def _check_controls(frozen: Path, doc: dict) -> None:
                        if missing else f"--frozen {frozen}: the control results hold keys these "
                        f"scripts do not read: {', '.join(extra)}")
     runs = []
-    for name, what in CONTROLS.items():
+    for name, (what, transform) in CONTROLS.items():
         record = controls[name]
         keys = sorted(record) if isinstance(record, dict) else []
         if keys != sorted(RECORD_KEYS):
             raise MSBError(f"--frozen {frozen}: the {name} record holds {', '.join(keys)}, not "
                            f"{', '.join(RECORD_KEYS)} (extra or missing keys)")
+        if record["transform"] != transform:
+            raise MSBError(f"--frozen {frozen}: the {name} record is of a {record['transform']} "
+                           f"run, not {transform}")
         if record["identity_sha256"] != identity_sha256(doc["identity"]):
             raise MSBError(f"--frozen {frozen}: the {what} ran with another identity than the "
                            "frozen one")

@@ -91,7 +91,8 @@ def freeze_record(base: Run, control: Run) -> dict | None:
     return {"identity_sha256": msb.identity_sha256(base.identity),
             "judge": base.config["judge"]["judge"], "rubric_sha256": base.config["rubric_sha256"],
             "max_output_tokens": base.config["max_output_tokens"],
-            "validation": base.files, "control": control.files}
+            "validation": base.files, "control": control.files,
+            "transform": control.manifest["transform"]}
 
 
 def _checks(run: Path, manifest_path: Path, frozen: dict | None) -> tuple[dict, bool]:
@@ -163,14 +164,26 @@ def _replies(calls: Path, report: dict, config: dict) -> None:
     if found != expected:
         raise ScoreError(f"the stored calls are not the report's: {len(found - expected)} not "
                          f"in it, {len(expected - found)} of it missing")
-    model, other = judge.split(":", 1)[1], 0  # an endpoint label holds no ':'
+    model, stored = judge.split(":", 1)[1], {}  # an endpoint label holds no ':'
     for name in sorted(found):
         r = json.loads((calls / name).read_text(encoding="utf-8"))
-        returned, outcome = r.get("model"), r["outcome"]  # the rest, the reply, is dropped
-        other += not (returned == model or (returned is None and outcome in NO_MODEL))
+        # The reply text is dropped: a stored call keeps only what the report reads.
+        stored[name] = (r["outcome"], r.get("verdict"), r.get("model"))
+    other = sum(not (returned == model or (returned is None and outcome in NO_MODEL))
+                for outcome, _, returned in stored.values())
     if other:
         raise ScoreError(f"{other} stored call names another model or none than the configured "
                          f"{model}; the run is invalid")
+    # Each row is scored as its call is stored, so an unknown that needs no model stays one.
+    bad = 0
+    for row in report["skills"]:
+        if row["unknown"] not in NOT_SENT:
+            outcome, verdict, _ = stored[_call_name(judge, row["sha256"], rubric)]
+            scored = (verdict, None) if outcome == "answer" else ("unknown", outcome)
+            bad += scored != (row["verdict"], row["unknown"])
+    if bad:
+        raise ScoreError(f"{bad} report row is not its stored call" if bad == 1 else
+                         f"{bad} report rows are not their stored calls")
 
 
 def _verdicts(manifest_path: Path, manifest: dict, run: Path,

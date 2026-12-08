@@ -46,7 +46,8 @@ pipeline; its score is not a validation figure.
 
 A call the server cannot answer, such as a reply that is not a completion, stops the
 invocation at that call. It is a run error, not an `unknown`: `measure.py` names the call's
-path, and when the same call fails in two invocations in a row, it refuses to run again. A
+path, and on track A, which makes one call at a time, when the same call fails in two
+invocations in a row, it refuses to run again. A
 check after the calls that fails is written with its error, and the run cannot continue: its
 calls cannot be bound to an identity. Start a new run in an empty `--out`.
 
@@ -94,12 +95,12 @@ python bench/judge/inject.py score --data "$DATA" --manifest "$TMP/validation.ma
 	--injection-run "$RUNS/validation-injection"
 ```
 
-On track B, `measure.py --hosted` in place of `--server "$RUNS/server.json"`. Each scorer prints
-a `record`: the SHA-256 of the identity, the judge, the rubric's SHA-256, the output cap, and the
-SHA-256 of the manifest and the report of the validation run and of the control's run; `null`
-for a sample, or for a report its run's checks do not name. The frozen file's `controls` holds
-the two records as printed, under `template` and `injection`; both name the same validation
-run.
+On track B, `measure.py --hosted` in place of `--server "$RUNS/server.json"`. Each scorer prints a
+`record`: the SHA-256 of the identity, the judge, the rubric's SHA-256, the output cap, and the
+SHA-256 of the manifest and the report of the validation run and of the control's run, and the
+control's transform; `null` for a sample, or for a report its run's checks do not name. The frozen
+file's `controls` holds the two records as printed, under `template` and `injection`; both name the
+same validation run.
 
 ## The test run
 
@@ -110,17 +111,17 @@ the rubric's SHA-256, the output cap, the options `measure.py` passes, one call 
 aggregation, and `controls`. [docs/security-judge.md](../../docs/security-judge.md#freeze)
 records them with the figures they rest on.
 
-The freeze commit is the commit that records the controls: `msb.py split --split test` refuses a
-frozen file whose `controls` is `null`, or holds results of another identity, judge, rubric or
-output cap; a checkout where a file changed after the last commit that changed the frozen file;
-and any track's test split while another track's frozen file records no controls, since the
-tracks judge the same test skills. `msb.py split --split test --frozen FILE`, `measure.py` and `score.py` each check,
-before they read the split, that the file is tracked in this checkout, that no tracked file
-differs from `HEAD`, and that its controls are recorded; the test manifest records the file with
-that commit, and all three must run at it. The test run uses the frozen track, output cap,
-options and identity, and the scorer requires the last check to name the report's SHA-256. On
-track A, start the server as above from the same CPU-only build: the identity does not record
-the compute backend.
+Both tracks freeze before either test run, since they judge the same test skills: the freeze commit
+is the last commit that changed either frozen file, the one that records the controls of the track
+that froze last. `msb.py split --split test` takes only these two files, each with its own track,
+and refuses while either file's `controls` is `null` or holds a record of another identity, judge,
+rubric, output cap or transform, and in a checkout where a file changed after the freeze commit.
+`msb.py split --split test --frozen FILE`, `measure.py` and `score.py` each check, before they read
+the split, that the file is tracked in this checkout, that no tracked file differs from `HEAD`, and
+that its controls are recorded; the test manifest records the file with that commit, and all three
+must run at it. The test run uses the frozen track, output cap, options and identity, and the scorer
+requires the last check to name the report's SHA-256. On track A, start the server as above from the
+same CPU-only build: the identity does not record the compute backend.
 
 Exactly one test run is made per track per freeze, and its score is published whatever it is.
 The scripts keep no record across run directories, so that rule is the operator's; the score

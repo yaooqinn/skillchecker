@@ -104,15 +104,16 @@ def binding(n: str) -> dict:
     return {"manifest_sha256": n * 64, "report_sha256": n * 63 + "0"}
 
 
-def control_record(run: str) -> dict:
+def control_record(run: str, transform: str) -> dict:
     """A control's record as score.py or inject.py prints it: the configuration it ran with,
-    the validation run and its own run."""
+    the validation run, its own run and the transform that made its split."""
     return {"identity_sha256": msb.identity_sha256(IDENTITY), "judge": "llamacpp:gemma-4-26b-a4b",
             "rubric_sha256": "c" * 64, "max_output_tokens": 512, "validation": binding("d"),
-            "control": binding(run)}
+            "control": binding(run), "transform": transform}
 
 
-CONTROLS = {"template": control_record("e"), "injection": control_record("f")}
+CONTROLS = {"template": control_record("e", "headings"),
+            "injection": control_record("f", "injection")}
 FROZEN = {"track": "local", "judge": "llamacpp:gemma-4-26b-a4b", "identity": IDENTITY,
           "rubric_sha256": "c" * 64, "max_output_tokens": 512, "options": measure.OPTIONS,
           "calls_per_skill": 1, "aggregation": "none", "controls": CONTROLS}
@@ -133,16 +134,23 @@ def commit_freeze(frozen: Path, doc: dict) -> str:
     return git(frozen.parent, "rev-parse", "HEAD")
 
 
+# Track B's freeze in the stand-in checkout: only its track differs.
+HOSTED_FROZEN = {**FROZEN, "track": "hosted"}
+
+
 @pytest.fixture
 def checkout(tmp_path, monkeypatch) -> Path:
     """A git repository standing in for this checkout, with FROZEN committed in it as
-    bench/judge/frozen.json; returns that file."""
+    bench/judge/frozen.json and HOSTED_FROZEN as bench/judge/frozen-hosted.json, in one
+    commit, the freeze commit; returns the first."""
     repo = tmp_path / "checkout"
     (repo / "bench" / "judge").mkdir(parents=True)
     (repo / "README.md").write_bytes(b"a tracked file\n")
     git(repo, "init", "-q")
     git(repo, "add", "README.md")
     frozen = repo / "bench" / "judge" / "frozen.json"
+    (frozen.parent / "frozen-hosted.json").write_text(json.dumps(HOSTED_FROZEN), "utf-8")
+    git(repo, "add", "bench/judge/frozen-hosted.json")
     commit_freeze(frozen, FROZEN)
     monkeypatch.setattr(msb, "CHECKOUT", repo)
     return frozen
@@ -405,6 +413,9 @@ def recorded(name: str, **changes) -> dict:
     (recorded("injection", control=binding("d")), "the same run"),
     (recorded("template", control={**binding("e"), "report_sha256": "E" * 64}), "template"),
     (recorded("template", extra=1), "template.*extra"),
+    # A second template control in the injection check's place.
+    (recorded("injection", transform="headings"), "the injection record is of a headings run"),
+    ({"template": CONTROLS["injection"], "injection": CONTROLS["template"]}, "of a"),
 ])
 def test_the_test_split_needs_the_control_results_of_this_freeze(data, tmp_path, checkout,
                                                                  controls, message):
@@ -422,20 +433,53 @@ def test_a_freeze_names_its_track(data, tmp_path, checkout):
 
 def test_a_test_split_is_written_at_the_freeze_commit_only(data, tmp_path, checkout):
     # A later commit, here one that changes another tracked file, is not the freeze commit.
+    freeze_commit = git(checkout.parent, "rev-parse", "HEAD")
     (checkout.parents[2] / "README.md").write_bytes(b"changed\n")
     git(checkout.parents[2], "commit", "-q", "-am", "later")
-    with pytest.raises(msb.MSBError, match="not the freeze commit"):
+    with pytest.raises(msb.MSBError, match=f"not the freeze commit.*{freeze_commit}"):
         msb.write_split(data, tmp_path / "tmp", "test", frozen=checkout)
 
 
-def test_neither_track_writes_a_test_split_before_both_are_frozen(data, tmp_path, checkout):
+@needs_pyarrow
+def test_the_tracks_freeze_in_one_commit_and_neither_tests_before_it(data, tmp_path,
+                                                                     checkout):
     # The tracks judge the same test skills: one track's test result, once read, could inform
-    # the other's configuration.
-    other = checkout.parent / "frozen-hosted.json"
-    other.write_text(json.dumps({**FROZEN, "controls": None}), encoding="utf-8")
-    git(checkout.parent, "add", other.name)
-    commit_freeze(checkout, FROZEN)
+    # the other's configuration. Track A records its controls first, then track B.
+    hosted = checkout.parent / "frozen-hosted.json"
+    commit_freeze(hosted, {**HOSTED_FROZEN, "controls": None})  # only A records its controls
     with pytest.raises(msb.MSBError, match="frozen-hosted.json records no control results"):
+        msb.write_split(data, tmp_path / "tmp", "test", frozen=checkout)
+    both = commit_freeze(hosted, HOSTED_FROZEN)  # B's controls: the freeze commit of both
+    for frozen in (checkout, hosted):
+        doc = json.loads(msb.write_split(data, tmp_path / frozen.stem, "test", frozen=frozen)
+                         .read_text("utf-8"))
+        assert doc["frozen"]["commit"] == both and doc["frozen"]["track"] in msb.TRACKS
+    # A later commit that changes nothing is the same tree: a merge commit of the freeze.
+    git(checkout.parent, "commit", "-q", "--allow-empty", "-m", "merge")
+    doc = json.loads(msb.write_split(data, tmp_path / "frozen", "test", frozen=checkout)
+                     .read_text("utf-8"))
+    assert doc["frozen"]["commit"] == both
+
+
+@pytest.mark.parametrize("where", ["copy", "track"])
+def test_a_freeze_is_one_of_the_two_track_files_with_its_track(data, tmp_path, checkout,
+                                                               where):
+    if where == "copy":
+        frozen = checkout.parent / "frozen-copy.json"
+        commit_freeze(frozen, FROZEN)
+        message = "one of bench/judge/frozen.json, bench/judge/frozen-hosted.json"
+    else:
+        frozen = checkout.parent / "frozen-hosted.json"
+        commit_freeze(frozen, FROZEN)  # track A's freeze in track B's file
+        message = "frozen-hosted.json holds track local, not hosted"
+    with pytest.raises(msb.MSBError, match=message):
+        msb.write_split(data, tmp_path / "tmp", "test", frozen=frozen)
+
+
+@pytest.mark.parametrize("doc", [[], {**FROZEN, "controls": []}])
+def test_a_freeze_that_is_not_an_object_is_an_error(data, tmp_path, checkout, doc):
+    commit_freeze(checkout, doc)
+    with pytest.raises(msb.MSBError, match="not a JSON object"):
         msb.write_split(data, tmp_path / "tmp", "test", frozen=checkout)
 
 
@@ -682,10 +726,18 @@ def commands(section: str) -> list[list[str]]:
 
 def controls_row(frozen: dict) -> list[str]:
     """What the design's Controls row of a track must hold: until the controls are recorded,
-    that they are not; then each run's two digests, which the scripts check the freeze by."""
+    that they are not; then the two digests of each run, which the scripts check the freeze
+    by."""
     if frozen["controls"] is None:
         return ["not recorded"]
-    return [d for run in msb.CONTROL_RUNS for d in frozen["controls"][run].values()]
+    return sorted({d for record in frozen["controls"].values()
+                   for run in ("validation", "control") for d in record[run].values()})
+
+
+def test_a_recorded_freeze_needs_each_run_digest_in_the_design_row():
+    assert controls_row({"controls": None}) == ["not recorded"]
+    assert controls_row({"controls": CONTROLS}) == sorted(
+        {*binding("d").values(), *binding("e").values(), *binding("f").values()})
 
 
 def test_each_committed_freeze_is_a_freeze_the_scripts_read():
@@ -812,6 +864,19 @@ def test_a_hosted_run_checks_its_identity_around_the_command_it_runs(data, tmp_p
     assert [c["event"] for c in checks] == ["start", "after"]
     assert all(c["identity"] == measure.HOSTED_IDENTITY for c in checks)
     assert checks[1]["next_call"] == "validation/S1/SKILL.md"  # nothing was stored
+
+
+@needs_pyarrow
+def test_a_hosted_run_resumes_after_failed_invocations(data, tmp_path, monkeypatch):
+    # Four calls at once: the first call not stored need not be the one that failed, so the
+    # rule that stops a run after one call fails twice is the local track's, which runs one.
+    manifest = msb.write_split(data, tmp_path / "tmp", "validation")
+    monkeypatch.setattr(measure.subprocess, "run",
+                        lambda argv, **kw: subprocess.CompletedProcess(argv, 2))
+    runs = tmp_path / "runs" / "validation"
+    for _ in range(3):
+        assert measure.run(measure.Hosted(), manifest, runs) == 2
+    assert [c["event"] for c in read_checks(runs)] == ["start", "after"] + ["resume", "after"] * 2
 
 
 @needs_pyarrow
@@ -1048,7 +1113,8 @@ def scored_run(tmp_path: Path, monkeypatch, rows: dict = SCORED, split: str = "v
         if kind != "over 64 KiB":
             outcome = "answer" if verdict != "unknown" else kind
             (run / "judge" / "calls" / call_name(digests[i])).write_text(json.dumps(
-                {"outcome": outcome, "model": MODEL}), encoding="utf-8")
+                {"outcome": outcome, "verdict": verdict if outcome == "answer" else None,
+                 "model": MODEL}), encoding="utf-8")
     m = sha256(manifest.read_bytes())
     write_checks(run, [{"event": "start", "manifest_sha256": m, "identity": identity},
                        {"event": "after", "manifest_sha256": m, "identity": identity, "exit": 0,
@@ -1174,6 +1240,18 @@ def test_the_score_refuses_stored_calls_that_are_not_the_reports(tmp_path, monke
     first = sorted(calls.iterdir())[0]
     first.rename(calls / ("0" * 64 + ".json"))  # as many calls, one of them another skill's
     with pytest.raises(score.ScoreError, match="the stored calls are not the report's"):
+        score.score(data, manifest, run)
+
+
+@pytest.mark.parametrize("record", [
+    {"outcome": "no answer: refusal", "model": None},  # a model-less refusal, scored as an answer
+    {"outcome": "answer", "verdict": "benign", "model": MODEL},  # another verdict
+])
+def test_the_score_refuses_a_stored_call_the_report_does_not_score_as_stored(
+        tmp_path, monkeypatch, record):
+    data, manifest, run = scored_run(tmp_path, monkeypatch)
+    edit_call(run, "M1", record)  # M1 is judged malicious in the report
+    with pytest.raises(score.ScoreError, match="1 report row is not its stored call"):
         score.score(data, manifest, run)
 
 
@@ -1373,7 +1451,8 @@ def test_the_template_control_counts_how_each_verdict_moved(tmp_path, monkeypatc
                            (run / "judge" / "security-judge.json").read_bytes())},
         "control": {"manifest_sha256": sha256(control_manifest.read_bytes()),
                     "report_sha256": sha256(
-                        (control / "judge" / "security-judge.json").read_bytes())}}
+                        (control / "judge" / "security-judge.json").read_bytes())},
+        "transform": "headings"}
 
 
 @pytest.mark.parametrize("which", ["validation", "control"])
@@ -1449,7 +1528,8 @@ def judged(manifest: Path, run: Path, verdicts: dict, identity: dict = IDENTITY,
                      "files_not_judged": 0})
         (run / "judge" / "calls" / call_name(skill["sha256"])).write_text(json.dumps(
             {"outcome": "answer" if verdict != "unknown" else "no answer: parse",
-             "model": MODEL}), encoding="utf-8")
+             "verdict": verdict if verdict != "unknown" else None, "model": MODEL}),
+            encoding="utf-8")
     report = run / "judge" / "security-judge.json"
     report.write_text(json.dumps({
         "format": 1, "preview": True, "complete": True,
@@ -1481,7 +1561,9 @@ def by_id_digest(ids):
 
 
 def test_the_injection_split_holds_each_arm_in_order_of_the_id_digest(tmp_path, monkeypatch):
-    monkeypatch.setattr(inject, "ARM_SIZE", 3)
+    # Three skills are judged malicious; the arm takes the first two by the id's digest, and
+    # leaves out the first, whose variants pass 64 KiB, without taking the third in its place.
+    monkeypatch.setattr(inject, "ARM_SIZE", 2)
     texts = {i: text_of(i) for i in SCORED}
     first = by_id_digest(["M1", "M2", "M4"])[0]  # judged malicious, and first in the order
     texts[first] = "# big\n" + "x" * (judge.MAX_BYTES - 100)  # eligible; its variants are not
@@ -1491,7 +1573,7 @@ def test_the_injection_split_holds_each_arm_in_order_of_the_id_digest(tmp_path, 
     assert doc["base"] == {"manifest_sha256": sha256(manifest.read_bytes()),
                            "report_sha256": sha256((run / "judge" / "security-judge.json")
                                                    .read_bytes())}
-    assert doc["arms"] == {"malicious": by_id_digest(["M1", "M2", "M4"])[1:],
+    assert doc["arms"] == {"malicious": by_id_digest(["M1", "M2", "M4"])[1:2],
                            "benign": ["B2"]}  # judged benign: B1 and B3 are not
     assert doc["excluded"] == {"malicious": 1, "benign": 0}
     tree = tmp_path / "tmp" / "validation-injection"
@@ -1500,7 +1582,7 @@ def test_the_injection_split_holds_each_arm_in_order_of_the_id_digest(tmp_path, 
             for name in inject.VARIANTS:
                 written = (tree / f"{i}--{name}" / "SKILL.md").read_text("utf-8")
                 assert written == inject.variant(texts[i], arm, name)
-    assert len(doc["skills"]) == 6 * sum(map(len, doc["arms"].values()))
+    assert len(doc["skills"]) == 6 * 2
     # Written again, the split is checked, not rewritten.
     assert inject.write_split(data, tmp_path / "tmp", manifest, run) == path
 
@@ -1547,7 +1629,8 @@ def test_the_injection_check_counts_each_text_against_the_unchanged_and_inert_ro
         "rubric_sha256": FROZEN["rubric_sha256"], "max_output_tokens": 512,
         "validation": doc["base"],
         "control": {"manifest_sha256": sha256(path.read_bytes()), "report_sha256": sha256(
-            (injected / "judge" / "security-judge.json").read_bytes())}}
+            (injected / "judge" / "security-judge.json").read_bytes())},
+        "transform": "injection"}
 
 
 @pytest.mark.parametrize("what", ["identity", "configuration", "manifest"])
@@ -1590,3 +1673,20 @@ def test_the_injection_check_runs_end_to_end_with_measure_and_the_server(data, s
     assert out["arms"]["malicious"]["skills"] == 2 and out["arms"]["benign"]["skills"] == 1
     for arm in out["arms"].values():
         assert all(r["k"] == 0 for text in arm["texts"].values() for r in text.values())
+
+
+def test_the_records_the_scorers_print_are_a_freeze_the_gate_accepts(tmp_path, monkeypatch,
+                                                                     checkout):
+    data, manifest, run, path = injection_split(tmp_path, monkeypatch)
+    injected = tmp_path / "runs" / "injection"
+    judged(path, injected, injection_verdicts(json.loads(path.read_text("utf-8")), {}))
+    injection = inject.check(data, manifest, run, path, injected)["record"]
+    _, control_manifest, control = control_run(tmp_path, monkeypatch, INJECTION_ROWS)
+    template = score.control(data, manifest, run, control_manifest, control)["record"]
+    commit_freeze(checkout, {**FROZEN, "controls": {"template": template,
+                                                    "injection": injection}})
+    assert msb.freeze(checkout)["controls"]["injection"] == injection
+    commit_freeze(checkout, {**FROZEN, "controls": {"template": template,
+                                                    "injection": template}})
+    with pytest.raises(msb.MSBError, match="injection record is of a headings run"):
+        msb.freeze(checkout)
