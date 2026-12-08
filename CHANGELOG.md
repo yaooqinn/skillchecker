@@ -27,6 +27,10 @@ All notable changes to this project are listed here. The format follows
   `*.instructions.md` under `.github/instructions` is no longer a `skill-file`.
 - A profile kind can name its own `yaml` parser. The new `text` parser keeps every scalar's
   text, as VS Code's parser does; the `vscode` host reads instructions files with it.
+- The `vscode` host loads a skill that a VS Code extension lists in `contributes.chatSkills` of
+  a `package.json` in the lint root or a directory below it, so such a skill gets no location
+  warning. The path is relative to the extension's folder and must stay inside it, as VS Code
+  requires. The `in-root` check takes this as an optional `extension-contributes` (#44).
 
 ### Changed
 

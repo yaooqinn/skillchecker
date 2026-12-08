@@ -1,4 +1,5 @@
 """Host rule data checked against its cited sources, one test per behaviour."""
+import json
 import os
 import sys
 
@@ -567,6 +568,47 @@ def test_vscode_accepts_every_documented_skill_field(tree):
         "a", "argument-hint: '[test file] [options]'", "user-invocable: false",
         "disable-model-invocation: true", "context: fork")})
     assert run(root, ["vscode"]) == []
+
+
+def chat_skills(*paths) -> str:
+    """A VS Code extension manifest (package.json) that contributes `paths` with chatSkills."""
+    return json.dumps({"name": "ext", "engines": {"vscode": "^1.100.0"},
+                       "contributes": {"chatSkills": [{"path": p} for p in paths]}})
+
+
+def test_vscode_loads_a_skill_that_an_extension_lists_in_chat_skills(tree):
+    root = tree({"package.json": chat_skills("./skills/a/SKILL.md"),
+                 "skills/a/SKILL.md": skill("a"), "skills/b/SKILL.md": skill("b")})
+    got = [(f.id, f.path, f.line, f.severity.value) for f in run(root, ["vscode"])]
+    assert got == [("host.vscode.not-in-root", "skills/b/SKILL.md", None, "warning")]
+
+
+def test_vscode_resolves_chat_skills_paths_from_an_extension_in_a_subfolder(tree):
+    # VS Code joins each path to the extension's folder, so '..' may leave it and come back.
+    root = tree({"ext/package.json": chat_skills("skills/a/SKILL.md", "./skills/x/../b/SKILL.md",
+                                                 "../ext/skills/c/SKILL.md"),
+                 "ext/skills/a/SKILL.md": skill("a"), "ext/skills/b/SKILL.md": skill("b"),
+                 "ext/skills/c/SKILL.md": skill("c")})
+    assert run(root, ["vscode"]) == []
+
+
+def test_vscode_does_not_load_a_chat_skills_path_outside_the_extension(tree):
+    # VS Code refuses an entry that resolves outside the extension's folder.
+    root = tree({"ext/package.json": chat_skills("../skills/a/SKILL.md"),
+                 "skills/a/SKILL.md": skill("a")})
+    got = [(f.id, f.path) for f in run(root, ["vscode"])]
+    assert got == [("host.vscode.not-in-root", "skills/a/SKILL.md")]
+
+
+def test_vscode_treats_a_manifest_without_usable_chat_skills_as_no_extension(tree):
+    entries = {"a": "{not json", "b": json.dumps([1]), "c": json.dumps({"contributes": []}),
+               "d": json.dumps({"contributes": {"chatSkills": {"path": "skills/d/SKILL.md"}}}),
+               "e": json.dumps({"contributes": {"chatSkills": [1, {}, {"path": 5}]}}),
+               "f": json.dumps({"contributes": {"chatSkills": 5}})}
+    files = {f"{n}/package.json": text for n, text in entries.items()}
+    files.update({f"{n}/skills/{n}/SKILL.md": skill(n) for n in entries})
+    got = sorted((f.id, f.path) for f in run(tree(files), ["vscode"]))
+    assert got == [("host.vscode.not-in-root", f"{n}/skills/{n}/SKILL.md") for n in sorted(entries)]
 
 
 def vsc_agent(*lines: str) -> str:
