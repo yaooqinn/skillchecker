@@ -29,6 +29,12 @@ class KindProfile:
 
 
 @dataclass(frozen=True)
+class KindGlobs:
+    globs: tuple[str, ...]  # a file has the kind when one of these matches it
+    exclude: tuple[str, ...] = ()  # and none of these does
+
+
+@dataclass(frozen=True)
 class HostProfile:
     host: str
     kinds: dict[str, KindProfile]
@@ -39,7 +45,7 @@ class HostProfile:
 class RepoConfig:
     hosts: tuple[str, ...]
     host_dirs: tuple[Path, ...]  # like the baseline, relative to the config file's directory
-    kinds: dict[str, tuple[str, ...]]  # ordered: the first matching kind wins
+    kinds: dict[str, KindGlobs]  # ordered: the first matching kind wins
     allowed_keys: dict[str, frozenset[str]]
     rules: dict[str, tuple[Rule, ...]]  # kind -> repository rules
     baseline: Path | None

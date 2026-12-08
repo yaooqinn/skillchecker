@@ -11,7 +11,7 @@ from jsonschema.exceptions import SchemaError, ValidationError
 
 from . import files
 from .frontmatter import PARSERS
-from .model import HostProfile, KindProfile, RepoConfig, Rule, Severity
+from .model import HostProfile, KindGlobs, KindProfile, RepoConfig, Rule, Severity
 
 DATA = Path(__file__).parent / "data"
 PACKS = DATA / "packs"
@@ -322,7 +322,9 @@ def load_config(root: Path, path: Path | None = None) -> RepoConfig:
     return RepoConfig(
         hosts=tuple(raw.get("hosts", ())),
         host_dirs=tuple(path.parent / d for d in raw.get("host-dirs", ())),
-        kinds={k: tuple(v) for k, v in kinds.items()},
+        kinds={k: KindGlobs(tuple(v)) if isinstance(v, list)
+               else KindGlobs(tuple(v["globs"]), tuple(v.get("exclude", ())))
+               for k, v in kinds.items()},
         allowed_keys={k: frozenset(v) for k, v in raw.get("allowed-keys", {}).items()},
         rules={k: tuple(v) for k, v in rules.items()},
         baseline=path.parent / raw["baseline"] if "baseline" in raw else None,

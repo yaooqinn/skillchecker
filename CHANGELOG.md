@@ -10,6 +10,9 @@ All notable changes to this project are listed here. The format follows
 
 - `skillchecker --version` prints the installed version and exits `0`, so a CI log or a bug
   report can name it without `pip show`.
+- A kind in the config's `kinds` map can exclude paths: `{globs: [...], exclude: [...]}` in
+  place of its list of globs. A file has the kind when its path matches one of `globs` and
+  none of `exclude`. A list of globs keeps its meaning.
 - `skillchecker security --judge` (preview): one model judges whether each `SKILL.md` under one
   directory is malicious or benign, with the trust rules, run directory and resume of `eval
   trigger`. Nothing below the directory, or on its path from the trusted root, may be a link. It judges `SKILL.md` only, up to 64 KiB, sends it between tags that hold a nonce

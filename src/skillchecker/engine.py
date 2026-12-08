@@ -14,7 +14,7 @@ from jsonschema import Draft202012Validator, FormatChecker, ValidationError
 
 from .files import discover, file_state, read
 from .frontmatter import Document, parse_bytes
-from .model import Finding, HostProfile, RepoConfig, Rule, Severity, line_anchor
+from .model import Finding, HostProfile, KindGlobs, RepoConfig, Rule, Severity, line_anchor
 
 # Check types that read the parsed frontmatter mapping; they cannot run when it does not parse.
 MAPPING_CHECKS = frozenset({"schema", "name-matches-dir", "duplicate-keys", "field-pattern",
@@ -116,11 +116,12 @@ def prefixes(root: Path) -> tuple[str, ...]:
     return tuple(out)
 
 
-def kind_of(rel: str, above: tuple[str, ...], kinds: dict[str, tuple[str, ...]]) -> str | None:
+def kind_of(rel: str, above: tuple[str, ...], kinds: dict[str, KindGlobs]) -> str | None:
     """The first kind whose globs match the file's path from the root or a directory above it
-    (`above`: the root's prefixes)."""
+    (`above`: the root's prefixes), and whose `exclude` matches none of those paths."""
     paths = [p + rel for p in above]
-    return next((k for k, globs in kinds.items() if any(matches(p, globs) for p in paths)), None)
+    return next((k for k, spec in kinds.items() if any(matches(p, spec.globs) for p in paths)
+                 and not any(matches(p, spec.exclude) for p in paths)), None)
 
 
 @dataclass(frozen=True)

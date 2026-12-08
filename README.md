@@ -232,6 +232,12 @@ plain `*.md` agents. The defaults:
 
 A non-empty `kinds` map in the config replaces this list. `**/` matches any number of directories,
 `**` matches anything, and `*` matches within one path segment.
+A kind can also exclude paths: `{globs: [...], exclude: [...]}` in place of its list of globs. A
+file has the kind when its path, from the root or from a directory above it, matches one of
+`globs`, and none of those paths matches one of `exclude`. For example,
+`docs: {globs: ["**/*.md"], exclude: ["vendor/**"]}` gives every Markdown file outside `vendor`
+the kind `docs`. Other glob lists, such as the `roots` of an `in-root` check, have no
+`exclude`.
 
 A file is opened only if a selected host or repository rule applies to its kind. Only regular
 files inside the root are read, up to 1 MiB. Directory links inside the root are followed, as
