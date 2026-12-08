@@ -1,5 +1,4 @@
 """Walk the tree, classify files by kind and run the data-defined rules on each file."""
-import ast
 import os
 import posixpath
 import re
@@ -129,31 +128,24 @@ def redact(text: str) -> str:
     return f"{shown + '***'!r} ({len(text)} characters)"
 
 
-# What a YAML error quotes, with repr(): the alias, anchor or tag it failed on, a character,
-# or a name of PyYAML's own, a token's or the reader's, which is not text from the file.
-_QUOTED = re.compile(r"'(?:[^'\\]|\\.)*'|" r'"(?:[^"\\]|\\.)*"')
-_YAML_NAMES = frozenset({t.id for t in yaml.tokens.Token.__subclasses__()}
-                        | {yaml.reader.Reader("").name})
+# The schema keywords that lead to a key or an array index of the frontmatter only through a
+# name the schema gives (`properties`) or an index (`items`, `prefixItems`), or lead to none,
+# with the count of entries after each in an error's absolute schema path that name its
+# subschema (a property name, a position, `then`).
+_NAMING = {"properties": 1, "items": 0, "prefixItems": 1, "allOf": 1, "anyOf": 1, "oneOf": 1,
+           "if": 1, "dependentSchemas": 1, "$ref": 0, "$dynamicRef": 0}
 
 
-def redact_quoted(message: str) -> str:
-    """A YAML error message with each text it quotes redacted, but for one character and
-    PyYAML's names."""
-    def mask(quoted: re.Match) -> str:
-        try:
-            text = ast.literal_eval(quoted.group(0))
-        except (ValueError, SyntaxError):
-            text = quoted.group(0)[1:-1]
-        return quoted.group(0) if len(text) == 1 or text in _YAML_NAMES else redact(text)
-    return _QUOTED.sub(mask, message)
-
-
-def _named(err: ValidationError, path: tuple) -> bool:
-    """Every key in `path` is a name the schema gives under `properties`, not one the file chose,
-    as under `additionalProperties`."""
-    schema_path = list(err.absolute_schema_path)
-    named = {k for keyword, k in zip(schema_path, schema_path[1:]) if keyword == "properties"}
-    return all(k in named for k in path if isinstance(k, str))
+def _named(err: ValidationError) -> bool:
+    """Every key in the error's path is a name the schema gives under `properties` at that
+    depth. A key reached any other way, as under `additionalProperties`, is one the file chose."""
+    schema_path = list(err.absolute_schema_path)[:-1]  # the last entry is err.validator
+    i = 0
+    while i < len(schema_path):
+        if schema_path[i] not in _NAMING:
+            return False
+        i += 1 + _NAMING[schema_path[i]]
+    return True
 
 
 def _schema_errors(validator: Draft202012Validator, doc: Document, allowed: frozenset[str]
@@ -171,7 +163,7 @@ def _schema_errors(validator: Draft202012Validator, doc: Document, allowed: froz
         else:
             field = ".".join(map(str, path)) or "frontmatter"
             detail = err.message if err.validator == "required" else f"{field} ({err.validator})"
-            shown = detail if err.validator == "required" or _named(err, path) \
+            shown = detail if err.validator == "required" or _named(err) \
                 else f"{redact(field)} ({err.validator})"
         line = doc.line_of(path)
         yield err, line, shown, line_anchor(doc.lines, line, detail)
@@ -185,7 +177,7 @@ def _x_rule(err: ValidationError) -> str:
 def check_frontmatter_parses(check: dict, ctx: Context) -> Iterator[Hit]:
     if ctx.doc.error and not ctx.doc.unclosed:  # frontmatter-closed reports the unclosed case
         message, line = ctx.doc.error
-        yield line, redact_quoted(message), line_anchor(ctx.doc.lines, line, message)
+        yield line, message, line_anchor(ctx.doc.lines, line, ctx.doc.error_text or message)
 
 
 def check_frontmatter_closed(check: dict, ctx: Context) -> Iterator[Hit]:
@@ -502,11 +494,11 @@ def _reports(owner: Owner, doc: Document) -> bool:
 def _unchecked(docs: dict[str, Document], owners: list[Owner]) -> Iterator[tuple[Document, list[str]]]:
     """(document, owners whose checks need its mapping) for each parse error no selected rule
     reports. One error seen under two scalar modes is reported once."""
-    by_error: dict[tuple[str, int], list[Owner]] = {}
+    by_error: dict[tuple[tuple[str, int], str | None], list[Owner]] = {}
     for owner in owners:
         doc = docs[owner[3]]
         if doc.error is not None:
-            by_error.setdefault(doc.error, []).append(owner)
+            by_error.setdefault((doc.error, doc.error_text), []).append(owner)
     for group in by_error.values():
         doc = docs[group[0][3]]
         lost = [owner[0] for owner in group if _needs_mapping(owner)]
@@ -542,9 +534,10 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
         docs = {parser: parse_bytes(data, parser) for parser in {owner[3] for owner in owners}}
         for doc, lost in _unchecked(docs, owners):
             (message, line), hosts = doc.error, ", ".join(lost)
+            text = doc.error_text or message
             findings.append(Finding.make(FRONTMATTER_UNCHECKED, rel, line, doc.lines,
-                                         f"{redact_quoted(message)} ({hosts})",
-                                         line_anchor(doc.lines, line, f"{message} ({hosts})")))
+                                         f"{message} ({hosts})",
+                                         line_anchor(doc.lines, line, f"{text} ({hosts})")))
         for host, rules, _, parser in owners:
             doc = docs[parser]
             # A profile that reports a missing frontmatter does not also report each missing key.

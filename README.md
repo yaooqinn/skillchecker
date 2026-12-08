@@ -257,14 +257,17 @@ when that line was meant as a thematic break in the body.
 
 Frontmatter can hold a credential, and reports leave the repository, so a finding masks the
 frontmatter text it quotes: a value (a `name` that differs from its directory or fails a
-pattern), a key that no schema names (an unknown key, a key of a map such as `metadata`), a
-repeated key, and the text a YAML error quotes, such as an alias or a tag. It shows them as
+pattern), a repeated key, and a key the schema does not name at that depth (an unknown key, a
+key of a map such as `metadata`, even one spelled like a named key). It shows them as
 `redact: true` shows a match, such as `'skc_***' (31 characters)`; the line number points to
-the text. A YAML error still shows a single character, such as `found character '\t'`, and
-PyYAML's own names, such as `'<stream end>'`. Masking does not change a finding's fingerprint.
+the text. A YAML error is shown only when its message is one that holds no text of the file
+but a single character or one of PyYAML's names, such as `found character '\t' that cannot
+start any token` or `expected ',' or ']', but got '<stream end>'`. Any other, such as an
+undefined alias, an unknown tag or a value Python cannot convert, shows only where it is, such
+as `YAML error at line 4, column 10`. Masking does not change a finding's fingerprint.
 
-Body text is not masked: `links-exist` quotes the link target, and a `text-absent` rule
-without `redact` quotes its match.
+Other file text is not masked: `links-exist` quotes the link target, and a `text-absent` rule
+without `redact` quotes its match on any line, frontmatter included.
 
 ## Configure a repository
 
@@ -368,7 +371,7 @@ are off unless the config names the pack, read every `skill`, `skill-file`, `age
 | `security.decode-and-run` | warning | Base64 text decoded and piped, in the same command, to a shell or interpreter that reads its program from the pipe, or passed to `eval`, `sh -c`, `exec()` |
 
 `download-and-run` and `decode-and-run` set `redact: true`, so their findings never print the
-matched text, such as a header on the same line. Other selected rules can still quote body text
+matched text, such as a header on the same line. Other selected rules can still quote file text
 ([Frontmatter text in findings](#frontmatter-text-in-findings)), so a report is not safe to
 publish because the pack is on.
 

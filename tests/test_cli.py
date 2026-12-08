@@ -263,22 +263,32 @@ def test_different_redacted_matches_on_one_line_have_distinct_fingerprints(tree)
 _KEY_RULE = {"id": "repo.key-case", "kinds": ["skill"], "severity": "error", "message": "key case",
              "source": "test", "check": {"type": "schema",
                                          "schema": {"propertyNames": {"pattern": "^[a-z-]+$"}}}}
-# The fingerprint each finding had before this text was masked: baselines store fingerprints.
+_MASKED = f"'skc_***' ({len(FAKE_TOKEN)} characters)"
+_REJECTED = "frontmatter is not a YAML mapping; rejected on write: "
+# (hosts, text, rule, message, fingerprint). The fingerprint each finding had before this text
+# was masked: baselines store fingerprints.
 QUOTED = [
-    ("spec", skill(FAKE_TOKEN), "spec.name-matches-dir", "fbfb0cb5bc8c4efb"),
-    ("hermes", skill(FAKE_TOKEN), "host.hermes.name-format", "8da997ea8cd8d609"),
-    ("spec", skill("a", f"{FAKE_TOKEN}: x"), "spec.unknown-key", "5e88684cfe8f7bb8"),
-    ("spec", skill("a", f"{FAKE_TOKEN}: x"), "repo.key-case", "674e726516303cf3"),
+    ("spec", skill(FAKE_TOKEN), "spec.name-matches-dir",
+     f"name differs from the parent directory: {_MASKED} vs directory 'a'", "fbfb0cb5bc8c4efb"),
+    ("hermes", skill(FAKE_TOKEN), "host.hermes.name-format",
+     f"name must be lowercase letters, digits, hyphens and underscores: {_MASKED}",
+     "8da997ea8cd8d609"),
+    ("spec", skill("a", f"{FAKE_TOKEN}: x"), "spec.unknown-key",
+     f"key not in the specification field table: {_MASKED}", "5e88684cfe8f7bb8"),
+    ("spec", skill("a", f"{FAKE_TOKEN}: x"), "repo.key-case", f"key case: {_MASKED}",
+     "674e726516303cf3"),
     ("spec", skill("a", f"{FAKE_TOKEN}: x", f"{FAKE_TOKEN}: y"), "spec.duplicate-key",
-     "060f156ce140b190"),
+     f"frontmatter repeats a key: {_MASKED} repeated", "060f156ce140b190"),
     ("spec", skill("a", "metadata:", f"  {FAKE_TOKEN}:", "    - x"), "spec.metadata-string-map",
-     "dff6fcff23bedebb"),
+     f"metadata must map string keys to string values: 'meta***' ({9 + len(FAKE_TOKEN)} "
+     "characters) (type)", "dff6fcff23bedebb"),
     ("hermes", skill("a", f"license: *{FAKE_TOKEN}"), "host.hermes.frontmatter-yaml",
-     "100b373039423bae"),
+     f"{_REJECTED}YAML error at line 4, column 10", "100b373039423bae"),
     ("hermes", skill("a", f"license: !{FAKE_TOKEN} x"), "host.hermes.frontmatter-yaml",
-     "f2050723c7f26ded"),
+     f"{_REJECTED}YAML error at line 4, column 10", "f2050723c7f26ded"),
     ("claude-code", skill("a", f"license: *{FAKE_TOKEN}"), "repo.frontmatter-unchecked",
-     "61744361fca8f4e2"),
+     "frontmatter does not parse, so these checks did not run: YAML error at line 4, column 10 "
+     "(claude-code)", "61744361fca8f4e2"),
 ]
 QUOTED_IDS = ["name-value", "name-pattern", "unknown-key", "repo-schema-key", "repeated-key",
               "map-key", "yaml-alias", "yaml-tag", "unchecked-yaml-alias"]
@@ -291,36 +301,72 @@ def _quoted_tree(tree, text, rule):
     return tree(files)
 
 
-@pytest.mark.parametrize("hosts, text, rule, _", QUOTED, ids=QUOTED_IDS)
+@pytest.mark.parametrize("hosts, text, rule, message, _", QUOTED, ids=QUOTED_IDS)
 @pytest.mark.parametrize("fmt", list(EMITTERS))
-def test_no_finding_quotes_frontmatter_text(tree, capsys, fmt, hosts, text, rule, _):
+def test_no_finding_quotes_frontmatter_text(tree, capsys, fmt, hosts, text, rule, message, _):
     root = _quoted_tree(tree, text, rule)
     main(["lint", str(root), "--hosts", hosts, "--format", fmt, "--fail-on", "never"])
     out, err = capsys.readouterr()
-    assert rule in out and FAKE_TOKEN[4:] not in out + err
+    # Any 5 characters of the token: the 4 a masked text may show are not enough to find.
+    shown = [FAKE_TOKEN[i:i + 5] for i in range(len(FAKE_TOKEN) - 4)
+             if FAKE_TOKEN[i:i + 5] in out + err]
+    assert rule in out and shown == []
 
 
-@pytest.mark.parametrize("hosts, text, rule, fingerprint", QUOTED, ids=QUOTED_IDS)
-def test_masking_frontmatter_text_keeps_its_fingerprint(tree, hosts, text, rule, fingerprint):
+@pytest.mark.parametrize("hosts, text, rule, message, fingerprint", QUOTED, ids=QUOTED_IDS)
+def test_masking_frontmatter_text_keeps_its_fingerprint(tree, hosts, text, rule, message,
+                                                         fingerprint):
     findings = run(_quoted_tree(tree, text, rule), [hosts])
-    assert [f.fingerprint for f in findings if f.id == rule] == [fingerprint]
+    assert [(f.message, f.fingerprint) for f in findings if f.id == rule] \
+        == [(message, fingerprint)]
 
 
-def test_a_key_the_schema_names_is_shown(tree):
-    root = tree({".agents/skills/a/SKILL.md": skill("a", "metadata: x")})
-    assert [f.message for f in run(root, ["spec"])] == [
-        "metadata must map string keys to string values: metadata (type)"]
+def _agent(*extra: str) -> str:
+    return "---\n" + "\n".join(["name: a", "description: An agent.", *extra]) + "\n---\nBody\n"
+
+
+_CLAUDE_VALUE = "value not one the Claude Code subagent frontmatter reference documents: "
+
+
+@pytest.mark.parametrize("hosts, path, text, message", [
+    # A key the schema names under `properties`, and an array index, are shown.
+    ("spec", ".agents/skills/a/SKILL.md", skill("a", "metadata: x"),
+     "metadata must map string keys to string values: metadata (type)"),
+    ("claude-code", ".claude/agents/a.md", _agent("mcpServers:", "  - 1"),
+     f"{_CLAUDE_VALUE}mcpServers.0 (type)"),
+    # A key the file chose is masked, whatever its type and even when the schema names a key
+    # of that spelling at another depth.
+    ("claude-code", ".claude/agents/a.md", _agent("mcpServers:", "  - 738291: x"),
+     f"{_CLAUDE_VALUE}'mcpS***' (19 characters) (type)"),
+    ("spec", ".agents/skills/a/SKILL.md", skill("a", "metadata:", "  metadata:", "    - x"),
+     "metadata must map string keys to string values: 'meta***' (17 characters) (type)"),
+], ids=["named-key", "array-index", "number-key", "key-spelled-as-a-named-key"])
+def test_a_schema_finding_shows_only_the_keys_the_schema_names(tree, hosts, path, text, message):
+    assert [f.message for f in run(tree({path: text}), [hosts])] == [message]
 
 
 @pytest.mark.parametrize("line, message", [
-    (f"license: *{FAKE_TOKEN}", f"found undefined alias 'skc_***' ({len(FAKE_TOKEN)} characters)"),
-    ("license: !<tag:a'b> x", "could not determine a constructor for the tag '***' (7 characters)"),
-    # One character, a token name or the reader's name holds no text worth hiding.
+    # One character, a token name or the reader's error holds no text worth hiding.
     ("license: \"a\\q\"", "found unknown escape character 'q'"),
     ("license: [a, b", "expected ',' or ']', but got '<stream end>'"),
     ("license: a\x01b", "unacceptable character #x0001: special characters are not allowed\n"
                         "  in \"<unicode string>\", position 56"),
-])
-def test_a_yaml_error_masks_the_text_it_quotes(tree, line, message):
+    # Any other message: the parser's text may hold the file's, in full or cut short.
+    (f"license: *{FAKE_TOKEN}", "YAML error at line 4, column 10"),
+    ("license: !<tag:a'b> x", "YAML error at line 4, column 10"),
+    ("license: !<%3Cscalar%3E> x", "YAML error at line 4, column 10"),
+    ("license: !!int SyntheticValue" + "x" * 210, "YAML error at line 4, column 10"),
+    ("license: !!binary \u00e4", "YAML error at line 4, column 10"),
+    ("license: !!int second occurrence", "YAML error at line 4, column 10"),
+], ids=["one-character", "token-name", "reader", "alias", "tag", "tag-spelled-as-a-token",
+        "value-cut-short", "binary", "holds-a-safe-message"])
+def test_a_yaml_error_shows_only_a_message_of_a_safe_shape(tree, line, message):
     [finding] = run(tree({".agents/skills/a/SKILL.md": skill("a", line)}), ["hermes"])
-    assert finding.message.endswith(f"rejected on write: {message}"), finding.message
+    assert finding.message == f"{_REJECTED}{message}"
+
+
+def test_a_fixed_yaml_error_message_is_not_masked(tree):
+    root = tree({".claude/skills/a/SKILL.md": "---\nname: a\n"})
+    assert [f.message for f in run(root, ["claude-code"])] == [
+        "frontmatter does not parse, so these checks did not run: frontmatter has no closing "
+        "'---' (claude-code)"]

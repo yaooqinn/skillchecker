@@ -36,9 +36,9 @@ All notable changes to this project are listed here. The format follows
 
 - Findings mask the frontmatter text they quote, as `redact: true` masks a match, in every
   output format: a `name` that differs from its directory or fails a pattern, an unknown or
-  repeated key, a key of a map such as `metadata`, and the text a YAML error quotes, such as an
-  alias. A credential there was printed even when a redacted rule matched it. Fingerprints do
-  not change (#81).
+  repeated key, and a key of a map such as `metadata`. A YAML error whose message could quote
+  the file, such as an undefined alias, shows only its line and column. A credential there was
+  printed even when a redacted rule matched it. Fingerprints do not change (#81).
 - `eval trigger` refuses an arm root reached through a symlink to the trusted root itself, such
   as an alias of the checkout outside it; only links below the trusted root, or leading below
   it, were refused.
