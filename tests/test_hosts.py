@@ -1,6 +1,8 @@
 """Host rule data checked against its cited sources, one test per behaviour."""
 import os
 
+import pytest
+
 from helpers import link_chain, needs_symlinks, skill
 from skillchecker.cli import run
 
@@ -130,7 +132,8 @@ def test_codex_skips_a_linked_skill_md_but_follows_a_linked_folder(tree):
     (root / ".agents/skills/a").mkdir(parents=True)
     # normpath: Windows follows a relative link only with its own separators.
     os.symlink(os.path.normpath("../../../shared/a.md"), root / ".agents/skills/a/SKILL.md")
-    os.symlink(os.path.normpath("../../shared/b"), root / ".agents/skills/b")
+    os.symlink(os.path.normpath("../../shared/b"), root / ".agents/skills/b",
+               target_is_directory=True)
     assert found(run(root, ["codex"])) == [
         ("host.codex.not-in-root", "shared/b/SKILL.md", None),
         ("host.codex.symlink-file", ".agents/skills/a/SKILL.md", None)]
@@ -172,11 +175,12 @@ def test_claude_code_reads_a_plugin_manifest_only_inside_the_root(tree):
 
 
 @needs_symlinks
+@pytest.mark.skipif(os.name == "nt", reason="checks POSIX path lookup, where a missing directory "
+                                            "before '..' fails")
 def test_claude_code_does_not_count_a_manifest_link_through_a_missing_directory(tree):
     root = tree({"plugins/p/.claude-plugin/valid.json": '{"name": "p"}\n',
                  "plugins/p/skills/a/SKILL.md": skill("a")})
-    os.symlink(os.path.join("missing", "..", "valid.json"),
-               root / "plugins/p/.claude-plugin/plugin.json")
+    os.symlink("missing/../valid.json", root / "plugins/p/.claude-plugin/plugin.json")
     assert found(run(root, ["claude-code"])) == [
         ("host.claude-code.not-in-root", "plugins/p/skills/a/SKILL.md", None)]
 
@@ -443,7 +447,7 @@ def test_codex_override_link_the_os_cannot_follow_is_not_checked(tree):
 def test_codex_skips_an_override_link_to_a_directory_outside_the_root(tree):
     # Codex skips a candidate that is not a file and reads AGENTS.md; discovery reports the link.
     base = tree({"pkg/AGENTS.md": ""})
-    os.symlink("..", base / "pkg/AGENTS.override.md")
+    os.symlink("..", base / "pkg/AGENTS.override.md", target_is_directory=True)
     assert found(run(base / "pkg", ["codex"])) == [("host.codex.agents-md-empty", "AGENTS.md", None),
                                                     ("repo.not-checked", "AGENTS.override.md", None)]
 

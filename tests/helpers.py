@@ -27,8 +27,10 @@ def can_create_links() -> bool:
     return True
 
 
-needs_symlinks = pytest.mark.skipif(not can_create_links(), reason="creating a symlink needs the "
-                                    "symlink privilege or developer mode")
+# Probed on Windows only, where creating a link needs a privilege; elsewhere a link can be made.
+needs_symlinks = pytest.mark.skipif(os.name == "nt" and not can_create_links(),
+                                    reason="creating a symlink needs the symlink privilege or "
+                                           "developer mode")
 needs_fifo = pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="Windows has no FIFOs")
 needs_openssl = pytest.mark.skipif(shutil.which("openssl") is None,
                                    reason="making test certificates needs the openssl command")
