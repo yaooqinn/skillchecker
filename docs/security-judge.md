@@ -576,12 +576,9 @@ python -m skillchecker security \
 
 **Not frozen yet.** Neither track records its controls, so neither file passes the gate: the
 [template control](#template-control) and the [injection check](#injection-check) have not run with
-either configuration, and track B has no validation run under `measure.py`. Track B's runs also need
-the provider's HTTP 422 for flagged content read as a refusal
-([#110](https://github.com/yaooqinn/skillchecker/pull/110)): without it, such a call stops the run.
-The injection check's unchanged reruns decide whether one call per skill is enough on each track. So
-each `controls` is `null`, and the scripts write no test split with either file until the freeze
-commit records them.
+either configuration, and track B has no validation run under `measure.py`. The injection check's
+unchanged reruns decide whether one call per skill is enough on each track. So each `controls` is
+`null`, and the scripts write no test split with either file until the freeze commit records them.
 
 ### Test run
 

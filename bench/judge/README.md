@@ -56,9 +56,8 @@ calls cannot be bound to an identity. Start a new run in an empty `--out`.
 The same steps, with `measure.py --hosted` in place of the server, in a CI job whose secret
 `COPILOT_TOKEN` holds a fine-grained personal access token with access to the GitHub Copilot
 API. No server is started; every judged text is sent to the API. A test split needs the whole
-history (`fetch-depth: 0`), and a run needs the provider's HTTP 422 for flagged content read as
-a refusal ([#110](https://github.com/yaooqinn/skillchecker/pull/110)); without it, such a call
-stops the run.
+history (`fetch-depth: 0`). A call the API refuses with HTTP 422 for flagged content is
+`no answer: refusal`, an `unknown`, and the run goes on.
 
 ```bash
 COPILOT_TOKEN=... python bench/judge/measure.py --hosted \
