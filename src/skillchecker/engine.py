@@ -388,9 +388,11 @@ def check_duplicate_keys(check: dict, ctx: Context) -> Iterator[Hit]:
 
 
 # [text](target) or ![alt](target): a <...> target may hold spaces, a bare one balanced
-# parentheses; an optional title follows.
-_LINK = re.compile(r"""\[[^\]]*\]\(\s*(?:<([^<>\n]*)>|((?:[^\s()<]|\([^\s()]*\))+))"""
-                   r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)""")
+# parentheses; an optional title follows, which in parentheses holds one only escaped
+# (CommonMark 0.31.2, 6.3). Text and title stop at an opening '[' or '(', so a scan from each
+# one ends at the next and a line takes time in proportion to its length.
+_LINK = re.compile(r"""\[[^\[\]]*\]\(\s*(?:<([^<>\n]*)>|((?:[^\s()<]|\([^\s()]*\))+))"""
+                   r"""(?:\s+(?:"[^"]*"|'[^']*'|\((?:[^()\\]|\\.)*\)))?\s*\)""")
 _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:")
 # A fence opens with 3+ backticks or tildes after at most 3 spaces; a backtick fence's info
 # string has no backtick (CommonMark 0.31.2, 4.5). It closes with a run of the same character
