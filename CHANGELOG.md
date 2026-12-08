@@ -85,6 +85,11 @@ All notable changes to this project are listed here. The format follows
   and rejected the second.
 - The `strictyaml` parser mode reads an empty frontmatter, or one that holds only comments, as
   a string, as strictyaml 1.7.3 does, so it is not a mapping; it was an empty mapping (#12).
+- Matching a glob no longer backtracks. A file name made for it, such as 60 `a`s and `.md`
+  against `*a*a*a*a*a*a*a*a*a*a*b.md`, kept `lint` matching it for longer than a 30 s timeout;
+  the time now grows with the length of the path times the length of the glob.
+- `**` in a glob matches a newline in a file or folder name, as `*` does. A `SKILL.md` in a
+  folder whose name held a newline had no kind, so no rule checked it.
 - `eval trigger` refuses an arm root reached through a symlink to the trusted root itself, such
   as an alias of the checkout outside it; only links below the trusted root, or leading below
   it, were refused.

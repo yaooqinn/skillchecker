@@ -56,27 +56,48 @@ def _agentskills_name(value: object) -> bool:
 
 
 @lru_cache(maxsize=None)
-def glob_regex(pattern: str) -> re.Pattern:
-    """`**/` = any directories (or none), `**` = anything, `*` = within one path segment."""
-    out, i = [], 0
-    while i < len(pattern):
-        if pattern.startswith("**/", i):
-            out.append("(?:.*/)?")
-            i += 3
-        elif pattern.startswith("**", i):
-            out.append(".*")
-            i += 2
-        elif pattern[i] == "*":
-            out.append("[^/]*")
-            i += 1
+def _glob_parts(pattern: str) -> tuple[str, ...]:
+    """The glob as literal text and wildcards: `**/` = any directories (or none), `**` =
+    anything, `*` = anything within one path segment."""
+    return tuple(part for part in re.split(r"(\*\*/|\*\*|\*)", pattern) if part)
+
+
+def glob_match(pattern: str, path: str) -> bool:
+    """Whether the glob matches all of `path`. Paths come from the checkout, so this does not
+    backtrack: it carries the set of positions in `path` where the parts so far can end, so
+    its time grows with the length of the path times the length of the glob."""
+    parts = _glob_parts(pattern)
+    if parts and parts[-1] not in ("**/", "**", "*"):  # most paths fail on the suffix
+        if not path.endswith(parts[-1]):
+            return False
+        path, parts = path[:len(path) - len(parts[-1])], parts[:-1]
+    ends = {0}
+    for part in parts:
+        if part == "**":
+            ends = set(range(min(ends), len(path) + 1))
+        elif part == "**/":
+            slash = path.find("/", min(ends))
+            while slash >= 0:
+                ends.add(slash + 1)
+                slash = path.find("/", slash + 1)
+        elif part == "*":
+            reached, reach = set(), 0
+            for start in sorted(ends):
+                if start >= reach:  # else its segment's positions are in already
+                    stop = path.find("/", start)
+                    reach = len(path) if stop < 0 else stop
+                    reached.update(range(start, reach + 1))
+                    reach += 1
+            ends = reached
         else:
-            out.append(re.escape(pattern[i]))
-            i += 1
-    return re.compile("".join(out) + r"\Z")
+            ends = {end + len(part) for end in ends if path.startswith(part, end)}
+        if not ends:
+            return False
+    return len(path) in ends
 
 
 def matches(path: str, globs: tuple[str, ...]) -> bool:
-    return any(glob_regex(g).match(path) for g in globs)
+    return any(glob_match(g, path) for g in globs)
 
 
 def prefixes(root: Path) -> tuple[str, ...]:

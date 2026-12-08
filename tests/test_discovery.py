@@ -1,4 +1,5 @@
 """Which files are read: confinement to the lint root, special and large files, binaries."""
+import json
 import os
 import subprocess
 import sys
@@ -11,6 +12,8 @@ from skillchecker.cli import main, run
 HOME_RULE = [{"id": "repo.no-home-path", "kinds": ["skill", "skill-file"], "severity": "warning",
               "message": "home path", "source": "test",
               "check": {"type": "text-absent", "pattern": "/home/"}}]
+TODO_RULE = {"id": "repo.todo", "kinds": ["note"], "severity": "warning", "message": "todo",
+             "source": "test", "check": {"type": "text-absent", "pattern": "TODO"}}
 
 
 def found(findings):
@@ -53,6 +56,26 @@ def _lint_in_subprocess(root, hosts="spec"):
     # A FIFO blocks a reader forever; a subprocess with a timeout turns a hang into a failure.
     return subprocess.run([sys.executable, "-m", "skillchecker", "lint", str(root), "--hosts", hosts,
                            "--format", "json"], capture_output=True, text=True, timeout=30)
+
+
+def test_matching_a_glob_does_not_backtrack_on_a_crafted_file_name(tree):
+    # As a backtracking regex, this glob tries every way to split 60 'a's between its ten
+    # '*'s before it fails, which takes longer than the timeout.
+    root = tree({".skillchecker.yaml": {"version": 1, "kinds": {"note": ["*a" * 10 + "*b.md"]},
+                                        "rules": [TODO_RULE]},
+                 "a" * 60 + ".md": "TODO\n", "a" * 10 + "b.md": "TODO\n"})
+    proc = _lint_in_subprocess(root)
+    assert proc.returncode == 0, proc.stderr  # the finding is a warning
+    assert [os.path.basename(f["path"]) for f in json.loads(proc.stdout)["findings"]] == [
+        "a" * 10 + "b.md"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a file name cannot hold a newline on Windows")
+def test_a_recursive_wildcard_matches_a_newline_in_a_name(tree):
+    root = tree({".skillchecker.yaml": {"version": 1, "kinds": {"note": ["**/SKILL.md", "docs/**"]},
+                                        "rules": [TODO_RULE]},
+                 "a\nb/SKILL.md": "TODO\n", "docs/c\nd.md": "TODO\n"})
+    assert [f.path for f in run(root, ["spec"])] == ["a\nb/SKILL.md", "docs/c\nd.md"]
 
 
 @needs_fifo
