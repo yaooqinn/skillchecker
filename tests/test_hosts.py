@@ -702,11 +702,12 @@ def test_vscode_warns_that_infer_is_deprecated(tree):
 
 
 def test_vscode_warns_on_a_field_the_explicit_target_does_not_accept(tree):
-    # The Local schema lacks the Copilot-only fields; both schemas accept github and hooks.
+    # Both schemas accept github and hooks.
     root = tree({".github/agents/a.agent.md": vsc_agent(
         "description: Reviews.", "target: github-copilot", "handoffs: []", "agents: []",
         "argument-hint: A change", "advancedOptions: {}", "skills: [review]", "github: {}",
-        "hooks: {}"),
+        "hooks: {}", "deferred-tool-loading: true", "strict-tools-list: true",
+        "include-custom-instructions: true"),
                  ".github/agents/b.agent.md": vsc_agent(
         "description: Reviews.", "target: vscode", "skills: [review]", "mcp-servers: {}",
         "deferred-tool-loading: true", "strict-tools-list: true",
