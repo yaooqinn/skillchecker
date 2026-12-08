@@ -253,10 +253,10 @@ kinds:
     kind: skill
     paths: ["**/strict/**"]
     rules:
-      - {id: host.acme.strict, severity: error, message: m, source: test, check: {type: max-lines, max: 1}}
+      - {id: host.acme.strict, severity: error, message: m, source: https://example.test, check: {type: max-lines, max: 1}}
   skill:
     rules:
-      - {id: host.acme.loose, severity: error, message: m, source: test, check: {type: max-lines, max: 2}}
+      - {id: host.acme.loose, severity: error, message: m, source: https://example.test, check: {type: max-lines, max: 2}}
 """
     root = tree({"hosts/acme/profile.yaml": profile,
                  ".skillchecker.yaml": {"version": 1, "host-dirs": ["hosts"]},
@@ -280,7 +280,7 @@ kinds:
   "":
     kind: skill
     rules:
-      - {id: host.acme.short, severity: error, message: m, source: test, check: {type: max-lines, max: 1}}
+      - {id: host.acme.short, severity: error, message: m, source: https://example.test, check: {type: max-lines, max: 1}}
 """
     root = tree({"hosts/acme/profile.yaml": profile,
                  ".skillchecker.yaml": {"version": 1, "host-dirs": ["hosts"]},

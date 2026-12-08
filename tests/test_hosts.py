@@ -585,7 +585,7 @@ def test_claude_code_checks_no_subagent_of_a_plugin_manifest_that_fails_validati
 @pytest.mark.skipif(os.name == "nt", reason="a file name on Windows cannot hold ':'")
 def test_a_kind_glob_that_starts_with_plugin_is_a_literal_glob(tree):
     rules = [{"id": "repo.note", "kinds": ["note"], "severity": "warning", "message": "note",
-              "source": "test", "check": {"type": "text-present"}}]
+              "source": "https://example.test", "check": {"type": "text-present"}}]
     root = tree({".skillchecker.yaml": {"version": 1, "kinds": {"note": ["plugin:*.md"]},
                                         "rules": rules},
                  "plugin:review.md": "", **PLUGIN, "plug/review.md": ""})
@@ -1161,7 +1161,7 @@ def test_vscode_reports_an_instructions_key_outside_the_field_table_as_info(tree
 
 def test_vscode_reads_an_instructions_file_in_a_skill_folder_as_a_file_of_the_skill(tree):
     rule = {"id": "repo.skill-file", "kinds": ["skill-file"], "severity": "info",
-            "message": "skill file", "source": "test",
+            "message": "skill file", "source": "https://example.test",
             "check": {"type": "text-absent", "pattern": "applyTo"}}
     root = tree({".github/skills/a/SKILL.md": skill("a"),
                  ".github/skills/a/python.instructions.md": vsc_agent("applyTo: [x]"),

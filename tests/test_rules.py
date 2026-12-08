@@ -66,8 +66,8 @@ def test_repo_rules_are_data_text_and_schema_checks(tree):
         ("repo.no-tabs", "AGENTS.md", 2), ("repo.owner", ".agents/skills/a/SKILL.md", 1)]
 
 
-TODO_RULE = {"id": "repo.todo", "severity": "warning", "message": "todo", "source": "test",
-             "check": {"type": "text-absent", "pattern": "TODO"}}
+TODO_RULE = {"id": "repo.todo", "severity": "warning", "message": "todo",
+             "source": "https://example.test", "check": {"type": "text-absent", "pattern": "TODO"}}
 NOT_VENDOR = {"version": 1, "kinds": {"note": {"globs": ["**/*.md"], "exclude": ["vendor/**"]}},
               "rules": [{**TODO_RULE, "kinds": ["note"]}]}
 

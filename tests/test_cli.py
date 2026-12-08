@@ -262,7 +262,7 @@ def test_different_redacted_matches_on_one_line_have_distinct_fingerprints(tree)
 # A credential in each place where a finding used to quote frontmatter text: a value, a key, a
 # key below a map, and the alias or tag a YAML parser error names.
 _KEY_RULE = {"id": "repo.key-case", "kinds": ["skill"], "severity": "error", "message": "key case",
-             "source": "test", "check": {"type": "schema",
+             "source": "https://example.test", "check": {"type": "schema",
                                          "schema": {"propertyNames": {"pattern": "^[a-z-]+$"}}}}
 _MASKED = f"'skc_***' ({len(FAKE_TOKEN)} characters)"
 _REJECTED = "frontmatter is not a YAML mapping; rejected on write: "
