@@ -211,17 +211,20 @@ LONG_LINES = [(text, repeats, "", []) for text, repeats in [
         ('eval "$(', 'echo aWQ= | base64 -d)"', "security.decode-and-run"),
         ("exec((", "b64decode(x))", "security.decode-and-run"),
         ("eval(x) ", "a\u200bb", "security.invisible-unicode")]]
-LONG_LINE_SECONDS = 2.0
+# Each line must lint in under this many times the time of a line of as many "x", which starts
+# no match. The current patterns stay under 4; the ones that rescanned the rest of the line from
+# each candidate start took 37 and 337 times as long on lines of 13 KB and 20 KB.
+LONG_LINE_RATIO = 10
 TIMED_LINT = """
 import contextlib, io, json, sys, time
 from skillchecker.cli import main
 results = []
 for root in sys.argv[1:]:
     out = io.StringIO()
-    start = time.perf_counter()
+    start = time.process_time()
     with contextlib.redirect_stdout(out):
         status = main(["lint", root, "--hosts", "spec", "--format", "json", "--fail-on", "warning"])
-    seconds = time.perf_counter() - start
+    seconds = time.process_time() - start
     ids = sorted(f["id"] for f in json.loads(out.getvalue())["findings"])
     results.append([seconds, status, ids])
 print(json.dumps(results))
@@ -229,23 +232,30 @@ print(json.dumps(results))
 
 
 def test_a_long_line_is_linted_in_bounded_time(tmp_path):
+    # Timed in CPU seconds, which other processes do not add to, against a line as long linted
+    # just before it in the same process, which a slow machine slows as much.
     roots = []
     for i, (text, repeats, end, _) in enumerate(LONG_LINES):
-        root = tmp_path / str(i)
-        root.mkdir()
-        (root / "AGENTS.md").write_text(text * repeats + end + "\n", encoding="utf-8")
-        (root / ".skillchecker.yaml").write_text("version: 1\nrule-packs: [security]\n")
-        roots.append(str(root))
-    # A subprocess with a timeout turns a regression into a failure, not a hang.
+        line = text * repeats + end
+        for kind, content in [("plain", "x" * len(line)), ("line", line)]:
+            root = tmp_path / f"{i}-{kind}"
+            root.mkdir()
+            (root / "AGENTS.md").write_text(content + "\n", encoding="utf-8")
+            (root / ".skillchecker.yaml").write_text("version: 1\nrule-packs: [security]\n")
+            roots.append(str(root))
+    # A subprocess with a timeout turns a regression into a failure, not a hang. The timeout is
+    # wall time: it leaves room for a loaded machine, where the run took 110 s, not 25 s.
     proc = subprocess.run([sys.executable, "-c", TIMED_LINT, *roots], capture_output=True,
-                          text=True, timeout=180)
+                          text=True, timeout=600)
     assert proc.returncode == 0, proc.stderr
     names = [f"{text!r} x{repeats} + {end!r}" for text, repeats, end, _ in LONG_LINES]
     results = json.loads(proc.stdout)
-    assert {n: (status, ids) for n, (_, status, ids) in zip(names, results)} == {
+    plain, lines = results[::2], results[1::2]
+    assert [(status, ids) for _, status, ids in plain] == [(0, [])] * len(LONG_LINES)
+    assert {n: (status, ids) for n, (_, status, ids) in zip(names, lines)} == {
         n: (1 if rules else 0, rules) for n, (*_, rules) in zip(names, LONG_LINES)}
-    times = {n: round(seconds, 3) for n, (seconds, *_) in zip(names, results)}
-    assert max(times.values()) < LONG_LINE_SECONDS, times
+    ratios = {n: round(line[0] / base[0], 2) for n, base, line in zip(names, plain, lines)}
+    assert max(ratios.values()) < LONG_LINE_RATIO, ratios
 
 
 # Inside each match: a header or a payload on such a line can be a credential.
