@@ -63,6 +63,28 @@ All notable changes to this project are listed here. The format follows
   escapes a character, a title that escapes its delimiter, a code span that continues onto the
   next line of its paragraph, and a fenced block in a block quote or a list item. It missed
   such links, and reported links inside such code (#5).
+- The `strictyaml` parser mode, and so the `spec` profile, rejects sibling mappings indented
+  differently, as strictyaml 1.7.3 does (`InconsistentIndentationDisallowed`): the values of one
+  mapping that are mappings must start in the same column. Tests check it against strictyaml
+  itself, now a test dependency (#12).
+- The `strictyaml` parser mode reads a plain `<<` key as a merge key, as strictyaml 1.7.3 does:
+  a value other than a mapping or a list of mappings is an error. In the top-level mapping it
+  merges nothing, since strictyaml builds what it merges only after the merge; in any other
+  mapping it merges as YAML does (#12). It read `<<` as an ordinary key, so the `spec` profile
+  reported it as an unknown field. A plain `<<` value is not a string, as strictyaml builds it
+  as a tagged scalar, so `description: <<` fails the `spec` type check.
+- The `strictyaml` parser mode reads a second document end marker (`...`) as the start of another
+  document, an error, as strictyaml 1.7.3 does unless the frontmatter declares `%YAML 1.1`;
+  PyYAML skips it (#12).
+- The `strictyaml` parser mode reads a `:` where a key should be, as in `metadata:` then `  : x`,
+  as a value with an empty key, as strictyaml 1.7.3 does unless the frontmatter declares
+  `%YAML 1.1`; it was an error (#12).
+- The `strictyaml` parser mode, as strictyaml 1.7.3's YAML 1.2 reader, does not start a line at
+  NEL, U+2028 or U+2029: `name: a` and U+2028 then `description: b` on one line is an error, and
+  `a: x` and U+2028 then `y` is the text `x`, U+2028, `y` (#12). It read the first as two fields
+  and rejected the second.
+- The `strictyaml` parser mode reads an empty frontmatter, or one that holds only comments, as
+  a string, as strictyaml 1.7.3 does, so it is not a mapping; it was an empty mapping (#12).
 - `eval trigger` refuses an arm root reached through a symlink to the trusted root itself, such
   as an alias of the checkout outside it; only links below the trusted root, or leading below
   it, were refused.

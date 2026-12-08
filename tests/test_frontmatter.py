@@ -1,4 +1,5 @@
 import pytest
+import strictyaml
 
 from skillchecker.frontmatter import parse, parse_bytes
 
@@ -151,3 +152,177 @@ def test_a_key_that_builds_into_a_list_map_or_set_is_a_parse_error():
     for tag in ("!!seq", "!!map", "!!set"):
         doc = parse(f"---\nname: a\n{tag} abc: value\n---\n")
         assert (doc.frontmatter, doc.error) == ({}, ("found unhashable key", 3)), tag
+
+
+# --- strictyaml mode, checked against strictyaml 1.7.3 itself --------------------------------
+
+def strict_parse(block: str):
+    return parse(f"---\n{block}\n---\n", "strictyaml")
+
+
+@pytest.mark.parametrize("block, line", [
+    ("a:\n  x: y\nb:\n    x: y", 5),
+    ("a:\n  p:\n    x: y\n  q:\n      x: y", 6),
+    ("a:\n  - k:\n      x: y\n    j:\n        x: y", 6),  # a mapping in a sequence
+    ("a:\nb:\n    x: y\nc:\n  x: y", 6),  # the first mapping sets the column; '' is no mapping
+])
+def test_strictyaml_rejects_sibling_mappings_indented_differently(block, line):
+    with pytest.raises(strictyaml.exceptions.InconsistentIndentationDisallowed):
+        strictyaml.load(block)
+    assert parse(f"---\n{block}\n---\n").error is None
+    doc = strict_parse(block)
+    assert (doc.frontmatter, doc.error) == (
+        {}, ("strictyaml does not allow sibling mappings indented differently", line))
+
+
+@pytest.mark.parametrize("block", [
+    "a:\n  - x\nb:\n    - y",  # sequences are not compared
+    "a:\n  x: y\nc: z\nb:\n  x: y",  # nor are scalars
+    "a:\n  x: y\nc:\n  d:\n      x: y",  # only the values of one mapping are compared
+])
+def test_strictyaml_compares_only_the_mapping_values_of_one_mapping(block):
+    doc = strict_parse(block)
+    assert doc.error is None and doc.frontmatter == strictyaml.load(block).data
+
+
+@pytest.mark.parametrize("block, line", [
+    ("<<: x", 2),
+    ("<<:", 2),
+    ("metadata:\n  <<: x", 3),
+    ("<<:\n  - a: b\n  - c", 4),
+    ("<<:\n  - - a", 3),
+])
+def test_strictyaml_merges_a_plain_merge_key_and_rejects_a_value_it_cannot_merge(block, line):
+    with pytest.raises(strictyaml.YAMLError, match="for merging"):
+        strictyaml.load(block)
+    doc = strict_parse(block)
+    assert (doc.frontmatter, doc.error) == (
+        {}, ("strictyaml merges only a mapping or a list of mappings ('<<')", line))
+
+
+@pytest.mark.parametrize("block, value, lines", [
+    # strictyaml builds the root's merged mapping after it merges it, so it merges nothing.
+    ("name: a\n<<:\n  description: x", {"name": "a"}, {("name",): 2}),
+    ("<<:\n  - a: b\n  - c: d\n'<<': quoted", {"<<": "quoted"}, {("<<",): 5}),  # a quoted '<<'
+    ("a:\n  x: y\n<<:\n    b: c", {"a": {"x": "y"}}, {("a",): 2, ("a", "x"): 3}),  # no column check
+    ("<<:\n  a:\n    <<:\n      c: d", {}, {}),
+])
+def test_strictyaml_drops_a_merge_key_of_the_root_and_what_it_merges(block, value, lines):
+    assert strictyaml.load(block).data == value
+    doc = strict_parse(block)
+    assert (doc.frontmatter, doc.error, doc.duplicate_keys, doc.key_lines) == (
+        value, None, (), lines)
+
+
+@pytest.mark.parametrize("block, value, lines", [
+    # Below the root, strictyaml builds a merged mapping before it merges it: the mapping's own
+    # keys win, then the first mapping merged.
+    ("metadata:\n  <<:\n    a: x\n  b: y", {"metadata": {"a": "x", "b": "y"}},
+     {("metadata", "a"): 4, ("metadata", "b"): 5}),
+    ("metadata:\n  <<:\n    a: x\n  a: y", {"metadata": {"a": "y"}}, {("metadata", "a"): 5}),
+    ("metadata:\n  <<:\n    - a: x\n    - a: y\n      b: z", {"metadata": {"a": "x", "b": "z"}},
+     {("metadata", "a"): 4, ("metadata", "b"): 6}),
+    ("a:\n  - <<:\n      c: d\n    e: f", {"a": [{"c": "d", "e": "f"}]},
+     {("a", 0, "c"): 4, ("a", 0, "e"): 5}),
+    ("a:\n  <<:\n    <<:\n      c: d\n    e: f", {"a": {"c": "d", "e": "f"}},
+     {("a", "c"): 5, ("a", "e"): 6}),
+    ("a:\n  x:\n    k: v\n  <<:\n      y:\n        k: v",  # its column is not compared
+     {"a": {"x": {"k": "v"}, "y": {"k": "v"}}}, {("a", "y"): 6, ("a", "y", "k"): 7}),
+])
+def test_strictyaml_merges_a_merge_key_below_the_root(block, value, lines):
+    assert strictyaml.load(block).data == value
+    doc = strict_parse(block)
+    assert (doc.frontmatter, doc.error, doc.duplicate_keys) == (value, None, ())
+    assert {path: doc.line_of(path) for path in lines} == lines
+
+
+def test_strictyaml_still_checks_what_a_merge_key_merges():
+    block = "<<:\n  a:\n    x: y\n  b:\n      x: y"
+    with pytest.raises(strictyaml.exceptions.InconsistentIndentationDisallowed):
+        strictyaml.load(block)
+    assert strict_parse(block).error == (
+        "strictyaml does not allow sibling mappings indented differently", 6)
+
+
+@pytest.mark.parametrize("block, path", [
+    ("description: <<", ("description",)),
+    ("metadata:\n  k: <<", ("metadata", "k")),
+    ("a:\n  - <<", ("a", 0)),
+])
+def test_strictyaml_builds_a_plain_merge_value_as_no_string(block, path):
+    # A plain '<<' resolves to the merge tag, so strictyaml builds a TaggedScalar, not a str.
+    def at(data):
+        for key in path:
+            data = data[key]
+        return data
+    assert not isinstance(at(strictyaml.load(block).data), str)
+    doc = strict_parse(block)
+    assert doc.error is None and not isinstance(at(doc.frontmatter), str)
+    quoted = block.replace("<<", "'<<'")
+    assert at(strictyaml.load(quoted).data) == at(strict_parse(quoted).frontmatter) == "<<"
+
+
+@pytest.mark.parametrize("text", ["---\n---\n", "---\n\n---\n", "---\n# a comment\n---\n"])
+def test_strictyaml_reads_an_empty_frontmatter_as_text_not_a_mapping(text):
+    assert isinstance(strictyaml.load(text.split("---", 2)[1]).data, str)
+    assert parse(text).error is None  # PyYAML's None is an empty mapping
+    assert parse(text, "strictyaml").error == ("frontmatter is not a mapping", 2)
+
+
+@pytest.mark.parametrize("block, line", [
+    ("a: b\n...\n...", 4),
+    ("a: b\n...\n# c\n\n...", 6),
+    ("a: b\n... # c\n...", 4),
+    ("--- # c\na: b\n...\n...", 5),
+    ("%YAML 1.2\n--- # c\na: b\n...\n...", 6),
+])
+def test_strictyaml_reads_a_second_document_end_marker_as_another_document(block, line):
+    with pytest.raises(strictyaml.YAMLError, match="expected a single document"):
+        strictyaml.load(block)
+    assert parse(f"---\n{block}\n---\n").error is None  # PyYAML skips the extra marker
+    doc = strict_parse(block)
+    assert (doc.frontmatter, doc.error) == ({}, ("but found another document", line))
+
+
+@pytest.mark.parametrize("block", ["a: b\n...", "%YAML 1.1\n--- # c\na: b\n...\n..."])
+def test_strictyaml_accepts_one_document_end_marker_or_more_in_yaml_1_1(block):
+    doc = strict_parse(block)
+    assert doc.error is None and doc.frontmatter == strictyaml.load(block).data == {"a": "b"}
+
+
+# strictyaml's YAML 1.2 reader ends a line only at LF and CR; PyYAML's also at NEL, U+2028 and
+# U+2029. The scanners otherwise read these characters alike.
+@pytest.mark.parametrize("block, line", [
+    ("name: separator\u2028description: Use when testing.", 2),
+    ("a: x\u2029b: y", 2),
+    ("a: x\x85b: y", 2),
+    ("a: b # c\u2028d: e", 2),
+])
+def test_strictyaml_does_not_end_a_line_at_nel_or_a_unicode_separator(block, line):
+    with pytest.raises(strictyaml.YAMLError):
+        strictyaml.load(block)
+    doc = strict_parse(block)
+    assert doc.frontmatter == {} and doc.error is not None and doc.error[1] == line
+
+
+@pytest.mark.parametrize("block", [
+    "a: x\u2028y", "a: x\x85y", "a: x\u2028  y", "a: x\u2028\u2028y", "# c\u2028a: b",
+    "a:\u2028  b: c", "a: 'x\u2028y'", "a: \"x\x85y\"", "a:\n  - x\u2028  - y",
+])
+def test_strictyaml_reads_nel_and_unicode_separators_in_text(block):
+    doc = strict_parse(block)
+    assert doc.error is None and doc.frontmatter == strictyaml.load(block).data
+
+
+@pytest.mark.parametrize("block", [": x", "a: b\n: c", "metadata:\n  : x", "a:\n  :", "a:\n  - : x"])
+def test_strictyaml_reads_a_value_without_a_key_as_an_empty_key(block):
+    assert parse(f"---\n{block}\n---\n").error[0] == "expected <block end>, but found ':'"
+    doc = strict_parse(block)
+    assert doc.error is None and doc.frontmatter == strictyaml.load(block).data
+
+
+def test_strictyaml_needs_a_key_in_yaml_1_1():
+    block = "%YAML 1.1\n--- # c\n: x"
+    with pytest.raises(strictyaml.YAMLError, match="block mapping"):
+        strictyaml.load(block)
+    assert strict_parse(block).error == ("expected <block end>, but found ':'", 4)

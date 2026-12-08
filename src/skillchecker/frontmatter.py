@@ -168,11 +168,79 @@ class _Bounded:
 class _PyYAMLLoader(_Bounded, yaml.SafeLoader):
     """YAML 1.1 types, as PyYAML's safe_load builds them."""
 
+    empty_value = None  # of a document without a node, as safe_load returns it
+
 
 class _StrictYAMLLoader(_Bounded, yaml.BaseLoader):
-    """A schema-less strictyaml load: every scalar a string, and flow style, anchors, aliases
-    and tags are errors (strictyaml 1.7 FlowMappingDisallowed, AnchorTokenDisallowed,
-    TagTokenDisallowed)."""
+    """A schema-less strictyaml 1.7.3 load: every scalar a string, and flow style, anchors,
+    aliases, tags and sibling mappings indented differently are errors. A plain '<<' key is a
+    merge key, as in the YAML parser strictyaml ships."""
+
+    # strictyaml.load returns the text itself, a string, for a document without a node.
+    empty_value = ""
+    _root: yaml.Node | None = None
+
+    def construct_document(self, node):
+        self._root = node
+        return super().construct_document(node)
+
+    def construct_mapping(self, node, deep=False):
+        own = [(k, v) for k, v in node.value if k.tag != _MERGE]
+        merged = [m for k, v in node.value if k.tag == _MERGE
+                  for m in (v.value if isinstance(v, yaml.SequenceNode) else [v])]
+        for m in merged:
+            if not isinstance(m, yaml.MappingNode):
+                raise yaml.constructor.ConstructorError(
+                    None, None, "strictyaml merges only a mapping or a list of mappings ('<<')",
+                    m.start_mark)
+            self.construct_object(m)  # replaces the '<<' entries of m with what m keeps
+        # The values of one mapping that are mappings must start in the same column; what a
+        # '<<' merges is not compared.
+        mappings = [v for _, v in own if isinstance(v, yaml.MappingNode)]
+        for v in mappings:
+            if v.start_mark.column != mappings[0].start_mark.column:
+                raise yaml.constructor.ConstructorError(
+                    None, None, "strictyaml does not allow sibling mappings indented differently",
+                    v.start_mark)
+        # strictyaml builds the root mapping, then what it merges, so the root merges nothing.
+        # Any other mapping keeps its own keys, then those of the first mapping merged. As
+        # PyYAML's flatten_mapping, replace the '<<' entries with the pairs kept, last wins.
+        node.value = ([] if node is self._root
+                      else [pair for m in reversed(merged) for pair in m.value]) + own
+        return super().construct_mapping(node, deep)
+
+    def forward(self, length=1):
+        # As the YAML 1.2 reader strictyaml ships (ruamel/reader.py Reader.forward): NEL, U+2028
+        # and U+2029 do not start a line, so the scanner reads what follows them as the same
+        # line. Otherwise PyYAML's Reader.forward.
+        if self.pointer + length + 1 >= len(self.buffer):
+            self.update(length + 1)
+        while length:
+            ch = self.buffer[self.pointer]
+            self.pointer += 1
+            self.index += 1
+            if ch == "\n" or (ch == "\r" and self.buffer[self.pointer] != "\n"):
+                self.line += 1
+                self.column = 0
+            elif ch != "\ufeff":
+                self.column += 1
+            length -= 1
+
+    def parse_block_mapping_key(self):
+        # As ruamel/parser.py parse_block_mapping_key: unless the document says %YAML 1.1, a
+        # ':' where a key should be has an empty key.
+        if self.yaml_version != (1, 1) and self.check_token(yaml.ValueToken):
+            self.state = self.parse_block_mapping_value
+            return self.process_empty_scalar(self.peek_token().start_mark)
+        return super().parse_block_mapping_key()
+
+    def parse_document_end(self):
+        # As the parser strictyaml ships (ruamel/parser.py parse_document_end): unless the
+        # document says %YAML 1.1, a document end marker '...' after another starts a document.
+        event = super().parse_document_end()
+        if self.yaml_version != (1, 1):
+            self.state = self.parse_implicit_document_start
+        return event
 
     def compose_node(self, parent, index):
         event = self.peek_event()
@@ -186,6 +254,19 @@ class _StrictYAMLLoader(_Bounded, yaml.BaseLoader):
                                               event.start_mark)
         return super().compose_node(parent, index)
 
+
+_StrictYAMLLoader.add_implicit_resolver(_MERGE, re.compile(r"^(?:<<)$"), ["<"])
+
+
+@dataclass(frozen=True)
+class TaggedScalar:
+    """A plain '<<' that is not a key, as strictyaml builds it: its tag has no constructor, so
+    the value is a ruamel TaggedScalar, not a string (ruamel/constructor.py
+    construct_undefined)."""
+    value: str
+
+
+_StrictYAMLLoader.add_constructor(_MERGE, lambda loader, node: TaggedScalar(node.value))
 
 # A host profile's `yaml`: the parser whose behaviour its rules follow.
 PARSERS = {"pyyaml": _PyYAMLLoader, "strictyaml": _StrictYAMLLoader}
@@ -207,7 +288,7 @@ def _load(block: str, parser: str) -> tuple[object, dict[KeyPath, int], list[tup
         repeats: list[tuple[KeyPath, int]] = []
         # Raises before any value is built if the graph has a cycle or an alias bomb.
         key_lines(node, line_of, repeats, key_of)
-        value = loader.construct_document(node) if node is not None else None
+        value = loader.construct_document(node) if node is not None else loader.empty_value
         return value, key_lines(node, line_of, key_of=key_of), repeats
     finally:
         loader.dispose()
@@ -264,6 +345,8 @@ _SAFE_ERRORS = [
     f"nesting deeper than {MAX_DEPTH} levels", "strictyaml does not allow an alias",
     "strictyaml does not allow an anchor", "strictyaml does not allow a tag",
     "strictyaml does not allow flow style ({...} or [...])",
+    "strictyaml does not allow sibling mappings indented differently",
+    "strictyaml merges only a mapping or a list of mappings ('<<')",
 ]
 _SAFE_ERROR = re.compile("|".join(
     "".join(_SLOTS.get(part, re.escape(part)) for part in re.split("(%[ctndx])", shape))

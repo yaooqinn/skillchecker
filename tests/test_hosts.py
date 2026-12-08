@@ -47,13 +47,35 @@ def test_spec_rejects_the_yaml_strictyaml_rejects(tree):
     cases = {"flow-map": ("{name: a, description: Use when x.}", 2),
              "flow-list": ("name: a\ndescription: Use when x.\nmetadata:\n  tags: [x]", 5),
              "anchor": ("name: &n a\ndescription: Use when x.", 2),
-             "tag": ("name: a\ndescription: !!str Use when x.", 3)}
+             "tag": ("name: a\ndescription: !!str Use when x.", 3),
+             "indent": ("name: a\ndescription: Use when x.\nmetadata:\n  x:\n    y: z\n  w:\n      y: z", 8)}
     root = tree({f".agents/skills/{label}/SKILL.md": f"---\n{fm}\n---\n# A\n"
                  for label, (fm, _) in cases.items()})
     assert found(run(root, ["spec"])) == sorted(
         ("spec.frontmatter-yaml", f".agents/skills/{label}/SKILL.md", line)
         for label, (_, line) in cases.items())
-    assert [f.id for f in run(root, ["hermes"])] == ["host.hermes.name-matches-dir"] * 4
+    assert [f.id for f in run(root, ["hermes"])] == ["host.hermes.name-matches-dir"] * len(cases)
+
+
+def test_spec_checks_what_a_merge_key_below_the_root_merges(tree):
+    # strictyaml loads metadata as {'tags': ['x']}: a list is not a string.
+    root = tree({SKILL_A: skill("a", "metadata:", "  <<:", "    tags:", "      - x")})
+    assert found(run(root, ["spec"])) == [("spec.metadata-string-map", SKILL_A, 6)]
+
+
+def test_spec_reads_a_plain_merge_value_as_no_string(tree):
+    # strictyaml builds a plain '<<' value as a TaggedScalar; a quoted one is a string.
+    b = ".agents/skills/b/SKILL.md"
+    root = tree({SKILL_A: "---\nname: a\ndescription: <<\n---\n# A\n",
+                 b: "---\nname: b\ndescription: '<<'\n---\n# B\n"})
+    assert found(run(root, ["spec"])) == [("spec.description-type", SKILL_A, 3)]
+
+
+def test_spec_rejects_a_second_field_after_a_unicode_line_separator(tree):
+    # strictyaml reads 'separator\u2028description' as one scalar, then fails at the ':'.
+    rel = ".agents/skills/separator/SKILL.md"
+    root = tree({rel: "---\nname: separator\u2028description: Use when testing.\n---\n# A\n"})
+    assert found(run(root, ["spec"])) == [("spec.frontmatter-yaml", rel, 2)]
 
 
 def test_spec_needs_the_file_to_start_with_the_fence_hermes_allows_a_bom(tree):
