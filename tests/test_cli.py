@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+from importlib import metadata
 from pathlib import Path
 
 import pytest
@@ -39,6 +40,13 @@ def test_a_path_that_is_not_a_directory_exits_2(tree, capsys):
     assert main(["lint", str(root / "file.txt"), "--hosts", "spec"]) == 2
     assert main(["lint", str(root / "missing"), "--hosts", "spec"]) == 2
     assert "not a directory" in capsys.readouterr().err
+
+
+def test_version_prints_the_installed_version_and_exits_0(capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["--version"])
+    assert exc.value.code == 0
+    assert capsys.readouterr().out == f"skillchecker {metadata.version('skillchecker')}\n"
 
 
 @pytest.mark.parametrize("paths", [[".", "pkg"], ["pkg", "."], [".", "."],

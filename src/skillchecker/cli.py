@@ -7,6 +7,7 @@ import os
 import posixpath
 import sys
 from dataclasses import replace
+from importlib import metadata
 from pathlib import Path
 
 from . import baseline
@@ -78,6 +79,8 @@ def main(argv: list[str] | None = None) -> int:
         from .llm.judge import main as security_main
         return security_main(argv[1:])
     parser = argparse.ArgumentParser(prog="skillchecker", description=__doc__)
+    parser.add_argument("--version", action="version",
+                        version=f"%(prog)s {metadata.version('skillchecker')}")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("eval", help="evaluate skills with a model; see skillchecker eval "
                                      "trigger --help")

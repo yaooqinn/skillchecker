@@ -45,6 +45,9 @@ whatever names reach it (a link, or `pkg` and `PKG` on a case-insensitive volume
 Exit codes: `0` no finding at or above `--fail-on`; `1` at least one; `2` bad input, such as
 an unknown host, a malformed config or a path that is not a directory.
 
+`skillchecker --version` prints the installed version, such as `skillchecker 0.6.0`, and exits
+`0`.
+
 A JSON finding looks like this (source shortened):
 
 ```json
