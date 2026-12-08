@@ -246,8 +246,8 @@ def test_claude_code_loads_no_listed_skill_folder_that_resolves_outside_the_plug
     manifest = '{"name": "linked", "skills": ["./extra", "./in"]}\n'
     root = tree({"shared/a/SKILL.md": skill("a"), "linked/.claude-plugin/plugin.json": manifest,
                  "linked/real/b/SKILL.md": skill("b")})
-    os.symlink("../shared", root / "linked/extra")
-    os.symlink("real", root / "linked/in")
+    os.symlink(os.path.normpath("../shared"), root / "linked/extra", target_is_directory=True)
+    os.symlink("real", root / "linked/in", target_is_directory=True)
     assert found(run(root, ["claude-code"])) == [
         ("host.claude-code.not-in-root", "linked/extra/a/SKILL.md", None),
         ("host.claude-code.not-in-root", "linked/real/b/SKILL.md", None),
