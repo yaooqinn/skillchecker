@@ -68,9 +68,10 @@ All notable changes to this project are listed here. The format follows
   mapping that are mappings must start in the same column. Tests check it against strictyaml
   itself, now a test dependency (#12).
 - The `strictyaml` parser mode reads a plain `<<` key as a merge key, as strictyaml 1.7.3 does:
-  a value other than a mapping or a list of mappings is an error, and neither the key nor what
-  it merges is in the value, since strictyaml merges nothing (#12). It read `<<` as an ordinary
-  key, so the `spec` profile reported it as an unknown field.
+  a value other than a mapping or a list of mappings is an error. In the top-level mapping it
+  merges nothing, since strictyaml builds what it merges only after the merge; in any other
+  mapping it merges as YAML does (#12). It read `<<` as an ordinary key, so the `spec` profile
+  reported it as an unknown field.
 - The `strictyaml` parser mode reads an empty frontmatter, or one that holds only comments, as
   a string, as strictyaml 1.7.3 does, so it is not a mapping; it was an empty mapping (#12).
 - `eval trigger` refuses an arm root reached through a symlink to the trusted root itself, such

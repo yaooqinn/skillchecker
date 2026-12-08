@@ -57,6 +57,12 @@ def test_spec_rejects_the_yaml_strictyaml_rejects(tree):
     assert [f.id for f in run(root, ["hermes"])] == ["host.hermes.name-matches-dir"] * len(cases)
 
 
+def test_spec_checks_what_a_merge_key_below_the_root_merges(tree):
+    # strictyaml loads metadata as {'tags': ['x']}: a list is not a string.
+    root = tree({SKILL_A: skill("a", "metadata:", "  <<:", "    tags:", "      - x")})
+    assert found(run(root, ["spec"])) == [("spec.metadata-string-map", SKILL_A, 6)]
+
+
 def test_spec_needs_the_file_to_start_with_the_fence_hermes_allows_a_bom(tree):
     root = tree({SKILL_A: "\ufeff" + skill("a")})
     assert found(run(root, ["spec", "hermes"])) == [("spec.missing-frontmatter", SKILL_A, 1)]

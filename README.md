@@ -431,8 +431,9 @@ values as PyYAML's `safe_load` does. `strictyaml` keeps every scalar a string an
 style, anchors, aliases, tags and sibling mappings indented differently (the values of one
 mapping that are mappings must start in the same column), as a schema-less strictyaml 1.7.3
 load does. Like strictyaml, it reads a plain `<<` key as a merge key, whose value must be a
-mapping or a list of mappings, but merges nothing: neither the key nor what it merges is in the
-value. An empty frontmatter, or one that holds only comments, is not a mapping: strictyaml reads
+mapping or a list of mappings. In the top-level mapping it merges nothing: neither the key nor
+what it merges is in the value. In any other mapping it merges: the mapping's own keys win, then
+those of the first mapping merged. An empty frontmatter, or one that holds only comments, is not a mapping: strictyaml reads
 it as a string.
 
 Rule ids start with `host.<host>.`. A rule with a `check` runs that check. A rule without one

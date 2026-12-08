@@ -200,16 +200,40 @@ def test_strictyaml_merges_a_plain_merge_key_and_rejects_a_value_it_cannot_merge
         {}, ("strictyaml merges only a mapping or a list of mappings ('<<')", line))
 
 
-@pytest.mark.parametrize("block, value", [
-    # strictyaml builds a merged mapping after it merges it, so it merges nothing.
-    ("name: a\n<<:\n  description: x", {"name": "a"}),
-    ("<<:\n  - a: b\n  - c: d\n'<<': quoted", {"<<": "quoted"}),  # a quoted '<<' is a key
-    ("a:\n  x: y\n<<:\n    b: c", {"a": {"x": "y"}}),  # its column is not compared
+@pytest.mark.parametrize("block, value, lines", [
+    # strictyaml builds the root's merged mapping after it merges it, so it merges nothing.
+    ("name: a\n<<:\n  description: x", {"name": "a"}, {("name",): 2}),
+    ("<<:\n  - a: b\n  - c: d\n'<<': quoted", {"<<": "quoted"}, {("<<",): 5}),  # a quoted '<<'
+    ("a:\n  x: y\n<<:\n    b: c", {"a": {"x": "y"}}, {("a",): 2, ("a", "x"): 3}),  # no column check
+    ("<<:\n  a:\n    <<:\n      c: d", {}, {}),
 ])
-def test_strictyaml_drops_a_merge_key_and_what_it_merges(block, value):
+def test_strictyaml_drops_a_merge_key_of_the_root_and_what_it_merges(block, value, lines):
+    assert strictyaml.load(block).data == value
+    doc = strict_parse(block)
+    assert (doc.frontmatter, doc.error, doc.duplicate_keys, doc.key_lines) == (
+        value, None, (), lines)
+
+
+@pytest.mark.parametrize("block, value, lines", [
+    # Below the root, strictyaml builds a merged mapping before it merges it: the mapping's own
+    # keys win, then the first mapping merged.
+    ("metadata:\n  <<:\n    a: x\n  b: y", {"metadata": {"a": "x", "b": "y"}},
+     {("metadata", "a"): 4, ("metadata", "b"): 5}),
+    ("metadata:\n  <<:\n    a: x\n  a: y", {"metadata": {"a": "y"}}, {("metadata", "a"): 5}),
+    ("metadata:\n  <<:\n    - a: x\n    - a: y\n      b: z", {"metadata": {"a": "x", "b": "z"}},
+     {("metadata", "a"): 4, ("metadata", "b"): 6}),
+    ("a:\n  - <<:\n      c: d\n    e: f", {"a": [{"c": "d", "e": "f"}]},
+     {("a", 0, "c"): 4, ("a", 0, "e"): 5}),
+    ("a:\n  <<:\n    <<:\n      c: d\n    e: f", {"a": {"c": "d", "e": "f"}},
+     {("a", "c"): 5, ("a", "e"): 6}),
+    ("a:\n  x:\n    k: v\n  <<:\n      y:\n        k: v",  # its column is not compared
+     {"a": {"x": {"k": "v"}, "y": {"k": "v"}}}, {("a", "y"): 6, ("a", "y", "k"): 7}),
+])
+def test_strictyaml_merges_a_merge_key_below_the_root(block, value, lines):
     assert strictyaml.load(block).data == value
     doc = strict_parse(block)
     assert (doc.frontmatter, doc.error, doc.duplicate_keys) == (value, None, ())
+    assert {path: doc.line_of(path) for path in lines} == lines
 
 
 def test_strictyaml_still_checks_what_a_merge_key_merges():

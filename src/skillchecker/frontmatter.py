@@ -172,40 +172,42 @@ class _PyYAMLLoader(_Bounded, yaml.SafeLoader):
 
 
 class _StrictYAMLLoader(_Bounded, yaml.BaseLoader):
-    """A schema-less strictyaml load: every scalar a string, and flow style, anchors, aliases,
-    tags and sibling mappings indented differently are errors (strictyaml 1.7
-    FlowMappingDisallowed, AnchorTokenDisallowed, TagTokenDisallowed,
-    InconsistentIndentationDisallowed). A plain '<<' key is a merge key, as in the YAML parser
-    strictyaml ships (ruamel/resolver.py), but merges nothing: strictyaml builds a merged
-    mapping only after the merge (ruamel/constructor.py construct_yaml_map, comments.py
-    add_yaml_merge), so neither the key nor what it merges is in the value."""
+    """A schema-less strictyaml 1.7.3 load: every scalar a string, and flow style, anchors,
+    aliases, tags and sibling mappings indented differently are errors. A plain '<<' key is a
+    merge key, as in the YAML parser strictyaml ships."""
 
     # strictyaml.load returns the text itself, a string, for a document without a node.
     empty_value = ""
+    _root: yaml.Node | None = None
+
+    def construct_document(self, node):
+        self._root = node
+        return super().construct_document(node)
 
     def construct_mapping(self, node, deep=False):
-        pairs, merged = [], []
-        for k, v in node.value:
-            if k.tag != _MERGE:
-                pairs.append((k, v))
-            else:
-                merged.extend(v.value if isinstance(v, yaml.SequenceNode) else [v])
+        own = [(k, v) for k, v in node.value if k.tag != _MERGE]
+        merged = [m for k, v in node.value if k.tag == _MERGE
+                  for m in (v.value if isinstance(v, yaml.SequenceNode) else [v])]
         for m in merged:
             if not isinstance(m, yaml.MappingNode):
                 raise yaml.constructor.ConstructorError(
                     None, None, "strictyaml merges only a mapping or a list of mappings ('<<')",
                     m.start_mark)
-            self.construct_object(m)  # strictyaml still builds it, so its errors count
-        # As strictyaml 1.7.3 StrictYAMLConstructor.construct_mapping: the values of one mapping
-        # that are mappings must start in the same column.
-        mappings = [v for _, v in pairs if isinstance(v, yaml.MappingNode)]
+            self.construct_object(m)  # replaces the '<<' entries of m with what m keeps
+        # The values of one mapping that are mappings must start in the same column; what a
+        # '<<' merges is not compared.
+        mappings = [v for _, v in own if isinstance(v, yaml.MappingNode)]
         for v in mappings:
             if v.start_mark.column != mappings[0].start_mark.column:
                 raise yaml.constructor.ConstructorError(
                     None, None, "strictyaml does not allow sibling mappings indented differently",
                     v.start_mark)
-        return super().construct_mapping(
-            yaml.MappingNode(node.tag, pairs, node.start_mark, node.end_mark), deep)
+        # strictyaml builds the root mapping, then what it merges, so the root merges nothing.
+        # Any other mapping keeps its own keys, then those of the first mapping merged. As
+        # PyYAML's flatten_mapping, replace the '<<' entries with the pairs kept, last wins.
+        node.value = ([] if node is self._root
+                      else [pair for m in reversed(merged) for pair in m.value]) + own
+        return super().construct_mapping(node, deep)
 
     def compose_node(self, parent, index):
         event = self.peek_event()
