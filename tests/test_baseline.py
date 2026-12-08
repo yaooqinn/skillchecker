@@ -60,6 +60,23 @@ def test_findings_on_one_line_have_distinct_fingerprints(tree):
     assert findings[0].fingerprint != findings[1].fingerprint
 
 
+def test_a_key_the_file_chose_is_masked_in_the_message_but_not_the_fingerprint(tree):
+    # efa648545a5bf9f4 is the fingerprint this finding had while its message quoted the key, so
+    # a baseline entry written then still matches.
+    root = tree({".claude/agents/a.md": "---\nname: a\ndescription: Reviews.\nmcpServers:\n"
+                                        "  - sk-canary: 5\n---\nx\n"})
+    [finding] = run(root, ["claude-code"])
+    assert finding.message.endswith(": 'mcpS***' (22 characters) (type)") \
+        and finding.fingerprint == "efa648545a5bf9f4"
+
+
+def test_findings_under_one_map_on_one_line_have_distinct_fingerprints(tree):
+    root = tree({".github/agents/a.agent.md": "---\ndescription: d\ntarget: github-copilot\nmcp-servers:\n"
+                 "  s: {command: x, args: [], tools: [a], env: {A: [1], B: [2]}}\n---\nx\n"})
+    first, second = run(root, ["vscode"])
+    assert first.message == second.message and first.fingerprint != second.fingerprint
+
+
 def test_a_line_limit_fingerprint_survives_edits_to_the_text(tree):
     prints = []
     for body in ("x\n" * 497, "intro\n" + "y\n" * 520):

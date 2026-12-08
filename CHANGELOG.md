@@ -77,6 +77,21 @@ All notable changes to this project are listed here. The format follows
   lint root, a `--config` one included, the file must be inside the root and not reached
   through a link, which is decided before the file is looked up. A `#` anchor and any text may
   follow. A source such as `TODO` loaded before; it now stops the run with exit code 2 (#6).
+- The `vscode` host checks inside an agent's `mcp-servers` and `hooks`
+  (`host.vscode.agent-mcp-server`, `host.vscode.agent-hook`, warnings), as VS Code's validator
+  does for the file's target. With `target: github-copilot`, each server is an object; a
+  remote one (with `url`, or `type` `http` or `sse`) needs `type`, `url` and `tools`, a local
+  one `command`, `args` and `tools`; `type` fits the server, `args` and `tools` hold scalars,
+  `env` and `headers` map names to scalars, `url` is an HTTP or HTTPS URL with a host and
+  `timeout` a positive integer. Each hook event is an array of action objects. With
+  `target: github-copilot`, an action's `timeout` and `timeoutSec` are finite numbers above 0
+  and an `http` action needs such a `url`, HTTPS with `allowedEnvVars`; otherwise a timeout is
+  a finite number or a string, also inside a matcher group.
+- A schema finding inside an agent's `mcp-servers` or `hooks` masks the field it names when
+  the path holds a key the file chose (a server name, an `env` or `headers` key, a hook event),
+  as for a key of `metadata`: `'mcp-***' (21 characters) (type)` for `mcp-servers.s.env.KEY`.
+  Such a key can hold any text, a credential included. The line and the fingerprint do not
+  change.
 - `eval trigger`'s accounting no longer lists the model names the replies returned (`models`,
   and the text line `returned models ...`). The server chooses that string, so it could carry
   any text, a skill's included, into a report meant for upload. The accounting now counts, as

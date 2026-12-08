@@ -210,7 +210,7 @@ script is tested on Linux and macOS with bash; it has not yet run on Azure Pipel
 | `spec` | The [Agent Skills specification](https://agentskills.io/specification) at agentskills/agentskills@83021e2: required fields, field types and lengths, name format, name equal to the directory, known fields only, under 500 lines. Like the reference parser (strictyaml), it reads every YAML scalar as a string and rejects flow style, anchors, aliases, tags, sibling mappings indented differently and a BOM before the frontmatter. |
 | `claude-code` | The [Claude Code skills docs](https://code.claude.com/docs/en/skills): the `.claude/skills` root, plugin skills and the frontmatter reference. The [subagents docs](https://code.claude.com/docs/en/sub-agents): the `.claude/agents` root and its subfolders, the subagent files Claude Code skips (no name or description, a bad name, frontmatter that is not closed or does not parse), and the frontmatter fields and values. The [plugin components docs](https://code.claude.com/docs/en/plugins/components#agents): the subagents a plugin loads (its `agents/` folder, or the files its manifest's `agents` key lists), with the fields a plugin subagent ignores, unknown fields, a name over 256 characters or with `:`, and frontmatter that is not closed or does not parse. |
 | `copilot` | [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills) 1.0.121: skill roots, and custom agent roots and fields. |
-| `vscode` | GitHub Copilot in VS Code: the [Agent Skills reference](https://code.visualstudio.com/docs/agents/reference/agent-skills-reference) (skill roots and skills an extension lists in `chatSkills`, required non-empty string `name` and `description`, name format and length, name equal to the directory, description length) and the [custom agent file reference](https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference) (agent roots, field types and values, the `github` toolsets array and permissions map, `description` for `target: github-copilot` (info without a `target`), the deprecated `infer`, fields an explicit `target` does not accept; in `.claude/agents`, the Claude agent format: its required `name` and `description` and its own fields) and the [custom instructions reference](https://code.visualstudio.com/docs/agents/reference/custom-instructions-reference) (`*.instructions.md` locations and fields). |
+| `vscode` | GitHub Copilot in VS Code: the [Agent Skills reference](https://code.visualstudio.com/docs/agents/reference/agent-skills-reference) (skill roots and skills an extension lists in `chatSkills`, required non-empty string `name` and `description`, name format and length, name equal to the directory, description length) and the [custom agent file reference](https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference) (agent roots, field types and values, the `github` toolsets array and permissions map, the server definitions in `mcp-servers` for `target: github-copilot`, the action arrays in `hooks` by target, `description` for `target: github-copilot` (info without a `target`), the deprecated `infer`, fields an explicit `target` does not accept; in `.claude/agents`, the Claude agent format: its required `name` and `description` and its own fields) and the [custom instructions reference](https://code.visualstudio.com/docs/agents/reference/custom-instructions-reference) (`*.instructions.md` locations and fields). |
 | `codex` | OpenAI Codex CLI 0.166.0, as recorded in the [NVIDIA SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator) v1.3.1 Codex profile: roots, BOM, repeated keys, description rules, ignored fields. For `AGENTS.md`, the Codex 0.174.0 source and the [AGENTS.md guide](https://learn.chatgpt.com/docs/agent-configuration/agents-md): the 32 KiB default size budget, empty files, and an `AGENTS.override.md` in the same folder. |
 | `hermes` | [Hermes Agent](https://github.com/NousResearch/hermes-agent) at caafe5389a: roots, the write-path validator and the advisory linter. |
 
@@ -275,7 +275,8 @@ when that line was meant as a thematic break in the body.
 Frontmatter can hold a credential, and reports leave the repository, so a finding masks the
 frontmatter text it quotes: a value (a `name` that differs from its directory or fails a
 pattern), a repeated key, and a key the schema does not name at that depth (an unknown key, a
-key of a map such as `metadata`, even one spelled like a named key). It shows them as
+key of a map such as `metadata` or an agent's `mcp-servers`, `env`, `headers` or `hooks`, even
+one spelled like a named key). It shows them as
 `redact: true` shows a match, such as `'skc_***' (31 characters)`; the line number points to
 the text. A YAML error is shown only when its message is one that holds no text of the file
 but a single character or one of PyYAML's names, such as `found character '\t' that cannot
@@ -607,6 +608,16 @@ without a reason is an error (`repo.baseline-reason`) and hides nothing.
   explicit `target`, it reports the VS Code format fields that target's schema does not
   accept. The reference names only some of them; the full per-target lists come from the VS
   Code source (microsoft/vscode at a0a27bd).
+- The `vscode` host checks an agent's `mcp-servers` entries only with `target: github-copilot`,
+  as VS Code does: the Local schema does not accept the field, and without `target` the
+  selected harness decides. A server's values are read as YAML 1.1 values, so the spelling of
+  its `timeout` (`0x1E` or `+30` for 30) is not checked.
+- In `hooks`, each event must hold an array of action objects. With `target: github-copilot`,
+  an action's `timeout` and `timeoutSec` are numbers above 0, and an `http` action needs an
+  HTTP or HTTPS `url` with a host (HTTPS when it sets `allowedEnvVars`). Otherwise, as in
+  Local, a timeout is a finite number or a string, and the commands in a matcher group
+  (`{matcher, hooks: [...]}`) are checked one group deep. Event names, matcher patterns, the
+  actions each event allows, and whether a Local timeout string holds a number are not checked.
 - The `vscode` host does not model skill, agent or instructions locations added by settings
   (`chat.agentSkillsLocations`, `chat.agentFilesLocations`, `chat.instructionsFilesLocations`),
   by agent plugins or by extensions (`chatInstructions`); files there get a location warning

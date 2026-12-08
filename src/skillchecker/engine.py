@@ -63,6 +63,20 @@ def _agentskills_name(value: object) -> bool:
             and all(c.isalnum() or c == "-" for c in name))
 
 
+@FORMATS.checks("finite")
+def _finite(value: object) -> bool:
+    """Not NaN or an infinity, which YAML 1.1 reads from .nan and .inf; a parser that keeps
+    scalars as text, as VS Code's does, finds no number there."""
+    return not isinstance(value, float) or float("-inf") < value < float("inf")
+
+
+@FORMATS.checks("integer-literal")
+def _integer_literal(value: object) -> bool:
+    """Not a float: JSON Schema's integer type also takes 2.0, which an integer pattern on the
+    scalar's text, as in VS Code, rejects."""
+    return not isinstance(value, float)
+
+
 @lru_cache(maxsize=None)
 def _glob_parts(pattern: str) -> tuple[str, ...]:
     """The glob as literal text and wildcards: `**/` = any directories (or none), `**` =
