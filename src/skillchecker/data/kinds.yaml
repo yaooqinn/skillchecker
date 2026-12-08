@@ -6,6 +6,9 @@ skill: ["**/SKILL.md"]
 # Copilot CLI also reads a plain <name>.md in an agents folder ('copilot help agents'), and
 # Claude Code reads every .md under .claude/agents, whatever its name or folder.
 agent: ["**/*.agent.md", "**/.github/agents/**/*.md", "**/.claude/agents/**/*.md"]
+# Claude Code reads every .md in a plugin's agents/ folder, subfolders included, as a subagent
+# under the plugin rules. A *.agent.md there stays an agent: a file has one kind.
+plugin-agent: ["plugin:agents/**/*.md"]
 agents-md: ["**/AGENTS.md"]
 # VS Code reads the instructions files in .github/instructions and its subfolders, a
 # skills/<name>/ subfolder too.

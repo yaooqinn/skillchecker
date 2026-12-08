@@ -470,6 +470,56 @@ def test_claude_code_leaves_subagents_in_a_plugin_agents_folder_unchecked(tree):
         ("host.claude-code.agent-not-in-root", "loose/agents/review/bad.agent.md", None)]
 
 
+PLUGIN = {"plug/.claude-plugin/plugin.json": '{"name": "plug"}\n'}
+
+
+def test_claude_code_checks_every_markdown_file_in_a_plugin_agents_folder(tree):
+    # Outside a plugin, a plain *.md in an agents/ folder is no kind; no other host reads it.
+    root = tree({**PLUGIN, "plug/agents/a.md": agent("a", "modle: x"),
+                 "plug/agents/review/b.md": agent("b", "modle: x"),
+                 "loose/agents/c.md": agent("c", "modle: x")})
+    assert found(run(root, ["claude-code", "copilot", "vscode"])) == [
+        ("host.claude-code.plugin-agent-unknown-key", "plug/agents/a.md", 4),
+        ("host.claude-code.plugin-agent-unknown-key", "plug/agents/review/b.md", 4)]
+
+
+def test_claude_code_loads_a_plugin_subagent_without_a_name_or_whose_yaml_does_not_parse(tree):
+    # It loads under its file name; with YAML that does not parse, every field is ignored.
+    root = tree({**PLUGIN, "plug/agents/nameless.md": agent(""),
+                 "plug/agents/README.md": "# Our agents\n",
+                 "plug/agents/bad.md": "---\nname: [x\n---\nBody\n",
+                 "plug/agents/open.md": "---\nname: a\ndescription: Reviews code.\nBody\n"})
+    got = sorted((f.id, f.path, f.line, f.severity.value) for f in run(root, ["claude-code"]))
+    assert got == [
+        ("host.claude-code.plugin-agent-frontmatter-closed", "plug/agents/open.md", 1, "warning"),
+        ("host.claude-code.plugin-agent-frontmatter-yaml", "plug/agents/bad.md", 2, "warning")]
+
+
+def test_claude_code_ignores_some_fields_and_a_long_name_in_a_plugin_subagent(tree):
+    root = tree({**PLUGIN, "plug/agents/a.md": agent("a", "permissionMode: plan", "hooks: {}",
+                                                     "mcpServers:", "  - slack",
+                                                     "initialPrompt: Start."),
+                 "plug/agents/b.md": agent("b" * 257), "plug/agents/c.md": agent("c" * 256)})
+    got = sorted((f.id, f.path, f.line, f.severity.value) for f in run(root, ["claude-code"]))
+    assert got == sorted(
+        [("host.claude-code.plugin-agent-ignored-key", "plug/agents/a.md", line, "warning")
+         for line in (4, 5, 6, 8)]
+        + [("host.claude-code.plugin-agent-name-max-length", "plug/agents/b.md", 2, "warning")])
+
+
+def test_claude_code_checks_the_values_of_plugin_subagent_fields(tree):
+    root = tree({**PLUGIN, "plug/agents/a.md": agent(
+        "a", "tools: Read, Grep", "disallowedTools:", "  - Write", "model: sonnet", "maxTurns: 5",
+        "autoCompactWindow: 100000", "skills:", "  - review", "memory: project",
+        "background: true", "omitClaudeMd: true", "effort: xhigh", "isolation: worktree",
+        "color: cyan", "experimental:", "  cacheTtl: 1h"),
+        "plug/agents/b.md": agent("b", "isolation: container", "color: black", "experimental:",
+                                  "  cacheTtl: 2h")})
+    got = sorted((f.id, f.path, f.line, f.severity.value) for f in run(root, ["claude-code"]))
+    assert got == [("host.claude-code.plugin-agent-field-value", "plug/agents/b.md", line, "warning")
+                   for line in (4, 5, 7)]
+
+
 def test_every_markdown_file_under_claude_agents_is_a_subagent(tree):
     # Named like another kind's file, or under a 'skills' folder, it still loads as a subagent.
     root = tree({".claude/agents/AGENTS.md": agent("-a"),

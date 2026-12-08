@@ -117,11 +117,22 @@ def prefixes(root: Path) -> tuple[str, ...]:
     return tuple(out)
 
 
-def kind_of(rel: str, above: tuple[str, ...], kinds: dict[str, KindGlobs]) -> str | None:
+PLUGIN_GLOB = "plugin:"
+
+
+def kind_of(rel: str, above: tuple[str, ...], kinds: dict[str, KindGlobs],
+            root: Path) -> str | None:
     """The first kind whose globs match the file's path from the root or a directory above it
-    (`above`: the root's prefixes), and whose `exclude` matches none of those paths."""
+    (`above`: the root's prefixes), or, for a glob that starts with PLUGIN_GLOB, from a plugin
+    root inside the lint root (see _in_plugin); and whose `exclude` matches none of the paths
+    from the root or above it."""
     paths = [p + rel for p in above]
-    return next((k for k, spec in kinds.items() if any(matches(p, spec.globs) for p in paths)
+
+    def hit(glob: str) -> bool:
+        if glob.startswith(PLUGIN_GLOB):
+            return _in_plugin((glob[len(PLUGIN_GLOB):],), rel, root)
+        return any(matches(p, (glob,)) for p in paths)
+    return next((k for k, spec in kinds.items() if any(hit(g) for g in spec.globs)
                  and not any(matches(p, spec.exclude) for p in paths)), None)
 
 
@@ -840,7 +851,7 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
               for r in rules if r.check and r.check["type"] == "schema"}
     above = prefixes(root)
     plugins: dict[str, PluginSkills] = {}
-    files, problems = discover(root, lambda rel: kind_of(rel, above, config.kinds))
+    files, problems = discover(root, lambda rel: kind_of(rel, above, config.kinds, root))
     findings = [Finding.make(NOT_CHECKED, rel, None, [], reason) for rel, reason in problems]
     reported: set[Finding] = set()
     contributions: dict[tuple[Path, str], frozenset[str]] = {}
