@@ -283,6 +283,37 @@ def test_links_exist_scans_crafted_text_in_linear_time(tree, body):
     start = time.perf_counter()
     assert [f for f in run(root, ["spec"]) if f.id == "repo.links"] == []
     assert time.perf_counter() - start < 2
+# One case per form, as CommonMark 0.31.2 reads it; the body starts at line 5.
+@pytest.mark.parametrize("body, files, expected", [
+    pytest.param("[see [1]](missing.md)\n", {}, [(5, "missing.md")],
+                 id="6.3: link text holds a matched pair of brackets"),
+    pytest.param("[a \\] b](missing-1.md) [c \\[ d](missing-2.md)\n", {},
+                 [(5, "missing-1.md"), (5, "missing-2.md")],
+                 id="6.3, 2.4: link text holds a backslash-escaped bracket"),
+    pytest.param("[ok](a(b(c)).md) [broken](missing(b(c)).md)\n", {"a(b(c)).md": "x\n"},
+                 [(5, "missing(b(c)).md")], id="6.3: a destination nests parentheses three deep"),
+    pytest.param("[ok](a\\(b.md) [broken](missing\\).md)\n", {"a(b.md": "x\n"},
+                 [(5, "missing\\).md")], id="6.3, 2.4: a destination escapes a parenthesis"),
+    pytest.param("`code [in](missing-1.md)\nmore` [after](missing-2.md)\n", {}, [(6, "missing-2.md")],
+                 id="6.1: a code span continues onto the next line"),
+    pytest.param("> ```\n> [in](missing-1.md)\n> ```\n> [after](missing-2.md)\n> ~~~\n"
+                 "> [in](missing-3.md)\n\n[outside](missing-4.md)\n", {},
+                 [(8, "missing-2.md"), (12, "missing-4.md")],
+                 id="4.5, 5.1: a fence in a block quote ends with its closing fence or the quote"),
+    pytest.param("- ```\n  [in](missing-1.md)\n  ```\n- [after](missing-2.md)\n10. Step:\n\n"
+                 "    ~~~\n    [in](missing-3.md)\n    ~~~\n", {}, [(8, "missing-2.md")],
+                 id="4.5, 5.2: a fence in a list item, on the marker line or indented past it"),
+    # Nesting limits, so a line takes time in proportion to its length.
+    pytest.param("[a](" + "(" * 32 + "missing" + ")" * 32 + ") [b](" + "(" * 33 + "x" + ")" * 33 + ")\n",
+                 {}, [(5, "(" * 32 + "missing" + ")" * 32)],
+                 id="6.3: parentheses nested past 32 levels, as cmark and markdown-it limit them"),
+    pytest.param(">" * 33 + " ```\n" + ">" * 33 + " [in](missing.md)\n", {}, [(6, "missing.md")],
+                 id="5.1: block quotes nested past 32 levels are text"),
+])
+def test_links_exist_reads_commonmark_link_and_code_forms(tree, body, files, expected):
+    root = _links_tree(tree, body, **{f".agents/skills/a/{name}": text for name, text in files.items()})
+    assert [(f.line, f.message) for f in run(root, ["spec"])] == [
+        (line, f"broken link: '{target}'") for line, target in expected]
 
 
 def test_links_exist_skips_code_and_frontmatter_but_not_text_after_them(tree):

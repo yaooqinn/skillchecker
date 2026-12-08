@@ -486,10 +486,12 @@ without a reason is an error (`repo.baseline-reason`) and hides nothing.
   root. Skills of a plugin without one, in folders its manifest's `skills` key adds, or in a
   `SKILL.md` at the plugin root (loaded only when the plugin has no `skills/` folder and no
   `skills` key), get a location warning.
-- `links-exist` skips fenced code and inline code, but still reads indented code blocks and
-  HTML. It misses links whose text holds brackets or whose target nests parentheses more than
-  one level deep, reads an inline code span that spans lines, and reads fences inside block
-  quotes and list items as prose.
+- `links-exist` skips fenced code, also in block quotes and list items, and code spans, but
+  still reads indented code blocks and HTML. It misses a link whose text spans lines. It ends a
+  block quote or list item at a line without its marker or indent (CommonMark continues a
+  paragraph on such a lazy line), reads block quotes and list items nested more than 32 deep as
+  text, does not expand tabs, and reads a run of non-blank lines as one paragraph when it looks
+  for a code span that crosses lines.
 - Hermes keeps a legacy description over 60 characters when an edit leaves it unchanged. The
   linter cannot tell a legacy description from a new one, so it reports both; put a legacy
   one in the baseline.

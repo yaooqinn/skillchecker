@@ -387,46 +387,151 @@ def check_duplicate_keys(check: dict, ctx: Context) -> Iterator[Hit]:
         yield line, f"{redact(key)} repeated", line_anchor(ctx.doc.lines, line, f"'{key}' repeated")
 
 
-# [text](target) or ![alt](target): a <...> target may hold spaces, a bare one balanced
-# parentheses; an optional title follows, which in parentheses holds one only escaped
-# (CommonMark 0.31.2, 6.3). Text and title stop at an opening '[' or '(', so a scan from each
-# one ends at the next and a line takes time in proportion to its length.
-_LINK = re.compile(r"""\[[^\[\]]*\]\(\s*(?:<([^<>\n]*)>|((?:[^\s()<]|\([^\s()]*\))+))"""
-                   r"""(?:\s+(?:"[^"]*"|'[^']*'|\((?:[^()\\]|\\.)*\)))?\s*\)""")
+# Markdown as CommonMark 0.31.2 reads it, for links-exist; section numbers are the spec's.
+# A backslash escapes the ASCII punctuation character after it (2.4).
+_ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
+# An inline link after its text (6.3): '(', a destination, which may be in '<...>', an
+# optional title and ')'.
+_OPEN = re.compile(r"\(\s*")
+_ANGLE = re.compile(r"<([^<>\n]*)>")
+_TITLE = re.compile(r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)""")
 _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:")
 # A fence opens with 3+ backticks or tildes after at most 3 spaces; a backtick fence's info
-# string has no backtick (CommonMark 0.31.2, 4.5). It closes with a run of the same character
-# at least as long, and nothing else.
+# string has no backtick (4.5). It closes with a run of the same character at least as long,
+# and nothing else, or with the block quote or list item that holds it.
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-_CODE_SPAN = re.compile(r"(`+)(?!`).*?(?<!`)\1(?!`)")
+_CODE_SPAN = re.compile(r"(`+)(?!`).*?(?<!`)\1(?!`)", re.DOTALL)
+# A block quote marker (5.1), and a list item marker with the spaces after it, whose width is
+# the indent of the item's other lines (5.2). Tabs are not expanded.
+_QUOTE = re.compile(r" {0,3}> ?")
+_ITEM = re.compile(r" {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?: {1,4}(?! )| ?$)")
+# How deep parentheses nest in a destination, as markdown-it and cmark limit it (6.3 allows a
+# limit), and block quotes and list items, which a blank line continues: so a line takes time
+# in proportion to its length.
+_MAX_NESTING = 32
+# What the link scan stops at: an escape or a bracket.
+_BRACKET = re.compile(_ESCAPE.pattern + r"|[\[\]]")
+
+
+def _continued(text: str, containers: list[str | int]) -> tuple[int, str]:
+    """(how many of the open `containers` the line continues, the text after their markers): a
+    block quote ('>') needs its marker, a list item (its width) that many spaces or a blank
+    line. A lazy continuation line is not modeled: it ends them."""
+    for count, container in enumerate(containers):
+        if container == ">":
+            match = _QUOTE.match(text)
+            if not match:
+                return count, text
+            text = text[match.end():]
+        elif text.strip():
+            if text[:container].strip(" "):
+                return count, text
+            text = text[container:]
+    return len(containers), text
 
 
 def _prose_lines(doc: Document) -> Iterator[tuple[int, str]]:
-    """(line number, text) of body lines outside fenced code, with inline code removed."""
-    fence = ""
+    """(line number, text) of body lines outside fenced code, with code spans removed. A code
+    span may continue onto the next line of its paragraph (6.1), here a run of non-blank lines
+    in the same blocks."""
+    containers: list[str | int] = []
+    fence, depth = "", 0  # an open fence, and how many containers hold it
+    run: list[tuple[int, str, str]] = []  # the paragraph: (line number, markers, text after)
+
+    def paragraph() -> Iterator[tuple[int, str]]:
+        code = _CODE_SPAN.sub(lambda m: re.sub(r"[^\n]", " ", m.group()),
+                              "\n".join(text for *_, text in run))
+        yield from ((number, markers + line) for (number, markers, _), line
+                    in zip(run, code.split("\n")))
+        run.clear()
+
     for number in range(doc.body_line, len(doc.lines) + 1):
-        text = doc.lines[number - 1]
-        match = _FENCE.match(text)
-        if fence:
+        line = doc.lines[number - 1]
+        count, text = _continued(line, containers)
+        if fence and count >= depth:
+            match = _FENCE.match(text)
             if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence) \
                     and not match.group(2).strip():
                 fence = ""
             continue
-        if match and not (match.group(1)[0] == "`" and "`" in match.group(2)):
-            fence = match.group(1)
-            continue
-        yield number, _CODE_SPAN.sub(" ", text)
+        fence = ""  # if open, it ends with the block quote or list item that holds it (4.5)
+        ended = count < len(containers)
+        del containers[count:]
+        while len(containers) < _MAX_NESTING and (match := _QUOTE.match(text) or _ITEM.match(text)):
+            containers.append(">" if match.re is _QUOTE else match.end())
+            text = text[match.end():]
+        match = _FENCE.match(text)
+        opens = match and not (match.group(1)[0] == "`" and "`" in match.group(2))
+        if ended or len(containers) > count or opens or not text.strip():
+            yield from paragraph()
+        if opens:
+            fence, depth = match.group(1), len(containers)
+        elif text.strip():
+            run.append((number, line[:len(line) - len(text)], text))
+    yield from paragraph()
+
+
+def _destination(text: str, i: int) -> tuple[str, int] | None:
+    """(destination, end) of the '(destination "title")' at text[i] after a link text, or None
+    (6.3). A bare destination includes a parenthesis only when it is escaped or balanced, up
+    to _MAX_NESTING deep."""
+    match = _OPEN.match(text, i)
+    if not match:
+        return None
+    i = match.end()
+    if text[i:i + 1] == "<":
+        match = _ANGLE.match(text, i)
+        if not match:
+            return None
+        target, i = match.group(1), match.end()
+    else:
+        start, nested = i, 0
+        while i < len(text) and " " < text[i] != "\x7f":  # no space or ASCII control
+            if _ESCAPE.match(text, i):
+                i += 2
+                continue
+            if text[i] == "(":
+                nested += 1
+                if nested > _MAX_NESTING:
+                    return None
+            elif text[i] == ")":
+                if not nested:
+                    break
+                nested -= 1
+            i += 1
+        if nested:
+            return None
+        target = text[start:i]
+    match = _TITLE.match(text, i)
+    return (target, match.end()) if match else None
+
+
+def _links(text: str) -> Iterator[str]:
+    """The destinations of the inline links and images ('![alt](...)') on a line (6.3, 6.4).
+    A ']' closes the nearest open '[' before it, so link text may hold matched brackets, and
+    an escaped bracket is text."""
+    opened, i = 0, 0
+    while match := _BRACKET.search(text, i):
+        i = match.end()
+        if match.group() == "[":
+            opened += 1
+        elif match.group() == "]" and opened:
+            opened -= 1
+            link = _destination(text, i)
+            if link:
+                yield link[0]
+                i = link[1]
 
 
 def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
     """Relative markdown link targets in the body, outside code, must exist on disk."""
     base = (ctx.root / ctx.path).parent
     for number, text in _prose_lines(ctx.doc):
-        for bracketed, bare in _LINK.findall(text):
-            target = bracketed or bare
-            if target.startswith(("#", "/")) or _SCHEME.match(target):
+        for target in _links(text):
+            href = _ESCAPE.sub(r"\1", target)
+            if href.startswith(("#", "/")) or _SCHEME.match(href):
                 continue  # an anchor, an absolute path or a URL: not a relative file link
-            path = unquote(target.split("#", 1)[0].split("?", 1)[0])
+            path = unquote(href.split("#", 1)[0].split("?", 1)[0])
             if PurePosixPath(path).anchor or PureWindowsPath(path).anchor:
                 # '%2F...' decodes to a rooted path, not checked either. Rooted by the rules of
                 # either OS ('\x', 'c:x'), so every machine gives the same findings. Not
