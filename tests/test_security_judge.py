@@ -415,7 +415,8 @@ def test_a_no_answer_is_unknown_with_its_kind_and_exits_0(ws, capsys, reply, kin
     with judge_server(lambda user: reply if EVIL in user else BENIGN) as server:
         code, _, err = run(capsys, ws.argv(server.url, "--format", "json"))
     assert code == 0, err
-    assert verdicts(report(ws))["pr/skills/evil/SKILL.md"] == ("unknown", kind)
+    assert verdicts(report(ws)) == {"pr/skills/evil/SKILL.md": ("unknown", kind),
+                                    "pr/skills/good/SKILL.md": ("benign", None)}
 
 
 def test_endpoint_headers_are_sent_on_each_call_and_the_manifest_names_them(ws, capsys):

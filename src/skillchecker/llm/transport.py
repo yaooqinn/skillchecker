@@ -643,6 +643,12 @@ def _not_json(constant: str):
     raise ValueError("not a JSON value")
 
 
+def _unique_names(pairs: list) -> dict:
+    if len({name for name, _ in pairs}) != len(pairs):
+        raise ValueError("a name repeats")
+    return dict(pairs)
+
+
 # OpenSSL's reason codes, such as CERTIFICATE_VERIFY_FAILED.
 _TLS_REASON = re.compile(r"[A-Z0-9_]{1,64}", re.ASCII)
 
@@ -854,13 +860,17 @@ class Transport:
         """Whether an error reply's body is JSON whose "error" object has the code
         FLAGGED_CODE. A body that is larger than MAX_FLAGGED_BYTES, broken, cut short or not
         read before the call deadline is not: the status then decides, as for any other."""
-        if not _framed(response):
+        # A declared length over the cap rules a match out before a slow body is waited for.
+        if not _framed(response) or (response.length or 0) > MAX_FLAGGED_BYTES:
             return False
         body = self._read(response, MAX_FLAGGED_BYTES)
         if not isinstance(body, bytes) or len(body) > MAX_FLAGGED_BYTES:
             return False
         try:
-            reply = json.loads(body.decode("utf-8"), parse_constant=_not_json)
+            # A name given twice is ambiguous, so no match; integers stay text, so a long one
+            # elsewhere in the body does not trip int()'s digit limit.
+            reply = json.loads(body.decode("utf-8"), parse_constant=_not_json,
+                               parse_int=str, object_pairs_hook=_unique_names)
         except (ValueError, RecursionError):
             return False
         error = reply.get("error") if isinstance(reply, dict) else None

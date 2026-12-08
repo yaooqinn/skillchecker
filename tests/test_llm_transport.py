@@ -394,12 +394,22 @@ def test_another_status_is_not_retried(monkeypatch, status):
 # docs list for "Safety systems blocked the request".
 FLAGGED = {"error": {"message": "This content was flagged for possible cybersecurity risk.",
                      "code": "cyber_policy"}}
+CODE_ONLY = {"error": {"code": "cyber_policy"}}
 
 
-@pytest.mark.parametrize("wire", [Wire.OPENAI_RESPONSES, Wire.OPENAI_CHAT])
-def test_a_422_for_content_flagged_by_a_cyber_policy_is_a_refusal_sent_once(monkeypatch, wire):
+def _padded(body: dict, size: int) -> bytes:
+    """`body` as JSON, padded with spaces to `size` bytes."""
+    data = json.dumps(body).encode()
+    return data + b" " * (size - len(data))
+
+
+@pytest.mark.parametrize("body", [FLAGGED, CODE_ONLY, _padded(CODE_ONLY, 64 * 1024)],
+                         ids=["with-message", "code-only", "64-kib"])
+@pytest.mark.parametrize("wire", list(Wire))
+def test_a_422_for_content_flagged_by_a_cyber_policy_is_a_refusal_sent_once(monkeypatch, wire,
+                                                                           body):
     waits = []
-    with Server([Reply(422, FLAGGED), ANSWER]) as server:
+    with Server([Reply(422, body), ANSWER]) as server:
         outcome = call(server.url + "/v1", monkeypatch, waits=waits, wire=wire)
     assert (outcome.kind, outcome.text, outcome.value, outcome.model) == (
         Kind.REFUSAL, "", None, None)
@@ -415,10 +425,16 @@ def test_a_422_for_content_flagged_by_a_cyber_policy_is_a_refusal_sent_once(monk
     (422, {"code": "cyber_policy"}),
     (422, [FLAGGED]),
     (422, b"cyber_policy"),
-    (422, json.dumps(FLAGGED).encode() + b" " * (64 * 1024)),
+    (422, _padded(CODE_ONLY, 64 * 1024 + 1)),
+    # A name given twice is ambiguous: json.loads would keep the last.
+    (422, b'{"error": {"code": "invalid_request_error", "code": "cyber_policy"}}'),
+    (422, b'{"error": {"code": "cyber_policy", "code": "invalid_request_error"}}'),
+    (422, b'{"error": {"code": "x"}, "error": {"code": "cyber_policy"}}'),
+    (422, b'{"error": {"code": "cyber_policy"}, "error": {"code": "x"}}'),
     (400, FLAGGED), (403, FLAGGED), (500, FLAGGED),
 ], ids=["other-code", "message-only", "type-not-code", "error-not-object", "code-outside-error",
-        "not-an-object", "not-json", "over-64-kib", "400", "403", "500"])
+        "not-an-object", "not-json", "over-64-kib", "code-twice", "code-twice-reversed",
+        "error-twice", "error-twice-reversed", "400", "403", "500"])
 def test_any_other_error_status_or_body_stays_an_error(monkeypatch, status, body):
     replies = [Reply(status, body)] * 4 + [ANSWER]
     with Server(replies) as server:
@@ -824,6 +840,29 @@ def test_a_reply_with_bad_framing_headers_is_a_protocol_error_before_its_body_is
         started = time.monotonic()
         with pytest.raises(ProtocolError, match="framing"):
             call(server.url + "/v1", monkeypatch, attempts=attempts, wire=wire, timeout=5)
+        assert time.monotonic() - started < 2.5  # not after a read of the body timed out
+    assert (attempts.sent, server.connections) == (1, 1)
+
+
+def test_a_422_refusal_with_a_number_past_the_int_digit_limit_is_still_a_refusal(
+        monkeypatch, default_int_digit_limit):
+    # Only error.code decides: a number elsewhere in the body, however long, does not.
+    body = json.dumps({"id": 0, **CODE_ONLY}).encode().replace(b"0", b"1" * 4301)
+    with Server([Reply(422, body)]) as server:
+        assert call(server.url + "/v1", monkeypatch).kind is Kind.REFUSAL
+
+
+@pytest.mark.parametrize("framing", [b"Content-Length: 65537\r\n", FRAMING["two-lengths"],
+                                     FRAMING["length-and-chunked"]],
+                         ids=["length-over-64-kib", "two-lengths", "length-and-chunked"])
+def test_a_422_whose_head_rules_out_a_refusal_is_an_error_before_its_body_is_read(monkeypatch,
+                                                                                 framing):
+    head = b"HTTP/1.1 422 Unprocessable Content\r\nContent-Type: application/json\r\n"
+    attempts = Attempts()
+    with RawServer(_head_then_wait(head + framing + b"\r\n")) as server:
+        started = time.monotonic()
+        with pytest.raises(TransportError, match="HTTP 422"):
+            call(server.url + "/v1", monkeypatch, attempts=attempts, timeout=5)
         assert time.monotonic() - started < 2.5  # not after a read of the body timed out
     assert (attempts.sent, server.connections) == (1, 1)
 

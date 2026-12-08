@@ -133,7 +133,7 @@ class Client:
         try:
             reply = self._transport.post(PATHS[self.endpoint.wire], self._headers, body,
                                          self.endpoint.name, self.model, self._key)
-            if reply is FLAGGED:  # a refusal the provider sent as an error status
+            if reply is FLAGGED:
                 return Outcome(Kind.REFUSAL, "", None, Usage(None, None), None)
             return read_reply(self.endpoint.wire, reply, parse)
         except LLMError as exc:

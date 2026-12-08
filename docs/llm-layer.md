@@ -298,9 +298,12 @@ or relax the bar.
   `-Infinity`, which `json.loads` takes and JSON does not have. A reply body is read up to
   4 MiB; a larger one is a protocol error. An error body is not read: the status decides
   (see [Retries](#retries-deadlines-and-budget)), and the message would not quote it. The one
-  exception is HTTP 422, whose body is read up to 64 KiB, within the call deadline, to tell a
-  content refusal from an error (see [One call](#one-call-from-request-to-outcome)); only one
-  field of it is looked at, and it is neither quoted nor stored. A status
+  exception is an endpoint's HTTP 422 (a proxy's refusal of `CONNECT` is decided by its status
+  alone): its body, if its framing is sound and it is at most 64 KiB, is read within the call
+  deadline to tell a content refusal from an error (see
+  [One call](#one-call-from-request-to-outcome)). Only its `error.code` is used, and nothing of
+  it is quoted or stored. A 422 whose head declares a longer body, or whose framing breaks the
+  rules below, is not read and stays an HTTP 422 transport error, not a protocol error. A status
   line or header that breaks HTTP or `http.client`'s limits (a line over 64 KiB, over 100
   headers) is a protocol error. So is bad framing, which `http.client` would read as a body
   that ends at the close or as a connection cut short. Checked before the body is read: a
@@ -390,7 +393,7 @@ of the adapter table. Each call ends in exactly one outcome:
 | answer | the "answer when" status, and the reply text parses | no | yes |
 | no answer: parse | the "answer when" status, and the reply text does not parse | no | yes |
 | no answer: truncated | `status: "incomplete"` with reason `max_output_tokens` (Responses), `finish_reason: "length"` (chat), or `stop_reason` `"max_tokens"` or `"model_context_window_exceeded"` (Anthropic) | no | yes |
-| no answer: refusal | a `refusal` part in a message (Responses), incomplete reason `content_filter` (Responses), `message.refusal` set, even to `""`, or `finish_reason: "content_filter"` (chat), `stop_reason: "refusal"` (Anthropic); on any wire, HTTP `422` whose body is UTF-8 JSON, framed as a reply must be, of at most 64 KiB, holding an object `error` whose `code` is `"cyber_policy"` (stored with empty text, unknown usage and no model) | no | yes |
+| no answer: refusal | a `refusal` part in a message (Responses), incomplete reason `content_filter` (Responses), `message.refusal` set, even to `""`, or `finish_reason: "content_filter"` (chat), `stop_reason: "refusal"` (Anthropic); on any wire, an endpoint's HTTP `422` whose body is UTF-8 JSON, framed as a reply must be, of at most 64 KiB, with no name repeated in an object, holding an object `error` whose `code` is `"cyber_policy"` (stored with empty text, unknown usage and no model) | no | yes |
 | no answer: key | any outcome above whose stored call would hold a loaded key (see [Output, logs and run files](#output-logs-and-run-files)) | no | yes, as its outcome and reason only |
 | protocol error | a `200` whose `Content-Type` is not `application/json` (for example `text/plain` or `text/event-stream`), whose body is not UTF-8 JSON in the provider's envelope, or whose status is anything not listed above, such as Responses `failed`, a nonterminal status, `tool_calls` or `pause_turn`; a tool call or other tool activity in any wire's reply, whatever its status (a Responses item other than `message` or `reasoning`, such as `mcp_approval_request`; a chat `tool_calls` or `function_call` with an entry); a completed Responses reply with no `message` item, or whose answer message has a status other than `completed` or none, or a `phase` other than `final_answer`, null or none; an Anthropic reply whose `type` is not `message`; a message or reply whose role is not `assistant`; a chat reply with other than one choice; an Anthropic block other than `text`, `thinking` or `redacted_thinking`, such as `web_search_tool_result`; a chat `stop` with neither content nor refusal; a status line, headers or framing that break HTTP or its size limits; a command's reply parser that raises, reported with fixed text, since a parser's own message can quote the reply | no | no |
 | transport error | see [Retries](#retries-deadlines-and-budget) | yes, if retryable | no |
