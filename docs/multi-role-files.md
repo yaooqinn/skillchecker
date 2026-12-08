@@ -1,7 +1,8 @@
 # Files read in more than one role: design
 
 Status: design only; nothing here is implemented yet. Tracks issue #32. External pages were
-fetched, and the commands below were run with skillchecker at `9cc5d33`, on 2026-12-08.
+fetched, and the commands below were run with skillchecker at `9cc5d33` (the runs in
+[Baselines](#baselines) at `1594c16`), on 2026-12-08.
 
 ## Problem
 
@@ -21,10 +22,12 @@ describes the subagent file format for agents that edit that folder.
   `name` as documentation kept beside the agents
   ([subagents](https://code.claude.com/docs/en/sub-agents), "Choose the subagent scope" and
   "Subagent files Claude Code skips").
-- Codex reads the `AGENTS.md` of each directory from the project root down to its working
-  directory, so it reads this file when it starts in `.claude/agents`
+- For Codex the file is a candidate `AGENTS.md`: Codex walks from the project root down to its
+  working directory and takes at most one file per directory, so this one is eligible when it
+  starts in `.claude/agents`. An `AGENTS.override.md` in the same directory takes its place,
+  and Codex stops adding files at its combined byte limit
   ([AGENTS.md guide](https://learn.chatgpt.com/docs/agent-configuration/agents-md), "How Codex
-  discovers guidance").
+  discovers guidance"). The Codex `AGENTS.md` rules check for both.
 
 With the default kinds the file is an `agent`, so the Codex `AGENTS.md` rules never run on it.
 Put `agents-md` first and the Claude Code rules stop instead. A copy of the file in a new Git
@@ -40,11 +43,12 @@ variant/.claude/agents/AGENTS.md: warning host.codex.agents-md-max-bytes [codex]
 
 **An `AGENTS.md` inside a skill.** vercel-labs/agent-skills at
 [`5a37a63`](https://github.com/vercel-labs/agent-skills/tree/5a37a6329fbad3666c3207392a6a7c0110e92efb/skills)
-ships an `AGENTS.md` in 5 skill folders. In `skills/react-best-practices`, `SKILL.md` line 149
+ships an `AGENTS.md` in 5 skill folders. In `skills/react-best-practices`,
+[`SKILL.md`](https://github.com/vercel-labs/agent-skills/blob/5a37a6329fbad3666c3207392a6a7c0110e92efb/skills/react-best-practices/SKILL.md#L149)
 points the agent at it as the complete guide, so it is a skill resource. The Agent Skills
 specification counts every file beside `SKILL.md` as part of the skill, loaded when needed
 ([specification](https://agentskills.io/specification), "Directory structure" and "Progressive
-disclosure"). Codex also reads it as an `AGENTS.md` when it starts in that folder.
+disclosure"). It is also a candidate `AGENTS.md` for Codex, as above.
 
 With the default kinds the file is `agents-md`, not `skill-file`, so a repository rule for
 skill files skips it. `rule.yaml` holds one repository rule, `repo.skill-file-max-lines`, with
@@ -66,13 +70,16 @@ skill folder, which is an `agent` and not a `skill-file` today.
 
 - A file gets **every** kind whose globs match, not the first one. The order of `kinds` no
   longer means anything.
-- A glob that starts with `!` excludes paths from its list. The default `skill-file` kind adds
-  `!**/SKILL.md`, so it keeps its meaning: the other files of a skill.
+- A kind may also list globs to exclude: `{globs: [...], exclude: [...]}` in place of a list
+  of globs. The default `skill-file` kind excludes `**/SKILL.md`, so it keeps its meaning: the
+  other files of a skill. Only `kinds` gets exclusions ([Other glob lists](#other-glob-lists)).
 - For each of its kinds, a file runs every selected host's rules and the repository rules. A
-  rule that two of its kinds share runs once, and identical findings are reported once.
+  rule that two of its kinds share runs once on the file. Its findings are not merged: one
+  check that hits two lines still gives two findings.
 - Findings, fingerprints and output formats do not change shape. A baseline entry keeps
   matching, because the fingerprint does not hash the kind
-  ([`Finding.make`](../src/skillchecker/model.py)).
+  ([`Finding.make`](../src/skillchecker/model.py)), with one exception
+  ([Baselines](#baselines)).
 
 ## Where the kinds overlap
 
@@ -94,9 +101,33 @@ exclusion some other way.
 The `security` pack names all four kinds, so it already reads each of these files once. No
 shipped host profile has rules for `skill-file`.
 
+## Other glob lists
+
+The `roots` and `plugin-roots` of an `in-root` check and a profile's `skip-in-plugin` do not
+change and get no exclusions; #32 does not need them. `plugin-roots` and `skip-in-plugin` match
+from the directory that holds the plugin manifest, `.claude-plugin/plugin.json`, not from the
+lint root: Claude Code's `plugin-roots: ["skills/*/SKILL.md"]` accepts
+`plugins/p/skills/a/SKILL.md` when `plugins/p` holds the manifest
+([plugin components](https://code.claude.com/docs/en/plugins/components#skills)). That stays so.
+
+Exclusions get their own field, not a `!` prefix on a glob, because a glob that starts with `!`
+already has a meaning: `kinds: {docs: ["!guide.md"]}` gives the file `!guide.md` the `docs`
+kind today.
+
+## Baselines
+
+`repo.frontmatter-unchecked` names, in its detail, the owners whose checks could not run, and
+the fingerprint hashes the detail. So the fingerprint already changes when the owners change:
+for `.claude/agents/x/SKILL.md` with `description: [unclosed`, `--hosts codex` gives
+`79521dc7b446046e` and `--hosts codex,claude-code` gives `3c22b2909e812556`, for the same
+parse error. A file that gains a kind can gain owners the same way, so a baseline entry of
+this rule on it stops matching once. The changelog says so. The fingerprint keeps hashing the
+owners: dropping them would change every existing entry of this rule, not only those on files
+that gain a kind.
+
 ## Options
 
-### A. Every matching kind, with `!` exclusions (recommended)
+### A. Every matching kind, with exclusions (recommended)
 
 As in [Design at a glance](#design-at-a-glance).
 
@@ -105,8 +136,8 @@ As in [Design at a glance](#design-at-a-glance).
   formats.
 - **Cost:** the config contract changes. A repository `kinds` map that relies on the order to
   exclude files, such as a `docs: ["**/*.md"]` after `skill`, now also gives `SKILL.md` the
-  `docs` kind. It must add `!**/SKILL.md`. This is a breaking change, listed in the changelog;
-  the project is in preview. Files in two roles get the findings of both roles.
+  `docs` kind and must exclude `**/SKILL.md`. This is a breaking change, listed in the
+  changelog; the project is in preview. Files in two roles get the findings of both roles.
 
 ### B. Each host profile names the paths it reads
 
@@ -124,7 +155,7 @@ Drop the shared map for host rules: each profile kind lists its own globs, such 
 Move `agents-md` before `agent`, or `skill-file` before `agents-md`.
 
 - **Gain:** no code change.
-- **Cost:** it moves the loss to the other role, as the streamlit run shows. It fixes nothing.
+- **Cost:** it moves the loss to the other role, as the streamlit run shows.
 
 ### D. Keep one kind and document it
 
@@ -133,39 +164,41 @@ Move `agents-md` before `agent`, or `skill-file` before `agents-md`.
 
 ## Recommendation
 
-Option A. It is the smallest change that removes every loss in the table. It touches the
-classification and the loop that builds a file's rule owners, and leaves the profile, rule
-and output formats alone. Option B fixes the host side only, at the cost of two
-classifications. Options C and D leave the problem in place.
-
-No setting keeps the old first-match behaviour. No use case needs it yet: a `kinds` map gets the
-same files with `!` globs.
+Option A: it removes every loss in the table and changes only the classification and the loop
+that builds a file's rule owners. No setting keeps the old first-match behaviour; no use case
+needs it, since a `kinds` map gets the same files with `exclude`.
 
 ## Tests
 
-- A `!` glob excludes a path from a kind, and a list of only `!` globs is a config error.
-- With the default kinds, `.claude/agents/AGENTS.md` gets the Claude Code agent rules and the
-  Codex `AGENTS.md` rules in one run.
-- `skills/x/AGENTS.md` gets a repository `skill-file` rule; `skills/x/SKILL.md` does not.
-- A `security` pack rule on a file with two kinds gives one finding, not two.
-- A baseline entry for a finding on such a file still hides it after the change.
-- The sample tree in `tests/fixtures/repo` gains an `AGENTS.md` under `.claude/agents` and one
-  in a skill folder, and `repo.expected.json` lists their findings.
+Each test uses the default kinds unless it says otherwise, and names its hosts.
+
+- A kind's `exclude` takes a path out of the kind, also when the lint root is inside the
+  excluded folder. A glob that starts with `!` still matches a file of that name.
+- `.claude/agents/AGENTS.md` with no frontmatter and over 32 KiB, with
+  `--hosts claude-code,codex`: the findings on that path hold both
+  `host.claude-code.agent-name-required` and `host.codex.agents-md-max-bytes`.
+- `skills/x/AGENTS.md` and `skills/x/SKILL.md`, both over 1,000 lines, with one repository rule
+  of `kinds: [skill-file]` and `max-lines: 1000`: it reports the `AGENTS.md` and not the
+  `SKILL.md`.
+- A repository rule that names both kinds of `skills/x/AGENTS.md`, with a `text-absent` check,
+  on a file with two matching lines: two findings, one per line, from one run of the check.
+- A baseline entry for a finding on `skills/x/AGENTS.md` still hides it after the change. A
+  `repo.frontmatter-unchecked` entry on a file that gains an owner does not
+  ([Baselines](#baselines)).
 
 ## Delivery
 
 Each step works and is tested on its own:
 
-1. **Exclusion globs.** A glob that starts with `!` removes the paths it matches from its
-   list, in every glob list (`kinds`, and the `roots`, `plugin-roots` and `skip-in-plugin`
-   lists of rules and profiles). Positive globs are tried on the path from the root and from
-   each directory above it; a `!` glob that matches any of those paths excludes the file. A
-   list with no positive glob is a config error. The kind order is unchanged, so default runs
-   give the same findings.
+1. **Exclusions in kinds.** A kind may be `{globs, exclude}`. A file has the kind when its path
+   from the root or from a directory above it matches one of `globs`, and none of those paths
+   matches one of `exclude`. The other glob lists do not change. Paths come from the
+   checkout, so matching a glob takes time linear in the length of the path. The kind order
+   is unchanged, so default runs give the same findings.
 2. **Every matching kind.** `kind_of` returns all matching kinds; the engine runs the owners of
-   each, runs a shared rule once and reports an identical finding once. The default
-   `skill-file` kind gets `!**/SKILL.md`. README ("Files it checks", "Limitations"), the
-   `kinds.yaml` comment, the changelog entry for the breaking change, and the sample tree.
+   each and runs a rule that two of them share once. The default `skill-file` kind excludes
+   `**/SKILL.md`. README ("Files it checks", "Limitations"), the `kinds.yaml` comment, the
+   changelog entry for the breaking change, and the tests above.
 
 ## Out of scope
 
