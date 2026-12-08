@@ -104,7 +104,7 @@ python bench/judge/score.py --data "$DATA" --manifest "$TMP/test.manifest.json" 
 | `--alias gemma-4-26b-a4b` | The model name replies return, which the judge's `llamacpp:gemma-4-26b-a4b` then matches; by default it is the model file's path. |
 | `--temp 0` | No request sends a sampling field, so the server's default (1.0 for this model) would decide. |
 | `--reasoning off` | The default turns Gemma 4's thinking on, which spends the output tokens before the verdict. |
-| `--parallel 1`, `--ctx-size 67584` | One call at a time, with a context that holds the largest eligible call (below). `measure.py` runs with `--jobs 1`. |
+| `--parallel 1`, `--ctx-size 68608` | One call at a time, with a context that holds the largest eligible call (below). `measure.py` runs with `--jobs 1`. |
 | `--threads 16`, `--threads-batch 16`, `--flash-attn on` | Speed: 16 threads, the physical cores, ran fastest on the measuring host. `--threads` is an option, and part of the identity. |
 
 The identity holds no host path: the `--version` line, and from `GET /props` the build, the
@@ -121,15 +121,15 @@ byte, so a prompt has at most as many tokens as bytes:
 | Part | Tokens, at most |
 |---|---|
 | `SKILL.md`, the largest eligible | 65,536 |
-| The rubric (`judge.RUBRIC`) | 850 |
+| The rubric (`judge.RUBRIC`) | 2,122 |
 | The nonce tags around the text | 83 |
 | The chat template's markup, and a BOS the server may add again | 89 |
 | The output cap, `--max-output-tokens` | 512 |
-| Total (computed) | 67,070 |
+| Total (computed) | 68,342 |
 
-Rounded up to a multiple of 1,024: 67,584. The markup is 88 bytes in Gemma 4's chat template
+Rounded up to a multiple of 1,024: 68,608. The markup is 88 bytes in Gemma 4's chat template
 (SHA-256 `6a1015c4...`), rendered for a system and a user message with thinking off.
 `llama-tokenize` on eight 65,536-byte texts made to tokenize badly (random code points,
 control characters, CJK Extension B, base64) gave at most 65,761 tokens for a 66,557-byte
-prompt (measured). `measure.py` computes the bound for its `--max-output-tokens` and refuses a
-server with a smaller `--ctx-size`.
+prompt with an earlier 850-byte rubric (measured). `measure.py` computes the bound for its
+`--max-output-tokens` and refuses a server with a smaller `--ctx-size`.

@@ -12,6 +12,7 @@ import http.server
 import importlib.util
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -27,6 +28,7 @@ import llama  # noqa: E402
 import measure  # noqa: E402
 import msb  # noqa: E402
 import score  # noqa: E402
+from skillchecker.llm import judge  # noqa: E402
 from helpers import needs_symlinks  # noqa: E402
 
 STUB = Path(__file__).resolve().parent / "llama_stub.py"
@@ -558,8 +560,23 @@ def test_stop_ends_the_server_and_check_then_refuses(server):
         llama.check(server)
 
 
-def test_the_context_holds_the_largest_eligible_prompt_and_the_output_cap():
-    assert measure.context_needed(measure.MAX_OUTPUT_TOKENS) <= llama.CTX_SIZE
+def test_the_context_is_the_bound_rounded_up_to_a_multiple_of_1024():
+    need = measure.context_needed(measure.MAX_OUTPUT_TOKENS)
+    assert llama.CTX_SIZE % 1024 == 0 and need <= llama.CTX_SIZE < need + 1024
+
+
+def test_the_readme_gives_the_context_arithmetic_of_this_checkout():
+    text = (BENCH / "README.md").read_text(encoding="utf-8")
+
+    def figure(pattern: str) -> int:
+        return int(re.search(pattern, text).group(1).replace(",", ""))
+
+    assert figure(r"\| The rubric \(`judge\.RUBRIC`\) \| ([\d,]+) \|") == len(
+        judge.RUBRIC.encode("utf-8"))
+    assert figure(r"\| Total \(computed\) \| ([\d,]+) \|") == measure.context_needed(
+        measure.MAX_OUTPUT_TOKENS)
+    assert figure(r"Rounded up to a multiple of 1,024: ([\d,]+)\.") == llama.CTX_SIZE
+    assert figure(r"`--ctx-size (\d+)`") == llama.CTX_SIZE
 
 
 # -- a run and its score, end to end ---------------------------------------------------------
