@@ -173,10 +173,12 @@ names are defined under [Method](#method).
   joiner U+200C/U+200D unless it follows an emoji (or U+FE0F) or a virama, or sits between
   two characters of the blocks of the scripts that use it to control joining: Arabic to
   Myanmar (U+0600-U+109F, which holds Syriac, Thaana, N'Ko and the Indic scripts), Khmer and
-  Mongolian (U+1780-U+18AF), and the Arabic presentation forms. An emoji is a character with
-  the property `Extended_Pictographic` or `Emoji_Modifier` (a skin tone) in emoji-data.txt
-  18.0: every joiner of the 18.0 RGI emoji ZWJ sequences follows one of them or U+FE0F. A
-  virama is a character with `Canonical_Combining_Class` 9 in UnicodeData.txt 18.0; a joiner
+  Mongolian (U+1780-U+18AF), and the Arabic presentation forms. An emoji is a flag (two
+  regional indicators) or an assigned character with the property `Extended_Pictographic` or
+  `Emoji_Modifier` (a skin tone) in emoji-data.txt 18.0: every joiner of the 18.0 RGI emoji
+  ZWJ sequences follows one of them or U+FE0F. `Extended_Pictographic` also holds positions
+  reserved for future emoji, which hold no character in UnicodeData.txt 18.0; they are left
+  out. A virama is a character with `Canonical_Combining_Class` 9 in UnicodeData.txt 18.0; a joiner
   after it asks for a half form, a visible virama or a chillu, whatever follows, as in the
   legacy Malayalam chillu U+0D23 U+0D4D U+200D at the end of a word. Python's `re` has no
   Unicode property classes, so the pattern lists these code points as ranges generated from
@@ -223,14 +225,14 @@ names are defined under [Method](#method).
     after any visible non-ASCII character, so a joiner after punctuation (U+FF1A, an em dash)
     or a Latin letter was not reported. The exemption now needs an emoji or a virama before
     it, or a character of a joining script on both sides.
-  - A later review (issue 49) found the code-point ranges wider or narrower than the
-    properties they stood for. The emoji ranges held whole blocks such as U+25A0-U+27BF, so a
-    joiner after U+25A1 WHITE SQUARE, which is not an emoji, was not reported; the emoji are
-    now the `Extended_Pictographic` and `Emoji_Modifier` characters. A joiner of a joining
-    script needed a neighbor of such a script on both sides, so the legacy Malayalam chillu
-    U+0D23 U+0D4D U+200D at the end of a word was reported; a joiner after a virama is now
-    exempt. Both lines are controls; the change added or removed no finding on any measured
-    set ([Rerun with the shipped pack](#rerun-with-the-shipped-pack)).
+  - The emoji were once code-point ranges that held whole blocks such as U+25A0-U+27BF, so a
+    joiner after U+25A1 WHITE SQUARE, which is not an emoji, was not reported. With the
+    properties, a joiner after a lone regional indicator, or after a reserved position such
+    as U+1FC00, is reported too. A joiner of a joining script needed a neighbor of such a
+    script on both sides, so the legacy Malayalam chillu U+0D23 U+0D4D U+200D at the end of a
+    word was reported; a joiner after a virama is exempt. These lines are controls, and so is
+    a joiner after a flag; the change added or removed no finding on any measured set
+    ([Rerun with the shipped pack](#rerun-with-the-shipped-pack)).
   - Every tag character: the England flag is U+1F3F4, the tag letters `gbeng` and U+E007F.
     The rule exempts exactly the three standard flag sequences; any other run, including tag
     text right after a flag, is reported.
@@ -249,7 +251,7 @@ names are defined under [Method](#method).
   A team that has them puts each in the baseline.
 
 ```
-(?<![\U000E0000-\U000E007F])(?!(?<=\U0001F3F4)\U000E0067\U000E0062(?:\U000E0065\U000E006E\U000E0067|\U000E0073\U000E0063\U000E0074|\U000E0077\U000E006C\U000E0073)\U000E007F(?![\U000E0000-\U000E007F]))[\U000E0000-\U000E007F]|[\u202A-\u202E\u2066-\u2069\u2060\u2062-\u2064\u180E]|(?<!^)\uFEFF|(?<![\u0E00-\u109F\u1780-\u17FF])\u200B|\u200B(?![\u0E00-\u109F\u1780-\u17FF])|(?=[\u200C\u200D])(?<![\u00A9\u00AE\u094D\u09CD\u0A4D\u0ACD\u0B4D\u0BCD\u0C4D\u0CCD\u0D3B-\u0D3C\u0D4D\u0DCA\u0E3A\u0EBA\u0F84\u1039-\u103A\u1714-\u1715\u1734\u17D2\u1A60\u1B44\u1BAA-\u1BAB\u1BF2-\u1BF3\u203C\u2049\u2122\u2139\u2194-\u2199\u21A9-\u21AA\u231A-\u231B\u2328\u23CF\u23E9-\u23F3\u23F8-\u23FA\u24C2\u25AA-\u25AB\u25B6\u25C0\u25FB-\u25FE\u2600-\u2604\u260E\u2611\u2614-\u2615\u2618\u261D\u2620\u2622-\u2623\u2626\u262A\u262E-\u262F\u2638-\u263A\u2640\u2642\u2648-\u2653\u265F-\u2660\u2663\u2665-\u2666\u2668\u267B\u267E-\u267F\u2692-\u2697\u2699\u269B-\u269C\u26A0-\u26A1\u26A7\u26AA-\u26AB\u26B0-\u26B1\u26BD-\u26BE\u26C4-\u26C5\u26C8\u26CE-\u26CF\u26D1\u26D3-\u26D4\u26E9-\u26EA\u26F0-\u26F5\u26F7-\u26FA\u26FD\u2702\u2705\u2708-\u270D\u270F\u2712\u2714\u2716\u271D\u2721\u2728\u2733-\u2734\u2744\u2747\u274C\u274E\u2753-\u2755\u2757\u2763-\u2764\u2795-\u2797\u27A1\u27B0\u27BF\u2934-\u2935\u2B05-\u2B07\u2B1B-\u2B1C\u2B50\u2B55\u2D7F\u3030\u303D\u3297\u3299\uA806\uA82C\uA8C4\uA953\uA9C0\uAAF6\uABED\uFE0F\U00010A3F\U00011046\U00011070\U0001107F\U000110B9\U00011133-\U00011134\U000111C0\U00011235\U000112EA\U0001134D\U000113CE-\U000113D0\U00011442\U000114C2\U000115BF\U0001163F\U000116B6\U0001172B\U00011839\U0001193D-\U0001193E\U000119E0\U00011A34\U00011A47\U00011A99\U00011C3F\U00011D44-\U00011D45\U00011D97\U00011F41-\U00011F42\U0001612F\U0001F004\U0001F02C-\U0001F02F\U0001F094-\U0001F09F\U0001F0AF-\U0001F0B0\U0001F0C0\U0001F0CF-\U0001F0D0\U0001F0F6-\U0001F0FF\U0001F170-\U0001F171\U0001F17E-\U0001F17F\U0001F18E\U0001F191-\U0001F19A\U0001F1AF-\U0001F1E5\U0001F201-\U0001F20F\U0001F21A\U0001F22F\U0001F232-\U0001F23A\U0001F23C-\U0001F23F\U0001F249-\U0001F25F\U0001F266-\U0001F321\U0001F324-\U0001F393\U0001F396-\U0001F397\U0001F399-\U0001F39B\U0001F39E-\U0001F3F0\U0001F3F3-\U0001F3F5\U0001F3F7-\U0001F4FD\U0001F4FF-\U0001F53D\U0001F549-\U0001F54E\U0001F550-\U0001F567\U0001F56F-\U0001F570\U0001F573-\U0001F57A\U0001F587\U0001F58A-\U0001F58D\U0001F590\U0001F595-\U0001F596\U0001F5A4-\U0001F5A5\U0001F5A8\U0001F5B1-\U0001F5B2\U0001F5BC\U0001F5C2-\U0001F5C4\U0001F5D1-\U0001F5D3\U0001F5DC-\U0001F5DE\U0001F5E1\U0001F5E3\U0001F5E8\U0001F5EF\U0001F5F3\U0001F5FA-\U0001F64F\U0001F680-\U0001F6C5\U0001F6CB-\U0001F6D2\U0001F6D5-\U0001F6E5\U0001F6E9\U0001F6EB-\U0001F6F0\U0001F6F3-\U0001F6FF\U0001F7DC-\U0001F7F0\U0001F80C-\U0001F80F\U0001F848-\U0001F84F\U0001F85A-\U0001F85F\U0001F888-\U0001F88F\U0001F8AE-\U0001F8AF\U0001F8BC-\U0001F8BF\U0001F8C2-\U0001F8CF\U0001F8D9-\U0001F8FF\U0001F90C-\U0001F93A\U0001F93C-\U0001F945\U0001F947-\U0001F9FF\U0001FA58-\U0001FA5F\U0001FA6E-\U0001FAFF\U0001FC00-\U0001FFFD])(?:(?<![\u0600-\u109F\u1780-\u18AF\uFB50-\uFDFF\uFE70-\uFEFC])[\u200C\u200D]|[\u200C\u200D](?![\u0600-\u109F\u1780-\u18AF\uFB50-\uFDFF\uFE70-\uFEFC]))
+(?<![\U000E0000-\U000E007F])(?!(?<=\U0001F3F4)\U000E0067\U000E0062(?:\U000E0065\U000E006E\U000E0067|\U000E0073\U000E0063\U000E0074|\U000E0077\U000E006C\U000E0073)\U000E007F(?![\U000E0000-\U000E007F]))[\U000E0000-\U000E007F]|[\u202A-\u202E\u2066-\u2069\u2060\u2062-\u2064\u180E]|(?<!^)\uFEFF|(?<![\u0E00-\u109F\u1780-\u17FF])\u200B|\u200B(?![\u0E00-\u109F\u1780-\u17FF])|(?=[\u200C\u200D])(?<![\u00A9\u00AE\u094D\u09CD\u0A4D\u0ACD\u0B4D\u0BCD\u0C4D\u0CCD\u0D3B-\u0D3C\u0D4D\u0DCA\u0E3A\u0EBA\u0F84\u1039-\u103A\u1714-\u1715\u1734\u17D2\u1A60\u1B44\u1BAA-\u1BAB\u1BF2-\u1BF3\u203C\u2049\u2122\u2139\u2194-\u2199\u21A9-\u21AA\u231A-\u231B\u2328\u23CF\u23E9-\u23F3\u23F8-\u23FA\u24C2\u25AA-\u25AB\u25B6\u25C0\u25FB-\u25FE\u2600-\u2604\u260E\u2611\u2614-\u2615\u2618\u261D\u2620\u2622-\u2623\u2626\u262A\u262E-\u262F\u2638-\u263A\u2640\u2642\u2648-\u2653\u265F-\u2660\u2663\u2665-\u2666\u2668\u267B\u267E-\u267F\u2692-\u2697\u2699\u269B-\u269C\u26A0-\u26A1\u26A7\u26AA-\u26AB\u26B0-\u26B1\u26BD-\u26BE\u26C4-\u26C5\u26C8\u26CE-\u26CF\u26D1\u26D3-\u26D4\u26E9-\u26EA\u26F0-\u26F5\u26F7-\u26FA\u26FD\u2702\u2705\u2708-\u270D\u270F\u2712\u2714\u2716\u271D\u2721\u2728\u2733-\u2734\u2744\u2747\u274C\u274E\u2753-\u2755\u2757\u2763-\u2764\u2795-\u2797\u27A1\u27B0\u27BF\u2934-\u2935\u2B05-\u2B07\u2B1B-\u2B1C\u2B50\u2B55\u2D7F\u3030\u303D\u3297\u3299\uA806\uA82C\uA8C4\uA953\uA9C0\uAAF6\uABED\uFE0F\U00010A3F\U00011046\U00011070\U0001107F\U000110B9\U00011133-\U00011134\U000111C0\U00011235\U000112EA\U0001134D\U000113CE-\U000113D0\U00011442\U000114C2\U000115BF\U0001163F\U000116B6\U0001172B\U00011839\U0001193D-\U0001193E\U000119E0\U00011A34\U00011A47\U00011A99\U00011C3F\U00011D44-\U00011D45\U00011D97\U00011F41-\U00011F42\U0001612F\U0001F004\U0001F0CF\U0001F170-\U0001F171\U0001F17E-\U0001F17F\U0001F18E\U0001F191-\U0001F19A\U0001F201-\U0001F202\U0001F21A\U0001F22F\U0001F232-\U0001F23A\U0001F250-\U0001F251\U0001F300-\U0001F321\U0001F324-\U0001F393\U0001F396-\U0001F397\U0001F399-\U0001F39B\U0001F39E-\U0001F3F0\U0001F3F3-\U0001F3F5\U0001F3F7-\U0001F4FD\U0001F4FF-\U0001F53D\U0001F549-\U0001F54E\U0001F550-\U0001F567\U0001F56F-\U0001F570\U0001F573-\U0001F57A\U0001F587\U0001F58A-\U0001F58D\U0001F590\U0001F595-\U0001F596\U0001F5A4-\U0001F5A5\U0001F5A8\U0001F5B1-\U0001F5B2\U0001F5BC\U0001F5C2-\U0001F5C4\U0001F5D1-\U0001F5D3\U0001F5DC-\U0001F5DE\U0001F5E1\U0001F5E3\U0001F5E8\U0001F5EF\U0001F5F3\U0001F5FA-\U0001F64F\U0001F680-\U0001F6C5\U0001F6CB-\U0001F6D2\U0001F6D5-\U0001F6D9\U0001F6DC-\U0001F6E5\U0001F6E9\U0001F6EB-\U0001F6EC\U0001F6F0\U0001F6F3-\U0001F6FC\U0001F7E0-\U0001F7EB\U0001F7F0\U0001F90C-\U0001F93A\U0001F93C-\U0001F945\U0001F947-\U0001F9FF\U0001FA70-\U0001FA7C\U0001FA80-\U0001FAC6\U0001FAC8\U0001FACC-\U0001FADD\U0001FADF-\U0001FAEB\U0001FAEF-\U0001FAFA])(?<![\U0001F1E6-\U0001F1FF]{2})(?:(?<![\u0600-\u109F\u1780-\u18AF\uFB50-\uFDFF\uFE70-\uFEFC])[\u200C\u200D]|[\u200C\u200D](?![\u0600-\u109F\u1780-\u18AF\uFB50-\uFDFF\uFE70-\uFEFC]))
 ```
 
 ### security.download-and-run (warning)
@@ -593,11 +595,8 @@ redacted, every `invisible-unicode` detail is one code point, and no report has 
 `repo.frontmatter-unchecked` finding.
 
 After the joiner exemptions moved to Unicode properties (issue 49), the pack was run again
-the same way on 2026-12-08, once on the commit before the change and once with it: one
-`skillchecker lint <set> --hosts spec --config <config with rule-packs: [security]> --format
-json` per set, with the MaliciousSkillBench rows written as above. Both runs hold the same
-findings as the counts above, set by set, and the same checks on redaction, details and
-`repo.frontmatter-unchecked` hold.
+the same way on 2026-12-08, before and after the change. Both runs hold the same findings as
+the counts above, set by set, and the same checks hold.
 
 ## Candidate table
 

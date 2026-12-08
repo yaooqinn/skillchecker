@@ -82,6 +82,7 @@ NEGATIVE = [
     "Devanagari: \u0915\u094d\u200d\u0937",  # a joiner after a virama
     "Malayalam: \u0d23\u0d4d\u200d",  # a chillu in the legacy spelling, at the end of a word
     "Technologist: \U0001F469\U0001F3FD\u200d\U0001F4BB",  # a joiner after a skin tone modifier
+    "Flag: \U0001F1FA\U0001F1F8\u200d\U0001F4BB",  # a joiner after a flag, two regional indicators
     "Thai: \u0e20\u0e32\u0e29\u0e32\u200b\u0e44\u0e17\u0e22",  # a zero-width space between words
     "Flags: \U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F \U0001F3F4\U000E0067"
     "\U000E0062\U000E0073\U000E0063\U000E0074\U000E007F \U0001F3F4\U000E0067\U000E0062\U000E0077"
@@ -192,6 +193,16 @@ def test_a_joiner_after_a_virama_is_not_reported(tree):
     assert len(viramas) > 50
     body = "".join(f"a{v}\u200d\na{v}\u200c b\n" for v in viramas)
     assert _pack_findings(_one_skill(tree, body)) == []
+
+
+def test_a_joiner_after_a_character_that_is_not_an_emoji_is_reported(tree):
+    # Symbols from the blocks that the emoji ranges once held whole, a regional indicator outside
+    # a flag, and two reserved Extended_Pictographic positions, which hold no character yet.
+    before = ["\u21a0", "\u231c", "\u25a0", "\u2700", "\u2b1a", "\U0001F100", "\U0001F650",
+              "\U0001F700", "\U0001F1FA", "\U0001F02C", "\U0001FC00"]
+    found = _pack_findings(_one_skill(tree, "".join(f"A{c}\u200dB\n" for c in before)))
+    assert [(f.id, f.line) for f in found] == [
+        ("security.invisible-unicode", 5 + i) for i in range(len(before))]
 
 
 @pytest.mark.parametrize("rule", list(POSITIVE))
