@@ -345,6 +345,8 @@ _SAFE_ERRORS = [
     f"nesting deeper than {MAX_DEPTH} levels", "strictyaml does not allow an alias",
     "strictyaml does not allow an anchor", "strictyaml does not allow a tag",
     "strictyaml does not allow flow style ({...} or [...])",
+    "strictyaml does not allow sibling mappings indented differently",
+    "strictyaml merges only a mapping or a list of mappings ('<<')",
 ]
 _SAFE_ERROR = re.compile("|".join(
     "".join(_SLOTS.get(part, re.escape(part)) for part in re.split("(%[ctndx])", shape))
