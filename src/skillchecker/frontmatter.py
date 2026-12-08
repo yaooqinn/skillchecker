@@ -268,8 +268,14 @@ class TaggedScalar:
 
 _StrictYAMLLoader.add_constructor(_MERGE, lambda loader, node: TaggedScalar(node.value))
 
-# A host profile's `yaml`: the parser whose behaviour its rules follow.
-PARSERS = {"pyyaml": _PyYAMLLoader, "strictyaml": _StrictYAMLLoader}
+
+class _TextScalarLoader(_Bounded, yaml.BaseLoader):
+    """Every scalar its text, tags ignored, as VS Code's YAML parser keeps the text of a scalar
+    (https://github.com/microsoft/vscode/blob/a0a27bd31de88356f7d2987455c630a646d66462/src/vs/base/common/yaml.ts#L123-L125)."""
+
+
+# A host profile's or kind's `yaml`: the parser whose behaviour its rules follow.
+PARSERS = {"pyyaml": _PyYAMLLoader, "strictyaml": _StrictYAMLLoader, "text": _TextScalarLoader}
 
 
 def _load(block: str, parser: str) -> tuple[object, dict[KeyPath, int], list[tuple[KeyPath, int]]]:

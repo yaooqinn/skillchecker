@@ -254,7 +254,8 @@ def load_profile(directory: Path, within: Path | None = None) -> HostProfile:
             raise ConfigError(f"{directory}/{name}: x-rule ids {sorted(named)} != rules "
                               f"without a check {sorted(declared)}")
         kinds[name] = KindProfile(spec.get("kind", name), schema, rules,
-                                  tuple(spec.get("skip-in-plugin", ())), tuple(spec.get("paths", ())))
+                                  tuple(spec.get("skip-in-plugin", ())), tuple(spec.get("paths", ())),
+                                  spec.get("yaml"))
     return HostProfile(host, kinds, raw.get("yaml", "pyyaml"))
 
 

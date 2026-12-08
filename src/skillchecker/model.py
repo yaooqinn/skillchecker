@@ -28,6 +28,7 @@ class KindProfile:
     rules: tuple[Rule, ...]
     skip_in_plugin: tuple[str, ...] = ()  # globs from a plugin root of files these rules skip
     paths: tuple[str, ...] = ()  # globs, as in-root roots, of the files it checks; () is all
+    parser: str | None = None  # a key of frontmatter.PARSERS for this kind; None: the host's
 
 
 @dataclass(frozen=True)

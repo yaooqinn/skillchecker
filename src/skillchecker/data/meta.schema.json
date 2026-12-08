@@ -3,6 +3,7 @@
   "$comment": "Shapes of the skillchecker data files: host profiles, the repository config and the baseline. Validated at load time so a bad data file fails before any lint runs.",
   "$defs": {
     "severity": {"enum": ["error", "warning", "info"]},
+    "yaml": {"enum": ["pyyaml", "strictyaml", "text"]},
     "coerce": {"enum": ["none", "str", "str-strip", "str-strip-quotes", "strip-nfkc"]},
     "globs": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1},
     "file-name": {"type": "string", "pattern": "^(?!\\.\\.?$)[^/\\\\]+$",
@@ -99,7 +100,7 @@
       "properties": {
         "host": {"type": "string", "pattern": "^[a-z0-9-]+$"},
         "title": {"type": "string"},
-        "yaml": {"enum": ["pyyaml", "strictyaml"]},
+        "yaml": {"$ref": "#/$defs/yaml"},
         "kinds": {
           "type": "object",
           "additionalProperties": {
@@ -110,6 +111,7 @@
               "paths": {"$ref": "#/$defs/globs"},
               "schema": {"type": "string"},
               "skip-in-plugin": {"$ref": "#/$defs/globs"},
+              "yaml": {"$ref": "#/$defs/yaml"},
               "rules": {"type": "array", "items": {"$ref": "#/$defs/rule"}}
             },
             "additionalProperties": false

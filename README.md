@@ -210,7 +210,7 @@ script is tested on Linux and macOS with bash; it has not yet run on Azure Pipel
 | `spec` | The [Agent Skills specification](https://agentskills.io/specification) at agentskills/agentskills@83021e2: required fields, field types and lengths, name format, name equal to the directory, known fields only, under 500 lines. Like the reference parser (strictyaml), it reads every YAML scalar as a string and rejects flow style, anchors, aliases, tags, sibling mappings indented differently and a BOM before the frontmatter. |
 | `claude-code` | The [Claude Code skills docs](https://code.claude.com/docs/en/skills): the `.claude/skills` root, plugin skills and the frontmatter reference. The [subagents docs](https://code.claude.com/docs/en/sub-agents): the `.claude/agents` root and its subfolders, the subagent files Claude Code skips (no name or description, a bad name, frontmatter that is not closed or does not parse), and the frontmatter fields and values; not subagents in a plugin. |
 | `copilot` | [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills) 1.0.121: skill roots, and custom agent roots and fields. |
-| `vscode` | GitHub Copilot in VS Code: the [Agent Skills reference](https://code.visualstudio.com/docs/agents/reference/agent-skills-reference) (skill roots, required non-empty string `name` and `description`, name format and length, name equal to the directory, description length) and the [custom agent file reference](https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference) (agent roots, field types and values, the `github` toolsets array and permissions map, `description` for `target: github-copilot` (info without a `target`), the deprecated `infer`, fields an explicit `target` does not accept; in `.claude/agents`, the Claude agent format: its required `name` and `description` and its own fields) and the [custom instructions reference](https://code.visualstudio.com/docs/agents/reference/custom-instructions-reference) (the `.github/instructions` root of `*.instructions.md` files, the types of `name`, `description` and `applyTo`, info for other keys but `excludeAgent`). |
+| `vscode` | GitHub Copilot in VS Code: the [Agent Skills reference](https://code.visualstudio.com/docs/agents/reference/agent-skills-reference) (skill roots, required non-empty string `name` and `description`, name format and length, name equal to the directory, description length) and the [custom agent file reference](https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference) (agent roots, field types and values, the `github` toolsets array and permissions map, `description` for `target: github-copilot` (info without a `target`), the deprecated `infer`, fields an explicit `target` does not accept; in `.claude/agents`, the Claude agent format: its required `name` and `description` and its own fields) and the [custom instructions reference](https://code.visualstudio.com/docs/agents/reference/custom-instructions-reference) (`*.instructions.md` locations and fields). |
 | `codex` | OpenAI Codex CLI 0.166.0, as recorded in the [NVIDIA SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator) v1.3.1 Codex profile: roots, BOM, repeated keys, description rules, ignored fields. For `AGENTS.md`, the Codex 0.174.0 source and the [AGENTS.md guide](https://learn.chatgpt.com/docs/agent-configuration/agents-md): the 32 KiB default size budget, empty files, and an `AGENTS.override.md` in the same folder. |
 | `hermes` | [Hermes Agent](https://github.com/NousResearch/hermes-agent) at caafe5389a: roots, the write-path validator and the advisory linter. |
 
@@ -228,8 +228,8 @@ plain `*.md` agents. The defaults:
 | `skill` | `**/SKILL.md` (any `SKILL.md`; each host's location rule says whether it loads from there) |
 | `agent` | `**/*.agent.md`, and any `*.md` under `.github/agents` or `.claude/agents` |
 | `agents-md` | `**/AGENTS.md` |
-| `skill-file` | `**/skills/*/**` (other files in a skill directory) |
-| `instructions` | `**/*.instructions.md` (VS Code custom instructions files) |
+| `skill-file` | `**/skills/*/**` (other files in a skill directory), but not a `*.instructions.md` under `.github/instructions` |
+| `instructions` | `**/*.instructions.md` (VS Code custom instructions files), but not under `.claude/rules` |
 
 A non-empty `kinds` map in the config replaces this list. `**/` matches any number of directories,
 `**` matches anything, and `*` matches within one path segment.
@@ -462,7 +462,8 @@ those of the first mapping merged. A plain `<<` that is not a key is not a strin
 strictyaml builds it as a tagged scalar. An empty frontmatter, or one that holds only comments,
 is not a mapping: strictyaml reads it as a string. A second document end marker (`...`) starts
 another document, which is an error, and a `:` where a key should be has an empty key, unless
-the frontmatter declares `%YAML 1.1`.
+the frontmatter declares `%YAML 1.1`. `text` keeps every scalar's text as a string and ignores
+tags. A kind's own `yaml` overrides the profile's for that kind.
 
 Rule ids start with `host.<host>.`. A rule with a `check` runs that check. A rule without one
 is raised by the schema: the `x-rule` next to a schema keyword names the rule it raises. Use
@@ -559,8 +560,11 @@ without a reason is an error (`repo.baseline-reason`) and hides nothing.
   (`chat.agentSkillsLocations`, `chat.agentFilesLocations`, `chat.instructionsFilesLocations`),
   by agent plugins or by extensions (`chatSkills`, `chatInstructions`); files there get a
   location warning that says how VS Code can still load them.
-- A `*.instructions.md` file in a skill directory is a `skill-file`, so one under
-  `.github/instructions/skills/<name>/` gets no `vscode` instructions checks.
+- The `vscode` host does not check Claude rules, the `.md` files under `.claude/rules`, which
+  VS Code reads in the Claude rules format, or personal instructions in
+  `~/.copilot/instructions`.
+- The `text` parser, which the `vscode` host uses for instructions files, accepts anchors,
+  aliases and tags; VS Code's own YAML parser does not support them.
 - Not covered yet: Copilot in the cloud agent, Copilot rules for `SKILL.md` fields,
   `AGENTS.md` and `*.instructions.md` files, and skills in user home directories.
 
