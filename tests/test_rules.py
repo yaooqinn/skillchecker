@@ -1,4 +1,6 @@
 """One test per check kind, run through the public entry point on a temporary tree."""
+import time
+
 import pytest
 
 from helpers import skill
@@ -263,6 +265,24 @@ def test_links_exist_reads_markdown_link_destinations(tree):
                                       ".agents/skills/a/has space.md": "x\n"})
     assert [(f.line, f.message) for f in run(root, ["spec"])] == [
         (6, "broken link: 'missing file.md'")]
+
+
+def test_links_exist_reads_a_title_in_parentheses_as_commonmark_does(tree):
+    # CommonMark 0.31.2, 6.3: a title in parentheses holds a parenthesis only if it is escaped.
+    root = _links_tree(tree, "[x](missing-1.md (a(b)))\n[y](missing-2.md (a\\(b))\n")
+    assert [(f.line, f.message) for f in run(root, ["spec"])] == [(6, "broken link: 'missing-2.md'")]
+
+
+# Each would take time in the square of its length if every opener scanned to the end of the line.
+@pytest.mark.parametrize("body", [
+    pytest.param("[" * 200_000, id="link texts, none closed"),
+    pytest.param("[](a (" * 40_000, id="titles in parentheses, none closed"),
+])
+def test_links_exist_scans_crafted_text_in_linear_time(tree, body):
+    root = _links_tree(tree, body + "\n")
+    start = time.perf_counter()
+    assert [f for f in run(root, ["spec"]) if f.id == "repo.links"] == []
+    assert time.perf_counter() - start < 2
 
 
 def test_links_exist_skips_code_and_frontmatter_but_not_text_after_them(tree):

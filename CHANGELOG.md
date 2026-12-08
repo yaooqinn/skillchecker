@@ -54,6 +54,10 @@ All notable changes to this project are listed here. The format follows
   SQUARE, a lone regional indicator or a reserved position is reported, and a joiner after a
   virama is exempt, such as the legacy Malayalam chillu at the end of a word. The exemption
   between two characters of a joining script still uses the script blocks.
+- `links-exist` scans a line in time in proportion to its length. A line of many `[`, or of
+  many link titles in parentheses that do not close, took time in the square of its length. A
+  title in parentheses now holds a parenthesis only escaped, as CommonMark 0.31.2 reads it
+  (6.3).
 - `eval trigger` refuses an arm root reached through a symlink to the trusted root itself, such
   as an alias of the checkout outside it; only links below the trusted root, or leading below
   it, were refused.
