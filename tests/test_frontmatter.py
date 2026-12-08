@@ -330,17 +330,40 @@ def test_strictyaml_needs_a_key_in_yaml_1_1():
     assert strict_parse(block).error == ("expected <block end>, but found ':'", 4)
 
 
+def _cpu_clock_tick() -> float:
+    """The step `time.process_time()` moves in here. `time.get_clock_info()` does not say: on
+    Windows it reports 1e-07, the unit of GetProcessTimes, while the clock moves in steps of
+    15.6 ms."""
+    steps = []
+    for _ in range(5):
+        start = time.process_time()
+        while (now := time.process_time()) == start:
+            pass
+        steps.append(now - start)
+    return max(steps)
+
+
 def test_key_lines_are_found_in_time_linear_in_the_frontmatter():
-    def cpu_seconds(size: int) -> float:
+    # Each sample repeats its parses until it spans 50 steps of the CPU clock, so a step moves
+    # it by 2% at most. Timed once on Windows, where the clock moves in 15.6 ms steps, the
+    # ratio of 8,000 to 1,000 keys came out as 13.0, a ratio of whole steps.
+    tick = _cpu_clock_tick()
+
+    def cpu_seconds(size: int, parses: int) -> float:
         text = "---\nm:\n" + "".join(f"  k{i:06d}: {'v' * 80}\n" for i in range(size)) + "---\n"
         best = float("inf")
         for _ in range(3):
-            start = time.process_time()
-            doc = parse(text)
-            best = min(best, time.process_time() - start)
+            runs, start = 0, time.process_time()
+            while (seconds := time.process_time() - start) < 50 * tick or not runs:
+                for _ in range(parses):
+                    doc = parse(text)
+                runs += 1
+            best = min(best, seconds / runs)
         assert doc.key_lines[("m", f"k{size - 1:06d}")] == size + 2
         return best
-    # Eight times the keys: about eight times the time when each key's line is found in
-    # constant time, over 20 times when each search counts the lines before the key.
-    ratio = cpu_seconds(8000) / cpu_seconds(1000)
-    assert ratio < 13, ratio
+    # 8,000 keys parsed once against 1,000 keys parsed eight times, in the same process: the
+    # same work when each key's line is found in constant time, so a slower machine slows both.
+    # It took 1.0 to 1.4 times as long; with each search counting the lines before the key,
+    # 3.1 to 3.9 times.
+    ratio = cpu_seconds(8000, 1) / cpu_seconds(1000, 8)
+    assert ratio < 2, (ratio, tick)
