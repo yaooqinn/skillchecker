@@ -709,7 +709,7 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
     validators: dict[tuple[str, str], SchemaCheck] = {
         (p.host, name): (Draft202012Validator(kp.schema, format_checker=FORMATS),
                          {r.id: r for r in kp.rules})
-        for p in selected for name, kp in p.kinds.items() if kp.schema}
+        for p in selected for name, kp in p.kinds.items() if kp.schema is not None}
     checks = {id(r.check): Draft202012Validator(r.check["schema"], format_checker=FORMATS)
               for rules in [*(kp.rules for p in selected for kp in p.kinds.values()),
                             *config.rules.values()]
@@ -719,7 +719,8 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
     findings = [Finding.make(NOT_CHECKED, rel, None, [], reason) for rel, reason in problems]
     reported: set[Finding] = set()
     for rel, kind, path in files:
-        entries = [(p, name) for p in selected if (name := _entry(p, kind, rel, above))]
+        entries = [(p, name) for p in selected
+                   if (name := _entry(p, kind, rel, above)) is not None]
         owners: list[Owner] = [(p.host, p.kinds[name].rules, validators.get((p.host, name)),
                                 p.parser) for p, name in entries
                                if not _in_plugin(p.kinds[name].skip_in_plugin, rel, root)]

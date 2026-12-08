@@ -401,8 +401,8 @@ with `repo.`, so a repository rule cannot take a pack rule's id.
 
 ## Add a host
 
-A host is a directory named after the host id. It holds `profile.yaml` and one JSON Schema
-per file kind it checks. Put it in a directory listed in `host-dirs`, or under
+A host is a directory named after the host id. It holds `profile.yaml` and the JSON Schema,
+if any, of each entry under `kinds`. Put it in a directory listed in `host-dirs`, or under
 `src/skillchecker/data/hosts` to ship it with the tool.
 
 ```yaml
@@ -545,9 +545,10 @@ without a reason is an error (`repo.baseline-reason`) and hides nothing.
 - Each file has one kind, so `.claude/agents/AGENTS.md` gets the agent rules but not the Codex
   `AGENTS.md` rules.
 - The `vscode` host checks `.claude/agents` files against VS Code's Claude agent format table,
-  which gives no type to `skills`, `disallowedTools`, `permissionMode`, `mcpServers` or
-  `memory`, so their values are not checked. A key that Claude Code documents but that table
-  does not list gets an info finding.
+  which gives no type to `skills`, `disallowedTools` or `mcpServers`, so their values are not
+  checked. `model`, `permissionMode` and `memory` must be strings, but their values are not
+  limited to the table's choices, since the Claude harness also takes others. A key that
+  Claude Code documents but that table does not list gets an info finding.
 - Without `target`, VS Code validates an agent with the schema of the selected harness, which
   a lint run cannot see, so the `vscode` host reports no field as unsupported. With an
   explicit `target`, it reports only the fields the reference names as unsupported.

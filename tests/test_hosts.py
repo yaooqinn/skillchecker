@@ -1,5 +1,8 @@
 """Host rule data checked against its cited sources, one test per behaviour."""
 import os
+import sys
+
+import pytest
 
 import pytest
 
@@ -607,6 +610,26 @@ def test_vscode_claude_agent_format_requires_a_name_and_a_description(tree):
                    ("host.vscode.claude-agent-required-field", ".claude/agents/b.md", 1, "warning")]
 
 
+def test_vscode_claude_agent_name_and_description_are_not_blank(tree):
+    root = tree({".claude/agents/blank.md": vsc_agent('name: ""', 'description: "  "')})
+    got = sorted((f.id, f.line) for f in run(root, ["vscode"]))
+    assert got == [("host.vscode.claude-agent-field-value", 2),
+                   ("host.vscode.claude-agent-field-value", 3)]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows file names cannot hold a newline")
+def test_vscode_reads_a_claude_agent_whose_file_name_holds_a_newline_in_the_claude_format(tree):
+    root = tree({".claude/agents/two\nwords.md": vsc_agent("description: Reviews.", "memory: project")})
+    assert [f.id for f in run(root, ["vscode"])] == ["host.vscode.claude-agent-required-field"]
+
+
+def test_vscode_claude_agent_model_memory_and_permission_mode_are_strings(tree):
+    root = tree({".claude/agents/a.md": vsc_agent("name: a", "description: Reviews.", "model: [sonnet]",
+                                                  "memory: 17", "permissionMode: []")})
+    got = sorted((f.id, f.line) for f in run(root, ["vscode"]))
+    assert got == [("host.vscode.claude-agent-field-value", line) for line in (4, 5, 6)]
+
+
 def test_vscode_accepts_every_documented_agent_field(tree):
     # Every header field but the deprecated infer, which has a test of its own; then each
     # target with the fields it accepts; then the Claude agent format in .claude/agents.
@@ -700,8 +723,6 @@ def test_vscode_reports_an_agent_key_in_neither_field_table_as_info(tree):
 
 
 def test_vscode_types_skills_in_the_vscode_agent_format_only(tree):
-    # The header table types skills as an array of strings; the Claude agent format table, which
-    # files in .claude/agents follow, gives it no type.
     root = tree({".github/agents/a.agent.md": vsc_agent("description: Reviews.", "skills: 17"),
                  ".github/agents/b.agent.md": vsc_agent("description: Reviews.", "skills: [review, 2]"),
                  ".claude/agents/c.md": vsc_agent("name: c", "description: Reviews.", "skills: review")})

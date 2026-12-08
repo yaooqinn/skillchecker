@@ -251,6 +251,29 @@ kinds:
         ("host.acme.loose", "loose/b/SKILL.md"), ("host.acme.strict", "strict/a/SKILL.md")]
 
 
+def test_a_host_entry_with_an_empty_schema_still_reports_frontmatter_that_does_not_parse(tree):
+    profile = "host: acme\ntitle: Acme agent\nkinds:\n  skill:\n    schema: skill.schema.json\n    rules: []\n"
+    root = tree({"hosts/acme/profile.yaml": profile, "hosts/acme/skill.schema.json": "{}",
+                 ".skillchecker.yaml": {"version": 1, "host-dirs": ["hosts"]},
+                 ".agents/skills/a/SKILL.md": "---\nname: [a\ndescription: x\n---\n# A\n"})
+    assert [f.id for f in run(root, ["acme"])] == ["repo.frontmatter-unchecked"]
+
+
+def test_a_host_entry_with_an_empty_name_checks_its_files(tree):
+    profile = """host: acme
+title: Acme agent
+kinds:
+  "":
+    kind: skill
+    rules:
+      - {id: host.acme.short, severity: error, message: m, source: test, check: {type: max-lines, max: 1}}
+"""
+    root = tree({"hosts/acme/profile.yaml": profile,
+                 ".skillchecker.yaml": {"version": 1, "host-dirs": ["hosts"]},
+                 ".agents/skills/a/SKILL.md": skill("a")})
+    assert [f.id for f in run(root, ["acme"])] == ["host.acme.short"]
+
+
 def _acme_inline(tree, check_schema_yaml: str, *files):
     profile = ACME + f"""      - id: host.acme.closed
         severity: error

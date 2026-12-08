@@ -27,8 +27,8 @@ All notable changes to this project are listed here. The format follows
   reads it, and builds the validator of each `schema` check once per run, not once per file.
   The findings do not change.
 - The `vscode` host checks the two agent formats VS Code reads separately. In `.claude/agents`,
-  the Claude agent format requires `name` and `description` (a warning) and accepts only its
-  own fields; elsewhere, the VS Code format types `skills` as an array of strings and no longer
+  the Claude agent format requires a non-blank `name` and `description` (a warning), types
+  `model`, `permissionMode` and `memory` as strings, and accepts only its own fields; elsewhere, the VS Code format types `skills` as an array of strings and no longer
   accepts the Claude format's `disallowedTools`, `permissionMode`, `mcpServers` and `memory`
   (info). A host profile entry can now name the file `kind` it checks and the `paths` it checks
   it at, so one kind can have an entry per format.
@@ -99,6 +99,8 @@ All notable changes to this project are listed here. The format follows
   the time now grows with the length of the path times the length of the glob.
 - `**` in a glob matches a newline in a file or folder name, as `*` does. A `SKILL.md` in a
   folder whose name held a newline had no kind, so no rule checked it.
+- A glob's `**` matches a file name that holds a newline, as `*` already did, so such a file
+  in a host's root is in it.
 - `eval trigger` refuses an arm root reached through a symlink to the trusted root itself, such
   as an alias of the checkout outside it; only links below the trusted root, or leading below
   it, were refused.

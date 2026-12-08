@@ -53,8 +53,8 @@ kinds:
         source: "https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_custom-agent-file-locations (the .claude/agents folder: .md files in the Claude agent format); https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_claude-agent-format (name: Required unique agent identifier; description: Required description of when to delegate to the agent)"
       - id: host.vscode.claude-agent-field-value
         severity: warning
-        message: value not of the type the VS Code Claude agent format table documents
-        source: "https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_claude-agent-format (name, description: an identifier and a description; tools: comma-separated tool names; model: sonnet, opus, haiku or inherit; hooks: hooks that run at configured points); https://code.claude.com/docs/en/sub-agents#supported-frontmatter-fields (tools: a comma-separated string or a YAML list)"
+        message: value not of the type the VS Code Claude agent format table documents, or a blank name or description
+        source: "https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_claude-agent-format (name, description: an identifier and a description; tools: comma-separated tool names; model: sonnet, opus, haiku or inherit; permissionMode: default, acceptEdits, dontAsk, bypassPermissions or plan; memory: user, project or local; hooks: hooks that run at configured points); https://github.com/microsoft/vscode/blob/a0a27bd31de88356f7d2987455c630a646d66462/src/vs/workbench/contrib/chat/common/promptSyntax/languageProviders/promptValidator.ts#L613-L641 (validateName, validateDescription: the value must not be empty after trimming); https://code.claude.com/docs/en/sub-agents#supported-frontmatter-fields (tools: a comma-separated string or a YAML list)"
       - id: host.vscode.claude-agent-unknown-key
         severity: info
         message: key not in the VS Code Claude agent format table
@@ -66,7 +66,7 @@ kinds:
         severity: warning
         message: not in a default agent location (.github/agents, .claude/agents); VS Code loads it from elsewhere only if chat.agentFilesLocations lists its folder or a plugin provides it
         source: "https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_custom-agent-file-locations (workspace: the .github/agents folder, .agent.md or .md files; the .claude/agents folder, .md files in the Claude agent format); https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_local-harness-locations-and-migration (the chat.agentFilesLocations setting remains supported; the editor forwards agents from additional configured locations); https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_harness-compatibility (plugin-provided agents); https://code.visualstudio.com/docs/agent-customization/overview#_use-customizations-in-a-monorepo (a subfolder of a repository can be the workspace folder)"
-        check: {type: in-root, roots: ["**/.github/agents/**", "**/.claude/agents/**"]}
+        check: {type: in-root, roots: ["**/.github/agents/**"]}  # .claude/agents files go to claude-agent
       - id: host.vscode.agent-description-required
         severity: warning
         message: description is required by the Copilot schema, which target github-copilot selects
