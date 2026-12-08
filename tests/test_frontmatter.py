@@ -183,3 +183,38 @@ def test_strictyaml_rejects_sibling_mappings_indented_differently(block, line):
 def test_strictyaml_compares_only_the_mapping_values_of_one_mapping(block):
     doc = strict_parse(block)
     assert doc.error is None and doc.frontmatter == strictyaml.load(block).data
+
+
+@pytest.mark.parametrize("block, line", [
+    ("<<: x", 2),
+    ("<<:", 2),
+    ("metadata:\n  <<: x", 3),
+    ("<<:\n  - a: b\n  - c", 4),
+    ("<<:\n  - - a", 3),
+])
+def test_strictyaml_merges_a_plain_merge_key_and_rejects_a_value_it_cannot_merge(block, line):
+    with pytest.raises(strictyaml.YAMLError, match="for merging"):
+        strictyaml.load(block)
+    doc = strict_parse(block)
+    assert (doc.frontmatter, doc.error) == (
+        {}, ("strictyaml merges only a mapping or a list of mappings ('<<')", line))
+
+
+@pytest.mark.parametrize("block, value", [
+    # strictyaml builds a merged mapping after it merges it, so it merges nothing.
+    ("name: a\n<<:\n  description: x", {"name": "a"}),
+    ("<<:\n  - a: b\n  - c: d\n'<<': quoted", {"<<": "quoted"}),  # a quoted '<<' is a key
+    ("a:\n  x: y\n<<:\n    b: c", {"a": {"x": "y"}}),  # its column is not compared
+])
+def test_strictyaml_drops_a_merge_key_and_what_it_merges(block, value):
+    assert strictyaml.load(block).data == value
+    doc = strict_parse(block)
+    assert (doc.frontmatter, doc.error, doc.duplicate_keys) == (value, None, ())
+
+
+def test_strictyaml_still_checks_what_a_merge_key_merges():
+    block = "<<:\n  a:\n    x: y\n  b:\n      x: y"
+    with pytest.raises(strictyaml.exceptions.InconsistentIndentationDisallowed):
+        strictyaml.load(block)
+    assert strict_parse(block).error == (
+        "strictyaml does not allow sibling mappings indented differently", 6)

@@ -67,6 +67,10 @@ All notable changes to this project are listed here. The format follows
   differently, as strictyaml 1.7.3 does (`InconsistentIndentationDisallowed`): the values of one
   mapping that are mappings must start in the same column. Tests check it against strictyaml
   itself, now a test dependency (#12).
+- The `strictyaml` parser mode reads a plain `<<` key as a merge key, as strictyaml 1.7.3 does:
+  a value other than a mapping or a list of mappings is an error, and neither the key nor what
+  it merges is in the value, since strictyaml merges nothing (#12). It read `<<` as an ordinary
+  key, so the `spec` profile reported it as an unknown field.
 - `eval trigger` refuses an arm root reached through a symlink to the trusted root itself, such
   as an alias of the checkout outside it; only links below the trusted root, or leading below
   it, were refused.

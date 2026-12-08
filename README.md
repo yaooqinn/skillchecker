@@ -430,7 +430,9 @@ A profile's `yaml` names the YAML parser the host uses. The default, `pyyaml`, b
 values as PyYAML's `safe_load` does. `strictyaml` keeps every scalar a string and rejects flow
 style, anchors, aliases, tags and sibling mappings indented differently (the values of one
 mapping that are mappings must start in the same column), as a schema-less strictyaml 1.7.3
-load does.
+load does. Like strictyaml, it reads a plain `<<` key as a merge key, whose value must be a
+mapping or a list of mappings, but merges nothing: neither the key nor what it merges is in the
+value.
 
 Rule ids start with `host.<host>.`. A rule with a `check` runs that check. A rule without one
 is raised by the schema: the `x-rule` next to a schema keyword names the rule it raises. Use
@@ -480,8 +482,8 @@ without a reason is an error (`repo.baseline-reason`) and hides nothing.
 - Each host profile covers one version of the host.
 - Outside a Git checkout (no `.git` at or above the lint root), kinds and location rules match
   the directory names above the lint root up to the file system root.
-- The `strictyaml` parser mode does not model that strictyaml reads a plain `<<` key as a merge
-  key, or that it reads an empty frontmatter as a string, not a mapping.
+- The `strictyaml` parser mode does not model that strictyaml reads an empty frontmatter as a
+  string, not a mapping.
 - The `in-root` globs do not model that Codex skips hidden folders, or that Hermes skips a
   `SKILL.md` inside another skill's `references/`, `templates/`, `scripts/` or `assets/`.
 - A Claude Code plugin is recognised by its `.claude-plugin/plugin.json`, at or below the lint
