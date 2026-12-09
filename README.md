@@ -109,9 +109,11 @@ requirements file and a request file. Each rule it follows, and why, is in the
 ## Judge skills with a model (preview)
 
 `skillchecker security --judge` asks one model whether each `SKILL.md` under one directory is
-malicious or benign. It is a preview: the judge has not been measured yet, so a verdict is a
-hint for a reviewer, not a result. It judges `SKILL.md` only, up to 64 KiB, and the report
-counts the other files of each skill as not judged. It exits `0` whatever the verdicts are and
+malicious or benign. It is a preview, and a verdict is a hint for a reviewer, not a result: on
+MaliciousSkillBench's held-out test split its measured configuration missed the bar, with recall
+82.5% but a false-positive rate of 19.8%, above the 15.4% allowed
+([test result](docs/security-judge.md#test-result)). It judges `SKILL.md` only, up to 64 KiB, and
+the report counts the other files of each skill as not judged. It exits `0` whatever the verdicts are and
 `2` on an error, so a verdict never fails a build; an `unknown` is not a pass.
 
 ```bash
@@ -127,7 +129,7 @@ model itself. The directory must be below `--trusted-root` and hold no link, nor
 `security-judge.json` in `--out` holds paths, digests, verdicts and counts, and no model text;
 the run directory and the `--log` file hold replies and skill text. Without `--judge`, the
 command exits `2`: the deterministic rules run under `lint` (see
-[Security rule pack](#security-rule-pack)). The options, the trust rules and the planned
+[Security rule pack](#security-rule-pack)). The options, the trust rules and the
 measurement are in [docs/security-judge.md](docs/security-judge.md).
 
 ## GitHub Action

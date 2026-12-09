@@ -6,6 +6,16 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `security --judge` stays a preview: the one test run of its acceptance configuration
+  (`gpt-6.2-astra` through the GitHub Copilot API) on MaliciousSkillBench's held-out
+  source-disjoint test split does not meet the bar. Recall is 692/839 = 82.5%, above 66.7%; the
+  charged false-positive rate is 108/545 = 19.8%, above 15.4%. `docs/security-judge.md` records
+  the result, per source, and what it means for users: the judge stays advisory, and no rubric
+  iteration is planned. It also fills the cross-model references on validation for Claude Opus
+  5.5 and Gemini 4, with their caveats (#121).
+
 ## [0.7.0] - 2026-12-08
 
 ### Added
