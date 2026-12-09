@@ -40,8 +40,8 @@ All notable changes to this project are listed here. The format follows
   iteration is planned. It also fills the cross-model references on validation for Claude Opus
   5.5 and Gemini 4, with their caveats (#121).
 - CI runs the judge measurement tests that read Parquet, which skip without `pyarrow`, in a
-  `bench-judge` job that installs `pyarrow` pinned by hash; a test there that would skip for
-  want of it fails instead (#114).
+  `bench-judge` job that installs `pyarrow` pinned by hash; there no test skips for want of it,
+  so the job cannot pass without it (#114).
 
 ### Fixed
 
