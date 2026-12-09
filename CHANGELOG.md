@@ -6,6 +6,13 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A top-level `exclude` config key leaves paths out of every kind, the default kinds included,
+  so a repository no longer copies the whole `kinds` map to exclude a folder such as `.venv/**`.
+  Its globs are written and matched as a kind's `exclude`; a glob that is absolute, names a
+  drive or has a `..` name is a config error, as in `host-roots` (#118).
+
 ### Changed
 
 - On the `openai-chat` wire, a reply whose `choices` is an empty list, that names its model and

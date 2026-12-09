@@ -92,6 +92,21 @@ def test_a_kinds_exclude_covers_a_newline_in_a_name(tree):
     assert found(run(root, ["spec"])) == [("repo.todo", "a.md", 1)]
 
 
+def test_a_top_level_exclude_takes_a_file_out_of_every_default_kind(tree):
+    # Seen from the root or above it, as a kind's own exclude is.
+    bad = "---\nname: Bad\n---\nTODO\n"
+    base = tree({"repo/.git/HEAD": "ref: refs/heads/main\n",
+                 "repo/.skillchecker.yaml": {"version": 1, "exclude": ["fixtures/**"]},
+                 "repo/.agents/skills/bad/SKILL.md": bad,
+                 "repo/fixtures/.agents/skills/bad/SKILL.md": bad,
+                 "repo/fixtures/.github/agents/bad.agent.md": bad,
+                 "repo/fixtures/AGENTS.md": ""})
+    assert {f.path for f in run(base / "repo", ["spec", "copilot", "codex"])} == {
+        ".agents/skills/bad/SKILL.md"}
+    assert run(base / "repo/fixtures", ["spec", "copilot", "codex"],
+               config=base / "repo/.skillchecker.yaml") == []
+
+
 def test_a_kind_without_globs_to_include_is_a_config_error(tree):
     root = tree({".skillchecker.yaml": {"version": 1, "kinds": {"note": {"exclude": ["vendor/**"]}}}})
     with pytest.raises(ConfigError, match=r"kinds\.note"):

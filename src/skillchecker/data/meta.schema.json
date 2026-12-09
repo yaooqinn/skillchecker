@@ -138,6 +138,7 @@
           {"$ref": "#/$defs/kind-globs"},
           {"type": "object", "required": ["globs"], "additionalProperties": false,
            "properties": {"globs": {"$ref": "#/$defs/kind-globs"}, "exclude": {"$ref": "#/$defs/globs"}}}]}},
+        "exclude": {"$ref": "#/$defs/globs"},
         "allowed-keys": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}},
         "host-roots": {"type": "object", "additionalProperties": {"$ref": "#/$defs/globs"}},
         "rules": {"type": "array", "items": {"$ref": "#/$defs/repo-rule"}},
