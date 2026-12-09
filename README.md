@@ -99,9 +99,9 @@ model, the scoring and a CI recipe are in [docs/llm-layer.md](docs/llm-layer.md)
 The report also has a per-pair confusion table, per router and arm: for each expected skill,
 the other skills the router returned on the calls that missed it (substitutes) and on the
 calls that hit it (co-loads), and the calls that returned no skill but always-on ones
-(zero-load); and, for no-skill requests, the skills returned. Names the index does not list
-count together, as `null` in JSON. The table is a report: the verdict does not use it. See
-[Confusion table](docs/llm-layer.md#confusion-table).
+(zero-load); and, for no-skill requests, the skills returned. Always-on skills have no row;
+names the index does not list count together, as `null` in JSON. The table is a report: the
+verdict does not use it. See [Confusion table](docs/llm-layer.md#confusion-table).
 
 ### Run eval trigger in CI
 

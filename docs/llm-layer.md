@@ -862,11 +862,14 @@ Per router and arm, for each expected skill `E`, over the calls of its should-lo
 - for each other name `S` in a call's reply: `substitute`, the calls whose reply holds `S` and
   not `E`, and `co_load`, the calls whose reply holds both.
 
-A call's other names are its reply's names minus `E` and the always-on skills. A name the arm's
-index lists counts under its name. Every other name, unknown or quarantined in that arm, counts
-in one bucket, `null` in JSON and "names not in the list" in text, which no skill name can
-equal. Each name, and the bucket, counts once per call. For no-skill requests, the table gives
-the answered calls and, for each name or the bucket, the calls whose reply holds it (`loads`).
+A call's other names are its reply's names minus `E` and the always-on skills: an always-on
+skill has no row. A name the arm's index lists counts under its name. Every other name, unknown
+or quarantined in that arm, counts in one bucket: `null` in JSON, where a name is a string, and
+in text a row `-> names not in the list`, where a listed name's row reads `-> skill NAME`, so
+even a skill of that name cannot be taken for the bucket. Each name, and the bucket, counts once
+per call. For no-skill requests, the table gives the answered calls and, for each other name
+(the reply's names minus the always-on skills) or the bucket, the calls whose reply holds it
+(`loads`).
 
 Each router's result in `trigger.json` holds it as `confusion`:
 

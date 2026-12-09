@@ -38,7 +38,7 @@ golden output of the real host.
   the rendered skill section and the CLI's skill instructions, as read at run time.
 - `eval trigger` gains a per-pair confusion table, for both hosts: for each expected skill and
   each other skill a router returned, how often it was returned without the expected skill and
-  how often next to it, and how often the router returned no skill.
+  how often next to it, and how often the router returned no skill but always-on ones.
 
 ## What Copilot CLI shows its model
 
@@ -451,8 +451,9 @@ without it; the table counts the two apart. It is implemented for the hermes hos
 [Confusion table](llm-layer.md#confusion-table): per router and arm, over answered calls, for
 each expected skill `E`, `calls`, `hits`, `zero_load`, and, for each other name `S`, `substitute`
 (returned without `E`) and `co_load` (returned with `E`); for no-skill requests, the calls that
-returned each name. Names the arm does not list count in one bucket, `null` in JSON and "names
-not in the list" in text; each name, and the bucket, counts once per call.
+returned each name; always-on skills have no row. Names the arm does not list count in one
+bucket, `null` in JSON and a `names not in the list` row in text; each name, and the bucket,
+counts once per call.
 
 The copilot host keeps the same table and fields. Only what the arm lists changes: a name in an
 entry or on the names line, built-in skills included, counts under its name; a hidden or

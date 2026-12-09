@@ -1288,12 +1288,16 @@ def confused(arm: str, user: str):
         ("candidate", "Deploy build 4"): "not json",  # a no answer: not one of the calls
         ("baseline", "What does git rebase do?"): ["sql-lint", "csv-clean"],
         ("candidate", "What does git rebase do?"): ["ghost", "deploy", "sql-lint"],
+        ("baseline", "Explain a merge"): [],
+        ("candidate", "Explain a merge"): ["sql-lint", "audit"],
     }[arm, user]
 
 
 def confusion_world(world) -> None:
     for arm in (world.base, world.cand):
         write_tree(arm, {"ops/audit/SKILL.md": skill("audit", "Audit a release")})
+    more = [{"id": "n2", "text": "Explain a merge", "expected": []}]
+    world.requests.write_text(rows(SHOULD + NONE + more), encoding="utf-8")
 
 
 def both(baseline: int, candidate: int) -> dict:
@@ -1304,8 +1308,9 @@ def test_the_confusion_table_counts_substitutes_co_loads_and_zero_loads(world, c
     confusion_world(world)
     code, doc = verdict(world, capsys, confused, "--always-on", "csv-clean", "--max-no-answer", "1")
     [r] = doc["routers"]
-    # By candidate count, then by name; the bucket of unlisted names after the names. sql-lint is
-    # counted first (in the baseline), so only the name puts deploy before it.
+    # By candidate count, then by name; the bucket of unlisted names after the names. In the
+    # no-skill rows, sql-lint leads by its count; audit is counted after deploy, so only the name
+    # puts it first.
     assert r["confusion"] == {
         "expected": [
             {"skill": "deploy", "calls": both(5, 4), "hits": both(2, 1), "zero_load": both(2, 0),
@@ -1315,9 +1320,10 @@ def test_the_confusion_table_counts_substitutes_co_loads_and_zero_loads(world, c
                  {"skill": None, "substitute": both(1, 1), "co_load": both(0, 0)},
              ]},
         ],
-        "no_skill": {"calls": both(1, 1), "loaded": [
+        "no_skill": {"calls": both(2, 2), "loaded": [
+            {"skill": "sql-lint", "loads": both(1, 2)},
+            {"skill": "audit", "loads": both(0, 1)},
             {"skill": "deploy", "loads": both(0, 1)},
-            {"skill": "sql-lint", "loads": both(1, 1)},
             {"skill": None, "loads": both(0, 1)},
         ]},
     }
@@ -1332,14 +1338,15 @@ def test_the_text_report_shows_the_confusion_rows(world, capsys):
     assert code in (0, 1), err
     lines = out.splitlines()
     start = lines.index("  expected deploy: calls 5 -> 4, hits 2 -> 1, zero-load 2 -> 0")
-    assert lines[start:start + 8] == [
+    assert lines[start:start + 9] == [
         "  expected deploy: calls 5 -> 4, hits 2 -> 1, zero-load 2 -> 0",
         "    -> skill sql-lint: substitute 0 -> 2, co-load 1 -> 0",
         "    -> skill audit: substitute 0 -> 1, co-load 0 -> 1",
         "    -> names not in the list: substitute 1 -> 1, co-load 0 -> 0",
-        "  no-skill requests: calls 1 -> 1",
+        "  no-skill requests: calls 2 -> 2",
+        "    -> skill sql-lint: loaded 1 -> 2",
+        "    -> skill audit: loaded 0 -> 1",
         "    -> skill deploy: loaded 0 -> 1",
-        "    -> skill sql-lint: loaded 1 -> 1",
         "    -> names not in the list: loaded 0 -> 1",
     ]
 
@@ -1380,3 +1387,34 @@ def test_a_listed_name_that_looks_like_the_bucket_stays_a_name(world, capsys):
     assert [o["skill"] for o in row["others"]] == ["names not in the list", None]
     assert "    -> skill names not in the list: substitute 5 -> 5, co-load 0 -> 0" in out
     assert "    -> names not in the list: substitute 5 -> 5, co-load 0 -> 0" in out
+
+
+def test_each_router_and_expected_skill_has_its_own_rows(world, capsys):
+    # The sql-lint request comes first, so only the sort puts deploy's row first.
+    lint = {"id": "s1", "text": "Lint the SQL", "expected": ["sql-lint"]}
+    world.requests.write_text(rows([lint] + SHOULD + NONE), encoding="utf-8")
+
+    def answer(request):
+        body = request.json()
+        system, user = body["messages"][0]["content"], body["messages"][1]["content"]
+        arm = "candidate" if "to staging" in system else "baseline"
+        if user == lint["text"]:  # router m loads another skill, router n the right one and deploy
+            return chat(json.dumps({"skills": ["csv-clean"] if body["model"] == "m"
+                                    else ["sql-lint", "deploy"]}))
+        return chat(json.dumps({"skills": wins(arm, user)}))
+
+    with Server(answer=answer) as server:
+        code, out, err = run(capsys, world.argv(server.url, "--format", "json", "--router", "local:n"))
+    assert code == 0, err
+    deploy = {"skill": "deploy", "calls": both(5, 5), "hits": both(0, 5), "zero_load": both(5, 0),
+              "others": []}
+    lints = {
+        "local:m": {"skill": "sql-lint", "calls": both(1, 1), "hits": both(0, 0),
+                    "zero_load": both(0, 0),
+                    "others": [{"skill": "csv-clean", "substitute": both(1, 1), "co_load": both(0, 0)}]},
+        "local:n": {"skill": "sql-lint", "calls": both(1, 1), "hits": both(1, 1),
+                    "zero_load": both(0, 0),
+                    "others": [{"skill": "deploy", "substitute": both(0, 0), "co_load": both(1, 1)}]},
+    }
+    assert {r["router"]: r["confusion"]["expected"] for r in json.loads(out)["routers"]} == {
+        ref: [deploy, row] for ref, row in lints.items()}
