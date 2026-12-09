@@ -1,5 +1,6 @@
 """`skillchecker eval trigger` end to end: the command line, against a stand-in Hermes scanner
 exported from a local git repository and a local model server on 127.0.0.1."""
+import errno
 import hashlib
 import json
 import os
@@ -16,7 +17,7 @@ from hermes_cases import skill
 from helpers import needs_symlinks
 from llm_server import Reply, Server
 from skillchecker.cli import main
-from skillchecker.llm import hermes_index, trigger
+from skillchecker.llm import hermes_index, run as llm_run, trigger
 from skillchecker.llm.run import KeyInOutput, say
 from skillchecker.llm.transport import Keyring
 from hermes_cases import EXFIL
@@ -691,6 +692,49 @@ def test_resume_sends_only_the_calls_not_stored(world, capsys):
     [acct] = doc["accounting"]
     assert acct["planned"] == 12 and acct["stored"] == 12
     assert acct["attempts"] == {"this_run": 12 - stored, "total": 12 + 1}
+
+
+def fail_stores(monkeypatch, times: int) -> None:
+    """The next `times` writes of a stored call fail, as on a full disk."""
+    real, left = llm_run.write, [times]
+
+    def write(path: Path, text: str) -> None:
+        if path.parent.name == "calls" and left[0] > 0:
+            left[0] -= 1
+            raise OSError(errno.ENOSPC, "No space left on device")
+        real(path, text)
+    monkeypatch.setattr(llm_run, "write", write)
+
+
+def test_a_call_answered_but_not_stored_is_sent_again_on_resume_and_counted(world, capsys, monkeypatch):
+    # No intent journal: a call is done once its answer is stored, so resume sends it again,
+    # and the accounting counts both requests.
+    fail_stores(monkeypatch, 1)
+    with router(wins) as server:
+        code, _, err = run(capsys, world.argv(server.url))
+        assert code == 2 and "No space left on device" in err and "--resume" in err
+        assert len(server.requests) == 1 and not list((world.out / "calls").iterdir())
+        code, out, err = run(capsys, world.argv(server.url, "--resume", "--format", "json"))
+    assert code == 0, err
+    assert len(server.requests) == 13
+    assert server.requests[0].json() == server.requests[1].json()  # the same call, sent twice
+    [acct] = json.loads(out)["accounting"]
+    assert (acct["planned"], acct["stored"]) == (12, 12)
+    assert acct["attempts"] == {"this_run": 12, "total": 13}
+
+
+def test_a_failed_store_stops_the_run_so_at_most_jobs_calls_are_sent_unstored(world, capsys, monkeypatch):
+    real = llm_run.write
+    fail_stores(monkeypatch, 12)
+    with router(wins) as server:
+        code, _, err = run(capsys, world.argv(server.url, "--jobs", "3"))
+        assert code == 2, err
+        lost = len(server.requests)
+        assert 1 <= lost <= 3 and not list((world.out / "calls").iterdir())
+        monkeypatch.setattr(llm_run, "write", real)
+        code, out, err = run(capsys, world.argv(server.url, "--resume", "--format", "json"))
+    assert code == 0, err
+    assert len(server.requests) == 12 + lost
 
 
 def test_a_second_invocation_on_a_run_in_use_exits_2_and_no_call_is_sent_twice(world, capsys):
