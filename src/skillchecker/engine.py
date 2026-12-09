@@ -957,26 +957,42 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
     for rel, kind, path in files:
         entries = [(p, name) for p in selected
                    if (name := _entry(p, kind, rel, above)) is not None]
-        owners: list[Owner] = [(p.host, p.kinds[name].rules, validators.get((p.host, name)),
-                                p.kinds[name].parser or p.parser, config.host_roots.get(p.host, ()))
-                               for p, name in entries
-                               if not _in_plugin(p.kinds[name].skip_in_plugin, rel, root)]
-        if config.rules.get(kind):
-            owners.append(("repo", config.rules[kind], None, "pyyaml", ()))
-        if not owners:
+        by_host: list[Owner] = [
+            (p.host, p.kinds[name].rules, validators.get((p.host, name)),
+             p.kinds[name].parser or p.parser, config.host_roots.get(p.host, ()))
+            for p, name in entries if not _in_plugin(p.kinds[name].skip_in_plugin, rel, root)]
+        repo: list[Owner] = ([("repo", config.rules[kind], None, "pyyaml", ())]
+                             if config.rules.get(kind) else [])
+        if not by_host and not repo:
             continue  # no selected rule reads this file, so it is never opened
         data = read(path, root)
         if isinstance(data, str):
             findings.append(Finding.make(NOT_CHECKED, rel, None, [], data))
             continue
-        docs = {parser: parse_bytes(data, parser) for parser in {owner[3] for owner in owners}}
+        docs = {parser: parse_bytes(data, parser) for parser in {o[3] for o in by_host + repo}}
+
+        def context(owner: Owner) -> Context:
+            return Context(rel, docs[owner[3]], root, real_root, above, len(data), checks,
+                           contributions, plugins, owner[4])
+
+        owners: list[Owner] = []
+        for owner in by_host:
+            # A host that does not load the file gets its location finding and no other: its
+            # other rules describe how it reads a file it never reads.
+            located = tuple(r for r in owner[1] if r.check and r.check["type"] == "in-root")
+            elsewhere = list(_run_checks(located, context(owner), reported))
+            findings.extend(elsewhere)
+            if not elsewhere:
+                owners.append(owner)
+        owners += repo
         for doc, lost in _unchecked(docs, owners):
             (message, line), hosts = doc.error, ", ".join(lost)
             text = doc.error_text or message
             findings.append(Finding.make(FRONTMATTER_UNCHECKED, rel, line, doc.lines,
                                          f"{message} ({hosts})",
                                          line_anchor(doc.lines, line, f"{text} ({hosts})")))
-        for _, rules, schema, parser, host_roots in owners:
+        for owner in owners:
+            _, rules, schema, parser, _ = owner
             doc = docs[parser]
             # A profile that reports a missing frontmatter does not also report each missing key.
             reports_absent = any(r.check and r.check["type"] == "frontmatter-present" for r in rules)
@@ -986,7 +1002,5 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
                 for err, line, detail, anchor in _schema_errors(validator, doc, allowed):
                     findings.append(Finding.make(by_id[_x_rule(err)], rel, line, doc.lines, detail,
                                                  anchor))
-            ctx = Context(rel, doc, root, real_root, above, len(data), checks, contributions,
-                          plugins, host_roots)
-            findings.extend(_run_checks(rules, ctx, reported))
+            findings.extend(_run_checks(rules, context(owner), reported))
     return sorted(findings, key=Finding.sort_key)
