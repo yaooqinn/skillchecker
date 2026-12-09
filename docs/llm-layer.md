@@ -847,6 +847,65 @@ the no-answer rate by kind, and the mean number of distinct skills per answer. A
 lists, for each skill: whether its rendered row changed, its should-load requests, hits per arm,
 wins and losses.
 
+### Confusion table
+
+A hit rate says that a skill lost requests, not what the router returned instead. A count of the
+other skills a router returned mixes two cases: a skill returned next to the expected one, and a
+skill returned without it. The table counts the two apart. It counts calls, not requests:
+each repeat is one call, and only answered calls count (no-answer calls are in the no-answer
+rate, so the two arms' counts can differ).
+
+Per router and arm, for each expected skill `E`, over the calls of its should-load requests:
+
+- `calls`: answered calls; `hits`: calls whose reply holds `E`;
+- `zero_load`: calls whose reply holds no name other than always-on skills;
+- for each other name `S` in a call's reply: `substitute`, the calls whose reply holds `S` and
+  not `E`, and `co_load`, the calls whose reply holds both.
+
+A call's other names are its reply's names minus `E` and the always-on skills. A name the arm's
+index lists counts under its name. Every other name, unknown or quarantined in that arm, counts
+in one bucket, `null` in JSON and "names not in the list" in text, which no skill name can
+equal. Each name, and the bucket, counts once per call. For no-skill requests, the table gives
+the answered calls and, for each name or the bucket, the calls whose reply holds it (`loads`).
+
+Each router's result in `trigger.json` holds it as `confusion`:
+
+```json
+{"expected": [
+  {"skill": "deploy", "calls": {"baseline": 5, "candidate": 4},
+   "hits": {"baseline": 2, "candidate": 1}, "zero_load": {"baseline": 2, "candidate": 0},
+   "others": [
+     {"skill": "sql-lint", "substitute": {"baseline": 0, "candidate": 2},
+      "co_load": {"baseline": 1, "candidate": 0}},
+     {"skill": null, "substitute": {"baseline": 1, "candidate": 1},
+      "co_load": {"baseline": 0, "candidate": 0}}]}],
+ "no_skill": {"calls": {"baseline": 1, "candidate": 1},
+              "loaded": [{"skill": "deploy", "loads": {"baseline": 0, "candidate": 1}}]}}
+```
+
+`expected` holds every expected skill of the request file, by name. `others` is ordered by
+candidate `substitute` count, highest first, then by name in code point order, the bucket after
+the names of its count; `loaded` the same way by candidate `loads`. The text report shows, after
+the per-skill table, each expected skill with a zero-load or another name, and the no-skill line
+when a name was loaded, each count as `baseline -> candidate`; a listed name follows `skill `:
+
+```text
+  expected deploy: calls 5 -> 4, hits 2 -> 1, zero-load 2 -> 0
+    -> skill sql-lint: substitute 0 -> 2, co-load 1 -> 0
+    -> names not in the list: substitute 1 -> 1, co-load 0 -> 0
+  no-skill requests: calls 1 -> 1
+    -> skill deploy: loaded 0 -> 1
+```
+
+(Shortened from a test's output; the counts come from stand-in replies, not a measurement.)
+
+What it does not show: a `substitute` count says only that `S` was returned on calls that
+missed `E`, and a `co_load` count that it was returned on calls that hit `E`; neither says why,
+or which of the two fits the request better. Repeats of one request count as separate calls and
+are not independent. The table is a report, not a gate: the verdict and the exit code do not
+use it. It adds the `confusion` field to each router's result in format 1; no other field
+changes, so a reader of format 1 that does not know the field reads the rest as before.
+
 ### The gate
 
 Each router gets one verdict:
@@ -887,14 +946,14 @@ not add to these counts. The defaults have not been checked across repositories.
 ### Outputs and exit codes
 
 - `trigger.json` in `--out`: a versioned document with the manifest, the per-router metrics, the
-  paired result, the per-skill table, each request's hits per arm, the quarantined skills and
+  paired result, the per-skill table, the confusion table, each request's hits per arm, the quarantined skills and
   the skills quarantined in one arm only, the verdicts and the accounting. `--format json`
   prints the same document. A run that ends before any call, with `no visible change` or with a
   listed skill quarantined in the candidate, writes a `trigger.json` with the verdict, a
   `reason`, the quarantined skills and the per-skill changes, and no manifest, router results or
   accounting. `--dry-run` writes nothing.
 - `--format text`: one table per router, the paired line with `D`, the verdict, the per-skill
-  table, and the should-load requests the candidate lost.
+  table, the confusion rows, and the should-load requests the candidate lost.
 
 | Code | Meaning |
 |---|---|
@@ -1045,9 +1104,10 @@ CI runs its commands against a local server.
 - The Hermes golden test, described above.
 - `eval trigger` runs end to end against a stand-in scanner exported from a local git
   repository and the local server: trust, keys, requests, arm order, resume, the ceiling and
-  deadline, scoring, every gate rule and its exact boundary, the worst verdict over two
-  routers in either order, quarantine changes between the arms, the report of a run that ends
-  before any call (written, and not on `--dry-run`), exit codes and file modes. The
+  deadline, scoring, the confusion table (each count, the bucket, the order and the text rows),
+  every gate rule and its exact boundary, the worst verdict over two routers in either order,
+  quarantine changes between the arms, the report of a run that ends before any call (written,
+  and not on `--dry-run`), exit codes and file modes. The
   `hermes-scan` job also runs it with the pinned scanner under Hermes's interpreter, with the
   dependencies the CI recipe installs.
 - A partial clone of Hermes that lacks an object, with stand-in transports that record a run (a

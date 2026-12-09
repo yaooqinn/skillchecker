@@ -1,6 +1,7 @@
 """`eval trigger`'s files and output, byte for byte, against those skillchecker 0.6.0 wrote,
 except the accounting, which counts how each returned model compares with the configured one
-where 0.6.0 listed the model names.
+where 0.6.0 listed the model names, and the per-pair confusion table, which each router's
+result and the text report gained after it.
 
 Each test runs the command end to end, against the stand-in scanner and a local model server,
 and compares every file in the run directory, the --log file, stdout, stderr and the exit code
