@@ -9,9 +9,10 @@ All notable changes to this project are listed here. The format follows
 ### Fixed
 
 - A `links-exist` finding quoted a missing link's whole target, its query and fragment
-  included, and a `repo.link-outside-root` finding the user part of a `//user:password@host`
-  address. Either can hold a credential. Both now quote the path only, with the user part
-  shown as `//***@host`. Fingerprints do not change (#47).
+  included, and a `repo.link-outside-root` finding all of an address on another machine, such
+  as `//user:password@host/hook/secret`. Either can hold a credential. A link finding now
+  quotes the path without its query or fragment, and of such an address only `'//host'`, also
+  when it is escaped or percent-encoded. Fingerprints do not change (#47).
 
 ### Changed
 

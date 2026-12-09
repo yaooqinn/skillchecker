@@ -333,11 +333,11 @@ as `YAML error at line 4, column 10`. Masking does not change a finding's finger
 
 A schema finding names the field and the keyword that failed, such as `license (enum)`, never
 the value. A link finding (`links-exist`, `repo.link-outside-root`) quotes the link's path,
-which names the file to fix, without its query or fragment, and shows the user part of a
-`//user:password@host` address as `//***@host`. The one finding that quotes file text as it
-is: a `text-absent` rule without `redact`, which quotes its match on any line, frontmatter
-included; its author chose the pattern, so set `redact: true` when a match can be a
-credential.
+which names the file to fix, without its query or fragment; for an address on another machine,
+such as `//user:password@host/hook/secret`, it quotes only the host, `'//host'`, even when the
+address is escaped or percent-encoded. The one finding that quotes file text as it is: a
+`text-absent` rule without `redact`, which quotes its match on any line, frontmatter included;
+its author chose the pattern, so set `redact: true` when a match can be a credential.
 
 ## Configure a repository
 

@@ -820,12 +820,19 @@ def _links(paragraph: list[tuple[int, str]]) -> Iterator[tuple[int, str]]:
                     inactive = len(openers)
 
 
-def _shown_link(target: str) -> str:
-    """The part of a link target a finding quotes: the path, which names the file to fix,
-    without a query or fragment, or the user part of a '//host' address. Those may hold a
+# An address on another machine, such as '//host/x' or '\\server\x': its user part, up to
+# an '@', and its host. Either slash may be a backslash, as Windows reads them.
+_NETWORK_PATH = re.compile(r"([/\\]{2})(?:[^/\\]*@)?([^/\\]*)")
+
+
+def _shown_link(target: str, path: str) -> str:
+    """What a finding quotes of a link `target` whose decoded path is `path`: the target
+    without a query or fragment, which names the file to fix; for an address on another
+    machine, only its host. A query, a fragment, a user part and a URL path may hold a
     credential."""
-    path = re.split("[?#]", target, maxsplit=1)[0]
-    return re.sub("^//[^/]*@", "//***@", path)
+    if network := _NETWORK_PATH.match(path):
+        return network.group(1) + network.group(2)
+    return re.split("[?#]", target, maxsplit=1)[0]
 
 
 def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
@@ -858,11 +865,11 @@ def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
                 # The anchor is the line and the link's place on it, so each link is one
                 # finding.
                 yield Finding.make(LINK_OUTSIDE_ROOT, ctx.path, number, ctx.doc.lines,
-                                   f"'{_shown_link(target)}'",
+                                   f"'{_shown_link(target, path)}'",
                                    f"{digests[number]}\0{links[number]}")
             elif not found:
                 # Hashed with the whole target, as before it was cut, so baselines keep matching.
-                yield (number, f"'{_shown_link(target)}'",
+                yield (number, f"'{_shown_link(target, path)}'",
                        line_anchor(ctx.doc.lines, number, f"'{target}'"))
 
 

@@ -337,12 +337,19 @@ QUOTED = [
     ("spec", skill("a", body=f"[a](<missing file.md?k={FAKE_TOKEN}>)\n"), "repo.links",
      "link: 'missing file.md'", "8e7a57c0c48f03f3"),
     ("spec", skill("a", body=f"[a](//user:{FAKE_TOKEN}@example.test/x)\n"),
-     "repo.link-outside-root", f"{_OUTSIDE}'//***@example.test/x'", "d993fcd6c9327dfe"),
+     "repo.link-outside-root", f"{_OUTSIDE}'//example.test'", "d993fcd6c9327dfe"),
+    ("spec", skill("a", body=f"[a](\\/\\/user:{FAKE_TOKEN}@example.test/x)\n"),
+     "repo.link-outside-root", f"{_OUTSIDE}'//example.test'", "71e031b25dd43165"),
+    ("spec", skill("a", body=f"[a](%2F%2Fuser:{FAKE_TOKEN}@example.test/x)\n"),
+     "repo.link-outside-root", f"{_OUTSIDE}'//example.test'", "0a4d726be8145962"),
+    ("spec", skill("a", body=f"[a](//hooks.example.test/services/{FAKE_TOKEN})\n"),
+     "repo.link-outside-root", f"{_OUTSIDE}'//hooks.example.test'", "32bc4ac81e85399c"),
 ]
 QUOTED_IDS = ["name-value", "name-pattern", "unknown-key", "repo-schema-key", "repeated-key",
               "map-key", "yaml-alias", "yaml-tag", "unchecked-yaml-alias", "enum-value",
               "pattern-value", "const-value", "max-length-value", "type-value", "not-value",
-              "link-query", "link-fragment", "angle-link-query", "link-user"]
+              "link-query", "link-fragment", "angle-link-query", "link-user",
+              "escaped-link-user", "encoded-link-user", "link-to-another-host"]
 _CONFIG_RULES = {rule["id"]: rule for rule in (_KEY_RULE, _VALUE_RULE, _LINK_RULE)}
 _CONFIG_RULES["repo.link-outside-root"] = _LINK_RULE
 
