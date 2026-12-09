@@ -355,7 +355,9 @@ instructions let the model name an unlisted skill the user asks for.
 - **CI job `copilot-capture`.** `tests/copilot_fetch.py` reads the npm registry's record of
   the pinned package and fails unless it lists the pinned tarball and `sha512` integrity,
   downloads the tarball and checks its integrity, and writes its `package/copilot`, nothing else,
-  after checking its SHA-256. `tests/copilot_golden.py --copilot PATH --out DIR --check-render`
+  after checking its SHA-256. A download that fails or runs past 180 seconds is begun again, up
+  to three times: the registry usually serves the tarball in seconds, but one run took 19
+  minutes. `tests/copilot_golden.py --copilot PATH --out DIR --check-render`
   then regenerates every case into an empty directory, with its temporary files under the
   runner's temporary directory, and renders each `render` case with the texts the CLI wrote, in
   memory, failing unless the result's digest is the `section_digest` the CLI just sent; the job
