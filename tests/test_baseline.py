@@ -1,4 +1,5 @@
 import hashlib
+import json
 
 import pytest
 
@@ -184,3 +185,94 @@ def test_stale_entries_on_one_line_are_reported_in_time_linear_in_the_line(tmp_p
         hashed.append(counted[0])
     # Twice the entries, at most about twice the bytes hashed: not the whole line per entry.
     assert hashed[1] <= 2.2 * hashed[0], hashed
+
+
+def _long_skill(tree, lines: int, entries_yaml: str = "", folder: str = ""):
+    """A SKILL.md of `lines` lines, over the spec's limit of 499, and a baseline."""
+    files = {f"{folder}.agents/skills/a/SKILL.md": skill("a", body="x\n" * (lines - 4))}
+    if entries_yaml:
+        files.update({".skillchecker.yaml": {"version": 1, "baseline": "baseline.yaml"},
+                      "baseline.yaml": "entries:\n" + entries_yaml})
+    return tree(files)
+
+
+# The fingerprints these findings had before entries took a size: existing entries hold them.
+SKILL_MD_LINES, AGENTS_MD_BYTES = "06c2ed87a3b48dac", "e927248a0298e51b"
+
+
+def test_an_entry_with_a_size_accepts_a_line_limit_finding_only_up_to_that_size(tree):
+    [finding] = run(_long_skill(tree, 648), ["spec"])
+    assert (finding.message, finding.fingerprint) == (
+        "SKILL.md is not under 500 lines: 648 lines, limit 499", SKILL_MD_LINES)
+    entry = f"  - fingerprint: {SKILL_MD_LINES}\n    reason: r\n    size: 648\n"
+    for lines in (648, 600):
+        assert run(_long_skill(tree, lines, entry), ["spec"]) == []
+    [grown] = run(_long_skill(tree, 948, entry), ["spec"])
+    assert (grown.id, grown.fingerprint, grown.message) == (
+        "spec.skill-md-max-lines", SKILL_MD_LINES,
+        "SKILL.md is not under 500 lines: 948 lines, limit 499 (baseline size 648)")
+
+
+def test_an_entry_with_a_size_accepts_a_byte_limit_finding_only_up_to_that_size(tree):
+    def agents_md(size: int, entries_yaml: str = ""):
+        files = {"AGENTS.md": "x" * size}
+        if entries_yaml:
+            files.update({".skillchecker.yaml": {"version": 1, "baseline": "baseline.yaml"},
+                          "baseline.yaml": "entries:\n" + entries_yaml})
+        return run(tree(files), ["codex"])
+
+    [finding] = agents_md(40000)
+    assert finding.fingerprint == AGENTS_MD_BYTES
+    entry = f"  - fingerprint: {AGENTS_MD_BYTES}\n    reason: r\n    size: 40000\n"
+    assert agents_md(40000, entry) == []
+    [grown] = agents_md(40001, entry)
+    assert grown.fingerprint == AGENTS_MD_BYTES
+
+
+def test_an_entry_without_a_size_still_hides_a_size_finding_and_asks_for_its_size(tree):
+    asks = []
+    for lines in (648, 948):
+        root = _long_skill(tree, lines, f"  - fingerprint: {SKILL_MD_LINES}\n    reason: r\n")
+        [ask] = run(root, ["spec"])
+        assert (ask.id, ask.path, ask.line, ask.severity.value) == (
+            "repo.baseline-size", "baseline.yaml", 2, "info")
+        assert ask.message.endswith(f": {SKILL_MD_LINES}; add 'size: {lines}'")
+        asks.append(ask.fingerprint)
+        assert main(["lint", str(root), "--hosts", "spec"]) == 0
+    assert asks[0] == asks[1]
+
+
+def test_of_several_entries_for_one_finding_the_largest_size_or_none_counts(tree):
+    def entries(*sizes):
+        return "".join(f"  - fingerprint: {SKILL_MD_LINES}\n    reason: r\n"
+                       + ("" if size is None else f"    size: {size}\n") for size in sizes)
+
+    for order in (1, -1):
+        assert run(_long_skill(tree, 948, entries(*[600, 948][::order])), ["spec"]) == []
+        [grown] = run(_long_skill(tree, 948, entries(*[600, 947][::order])), ["spec"])
+        assert grown.message.endswith(" (baseline size 947)")
+        [ask] = run(_long_skill(tree, 948, entries(*[600, None][::order])), ["spec"])
+        assert ask.id == "repo.baseline-size"
+
+
+def test_a_shared_entry_without_a_size_asks_once_for_the_largest_size(tree, capsys, monkeypatch):
+    for folder, lines in (("one/", 948), ("two/", 648)):
+        _long_skill(tree, lines, folder=folder)
+    base = tree({"ci/.skillchecker.yaml": "version: 1\nbaseline: baseline.yaml\n",
+                 "ci/baseline.yaml": f"entries:\n  - fingerprint: {SKILL_MD_LINES}\n"
+                                     "    reason: r\n"})
+    monkeypatch.chdir(base)
+    for roots in (["one", "two"], ["two", "one"]):
+        assert main(["lint", *roots, "--config", "ci/.skillchecker.yaml", "--hosts", "spec",
+                     "--format", "json"]) == 0
+        [ask] = json.loads(capsys.readouterr().out)["findings"]
+        assert (ask["id"], ask["path"], ask["line"]) == ("repo.baseline-size", "ci/baseline.yaml", 2)
+        assert ask["message"].endswith("add 'size: 948'")
+
+
+def test_an_entry_with_a_size_hides_no_finding_that_has_no_size(tree):
+    fp = _fingerprint(tree)
+    root = _tree_with_baseline(tree, f"  - fingerprint: {fp}\n    reason: r\n    size: 9\n")
+    [finding] = run(root, ["spec"])
+    assert (finding.id, finding.fingerprint) == ("spec.unknown-key", fp)
+    assert "baseline size" not in finding.message
