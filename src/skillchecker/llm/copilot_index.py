@@ -19,6 +19,7 @@ into its own path or to nothing, and a SKILL.md that is not a regular file, are 
 """
 import os
 import re
+from decimal import Decimal
 import stat
 import unicodedata
 from collections.abc import Iterable, Iterator, Mapping
@@ -66,6 +67,7 @@ class Refusal(Enum):
     YAML11_BOOLEAN = "a YAML 1.1 boolean"
     YAML11_TYPE = "a plain scalar that YAML 1.1 and YAML 1.2 type differently"
     EXPLICIT_TAG = "an explicit tag other than !!str"
+    DIRECTIVE = "a %YAML or %TAG directive"
     # `{tags:[release]}`: PyYAML reads a key and a list, libyaml and ruamel do not.
     FLOW_COLON = "a ':' that a flow indicator follows, which YAML parsers read differently"
     # PyYAML reads 1 and true, or yes and true, as one key; YAML 1.2 tells them apart.
@@ -226,7 +228,7 @@ def _skill_files(real_arm: str, root: str) -> Iterator[str]:
             raise CopilotIndexError(_rel(real_arm, top), Refusal.LINK_CYCLE)
         chain.add(real)
     if not os.path.isdir(top):
-        return  # a file is no root
+        return
     # Walked with a stack, not os.walk, which recurses once per level before Python 3.12.
     pending = [(top, frozenset(chain))]
     while pending:
@@ -243,11 +245,12 @@ def _skill_files(real_arm: str, root: str) -> Iterator[str]:
         for name in names:
             path = os.path.join(current, name)
             _check_entry(real_arm, path)
-            if os.path.isdir(path) and not name.startswith("."):
+            if os.path.isdir(path):
                 real = os.path.realpath(path)
                 if _above(real, on_path):
                     raise CopilotIndexError(_rel(real_arm, path), Refusal.LINK_CYCLE)
-                pending.append((path, on_path | {real}))
+                if not name.startswith("."):  # a folder whose name starts with '.' is not walked
+                    pending.append((path, on_path | {real}))
 
 
 def _above(real: str, on_path: Iterable[str]) -> bool:
@@ -373,12 +376,15 @@ def _parse(block: str) -> tuple[object, bool, list[str]]:
         loader = _Composer(block)
         try:
             node = loader.get_single_node()
+            directive = loader.yaml_version is not None or set(loader.tag_handles) - {"!", "!!"}
         finally:
             loader.dispose()
     except HermesIndexError:
         raise _Refused(Refusal.FLOW_COLON, "") from None
     except _PYYAML_FAILURES as exc:
         raise _Refused(Refusal.UNREADABLE_YAML, _problem(exc)) from None
+    if directive:
+        raise _Refused(Refusal.DIRECTIVE, "")
     _check_nodes(node, loader.explicit_tags)
     try:
         repeated = _repeats(node, loader)
@@ -420,6 +426,9 @@ def _check_nodes(node: yaml.Node | None, explicit: Mapping[int, str]) -> None:
     for n in _nodes(node):
         if isinstance(n, yaml.ScalarNode) and _SURROGATE.search(n.value):
             raise _Refused(Refusal.SURROGATE, _line(n))
+        tag = explicit.get(id(n))
+        if tag in _CORE and isinstance(n, yaml.ScalarNode) and not _CORE[tag].fullmatch(n.value):
+            raise _Refused(Refusal.EXPLICIT_TAG, _line(n))  # `!!bool yes`: true to PyYAML only
         merges = [k for k, _ in n.value if k.tag == _MERGE] if isinstance(n, yaml.MappingNode) else []
         if merges:
             raise _Refused(Refusal.MERGE_KEY, _line(merges[0]))
@@ -459,18 +468,14 @@ def _repeats(node: yaml.Node | None, loader: "_Composer") -> bool:
             if pyyaml != yaml12:
                 first = min(i for i in range(len(n.value)) if pyyaml[i] != yaml12[i])
                 raise _Refused(Refusal.KEYS_COMPARED_DIFFERENTLY, _line(n.value[first][0]))
-            repeated |= any(len(group) > 1 for group in pyyaml)
+            repeated |= any(first != i for i, first in enumerate(pyyaml))
     return repeated
 
 
-def _groups(keys: Iterable[object]) -> list[frozenset[int]]:
-    """For each key, by position, the positions of the keys equal to it."""
-    by_key: dict[object, list[int]] = {}
-    positions = []
-    for i, key in enumerate(keys):
-        positions.append(by_key.setdefault(key, []))
-        positions[-1].append(i)
-    return [frozenset(group) for group in positions]
+def _groups(keys: Iterable[object]) -> list[int]:
+    """For each key, by position, the position of the first key equal to it."""
+    first: dict[object, int] = {}
+    return [first.setdefault(key, i) for i, key in enumerate(keys)]
 
 
 def _yaml12_key(node: yaml.Node, explicit: Mapping[int, str]) -> tuple[str, object]:
@@ -487,7 +492,8 @@ def _yaml12_key(node: yaml.Node, explicit: Mapping[int, str]) -> tuple[str, obje
         return tag, int(text[2:] if base != 10 else text, base)
     if tag == _TAG + "float":
         bare = text.lower().lstrip("+")
-        return tag, bare if "inf" in bare or "nan" in bare else float(text)
+        # By its decimal value: two spellings a binary float rounds to one stay apart.
+        return tag, bare if "inf" in bare or "nan" in bare else Decimal(text)
     if tag == _TAG + "bool":
         return tag, text.lower() == "true"
     return tag, None if tag == _TAG + "null" else text

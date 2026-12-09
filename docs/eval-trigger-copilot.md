@@ -253,16 +253,18 @@ own text ([CLI text at run time](#cli-text-at-run-time)). The steps:
       whose implicit tag under PyYAML's resolver differs from its tag under the YAML 1.2 core
       schema (YAML 1.2.2, section 10.3.2), such as `yes` and `on` (captured), `off`, `0o17`,
       `1_000` or `1:20` (not `y`, a string to both), or an explicit tag other than `!!str`,
-      which that comparison cannot cover; a name with a control character other than a tab or
-      a line break (Python's and the CLI's trimming may differ there); a file that is not
-      UTF-8; U+0085, U+2028 or U+2029 in the YAML text, line breaks to PyYAML (YAML 1.1) and
-      text to YAML 1.2; two skills that load with one name in one root; a key that PyYAML
-      reads as given twice and YAML 1.2, comparing keys by type and value, does not, or the
-      other way round (`1` and `true`, `yes` and `true`, `"on"` and `on`); a `:` in a flow
-      collection that a flow indicator follows (`{tags:[release]}`), which PyYAML reads as a
-      key and libyaml rejects. A link the walk meets that leads out of the arm, to a folder
-      that holds it or to nothing, a folder it cannot list, and a `SKILL.md` that is not a
-      regular file, exit `2` too.
+      which that comparison cannot cover, on the key itself too; anywhere, a core-schema tag on
+      a spelling that schema does not give that type (`!!bool yes`), and a `%YAML` or `%TAG`
+      directive; a name with a control character other than a tab or a line break (Python's and
+      the CLI's trimming may differ there); a file that is not UTF-8; U+0085, U+2028 or U+2029
+      in the YAML text, line breaks to PyYAML (YAML 1.1) and text to YAML 1.2; two skills that
+      load with one name in one root; a key that PyYAML reads as given twice and YAML 1.2,
+      comparing keys by type and value, does not, or the other way round (`1` and `true`, `yes`
+      and `true`, `"on"` and `on`); a `:` after a plain scalar in a flow collection that a flow
+      indicator follows (`{tags:[release]}`, not `{"tags":[release]}`), which PyYAML reads as a
+      key and libyaml rejects. A link the walk meets that leads out of the arm, to a folder that
+      holds it or to nothing, a folder it cannot list, and a `SKILL.md` that is not a regular
+      file, exit `2` too.
    2. *Not loaded*, for the reasons the captures pin: no frontmatter; a key given twice; a name
       that is empty, over 64 characters or outside `[A-Za-z0-9][A-Za-z0-9._: -]*`; a name or
       description that is not a string; a description over 1,024 UTF-16 code units;

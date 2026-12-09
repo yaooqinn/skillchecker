@@ -313,7 +313,7 @@ def budget_over_files() -> dict:
 @pytest.mark.parametrize("keys", ["1: a\ntrue: b\n", "yes: a\ntrue: b\n",
                                   '"on": a\non: b\n', "metadata: {on: a, yes: b}\n",
                                   'metadata: {on: a, "on": b}\n', "0o10: a\n8: b\n", "010: a\n10: b\n",
-                                  "1: a\n1.0: b\n", '! 1: a\n"1": b\n', "metadata: {!!float 1000: 1, 1e3: 2}\n",
+                                  "1: a\n1.0: b\n", "metadata: {1.0000000000000001: a, 1.0: b}\n", '! 1: a\n"1": b\n', "metadata: {!!float 1000: 1, 1e3: 2}\n",
                                   "metadata: {!!int 010: a, 10: b}\n",
                                   "metadata: {1: a, true: b, x: c, x: d}\n"])
 def test_keys_only_one_of_pyyaml_and_yaml12_reads_as_repeated_are_refused(keys, tmp_path):
@@ -562,7 +562,7 @@ def test_a_colon_before_a_flow_indicator_is_refused(tmp_path):
     assert refused(arm(tmp_path, files)) == (f"{GH}/a/SKILL.md", Refusal.FLOW_COLON)
 
 
-@pytest.mark.parametrize("extra,line", [("<<: {a: b}\n", 4), ("x: 1\n1: a\ntrue: b\n", 5)])
+@pytest.mark.parametrize("extra,line", [("<<: {a: b}\n", 4), ("x: 1\n1: a\ntrue: b\n", 6)])
 def test_a_key_refusal_names_the_line_of_the_key(extra, line, tmp_path):
     files = {f"{GH}/a/SKILL.md": skill("a", "d.", extra)}
     with pytest.raises(CopilotIndexError) as stop:
@@ -577,3 +577,39 @@ def test_a_key_refusal_names_the_line_of_the_key(extra, line, tmp_path):
 def test_a_checked_key_is_checked_whatever_its_tag(extra, reason, tmp_path):
     files = {f"{GH}/a/SKILL.md": skill("a", "d.", extra)}
     assert refused(arm(tmp_path, files)) == (f"{GH}/a/SKILL.md", reason)
+
+
+def test_a_dot_folder_link_to_a_folder_above_it_is_a_cycle(tmp_path):
+    assert refused(arm(tmp_path, {f"{GH}/a/.dot": Link(".."), f"{GH}/a/x.md": "x\n"})) == \
+        (f"{GH}/a/.dot", Refusal.LINK_CYCLE)
+
+
+@pytest.mark.parametrize("extra", ["!!bool yes: v\n", "foo: !!int 0b1\n", "metadata: [!!null ~x]\n"])
+def test_a_core_tag_on_a_spelling_yaml12_cannot_build_is_refused(extra, tmp_path):
+    # PyYAML builds `!!bool yes` as true; the YAML 1.2 core schema has no such boolean.
+    files = {f"{GH}/a/SKILL.md": skill("a", "d.", extra)}
+    assert refused(arm(tmp_path, files)) == (f"{GH}/a/SKILL.md", Refusal.EXPLICIT_TAG)
+
+
+@pytest.mark.parametrize("directive", ["%YAML 1.1", "%YAML 1.3", "%TAG !e! tag:example.com,2000:"])
+def test_a_directive_is_refused(directive, tmp_path):
+    # `--- {...}` starts the YAML document; it is not the closing fence.
+    files = {f"{GH}/a/SKILL.md": f"---\n{directive}\n--- {{name: a, description: d.}}\n---\n"}
+    assert refused(arm(tmp_path, files)) == (f"{GH}/a/SKILL.md", Refusal.DIRECTIVE)
+
+
+def test_a_name_of_64_characters_is_listed(tmp_path):
+    assert names(arm(tmp_path, {f"{GH}/a/SKILL.md": skill("n" * 64, "d.")})) == ["n" * 64, *BUILTINS]
+
+
+def test_many_repeated_keys_are_compared_in_linear_space(tmp_path):
+    import tracemalloc
+    files = {f"{GH}/a/SKILL.md": skill("a", "d.", "x: 1\n" * 2000)}
+    root = arm(tmp_path, files)
+    tracemalloc.start()
+    try:
+        [skill_] = copilot_index.read_arm(root).skills
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert skill_.error is LoadError.KEY_TWICE and peak < 20_000_000, peak
