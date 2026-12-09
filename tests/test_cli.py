@@ -513,9 +513,13 @@ _NO_LIMIT = pytest.mark.skipif(not HAS_DIGIT_LIMIT, reason="Python prints any in
                  ("host.claude-code.unknown-key", "'0xff***' (3652 characters)"), marks=_NO_LIMIT),
     pytest.param("vscode", [f"name: {_LONG_HEX}"], ("host.vscode.required-field", "name (type)"),
                  marks=_NO_LIMIT),
+    # PyYAML builds an !!int from a mapping's '=' entry too.
+    pytest.param("vscode", [f"name: !!int {{=: {_LONG_HEX}}}"],
+                 ("host.vscode.required-field", "name (type)"), marks=_NO_LIMIT),
     ("spec", ['"\\uD800": 1', '"\\uD800": 2'],
      ("spec.duplicate-key", "'***' (1 characters) repeated")),
-], ids=["lone-surrogate-key", "long-int-key", "long-int-value", "repeated-lone-surrogate-key"])
+], ids=["lone-surrogate-key", "long-int-key", "long-int-value", "long-int-value-entry",
+        "repeated-lone-surrogate-key"])
 def test_a_key_or_value_python_cannot_encode_or_print_is_reported_not_a_crash(
         tree, capsys, default_int_digit_limit, hosts, extra, found):
     root = tree({".claude/skills/a/SKILL.md": skill("a", *extra)})

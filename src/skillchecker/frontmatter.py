@@ -188,7 +188,7 @@ class _PyYAMLLoader(_Bounded, yaml.SafeLoader):
             str(value)
         except ValueError:
             value = _WrittenInt(value)
-            value.text = node.value
+            value.text = self.construct_scalar(node)  # node may be a mapping with a "=" entry
         return value
 
 
