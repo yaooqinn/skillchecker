@@ -1,5 +1,6 @@
 {
  "track": "hosted",
+ "role": "acceptance",
  "judge": "copilot:gpt-6.2-astra",
  "identity": {
   "track": "hosted",

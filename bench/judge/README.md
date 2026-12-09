@@ -53,7 +53,8 @@ calls cannot be bound to an identity. Start a new run in an empty `--out`.
 
 ## Track B: the hosted model
 
-The same steps, with `measure.py --hosted` in place of the server, in a CI job whose secret
+Track B is the acceptance track; track A, above, is the open-model reference. The same steps,
+with `measure.py --hosted` in place of the server, in a CI job whose secret
 `COPILOT_TOKEN` holds a fine-grained personal access token with access to the GitHub Copilot
 API. No server is started; every judged text is sent to the API. A test split needs the whole
 history (`fetch-depth: 0`). A call the API refuses with HTTP 422 for flagged content is
@@ -106,40 +107,42 @@ same validation run.
 
 ## The test run
 
-Each track has its frozen file: [`frozen.json`](frozen.json) for track A (the judge, the server
-identity `llama.py start` printed for the second validation run) and
-[`frozen-hosted.json`](frozen-hosted.json) for track B (the judge and its endpoint); each holds
-the rubric's SHA-256, the output cap, the options `measure.py` passes, one call per skill, no
-aggregation, and `controls`. [docs/security-judge.md](../../docs/security-judge.md#freeze)
-records them with the figures they rest on.
+Each track has its frozen file: [`frozen-hosted.json`](frozen-hosted.json) for track B (the judge
+and its endpoint) and [`frozen.json`](frozen.json) for track A (the judge, the server identity
+`llama.py start` printed for the second validation run); each holds its `role`, the rubric's
+SHA-256, the output cap, the options `measure.py` passes, one call per skill, no aggregation, and
+`controls`. [docs/security-judge.md](../../docs/security-judge.md#freeze) records them with the
+figures they rest on. Track B's role is `acceptance`: its test run decides the bar. Track A's is
+`reference`: it is measured on validation only, and the scripts write, judge and score no test
+split with it.
 
-Both tracks freeze before either test run, since they judge the same test skills: the freeze commit
-is the last commit that changed either frozen file, the one that records the controls of the track
-that froze last. `msb.py split --split test` takes only these two files, each with its own track,
-and refuses while either file's `controls` is `null` or holds a record of another identity, judge,
-rubric, output cap or transform, and in a checkout where a file changed after the freeze commit.
-`msb.py split --split test --frozen FILE`, `measure.py` and `score.py` each check, before they read
-the split, that the file is tracked in this checkout, that no tracked file differs from `HEAD`, and
-that its controls are recorded; the test manifest records the file with that commit, and all three
-must run at it. The test run uses the frozen track, output cap, options and identity, and the scorer
-requires the last check to name the report's SHA-256. On track A, start the server as above from the
-same CPU-only build: the identity does not record the compute backend.
+The freeze commit is the last commit on the first-parent line that changed the acceptance
+track's frozen file, the one that records its controls: when a pull request records them, its
+merge commit. `msb.py split --split test` takes only the two track files, each with its own
+track, and refuses a file whose `role` is not `acceptance`, a file whose `controls` is `null` or
+holds a record of another identity, judge, rubric, output cap or transform, and a checkout where a
+file changed after the freeze commit. `msb.py split --split test --frozen FILE`, `measure.py` and
+`score.py` each check, before they read the split, that the file is tracked in this checkout, that
+no tracked file differs from `HEAD`, and that its controls are recorded; the test manifest records
+the file with that commit, and all three must run at it. The test run uses the frozen track,
+output cap, options and identity, and the scorer requires the last check to name the report's
+SHA-256.
 
-Exactly one test run is made per track per freeze, and its score is published whatever it is.
-The scripts keep no record across run directories, so that rule is the operator's; the score
-names the freeze commit and the run directory, and the published report quotes both.
+Exactly one test run is made per freeze, and its score is published whatever it is. The scripts
+keep no record across run directories, so that rule is the operator's; the score names the freeze
+commit and the run directory, and the published report quotes both.
+
+In a CI job checked out at the freeze commit with the whole history (`fetch-depth: 0`), with
+`COPILOT_TOKEN` set, and a `$TMP` and `$RUNS` of the test run's own:
 
 ```bash
 python bench/judge/msb.py split --data "$DATA" --tmp "$TMP" --split test \
-	--frozen bench/judge/frozen.json
-python bench/judge/measure.py --server "$RUNS/server.json" \
+	--frozen bench/judge/frozen-hosted.json
+python bench/judge/measure.py --hosted \
 	--manifest "$TMP/test.manifest.json" --out "$RUNS/test"
 python bench/judge/score.py --data "$DATA" --manifest "$TMP/test.manifest.json" \
 	--run "$RUNS/test"
 ```
-
-On track B, `--frozen bench/judge/frozen-hosted.json` and `measure.py --hosted`, in a `$TMP` and
-`$RUNS` of their own.
 
 ## The frozen command
 
