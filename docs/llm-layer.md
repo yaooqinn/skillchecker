@@ -805,8 +805,16 @@ Limits of the corpus:
   changed value is not caught: start a new run. A resumed run takes neither shortcut of a
   fresh run (no visible change, a listed skill quarantined in the candidate): its manifest is
   compared first. A
-  matching run sends only the calls not yet stored. A call whose answer could not be stored is
-  sent again on resume; the provider may bill it twice. A long pause or a moving model alias can
+  matching run sends only the calls not yet stored: a resume skips a call only when its file in
+  `calls/` exists. So it sends again a call that was answered but whose answer could not be
+  written (such as on a full disk), or that was in flight when the invocation was killed, and the
+  provider may bill it twice. At most `--jobs` calls run at once, and a worker whose call fails
+  stops the run before it takes another call, so at most `--jobs` calls of one invocation end
+  that way. `attempts.jsonl` gets a line before each request and `--log` one before each call,
+  but neither says which call is done; the attempts in all count every line, so both requests
+  of a call answered but not stored. A journal of the calls in flight would not avoid the cost while still getting an
+  answer: without an idempotency key the provider honours, a call whose outcome is unknown can
+  only be sent again or given up. A long pause or a moving model alias can
   still split a run across model versions; the stored calls' returned model field shows it, and
   the accounting counts the calls whose model is not the configured one.
 - **Lock.** From planning the calls to writing the report, an invocation holds the file `lock`

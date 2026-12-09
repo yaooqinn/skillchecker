@@ -1,5 +1,6 @@
 """`skillchecker eval trigger` end to end: the command line, against a stand-in Hermes scanner
 exported from a local git repository and a local model server on 127.0.0.1."""
+import errno
 import hashlib
 import json
 import os
@@ -16,7 +17,7 @@ from hermes_cases import skill
 from helpers import needs_symlinks
 from llm_server import Reply, Server
 from skillchecker.cli import main
-from skillchecker.llm import hermes_index, trigger
+from skillchecker.llm import hermes_index, run as llm_run, trigger
 from skillchecker.llm.run import KeyInOutput, say
 from skillchecker.llm.transport import Keyring
 from hermes_cases import EXFIL
@@ -691,6 +692,56 @@ def test_resume_sends_only_the_calls_not_stored(world, capsys):
     [acct] = doc["accounting"]
     assert acct["planned"] == 12 and acct["stored"] == 12
     assert acct["attempts"] == {"this_run": 12 - stored, "total": 12 + 1}
+
+
+def test_resume_after_a_failed_store_sends_that_call_again_and_no_stored_one(world, capsys, monkeypatch):
+    real, stores = llm_run.write, []
+
+    def write(path: Path, text: str) -> None:
+        if path.parent.name == "calls":
+            stores.append(path.name)
+            if len(stores) == 2:  # the second answer is lost, as on a full disk
+                raise OSError(errno.ENOSPC, "No space left on device")
+        real(path, text)
+
+    with router(wins) as server:
+        with monkeypatch.context() as m:
+            m.setattr(llm_run, "write", write)
+            code, _, err = run(capsys, world.argv(server.url))
+        assert code == 2 and "No space left on device" in err and "--resume" in err
+        assert len(server.requests) == 2
+        assert [p.name for p in (world.out / "calls").glob("*.json")] == stores[:1]
+        code, out, err = run(capsys, world.argv(server.url, "--resume", "--format", "json"))
+    assert code == 0, err
+    bodies = [json.dumps(r.json(), sort_keys=True) for r in server.requests]
+    assert len(bodies) == 13 and len(set(bodies)) == 12
+    assert (bodies.count(bodies[0]), bodies.count(bodies[1])) == (1, 2)
+    [acct] = json.loads(out)["accounting"]
+    assert (acct["planned"], acct["stored"]) == (12, 12)
+    assert acct["attempts"] == {"this_run": 11, "total": 13}
+
+
+def test_a_failed_store_stops_the_run_so_at_most_jobs_calls_are_sent_unstored(world, capsys, monkeypatch):
+    # The stores fail only once each of the three workers holds an answered call.
+    real, together = llm_run.write, threading.Barrier(3, timeout=30)
+
+    def write(path: Path, text: str) -> None:
+        if path.parent.name == "calls":
+            together.wait()
+            raise OSError(errno.ENOSPC, "No space left on device")
+        real(path, text)
+
+    with router(wins) as server:
+        with monkeypatch.context() as m:
+            m.setattr(llm_run, "write", write)
+            code, _, err = run(capsys, world.argv(server.url, "--jobs", "3"))
+        assert code == 2, err
+        assert len(server.requests) == 3 and not list((world.out / "calls").glob("*.json"))
+        code, out, err = run(capsys, world.argv(server.url, "--resume", "--format", "json"))
+    assert code == 0, err
+    assert len(server.requests) == 15
+    [acct] = json.loads(out)["accounting"]
+    assert acct["attempts"] == {"this_run": 12, "total": 15}
 
 
 def test_a_second_invocation_on_a_run_in_use_exits_2_and_no_call_is_sent_twice(world, capsys):
