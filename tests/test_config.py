@@ -209,6 +209,19 @@ def test_a_host_root_must_be_a_known_host_and_a_glob_inside_the_lint_root(tree, 
     assert error in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("exclude, error", [
+    (["../x/**"], "exclude: '../x/**' has a '..' name"),
+    (["/home/u/x/**"], "exclude: '/home/u/x/**' is absolute or names a drive"),
+    (["C:/x/**"], "exclude: 'C:/x/**' is absolute or names a drive"),
+    ([], "$.exclude"),
+])
+def test_a_top_level_exclude_is_a_list_of_globs_inside_the_lint_root(tree, capsys, exclude,
+                                                                     error):
+    root = tree({".skillchecker.yaml": {"version": 1, "exclude": exclude}})
+    assert main(["lint", str(root), "--hosts", "spec"]) == 2
+    assert error in capsys.readouterr().err
+
+
 def test_a_host_root_may_hold_a_colon_that_names_no_drive(tree):
     roots = {"copilot": ["*:skills/*/SKILL.md", "1:skills/*/SKILL.md"]}
     root = tree({".github/skills/a/SKILL.md": skill("a"),

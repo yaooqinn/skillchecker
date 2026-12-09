@@ -363,27 +363,30 @@ def load_pack(name: str) -> list[dict]:
     return raw["rules"]
 
 
-def _kind_globs(value: list | dict) -> KindGlobs:
-    """A `kinds` entry: a list of globs, or {globs, exclude}. An item {claude-plugin: agents}
-    of the globs stands for the files a Claude Code plugin loads as subagents."""
+def _kind_globs(value: list | dict, everywhere: tuple[str, ...]) -> KindGlobs:
+    """A `kinds` entry: a list of globs, or {globs, exclude}, that also excludes the config's
+    top-level `exclude` (`everywhere`). An item {claude-plugin: agents} of the globs stands for
+    the files a Claude Code plugin loads as subagents."""
     globs = value if isinstance(value, list) else value["globs"]
     exclude = () if isinstance(value, list) else tuple(value.get("exclude", ()))
-    return KindGlobs(tuple(g for g in globs if isinstance(g, str)), exclude,
+    return KindGlobs(tuple(g for g in globs if isinstance(g, str)), exclude + everywhere,
                      any(isinstance(g, dict) for g in globs))
 
 
+def _from_root(globs: list[str], where: str) -> tuple[str, ...]:
+    """Globs matched against paths from the lint root and above it, which a rooted glob or a
+    '..' name never matches: such a glob is a config error."""
+    for glob in globs:
+        if re.match(r"[/\\]|[A-Za-z]:", glob):
+            raise ConfigError(f"{where}: {glob!r} is absolute or names a drive")
+        if ".." in re.split(r"[/\\]", glob):
+            raise ConfigError(f"{where}: {glob!r} has a '..' name")
+    return tuple(globs)
+
+
 def _host_roots(raw: dict, where: Path) -> dict[str, tuple[str, ...]]:
-    """`host-roots`, whose globs are matched as in-root roots are: against paths from the lint
-    root, so a rooted glob or a '..' name never matches."""
-    roots = {host: tuple(globs) for host, globs in raw.get("host-roots", {}).items()}
-    for host, globs in roots.items():
-        for glob in globs:
-            if re.match(r"[/\\]|[A-Za-z]:", glob):
-                raise ConfigError(f"{where}: host-roots: {host}: {glob!r} is absolute or names "
-                                  "a drive")
-            if ".." in re.split(r"[/\\]", glob):
-                raise ConfigError(f"{where}: host-roots: {host}: {glob!r} has a '..' name")
-    return roots
+    return {host: _from_root(globs, f"{where}: host-roots: {host}")
+            for host, globs in raw.get("host-roots", {}).items()}
 
 
 def load_config(root: Path, path: Path | None = None) -> RepoConfig:
@@ -397,6 +400,7 @@ def load_config(root: Path, path: Path | None = None) -> RepoConfig:
         raw = read_yaml(path)
     validate(raw, "config", str(path))
     kinds = raw["kinds"] if "kinds" in raw else read_yaml(DATA / "kinds.yaml")
+    exclude = _from_root(raw.get("exclude", []), f"{path}: exclude")
     rules: dict[str, list[Rule]] = {kind: [] for kind in kinds}
     packs = [item for name in raw.get("rule-packs", ()) for item in load_pack(name)]
     # A config the user names is read as named, but one inside the root is still the checkout's.
@@ -414,7 +418,7 @@ def load_config(root: Path, path: Path | None = None) -> RepoConfig:
     return RepoConfig(
         hosts=tuple(raw.get("hosts", ())),
         host_dirs=tuple(path.parent / d for d in raw.get("host-dirs", ())),
-        kinds={k: _kind_globs(v) for k, v in kinds.items()},
+        kinds={k: _kind_globs(v, exclude) for k, v in kinds.items()},
         allowed_keys={k: frozenset(v) for k, v in raw.get("allowed-keys", {}).items()},
         host_roots=_host_roots(raw, path),
         rules={k: tuple(v) for k, v in rules.items()},

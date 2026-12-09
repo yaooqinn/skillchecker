@@ -6,22 +6,14 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
-### Fixed
+### Added
 
-- A `links-exist` finding quoted a missing link's whole target, its query and fragment
-  included, and a `repo.link-outside-root` finding the user part and the path of an address on
-  another machine, such as `//user:password@host/hook/secret`. Either can hold a credential. A
-  link finding now quotes the target up to its query or fragment only when that is a plain path;
-  any other link, such as one that starts with `//` (also encoded, `%2F%2F`) or holds `@`, `&`
-  or a `:` past a drive, shows as `link N on its line (target not shown)`. Fingerprints do not
-  change (#133).
-- A finding of a field that a host schema checks under `then` or `else`, such as `handoffs` of a
-  VS Code agent whose `target` is `github-copilot`, showed the field masked, as
-  `'***' (8 characters)`; it shows the field's name again (#133).
-- `lint` printed one finding for two on one line that showed the same message, such as two
-  masked keys that share a length and a prefix or, now, two links to one path with different
-  queries. Each is printed now; only a finding that two roots report from a shared config's
-  baseline is printed once (#133).
+- A top-level `exclude` config key leaves paths out of every kind, the default kinds included,
+  so a repository no longer copies the whole `kinds` map to leave out files such as those
+  under `.venv/`. Its globs are written and matched as a kind's `exclude`; a glob that is
+  absolute, names a drive or has a `..` name is a config error, as in `host-roots`. The walk
+  still enters an excluded folder and reports a link there to a directory outside the root
+  (#118).
 
 ### Changed
 
@@ -62,6 +54,20 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- A `links-exist` finding quoted a missing link's whole target, its query and fragment
+  included, and a `repo.link-outside-root` finding the user part and the path of an address on
+  another machine, such as `//user:password@host/hook/secret`. Either can hold a credential. A
+  link finding now quotes the target up to its query or fragment only when that is a plain path;
+  any other link, such as one that starts with `//` (also encoded, `%2F%2F`) or holds `@`, `&`
+  or a `:` past a drive, shows as `link N on its line (target not shown)`. Fingerprints do not
+  change (#133).
+- A finding of a field that a host schema checks under `then` or `else`, such as `handoffs` of a
+  VS Code agent whose `target` is `github-copilot`, showed the field masked, as
+  `'***' (8 characters)`; it shows the field's name again (#133).
+- `lint` printed one finding for two on one line that showed the same message, such as two
+  masked keys that share a length and a prefix or, now, two links to one path with different
+  queries. Each is printed now; only a finding that two roots report from a shared config's
+  baseline is printed once (#133).
 - The judge measurement's test-split gate (`bench/judge/msb.py`, not part of the package)
   refuses a tracked file whose executable bit differs from the commit, or a tracked link
   replaced by a file of its text, though the repository's `core.fileMode=false` or
