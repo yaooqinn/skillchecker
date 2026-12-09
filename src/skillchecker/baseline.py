@@ -60,24 +60,28 @@ class Baseline:
             kept.append(f)
         return kept
 
-    def reports(self, root: Path, found: dict[str, int | None]) -> list[Finding]:
+    def reports(self, root: Path, home: Path, found: dict[str, int | None]) -> list[Finding]:
         """Entries without a reason; reviewed entries whose fingerprint is not in `found`, the
         findings the baseline was applied to (see measure); and those without a size whose
-        finding has one. Like the findings, the reports have a path relative to `root`."""
-        rel = _relative(self.path, root)
+        finding has one. Like the findings, the reports have a path relative to `root`, but
+        they hash the path from `home`, the directory of the config that names the baseline:
+        a baseline several roots share gives each report one fingerprint whatever the roots."""
+        rel, key = _relative(self.path, root), _relative(self.path, home)
+
+        def report(rule: Rule, e: Entry, detail: str, anchor: str | None = None) -> Finding:
+            return replace(Finding.make(rule, key, e.line, self.lines, detail, anchor), path=rel)
+
         reports = []
         for e in self.entries:
             if not e.reviewed:
-                reports.append(Finding.make(MISSING_REASON, rel, e.line, self.lines, e.fingerprint))
+                reports.append(report(MISSING_REASON, e, e.fingerprint))
             # These reports hash the entry, not its line: a line may hold every entry. Nor the
             # size, which moves as the file grows.
             elif e.fingerprint not in found:
-                reports.append(Finding.make(UNUSED, rel, e.line, self.lines, e.fingerprint,
-                                            e.fingerprint))
+                reports.append(report(UNUSED, e, e.fingerprint, e.fingerprint))
             elif e.size is None and found[e.fingerprint] is not None:
-                reports.append(Finding.make(
-                    NO_SIZE, rel, e.line, self.lines,
-                    f"{e.fingerprint}; add 'size: {found[e.fingerprint]}'", e.fingerprint))
+                reports.append(report(NO_SIZE, e, f"{e.fingerprint}; add 'size: "
+                                                  f"{found[e.fingerprint]}'", e.fingerprint))
         return reports
 
 
@@ -106,23 +110,44 @@ def read(root: Path, path: Path, within: Path | None) -> Baseline:
     # Each entry's line, read from the nodes. No node budget applies: a baseline may hold any
     # number of entries, and its schema accepts only flat entries, so validation never walks
     # into what an alias expands to.
-    node = yaml.compose(text, Loader=PARSERS["pyyaml"])
-    # As building `raw` does: expand '<<' merge keys, then the last 'entries' key wins.
-    PARSERS["pyyaml"]("").flatten_mapping(node)
+    loader = _ItemMarks(text)
+    try:
+        node = loader.get_single_node()
+        # As building `raw` does: expand '<<' merge keys, then the last 'entries' key wins.
+        loader.flatten_mapping(node)
+    finally:
+        loader.dispose()
     entries = [v for k, v in node.value if k.value == "entries"][-1]
     line_of = line_numbers(text)
     return Baseline(path, split_lines(text), tuple(
         Entry(entry["fingerprint"], bool((entry.get("reason") or "").strip()),
-              line_of(entries.value[i].start_mark.index), entry.get("size"))
+              line_of(loader.item_marks[id(entries), i].index), entry.get("size"))
         for i, entry in enumerate(raw["entries"])))
 
 
-def apply(findings: list[Finding], root: Path, path: Path, within: Path | None) -> list[Finding]:
-    """The findings of one root after the baseline at `path`, with its reports. Like the
-    findings, those reports have a path relative to `root`. `within` as for config.read_text."""
+class _ItemMarks(PARSERS["pyyaml"]):
+    """Records where each sequence item is written. An alias's node is its anchor's, which
+    starts at the anchor: the alias's own mark is that of its event."""
+
+    def __init__(self, text: str):
+        super().__init__(text)
+        self.item_marks: dict[tuple[int, int], yaml.Mark] = {}
+
+    def compose_node(self, parent, index):
+        mark = self.peek_event().start_mark
+        node = super().compose_node(parent, index)
+        if isinstance(parent, yaml.SequenceNode):
+            self.item_marks[id(parent), index] = mark
+        return node
+
+
+def apply(findings: list[Finding], root: Path, home: Path, path: Path,
+          within: Path | None) -> list[Finding]:
+    """The findings of one root after the baseline at `path`, with its reports. `home` as for
+    Baseline.reports; `within` as for config.read_text."""
     base = read(root, path, within)
     found: dict[str, int | None] = {}
     measure(findings, found)
     with hashing_lines_once():  # entries on one line hash it once
-        reports = base.reports(root, found)
+        reports = base.reports(root, home, found)
     return sorted(base.hide(findings) + reports, key=Finding.sort_key)

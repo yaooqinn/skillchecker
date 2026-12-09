@@ -651,6 +651,10 @@ on the same line. A masked detail is hashed as it was before masking, so masking
 entries. A line-limit finding hashes neither, so it survives edits to the file. An entry
 without a reason is an error (`repo.baseline-reason`) and hides nothing.
 
+The findings about the baseline itself (`repo.baseline-reason` and the two below) hash its
+path from the directory of the config that names it, not from the lint root. So with
+`--config` and several roots, their fingerprints do not depend on the roots or their order.
+
 A line or byte limit finding (`max-lines`, `max-bytes`) keeps its fingerprint as the file
 grows, so give its entry the size it accepts: the count in the finding's message, without
 thousands separators.

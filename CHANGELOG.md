@@ -35,6 +35,13 @@ All notable changes to this project are listed here. The format follows
 
 ### Changed
 
+- The findings about a baseline (`repo.baseline-reason`, `repo.baseline-unused`,
+  `repo.baseline-size`) hash the baseline's path from the directory of the config that names
+  it, not from the lint root. With `--config` and several roots their fingerprints took the
+  path from the last root, so reordering roots at different depths changed them; now they do
+  not depend on the roots. The fingerprint of `repo.baseline-reason` changes for a run whose
+  `--config` is not in the lint root's directory; for a root's own config it does not change
+  (#146).
 - On the `openai-chat` wire, a reply whose `choices` is an empty list, that names its model and
   whose `object`, if any, is `chat.completion`, is `no answer: refusal`, kept with the reply's
   model and usage, and the run goes on; it was a protocol error that stopped `eval trigger` and
@@ -80,6 +87,11 @@ All notable changes to this project are listed here. The format follows
   not change. `eval trigger --host hermes` refuses such an integer as a skill's name or
   description, since Hermes's own `str()` raises on it; the port raised a `ValueError` there
   (#148).
+- A baseline entry written as a YAML alias (`- *e`) is reported at the alias's line, not at
+  its anchor's. As for any finding, the fingerprint hashes the text of that line, so the
+  `repo.baseline-reason` fingerprint of such an entry changes (#138).
+- With `--config` and several roots, one spelled relative and another absolute, a finding about
+  the shared baseline was printed once for each spelling; it is printed once (#145).
 - A `links-exist` finding quoted a missing link's whole target, its query and fragment
   included, and a `repo.link-outside-root` finding the user part and the path of an address on
   another machine, such as `//user:password@host/hook/secret`. Either can hold a credential. A

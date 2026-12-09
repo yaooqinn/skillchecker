@@ -43,7 +43,8 @@ def run(root: Path, hosts: list[str] | None = None, config: Path | None = None) 
     findings, cfg = _lint(root, hosts, config)
     if cfg.baseline is None:
         return findings
-    return baseline.apply(findings, root, cfg.baseline, cfg.data_root)
+    return baseline.apply(findings, root, (config or root / CONFIG_NAME).parent, cfg.baseline,
+                          cfg.data_root)
 
 
 def _lint(root: Path, hosts: list[str] | None,
@@ -80,7 +81,7 @@ def _identities(path: Path) -> list[tuple[int, int]]:
 
 def _under(root: Path, finding: Finding) -> Finding:
     """Prefix the root as given, so the path is relative to the working directory, as CI
-    annotations need. The fingerprint stays root-relative, so a baseline does not depend on it.
+    annotations need. The fingerprint stays as made, so a baseline does not depend on it.
     A baseline next to a shared config is '../' from the root; normpath folds that away. One
     with no path from the root is absolute and stays so."""
     return replace(finding, path=posixpath.normpath((root / finding.path).as_posix()))
@@ -127,8 +128,8 @@ def main(argv: list[str] | None = None) -> int:
             if ids_a and ids_b and (ids_a[0] in ids_b or ids_b[0] in ids_a):
                 raise ConfigError(f"{a} and {b} overlap; lint each directory once")
         # A shared config's baseline (--config) holds entries for the findings of every root.
-        # It is read once, and its entries are reported once, from the last root, as when each
-        # root reported them: an entry is unused only if no root has its finding. A root's own
+        # It is read once, and its entries are reported once, with a path from the last root:
+        # an entry is unused only if no root has its finding. A root's own
         # config names a baseline in that root (data_root), which no other root reads.
         baselines: dict[tuple, tuple[Path, baseline.Baseline, dict[str, int | None]]] = {}
         for root in args.paths:
@@ -146,7 +147,8 @@ def main(argv: list[str] | None = None) -> int:
                 found = base.hide(found)
             findings += [_under(root, f) for f in found]
         for root, base, matched in baselines.values():
-            findings += [_under(root, f) for f in base.reports(root, matched)]
+            home = (args.config or root / CONFIG_NAME).parent
+            findings += [_under(root, f) for f in base.reports(root, home, matched)]
     except ConfigError as exc:
         # The message can quote file names and config text from the checkout.
         error = {"github": github_error, "azure": azure_error}.get(args.format)
