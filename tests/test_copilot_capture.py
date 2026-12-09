@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -148,6 +149,44 @@ def test_the_fetch_stops_on_a_record_or_a_tarball_other_than_the_pins(registry, 
     with pytest.raises(SystemExit) as stop:
         copilot_fetch.fetch(dest, change(registry))
     assert message in str(stop.value)
+    assert list(dest.parent.iterdir()) == []
+
+
+def flaky_tarball(monkeypatch, failures: int) -> list:
+    """Make the first `failures` downloads of the tarball fail as a dropped connection does;
+    returns the URLs opened."""
+    opened, urlopen = [], copilot_fetch.urllib.request.urlopen
+
+    def opening(url, timeout):
+        opened.append(url)
+        if url == copilot_fetch.CLI_TARBALL and opened.count(url) <= failures:
+            raise urllib.error.URLError("connection reset")
+        return urlopen(url, timeout=timeout)
+    monkeypatch.setattr(copilot_fetch.urllib.request, "urlopen", opening)
+    return opened
+
+
+def test_a_failed_or_slow_download_is_begun_again(registry, tmp_path, monkeypatch, capsys):
+    opened = flaky_tarball(monkeypatch, copilot_fetch.ATTEMPTS - 1)
+    dest = tmp_path / "out" / "copilot"
+    dest.parent.mkdir()
+    copilot_fetch.fetch(dest, registry())
+    assert dest.read_bytes() == EXECUTABLE
+    assert opened.count(copilot_fetch.CLI_TARBALL) == copilot_fetch.ATTEMPTS
+    assert "connection reset" in capsys.readouterr().err
+
+
+def test_the_fetch_stops_when_no_download_finishes_in_time(registry, tmp_path, monkeypatch,
+                                                            capsys):
+    opened = flaky_tarball(monkeypatch, 0)
+    monkeypatch.setattr(copilot_fetch, "DEADLINE", -1)  # every download runs past it
+    dest = tmp_path / "out" / "copilot"
+    dest.parent.mkdir()
+    with pytest.raises(SystemExit) as stop:
+        copilot_fetch.fetch(dest, registry())
+    assert f"in {copilot_fetch.ATTEMPTS} tries" in str(stop.value)
+    assert opened.count(copilot_fetch.CLI_TARBALL) == copilot_fetch.ATTEMPTS
+    assert capsys.readouterr().err.count("seconds") == copilot_fetch.ATTEMPTS
     assert list(dest.parent.iterdir()) == []
 
 

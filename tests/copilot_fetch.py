@@ -15,6 +15,7 @@ import os
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 from pathlib import Path
 
@@ -26,6 +27,29 @@ from copilot_cases import (CLI_INTEGRITY, CLI_PACKAGE, CLI_SHA256, CLI_TARBALL, 
 REGISTRY = f"https://registry.npmjs.org/{CLI_PACKAGE}/{CLI_VERSION}"
 EXECUTABLE = "package/copilot"
 CHUNK = 1 << 20
+# A download from the registry takes seconds; one CI run took 19 minutes at a slow connection.
+# A download still running after DEADLINE seconds is begun again on a new connection.
+DEADLINE = 180
+ATTEMPTS = 3
+
+
+def download(path: Path) -> str:
+    """Download CLI_TARBALL to `path` and return its integrity. A download that fails, or that
+    has not finished after DEADLINE seconds, is begun again, up to ATTEMPTS downloads."""
+    for attempt in range(1, ATTEMPTS + 1):
+        sha512, start = hashlib.sha512(), time.monotonic()
+        try:
+            with urllib.request.urlopen(CLI_TARBALL, timeout=60) as reply, path.open("wb") as f:
+                while chunk := reply.read(CHUNK):
+                    if time.monotonic() - start > DEADLINE:
+                        raise TimeoutError(f"not finished after {DEADLINE} seconds")
+                    sha512.update(chunk)
+                    f.write(chunk)
+            return "sha512-" + base64.b64encode(sha512.digest()).decode()
+        except OSError as exc:  # URLError, a socket timeout and TimeoutError among them
+            print(f"download {attempt} of {ATTEMPTS} of the tarball failed: {exc}",
+                  file=sys.stderr)
+    sys.exit(f"the tarball did not download in {ATTEMPTS} tries")
 
 
 def fetch(dest: Path, registry: str = REGISTRY) -> None:
@@ -43,12 +67,7 @@ def fetch(dest: Path, registry: str = REGISTRY) -> None:
     # Next to DEST, so the executable is renamed into place, not copied.
     with tempfile.TemporaryDirectory(prefix=".copilot-fetch-", dir=dest.parent) as tmp:
         tgz, out = Path(tmp) / "cli.tgz", Path(tmp) / "copilot"
-        sha512 = hashlib.sha512()
-        with urllib.request.urlopen(CLI_TARBALL, timeout=60) as reply, tgz.open("wb") as f:
-            while chunk := reply.read(CHUNK):
-                sha512.update(chunk)
-                f.write(chunk)
-        found = "sha512-" + base64.b64encode(sha512.digest()).decode()
+        found = download(tgz)
         if found != CLI_INTEGRITY:
             sys.exit(f"the tarball's integrity is {found}, not the pinned {CLI_INTEGRITY}")
         sha256 = hashlib.sha256()
