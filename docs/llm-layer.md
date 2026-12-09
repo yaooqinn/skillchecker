@@ -1068,7 +1068,8 @@ Each item needs its own design change before it ships.
     budget "scales at 1% of the model's context window", descriptions are dropped "starting
     with the skills you invoke least", and the 1,536-character cap "is configurable with
     `skillListingMaxDescChars`". The listing depends on settings and usage history.
-  - `copilot`, `vscode`: not researched yet.
+  - `copilot`: designed in [eval-trigger-copilot.md](eval-trigger-copilot.md), from captures of
+    the pinned Copilot CLI. `vscode`: not researched yet.
 - **A Copilot CLI provider** for the Actions token, with its limits stated: an agent system
   prompt around ours, no sampling settings, billed to the seat or the organization. Before
   adding it, measure how far its routing differs from the direct API on the same requests.
