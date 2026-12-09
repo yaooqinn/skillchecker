@@ -11,8 +11,15 @@ a new network namespace whose only interface is loopback (`unshare -rn` and `ip`
 no request can reach a model provider or GitHub. It writes one JSON file per case to
 tests/fixtures/copilot-index/: where the skill list sits in the request, the `<skill>` section
 of the system prompt that holds it, the `skill` tool, the names of the other tools, and the skill
-load errors and warnings the CLI logged. Only these parts are kept: the CLI is not open source,
-and the rest of its prompt is not needed to render the list.
+load errors and warnings the CLI logged.
+
+The CLI is under its own license, and skillchecker does not redistribute its text. A fixture
+keeps what the probe trees wrote and the structure around it; each text the CLI wrote is kept as
+a digest (SHA-256 of the UTF-8 bytes, length in UTF-16 code units): in the section, a
+`<cli-text id="..."/>` placeholder with its digest in `cli_text`; in the `skill` tool, the
+digest in place of each description; for a load message, the path it names and the digest of the
+rest. `section_digest` is the digest of the section as sent. The capture stops when a text with
+a pinned id is not the one CLI_TEXT pins, or when the section holds anything else.
 """
 import argparse
 import hashlib
@@ -30,13 +37,97 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from copilot_cases import CASES, CLI_PACKAGE, CLI_SHA256, CLI_VERSION, Link  # noqa: E402
+from copilot_cases import (CASES, CLI_PACKAGE, CLI_SHA256, CLI_TEXT, CLI_VERSION,  # noqa: E402
+                           Link)
 
 OUT = HERE / "fixtures" / "copilot-index"
 PORT = 18080
 SECTION = re.compile(r"<skill>\n<available_skills>.*?</available_skills>\n</skill>", re.S)
 LOAD_LOG = re.compile(r"\[rust:copilot_runtime::shared_api::skills\] "
                       r"(Skill load (?:error|warning)): (.*)$")
+# The parts of a section, by structure. Probe text is XML-escaped in it, so holds no '<'.
+HEAD, TAIL = "<skill>\n<available_skills>\n", "</available_skills>\n</skill>"
+ENTRY = re.compile(r"<skill>\n  <name>([^<\n]+)</name>\n  <description>([^<]*)</description>\n"
+                   r"  <location>([a-z]+)</location>\n</skill>\n")
+# The path a load message names: an error starts with it, a warning quotes it.
+LOAD_ERROR = re.compile(r"(?P<path>[^\n]+?/SKILL\.md): .+", re.S)
+LOAD_WARNING = re.compile(r".*?'(?P<path>[^'\n]+/SKILL\.md)'.*", re.S)
+
+
+def digest(text: str) -> dict:
+    """What a fixture keeps of a text the CLI wrote: the SHA-256 of its UTF-8 bytes and its
+    length in UTF-16 code units (the unit of the CLI's limits)."""
+    return {"sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            "utf16_len": len(text.encode("utf-16-le")) // 2}
+
+
+def placeholder(cli_id: str) -> str:
+    return f'<cli-text id="{cli_id}"/>'
+
+
+def redact_section(name: str, section: str) -> tuple[str, dict]:
+    """The section with each span the CLI wrote replaced by a placeholder, and those spans by
+    id: a built-in entry's description and the names line's prefix. A section that is not the
+    wrapper, entries and at most one names line stops the capture, so no other CLI text is kept."""
+    if not (section.startswith(HEAD) and section.endswith(TAIL)):
+        sys.exit(f"{name}: the section does not have the expected wrapper")
+    body, pos, out, texts = section[len(HEAD):-len(TAIL)], 0, [HEAD], {}
+    while m := ENTRY.match(body, pos):
+        skill, description, location = m.groups()
+        if location == "builtin":
+            texts[f"builtin/{skill}/description"] = description
+            description = placeholder(f"builtin/{skill}/description")
+        out.append(f"<skill>\n  <name>{skill}</name>\n  <description>{description}</description>\n"
+                   f"  <location>{location}</location>\n</skill>\n")
+        pos = m.end()
+    rest = body[pos:]
+    if rest:
+        # The names line: the CLI's prefix, then the names joined by ", ". No listed name holds
+        # ": " (the CLI lists a name with a space with a '-'), so the prefix ends at the first.
+        prefix, sep, names = rest.partition(": ")
+        if not sep or "<" in rest or "\n" in rest[:-1] or not rest.endswith("\n"):
+            sys.exit(f"{name}: unexpected text after the entries, at offset {len(HEAD) + pos}")
+        texts["names-line/prefix"] = prefix + sep
+        out.append(placeholder("names-line/prefix") + names)
+    out.append(TAIL)
+    return "".join(out), texts
+
+
+def redact_tool(tool: dict) -> tuple[dict, dict]:
+    """The `skill` tool with each `description` string, at any depth, replaced by its digest,
+    and those strings by id (their path in the tool, from `skill`)."""
+    texts = {}
+
+    def walk(value, path):
+        if isinstance(value, dict):
+            return {k: walk(v, f"{path}/{k}") for k, v in value.items()}
+        if isinstance(value, list):
+            return [walk(v, path) for v in value]
+        if isinstance(value, str) and path.endswith("/description"):
+            texts[path] = value
+            return digest(value)
+        return value
+    return walk(tool, tool["name"]), texts
+
+
+def check_pinned(name: str, texts: dict) -> None:
+    """Stop unless each text the CLI wrote is the pinned one (CLI_TEXT), so a fixture never
+    records a new text unnoticed; the message gives the digest, never the text."""
+    for cli_id, text in sorted(texts.items()):
+        if digest(text) != CLI_TEXT.get(cli_id):
+            sys.exit(f"{name}: {cli_id} is not the text CLI_TEXT pins: {digest(text)}")
+
+
+def load_messages(name: str, lines: list, pattern: re.Pattern) -> list:
+    """Each load message as the path it names and the digest of the message the CLI wrote."""
+    out = []
+    for line in lines:
+        m = pattern.fullmatch(line)
+        if not m:
+            sys.exit(f"{name}: a load message names no SKILL.md path: {digest(line)}")
+        rest = line[m.end("path") + 2:] if pattern is LOAD_ERROR else line
+        out.append({"path": m.group("path"), "message": digest(rest)})
+    return sorted(out, key=lambda e: (e["path"], e["message"]["sha256"]))
 
 
 def serve(out: Path) -> None:
@@ -187,6 +278,10 @@ def capture(name: str, case, copilot: Path, cache: Path) -> dict:
                 m = LOAD_LOG.search(line)
                 if m:
                     log[m.group(1)].append(m.group(2).replace(str(base) + "/", ""))
+        section = sections[0] if sections else None
+        template, texts = redact_section(name, section) if section else (None, {})
+        tool, tool_texts = redact_tool(skill_tools[0]) if skill_tools else (None, {})
+        check_pinned(name, {**texts, **tool_texts})
         return {
             "cli": {"package": CLI_PACKAGE, "version": CLI_VERSION},
             "cwd": case.cwd, "env": case.env, "renderer": case.renderer,
@@ -195,10 +290,12 @@ def capture(name: str, case, copilot: Path, cache: Path) -> dict:
                         "section_in": ({"message": where[0][0], "role": where[0][1]}
                                        if where else None),
                         "tools": [t["name"] for t in tools]},
-            "section": sections[0] if sections else None,
-            "skill_tool": skill_tools[0] if skill_tools else None,
-            "load_errors": sorted(log["Skill load error"]),
-            "load_warnings": sorted(log["Skill load warning"]),
+            "section": template,
+            "section_digest": digest(section) if section else None,
+            "cli_text": {i: digest(texts[i]) for i in sorted(texts)},
+            "skill_tool": tool,
+            "load_errors": load_messages(name, log["Skill load error"], LOAD_ERROR),
+            "load_warnings": load_messages(name, log["Skill load warning"], LOAD_WARNING),
         }
 
 
@@ -213,9 +310,9 @@ def main() -> None:
                         help="where to write (default: tests/fixtures/copilot-index); CI writes "
                              "to an empty directory and compares the two trees")
     args = parser.parse_args()
-    digest = hashlib.sha256(args.copilot.read_bytes()).hexdigest()
-    if digest != CLI_SHA256:
-        sys.exit(f"{args.copilot} is not the pinned Copilot CLI {CLI_VERSION} (sha256 {digest})")
+    found = hashlib.sha256(args.copilot.read_bytes()).hexdigest()
+    if found != CLI_SHA256:
+        sys.exit(f"{args.copilot} is not the pinned Copilot CLI {CLI_VERSION} (sha256 {found})")
     args.out.mkdir(parents=True, exist_ok=True)
     cache = Path(tempfile.mkdtemp(prefix="copilot-capture-cache-"))
     try:

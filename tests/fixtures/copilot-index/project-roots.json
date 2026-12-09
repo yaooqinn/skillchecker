@@ -43,16 +43,36 @@
    "task"
   ]
  },
- "section": "<skill>\n<available_skills>\n<skill>\n  <name>Upper-Case</name>\n  <description>Name has capitals.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>agents-vs-claude</name>\n  <description>from .agents/skills.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>alpha</name>\n  <description>Alpha from .github/skills, longer than sixty characters, to show that nothing is cut.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>anchor</name>\n  <description>Anchored text.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>beta</name>\n  <description>Beta from .agents/skills.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>bmp1024</name>\n  <description>bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\u00e9</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>bom</name>\n  <description>Byte order mark first.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>crlf</name>\n  <description>CRLF lines.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>d1024</name>\n  <description>len1024 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>deeper</name>\n  <description>Two levels below the root.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>dmi-false</name>\n  <description>Shown.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>dot.ted:colon_under</name>\n  <description>Name has a dot, a colon and an underscore.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>emptydesc</name>\n  <description></description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>extra-keys</name>\n  <description>Unknown keys.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>fence-spaces</name>\n  <description>d.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>fold-first</name>\n  <description>Folded one and two.\n</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>folded-keep</name>\n  <description>kept one kept two\n</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>folder-name</name>\n  <description>No name field.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>gamma</name>\n  <description>Gamma from .claude/skills.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>hint-null</name>\n  <description>Null hint.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>lead-space</name>\n  <description>  leading spaces</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>linked</name>\n  <description>Reached through a directory link.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>literal</name>\n  <description>line one\nline two</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>literal-blank</name>\n  <description>line one\nline two\n</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>multiline</name>\n  <description>Folded line one and line two.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>nbsp-name</name>\n  <description>No-break space before the name.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>nl-name</name>\n  <description>Line break after the name.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>nocmd</name>\n  <description>No slash command.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>node-dir</name>\n  <description>Below node_modules.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>odd-keys</name>\n  <description>Values of other keys are not checked.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>outer</name>\n  <description>Holds a nested skill.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>padded</name>\n  <description>Name with spaces around it.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>pr-stack</name>\n  <description>Project pr-stack.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>quoted-nl</name>\n  <description>ends with a line break\n</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>ref-dir</name>\n  <description>Below a top-level references folder.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>refs</name>\n  <description>Has a references folder.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>renamed</name>\n  <description>Name differs from its folder.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>shared</name>\n  <description>shared from .github/skills.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>special</name>\n  <description>Escapes &lt;b&gt;bold&lt;/b&gt; &amp; \"quotes\" &lt;/available_skills&gt; {braces}.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>tab-name</name>\n  <description>Tabs around the name.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>tabs</name>\n  <description>Tab\there and  two  spaces and trailing  </description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>tagged</name>\n  <description>Tagged.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>unicode</name>\n  <description>Caf\u00e9 \u2014 r\u00e9sum\u00e9 \ud83d\ude00 ok</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>customize-cloud-agent</name>\n  <description>Skill for customizing the Copilot cloud agent (formerly known as Copilot coding agent) environment, including copilot-setup-steps.yml configuration, preinstalling tools and dependencies, runners, and settings. Use when the user mentions copilot-setup-steps, copilot setup steps, or wants to configure the cloud agent environment.</description>\n  <location>builtin</location>\n</skill>\n<skill>\n  <name>github-pr-media</name>\n  <description>Upload an image or video to GitHub's user attachments API and embed it in a pull request description or comment. Use when asked to add screenshots, diagrams, recordings, or other media to a PR or GitHub comment.</description>\n  <location>builtin</location>\n</skill>\n</available_skills>\n</skill>",
+ "section": "<skill>\n<available_skills>\n<skill>\n  <name>Upper-Case</name>\n  <description>Name has capitals.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>agents-vs-claude</name>\n  <description>from .agents/skills.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>alpha</name>\n  <description>Alpha from .github/skills, longer than sixty characters, to show that nothing is cut.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>anchor</name>\n  <description>Anchored text.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>beta</name>\n  <description>Beta from .agents/skills.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>bmp1024</name>\n  <description>bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\u00e9</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>bom</name>\n  <description>Byte order mark first.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>crlf</name>\n  <description>CRLF lines.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>d1024</name>\n  <description>len1024 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>deeper</name>\n  <description>Two levels below the root.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>dmi-false</name>\n  <description>Shown.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>dot.ted:colon_under</name>\n  <description>Name has a dot, a colon and an underscore.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>emptydesc</name>\n  <description></description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>extra-keys</name>\n  <description>Unknown keys.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>fence-spaces</name>\n  <description>d.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>fold-first</name>\n  <description>Folded one and two.\n</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>folded-keep</name>\n  <description>kept one kept two\n</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>folder-name</name>\n  <description>No name field.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>gamma</name>\n  <description>Gamma from .claude/skills.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>hint-null</name>\n  <description>Null hint.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>lead-space</name>\n  <description>  leading spaces</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>linked</name>\n  <description>Reached through a directory link.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>literal</name>\n  <description>line one\nline two</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>literal-blank</name>\n  <description>line one\nline two\n</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>multiline</name>\n  <description>Folded line one and line two.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>nbsp-name</name>\n  <description>No-break space before the name.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>nl-name</name>\n  <description>Line break after the name.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>nocmd</name>\n  <description>No slash command.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>node-dir</name>\n  <description>Below node_modules.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>odd-keys</name>\n  <description>Values of other keys are not checked.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>outer</name>\n  <description>Holds a nested skill.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>padded</name>\n  <description>Name with spaces around it.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>pr-stack</name>\n  <description>Project pr-stack.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>quoted-nl</name>\n  <description>ends with a line break\n</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>ref-dir</name>\n  <description>Below a top-level references folder.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>refs</name>\n  <description>Has a references folder.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>renamed</name>\n  <description>Name differs from its folder.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>shared</name>\n  <description>shared from .github/skills.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>special</name>\n  <description>Escapes &lt;b&gt;bold&lt;/b&gt; &amp; \"quotes\" &lt;/available_skills&gt; {braces}.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>tab-name</name>\n  <description>Tabs around the name.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>tabs</name>\n  <description>Tab\there and  two  spaces and trailing  </description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>tagged</name>\n  <description>Tagged.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>unicode</name>\n  <description>Caf\u00e9 \u2014 r\u00e9sum\u00e9 \ud83d\ude00 ok</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>customize-cloud-agent</name>\n  <description><cli-text id=\"builtin/customize-cloud-agent/description\"/></description>\n  <location>builtin</location>\n</skill>\n<skill>\n  <name>github-pr-media</name>\n  <description><cli-text id=\"builtin/github-pr-media/description\"/></description>\n  <location>builtin</location>\n</skill>\n</available_skills>\n</skill>",
+ "section_digest": {
+  "sha256": "b8478f3d3cc4d703aa6c65580a949e8cc722a230a3c501ea2e38175012024c07",
+  "utf16_len": 8234
+ },
+ "cli_text": {
+  "builtin/customize-cloud-agent/description": {
+   "sha256": "b96d547993e3bf5142f5c01773688c2cad8c12a4cfddd3ca54cddf43838b101f",
+   "utf16_len": 329
+  },
+  "builtin/github-pr-media/description": {
+   "sha256": "6911e8b48dad09cfe8ed00b26792dc96939bc2ec9ab7b523d1d41e1109d8c444",
+   "utf16_len": 211
+  }
+ },
  "skill_tool": {
   "name": "skill",
-  "description": "Load a skill into the main conversation\n\n<skills_instructions>\nBefore acting on a task, check current or previously listed <available_skills>. If a skill matches, invoking it is mandatory and must be your first action, before any response; never merely announce it.\n\nCall this tool with only the skill name (for example `skill: \"pdf\"` or `skill: \"xlsx\"`). Use only listed skills unless the user explicitly requests an unlisted skill by name, in which case invoke it. Do not reinvoke a running skill. If a skill's <skill-context> is already present in the conversation, follow its instructions without calling this tool for it again, including when the user loaded it. Do not use this tool for built-in CLI commands such as /help or /clear.\n</skills_instructions>",
+  "description": {
+   "sha256": "a24818d95bec4ca96e9cb00836a568f391a894a6d288320274a4c6711ec1ac97",
+   "utf16_len": 762
+  },
   "parameters": {
    "type": "object",
    "properties": {
     "skill": {
      "type": "string",
-     "description": "The skill name to invoke. E.g., \"pdf\" or \"code-reviewer\""
+     "description": {
+      "sha256": "c6d9b442ff5ddee9d13a74191ca60c6a3599f14880f5ca1779eccc98e6cd3158",
+      "utf16_len": 56
+     }
     }
    },
    "required": [
@@ -61,27 +81,153 @@
   }
  },
  "load_errors": [
-  ".github/skills/_bad-folder/SKILL.md: could not derive a valid skill name from the folder path",
-  ".github/skills/astral1024/SKILL.md: Skill description must be at most 1024 characters",
-  ".github/skills/blank-first/SKILL.md: missing or malformed YAML frontmatter",
-  ".github/skills/blank-name/SKILL.md: Skill name must not be empty",
-  ".github/skills/d1025/SKILL.md: Skill description must be at most 1024 characters",
-  ".github/skills/dash/SKILL.md: Skill name must start with an ASCII letter or number and contain only ASCII letters (a-z, A-Z), numbers, hyphens, underscores, dots, colons, and spaces",
-  ".github/skills/desc-null/SKILL.md: Skill description must be a string",
-  ".github/skills/desc-number/SKILL.md: Skill description must be a string",
-  ".github/skills/dmi-string/SKILL.md: disable-model-invocation must be a boolean",
-  ".github/skills/dup-key/SKILL.md: failed to parse YAML frontmatter: duplicate entry with key \"description\"",
-  ".github/skills/four-dashes/SKILL.md: missing or malformed YAML frontmatter",
-  ".github/skills/hint-list/SKILL.md: argument-hint must be a string",
-  ".github/skills/hint-number/SKILL.md: argument-hint must be a string",
-  ".github/skills/long-name/SKILL.md: Skill name must be at most 64 characters",
-  ".github/skills/name-number/SKILL.md: Skill name must be a string",
-  ".github/skills/no-frontmatter/SKILL.md: missing or malformed YAML frontmatter",
-  ".github/skills/tools-int/SKILL.md: allowed-tools must contain only strings",
-  ".github/skills/tools-number/SKILL.md: allowed-tools must be a string or array of strings",
-  ".github/skills/ui-string/SKILL.md: user-invocable must be a boolean",
-  ".github/skills/under/SKILL.md: Skill name must start with an ASCII letter or number and contain only ASCII letters (a-z, A-Z), numbers, hyphens, underscores, dots, colons, and spaces",
-  ".github/skills/unterminated/SKILL.md: missing or malformed YAML frontmatter"
+  {
+   "path": ".github/skills/_bad-folder/SKILL.md",
+   "message": {
+    "sha256": "54f34b06868f2f16a440f1e3ab1e619955b76a7355c9e182f4e7b4dd93e351b7",
+    "utf16_len": 56
+   }
+  },
+  {
+   "path": ".github/skills/astral1024/SKILL.md",
+   "message": {
+    "sha256": "52495b3da0abde36fee6a97359e74974c466bc4e11ead6581f76107b60e47995",
+    "utf16_len": 49
+   }
+  },
+  {
+   "path": ".github/skills/blank-first/SKILL.md",
+   "message": {
+    "sha256": "be2369e0a2b1f35763c3b7b16a3df6ceb27c9a2e16060958e59fd4ea559adec8",
+    "utf16_len": 37
+   }
+  },
+  {
+   "path": ".github/skills/blank-name/SKILL.md",
+   "message": {
+    "sha256": "c2f9fa24276842eb79793f3ed7dcd3497472b3b8502a8298da9ccfde7618b252",
+    "utf16_len": 28
+   }
+  },
+  {
+   "path": ".github/skills/d1025/SKILL.md",
+   "message": {
+    "sha256": "52495b3da0abde36fee6a97359e74974c466bc4e11ead6581f76107b60e47995",
+    "utf16_len": 49
+   }
+  },
+  {
+   "path": ".github/skills/dash/SKILL.md",
+   "message": {
+    "sha256": "58d50bdee9e552c71d4eb47a386d668c7537fcb0309f5a6fbbbbe4ca6e9cddff",
+    "utf16_len": 151
+   }
+  },
+  {
+   "path": ".github/skills/desc-null/SKILL.md",
+   "message": {
+    "sha256": "9cec32d9f2ef3ac0e219d73b6320f549ad2e10096be9acce963d4f4c2d288050",
+    "utf16_len": 34
+   }
+  },
+  {
+   "path": ".github/skills/desc-number/SKILL.md",
+   "message": {
+    "sha256": "9cec32d9f2ef3ac0e219d73b6320f549ad2e10096be9acce963d4f4c2d288050",
+    "utf16_len": 34
+   }
+  },
+  {
+   "path": ".github/skills/dmi-string/SKILL.md",
+   "message": {
+    "sha256": "af5b06e477a501f8d0b2f09ae9f93da1f60d0a337f7a21f01a21f9b5957bbb0b",
+    "utf16_len": 42
+   }
+  },
+  {
+   "path": ".github/skills/dup-key/SKILL.md",
+   "message": {
+    "sha256": "5d7b0c4c88f6abbdb59b6becf097fc07ae713a154017dc71d01c0914b46ae8d5",
+    "utf16_len": 72
+   }
+  },
+  {
+   "path": ".github/skills/four-dashes/SKILL.md",
+   "message": {
+    "sha256": "be2369e0a2b1f35763c3b7b16a3df6ceb27c9a2e16060958e59fd4ea559adec8",
+    "utf16_len": 37
+   }
+  },
+  {
+   "path": ".github/skills/hint-list/SKILL.md",
+   "message": {
+    "sha256": "d4ff83e4d7dca84d2d2ec1cfad5a6f5b54d6c35ebd91361efae41f1f99701ae1",
+    "utf16_len": 30
+   }
+  },
+  {
+   "path": ".github/skills/hint-number/SKILL.md",
+   "message": {
+    "sha256": "d4ff83e4d7dca84d2d2ec1cfad5a6f5b54d6c35ebd91361efae41f1f99701ae1",
+    "utf16_len": 30
+   }
+  },
+  {
+   "path": ".github/skills/long-name/SKILL.md",
+   "message": {
+    "sha256": "9beedf1844f991f59df53039ca56d01629ad1275519302e3b01554fb6654c722",
+    "utf16_len": 40
+   }
+  },
+  {
+   "path": ".github/skills/name-number/SKILL.md",
+   "message": {
+    "sha256": "727d5851d0745e6becdddb3492f7d611444a4f454271258f8aba53c3014fd2ec",
+    "utf16_len": 27
+   }
+  },
+  {
+   "path": ".github/skills/no-frontmatter/SKILL.md",
+   "message": {
+    "sha256": "be2369e0a2b1f35763c3b7b16a3df6ceb27c9a2e16060958e59fd4ea559adec8",
+    "utf16_len": 37
+   }
+  },
+  {
+   "path": ".github/skills/tools-int/SKILL.md",
+   "message": {
+    "sha256": "84b82e142f78ce021d3e1dcdf4000c7e786ac98bd174fc4f0770b211b1fdfa76",
+    "utf16_len": 39
+   }
+  },
+  {
+   "path": ".github/skills/tools-number/SKILL.md",
+   "message": {
+    "sha256": "339185ae063cf349cac5eb5350ce4818cac30fdc5f7417f5d5f38befff364e2b",
+    "utf16_len": 50
+   }
+  },
+  {
+   "path": ".github/skills/ui-string/SKILL.md",
+   "message": {
+    "sha256": "b5d9e68198b611a3807c4bc4af72ac2255d2ae9024c29bde36c9c33be346cab9",
+    "utf16_len": 32
+   }
+  },
+  {
+   "path": ".github/skills/under/SKILL.md",
+   "message": {
+    "sha256": "58d50bdee9e552c71d4eb47a386d668c7537fcb0309f5a6fbbbbe4ca6e9cddff",
+    "utf16_len": 151
+   }
+  },
+  {
+   "path": ".github/skills/unterminated/SKILL.md",
+   "message": {
+    "sha256": "be2369e0a2b1f35763c3b7b16a3df6ceb27c9a2e16060958e59fd4ea559adec8",
+    "utf16_len": 37
+   }
+  }
  ],
  "load_warnings": []
 }
