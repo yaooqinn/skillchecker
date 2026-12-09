@@ -622,8 +622,8 @@ entries:
     reason: the legacy skill keeps this key until the next release
 ```
 
-An entry may also hold `id` and `path` as notes for readers; only the fingerprint is matched,
-and it already covers the rule id and the path.
+An entry may also hold `id` and `path` as notes for readers; only the fingerprint is matched
+(and a `size`, below), and it already covers the rule id and the path.
 
 Take the fingerprint from the JSON or SARIF output. It hashes the rule id, the path, the host,
 the text of the line and the finding's detail, such as the missing key, but not the line
@@ -631,6 +631,24 @@ number. So an entry still matches after edits above it, and does not hide a diff
 on the same line. A masked detail is hashed as it was before masking, so masking keeps
 entries. A line-limit finding hashes neither, so it survives edits to the file. An entry
 without a reason is an error (`repo.baseline-reason`) and hides nothing.
+
+A line or byte limit finding (`max-lines`, `max-bytes`) keeps its fingerprint as the file
+grows, so give its entry the size it accepts: the count in the finding's message, without
+thousands separators.
+
+```yaml
+  - fingerprint: 8d1f0c3b5a7e9d21
+    reason: the guide is split in the next release
+    size: 648
+```
+
+The entry then hides the finding while the file has at most 648 lines (or bytes, for a byte
+limit). Past that, the finding is reported again, with `(baseline size 648)` in its message.
+An entry for such a finding without a `size` still hides it at any size, and is reported as
+`repo.baseline-size` (info) at its line, with the size to add: the largest the finding has, in
+any root. Of several entries for one finding, one without a `size` hides it at any size, and
+otherwise the largest size counts, so give the existing entry a size rather than adding one. An
+entry with a `size` hides no finding that is not a size limit.
 
 An entry with a reason that matches no finding in the run, because the file was fixed, moved or
 deleted, is reported as `repo.baseline-unused` (info) at its line in the baseline file; its fingerprint

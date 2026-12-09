@@ -170,9 +170,11 @@ class Context:
 
 
 # (line or None, detail), or (line, detail, fingerprint anchor) when the line text and the
-# detail would change with edits that do not change the finding (see Finding.make). A check
-# may also yield a finding of its own, such as a file it needed but could not check.
-Hit = tuple[int | None, str] | tuple[int | None, str, str] | Finding
+# detail would change with edits that do not change the finding (see Finding.make), and then
+# the measured size of a size limit. A check may also yield a finding of its own, such as a
+# file it needed but could not check.
+Hit = (tuple[int | None, str] | tuple[int | None, str, str] | tuple[int | None, str, str, int]
+       | Finding)
 
 
 def redact(text: str) -> str:
@@ -462,7 +464,7 @@ def check_max_lines(check: dict, ctx: Context) -> Iterator[Hit]:
     count = len(ctx.doc.lines)
     if count > check["max"]:
         # One per file: the anchor is empty, since the count and the text at the limit move.
-        yield check["max"] + 1, f"{count} lines, limit {check['max']}", ""
+        yield check["max"] + 1, f"{count} lines, limit {check['max']}", "", count
 
 
 def check_text_absent(check: dict, ctx: Context) -> Iterator[Hit]:
@@ -525,7 +527,7 @@ def check_max_bytes(check: dict, ctx: Context) -> Iterator[Hit]:
     if ctx.size > check["max"]:
         # One per file: the anchor is empty, since the size moves with every edit.
         detail = f"{ctx.size:,} bytes, limit {check['max']:,}"
-        yield from _unless_sibling(check, ctx, (None, detail, ""))
+        yield from _unless_sibling(check, ctx, (None, detail, "", ctx.size))
 
 
 def check_sibling_absent(check: dict, ctx: Context) -> Iterator[Hit]:
