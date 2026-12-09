@@ -118,22 +118,38 @@ def test_findings_on_one_long_line_hash_the_line_once(tree, monkeypatch):
         counted[0] = 0
         findings = run(root, ["vscode"])
         assert len(findings) == items
-        # The line once, then each finding's detail.
         assert padding < counted[0] < 2 * padding, (items, counted[0])
-    # The fingerprint the finding had when its whole key was hashed at once, so baselines match.
-    assert findings[0].fingerprint == "94a5b3593ed4404f"
+    # The fingerprints the findings had when each whole key was hashed at once, so baselines
+    # match: the first, which hashes the line, and two that reuse its hash.
+    assert [findings[i].fingerprint for i in (0, 1, -1)] == [
+        "94a5b3593ed4404f", "d1c7f882149d9dfa", "aad8ee05a2dc3bfe"]
 
 
-def test_a_lint_run_keeps_no_line_after_it_returns(tree):
-    run(_long_tools_line(tree, 1, 10), ["vscode"])  # what a first run loads and keeps
-    root = _long_tools_line(tree, 1, 500_000)
-    tracemalloc.start()
+def _long_baseline_line(tree, padding: int):
+    # The entry without a reason is a finding on its line, which ends with a long comment.
+    return tree({".agents/skills/a/SKILL.md": skill("a"),
+                 ".skillchecker.yaml": {"version": 1, "baseline": "baseline.yaml"},
+                 "baseline.yaml": "entries:\n  - {fingerprint: 0123456789abcdef} # "
+                                  + "x" * padding + "\n"})
+
+
+@pytest.mark.parametrize("make, hosts", [
+    (lambda tree, padding: _long_tools_line(tree, 1, padding), ["vscode"]),
+    (_long_baseline_line, ["spec"])], ids=["lint", "baseline"])
+def test_a_run_keeps_no_line_after_it_returns(tree, make, hosts):
+    run(make(tree, 10), hosts)  # what a first run loads and keeps
+    root = make(tree, 500_000)
+    tracing = tracemalloc.is_tracing()  # as PYTHONTRACEMALLOC starts it
+    if not tracing:
+        tracemalloc.start()
     try:
-        assert len(run(root, ["vscode"])) == 1
+        before, _ = tracemalloc.get_traced_memory()
+        assert len(run(root, hosts)) == 1
         gc.collect()
-        kept, _ = tracemalloc.get_traced_memory()
+        kept = tracemalloc.get_traced_memory()[0] - before
     finally:
-        tracemalloc.stop()
+        if not tracing:
+            tracemalloc.stop()
     assert kept < 250_000, kept
 
 

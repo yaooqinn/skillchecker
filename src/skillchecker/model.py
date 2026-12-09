@@ -83,7 +83,8 @@ def _line_digest(rule_id: str, path: str, host: str, line: str) -> "hashlib._Has
 
 
 def forget_lines() -> None:
-    """Drop the cached hashes and the lines they hold, when a lint run ends."""
+    """Drop the cached hashes and the lines they hold: called by each caller of Finding.make
+    that runs over a file's lines, lint and the baseline, when it ends."""
     _line_digest.cache_clear()
 
 

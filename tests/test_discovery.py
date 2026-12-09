@@ -86,8 +86,8 @@ def test_a_glob_matches_the_paths_its_regex_matched():
     tokens = ["a", ".", "[", "/", "*", "**", "**/"]
     globs = {"".join(p) for n in range(1, 4) for p in itertools.product(tokens, repeat=n)}
     paths = ["".join(p) for n in range(6) for p in itertools.product("a.[/", repeat=n)]
-    differ = [(g, p) for g in sorted(globs) for p in paths
-              if engine.glob_match(g, p) != bool(_glob_regex(g).match(p))]
+    differ = [(g, p) for g, regex in ((g, _glob_regex(g)) for g in sorted(globs)) for p in paths
+              if engine.glob_match(g, p) != bool(regex.match(p))]
     assert differ == []
 
 
@@ -105,13 +105,18 @@ tick = max(steps)
 glob = "**a" * 6 + "**b**c"  # a backtracking regex tries every split of the 'a's among the '**'s
 
 
+made = 0
+
+
 def cpu_seconds(size, calls):
-    path, best = "a" * size + "c", float("inf")
+    global made
+    best = float("inf")
     for _ in range(3):
         runs, start = 0, time.process_time()
         while (seconds := time.process_time() - start) < 50 * tick or not runs:
             for _ in range(calls):
-                if glob_match(glob, path):  # not an assert, which python -O drops
+                made += 1  # a path never matched before, so no cache answers
+                if glob_match(glob, f"{made}{'a' * size}c"):  # not an assert: python -O drops it
                     sys.exit("the glob matched")
             runs += 1
         best = min(best, seconds / runs)

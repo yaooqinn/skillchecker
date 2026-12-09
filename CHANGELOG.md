@@ -95,9 +95,9 @@ All notable changes to this project are listed here. The format follows
 - With `--config` and several roots, one given as a relative path and another as an absolute
   one, a baseline entry without a reason was reported once per root; a shared baseline's
   entries are now reported once, with the path and fingerprint from the last root, as before.
-- The findings of a rule on one long line hash the line once, not once per finding: a flow
-  sequence of 8,000 bad items on a 0.8 MB line took 6.8 s, as each finding hashed the whole line
-  into its fingerprint. Fingerprints do not change (#94).
+- A rule's findings on one long line reuse one hash of the line, kept while the line is among
+  the last 16 hashed in a run, in place of hashing the whole line for each finding: a flow
+  sequence of 8,000 bad items on a 0.8 MB line took 6.8 s. Fingerprints do not change (#94).
 
 ## [0.7.0] - 2026-12-08
 
