@@ -23,6 +23,29 @@ CLI_TARBALL = "https://registry.npmjs.org/@github/copilot-linux-x64/-/copilot-li
 CLI_INTEGRITY = (
     "sha512-kbSksDyFLEId44E/rfwhpTQpzLyDmEKlUxf4l04UO0sd1f3WJs+GKqaJzmylG55WBNLQ4o6HS2YAgAVFzU4Ghw==")
 CLI_SHA256 = "5b37a27c8437e7ccde6a8c2d6b570a4fe1d5f235aa234faec509bff7f37783ce"
+# The text the pinned CLI writes into the skill part of its request, by id: the SHA-256 of its
+# UTF-8 bytes and its length in UTF-16 code units. The text itself is not kept here: the CLI is
+# under its own license. The ids are those of tests/copilot_golden.py.
+CLI_TEXT = {
+    "skill/description": {
+        "sha256": "a24818d95bec4ca96e9cb00836a568f391a894a6d288320274a4c6711ec1ac97",
+        "utf16_len": 762},
+    "skill/parameters/properties/skill/description": {
+        "sha256": "c6d9b442ff5ddee9d13a74191ca60c6a3599f14880f5ca1779eccc98e6cd3158",
+        "utf16_len": 56},
+    "builtin/customize-cloud-agent/description": {
+        "sha256": "b96d547993e3bf5142f5c01773688c2cad8c12a4cfddd3ca54cddf43838b101f",
+        "utf16_len": 329},
+    "builtin/github-pr-media/description": {
+        "sha256": "6911e8b48dad09cfe8ed00b26792dc96939bc2ec9ab7b523d1d41e1109d8c444",
+        "utf16_len": 211},
+    "builtin/pr-stack/description": {
+        "sha256": "13d8211a1ba58bcc468dc604fcf86112a43ae3221b97ee759a72b846929359f0",
+        "utf16_len": 278},
+    "names-line/prefix": {
+        "sha256": "5c7fe5372b7f10e989048d283816ce42b1cbfa79cad93b6baaa3b544085ab0cf",
+        "utf16_len": 46},
+}
 
 
 @dataclass(frozen=True)

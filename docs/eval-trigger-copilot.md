@@ -3,8 +3,9 @@
 Status: design; nothing in this document is implemented yet (issue #119). It extends
 [llm-layer.md](llm-layer.md), which stays the contract for the call layer, the trust rules, the
 request file, the run directory and the gate. The captures below were recorded on 2026-12-09 with
-GitHub Copilot CLI 1.0.123; `copilot help` text is quoted from that version. Quotes are verbatim,
-except for cuts marked `...`.
+GitHub Copilot CLI 1.0.123. The CLI is under its own license, and skillchecker does not
+redistribute its text: this document describes the CLI's output in its own words, and the
+fixtures and the package identify each text the CLI writes by its digest only.
 
 ## Problem
 
@@ -22,10 +23,15 @@ golden output of the real host.
   CLI's built-in skills. An arm is a repository root, not a skills directory.
 - The renderer is written from captured requests of the pinned CLI: the CLI is not open source,
   so it cannot be called the way the Hermes code is. The captures are golden files in this
-  repository, and a CI job will regenerate them with the pinned CLI and compare them byte for
+  repository that keep the probe trees' text and the structure around it, and the digest of each
+  text the CLI wrote; a CI job will regenerate them with the pinned CLI and compare them byte for
   byte.
+- The texts the CLI writes into the list and the `skill` tool (the instructions, the built-in
+  entries, the names line's prefix) are not shipped: each run reads them from the user's own
+  copy of the pinned CLI, through the same offline capture, and checks them against pinned
+  digests ([CLI text at run time](#cli-text-at-run-time)).
 - The router call is the existing one: one tool-free call, a JSON answer. The system text holds
-  Copilot's skill section and its skill instructions verbatim.
+  the rendered skill section and the CLI's skill instructions, as read at run time.
 - `eval trigger` gains a per-pair confusion table, for both hosts: for each expected skill and
   each other skill a router loaded, how often the other skill replaced it and how often it was
   loaded next to it, and how often the router loaded nothing.
@@ -34,11 +40,9 @@ golden output of the real host.
 
 ### How it was captured
 
-Copilot CLI takes a custom model provider from the environment. `copilot help environment` says
-of `COPILOT_PROVIDER_BASE_URL`: "When set, the CLI uses this provider instead of GitHub
-Copilot's model routing ... GitHub authentication is not required", and of `COPILOT_OFFLINE`:
-"When active, the CLI skips all network access: GitHub authentication, telemetry, web tools,
-GitHub MCP server, and auto-update are disabled. Requires a local model provider".
+Copilot CLI takes a custom model provider from the environment (`copilot help environment`):
+`COPILOT_PROVIDER_BASE_URL` points its model requests at another endpoint, with no GitHub
+sign-in, and `COPILOT_OFFLINE` keeps it off the network except for that endpoint.
 
 [`tests/copilot_golden.py`](../tests/copilot_golden.py) runs each tree of
 [`tests/copilot_cases.py`](../tests/copilot_cases.py) as follows:
@@ -56,12 +60,20 @@ GitHub MCP server, and auto-update are disabled. Requires a local model provider
   a model provider or GitHub. Each run sent exactly one request, a whole `POST` to
   `/v1/chat/completions`; the script fails on any other request, of any method, and checks that
   the section and the `skill` tool are present or absent as the case expects.
-- The script keeps only the skill-related parts of the request: the `<skill>` section of the
-  system prompt, the `skill` tool, the names of the other tools, where the section sits, and the
-  skill load errors and warnings the CLI logged. The CLI is under its own license (`LICENSE.md`
-  in the package), which permits redistributing the software only "in unmodified form", and the
-  rest of its prompt is not needed. The excerpts kept are the ones the golden test needs;
-  whether they may be published is for the maintainers to decide.
+- The script keeps only the skill-related parts of the request: the `<skill>` section of the system
+  prompt, the `skill` tool, the names of the other tools, where the section sits, and the skill load
+  errors and warnings the CLI logged. Of these it keeps the text the probe trees wrote and the
+  structure around it. Each text the CLI wrote is replaced by its digest, the SHA-256 of its UTF-8
+  bytes and its length in UTF-16 code units: in the section, each built-in entry's description and
+  the names line's prefix become a `<cli-text id="..."/>` placeholder, with the digest in
+  `cli_text`; in the `skill` tool, each description becomes its digest; a load message becomes the
+  path it names and a digest (of the text after the path for an error, of the whole message for a
+  warning). `section_digest` is the digest of the section as sent. `CLI_TEXT` in
+  `tests/copilot_cases.py` pins the digests of the six texts with ids (two in the tool, three
+  built-in descriptions, the prefix). The script stops when a captured text differs from its pin,
+  when the section holds anything other than the wrapper, entries and one names line of names, when
+  the tool has any other field or value, or when a load message names no `SKILL.md` of the case, so
+  no other CLI text can reach a fixture.
 
 Two more runs of all cases, each into an empty directory, gave the same files (`diff -r` against
 `tests/fixtures/copilot-index/`, no output). One probe tree outside the cases (skills
@@ -99,7 +111,7 @@ The list is a section of the system message, named after the tool it belongs to.
 ...
 <skill>
   <name>customize-cloud-agent</name>
-  <description>Skill for customizing the Copilot cloud agent ...</description>
+  <description><cli-text id="builtin/customize-cloud-agent/description"/></description>
   <location>builtin</location>
 </skill>
 ...
@@ -107,21 +119,12 @@ The list is a section of the system message, named after the tool it belongs to.
 </skill>
 ```
 
+(The placeholder stands where the CLI sent its own description of the built-in skill.)
+
 The model loads a skill by calling the `skill` tool, one of 19 tools in the request. Its
-description holds the instructions:
-
-```text
-Load a skill into the main conversation
-
-<skills_instructions>
-Before acting on a task, check current or previously listed <available_skills>. If a skill matches, invoking it is mandatory and must be your first action, before any response; never merely announce it.
-
-Call this tool with only the skill name (for example `skill: "pdf"` or `skill: "xlsx"`). Use only listed skills unless the user explicitly requests an unlisted skill by name, in which case invoke it. Do not reinvoke a running skill. If a skill's <skill-context> is already present in the conversation, follow its instructions without calling this tool for it again, including when the user loaded it. Do not use this tool for built-in CLI commands such as /help or /clear.
-</skills_instructions>
-```
-
-Its only parameter is `skill`, a string described as
-`The skill name to invoke. E.g., "pdf" or "code-reviewer"`.
+description, 762 UTF-16 code units in 1.0.123, is a one-line summary followed by a
+`<skills_instructions>` element: the CLI's instructions on when and how to call the tool. Its only
+parameter is `skill`, a string: the skill's name.
 
 ### Rules the captures show
 
@@ -146,7 +149,7 @@ Each rule is shown by a case in `tests/copilot_cases.py`; the case's file in
 | A lone surrogate escape (`"a\uD800b"`) is a YAML parse error in the CLI; PyYAML reads it. A merge key (`<<: {description: ...}`) is not applied: the skill is listed with a description from the body, where PyYAML would merge. | `parse-error` |
 | Three built-in skills follow the project skills, with `<location>builtin</location>`: `customize-cloud-agent`, `github-pr-media`, `pr-stack`. The package holds a fourth, `discover-resources`, which no capture lists (`ls builtin-skills` in the unpacked package gives `customize-cloud-agent`, `discover-resources`, `github-pr-media`, `pr-stack`; an inspection, not a capture). A project skill with a built-in's name replaces it. | `top-skill`, `project-roots` |
 | With no skill to list, the request has neither the section nor the `skill` tool (18 tools instead of 19). | `empty` |
-| The entries are kept while their total length, counted in UTF-16 code units after escaping, is at most 15,000: 13 entries of 1,098 and one of 726 fit, one of 727 does not; an `&` that escaping lengthens to 15,004 does not; an `é` fits where an emoji does not. From the first entry that does not fit, every later skill, built-ins included, is named on one line: `Additional skills available (invoke by name): s014, s015, customize-cloud-agent, ...`. `SKILL_CHAR_BUDGET` changes the limit. | `budget-*` |
+| The entries are kept while their total length, counted in UTF-16 code units after escaping, is at most 15,000: 13 entries of 1,098 and one of 726 fit, one of 727 does not; an `&` that escaping lengthens to 15,004 does not; an `é` fits where an emoji does not. From the first entry that does not fit, every later skill, built-ins included, is named on one line: the CLI's prefix (46 UTF-16 code units in 1.0.123), then the names joined by `, ` (`s014, s015, customize-cloud-agent, ...`). `SKILL_CHAR_BUDGET` changes the limit. | `budget-*` |
 | Started in a subfolder: a folder nearer the session wins within one kind of root (`near-vs-far` from `sub/.github`), and an earlier kind wins over a nearer folder of a later kind (`kind-vs-near` from the root's `.github`, not from `sub/.agents`). Folders above the repository root are not read. Personal skills (`~/.copilot/skills`, then `~/.agents/skills`, each sorted by name) follow the project ones as `<location>user</location>`, and a project skill replaces a personal one of the same name. | `levels` |
 | Without a `description` field, the description comes from the body: in the captured cases, headings are dropped, lines are joined with single spaces, and the text is cut at 1,024 characters. Frontmatter that is a YAML list or scalar counts as no fields: the skill is listed under its folder's name with a description from the body. | `body-description` |
 
@@ -164,39 +167,23 @@ inspection of the package shows: the executable unpacks its package into its cac
 the package holds a Node add-on, `prebuilds/linux-x64/runtime.node`, which holds those strings,
 and the load errors in the log come from the target `rust:copilot_runtime::shared_api::skills`.
 The JavaScript bundle (`cli-main.js`) holds none of the strings of the list (`available_skills`,
-`SKILL_CHAR_BUDGET`, `Additional skills available`); it calls the add-on, for example
+`SKILL_CHAR_BUDGET`, the names line's prefix); it calls the add-on, for example
 `cliStartupDynamicRetrieval` for the `--dynamic-retrieval` flag. String literals in
 `runtime.node` explain parts of the capture; they are evidence of what the code can do, not of
 what a session does:
 
-- The budget: "skills exceeded the" ... "-character skill prompt budget and were partially or
-  completely redacted. Set SKILL_CHAR_BUDGET to adjust (too many skills can degrade model
-  performance)." and "Additional skills available (invoke by name): ".
-- A second presentation: a tool text and a note that start
-
-  ```text
-  Before acting on a task, check the latest <skills> state note for the current <available_skills> catalog, or separately retrieved <available_skills> entries.
-  ```
-
-  ```text
-  Current skill catalog, superseding every earlier skills note.
-  ```
-- Embeddings retrieval, behind a flag and a credential: "Embedding retrieval skipped:
-  DYNAMIC_INSTRUCTIONS_RETRIEVAL not enabled." and "Embedding retrieval skipped: dynamic
-  retrieval is enabled but no credential available."
+- The budget: a warning that the skill list went over its budget and that `SKILL_CHAR_BUDGET`
+  sets it, and the names line's prefix.
+- A second presentation: another `skill` tool text that points the model to a separate
+  `<skills>` message holding the list, and the header of such a message.
+- Embeddings retrieval, behind a flag (`DYNAMIC_INSTRUCTIONS_RETRIEVAL`) and a credential:
+  messages for skipping it when either is missing.
 
 ### What the docs say
 
-`copilot help skills` (1.0.123):
-
-> Project   .github/skills/, .agents/skills/ or .claude/skills/, in the current folder and each
-> parent up to the repository root.
-> Personal  ~/.copilot/skills/ ($COPILOT_HOME/skills when set), and ~/.agents/skills/ unless
-> COPILOT_HOME points elsewhere.
-> ...
-> When two skills share a name, the first one found wins. Within the project, every
-> .github/skills/ folder is searched before .agents/skills/, and those before .claude/skills/; the
-> nearest folder wins only among folders of the same kind.
+`copilot help skills` (1.0.123) documents the same three project roots, searched up to the
+repository root, the two personal roots, and a precedence by kind of root first and nearness to
+the start folder second.
 
 The captures agree with these statements for the project roots, the personal roots under
 `HOME` and the order; no capture set `COPILOT_HOME`. The help does not mention the budget, the
@@ -228,6 +215,7 @@ no error in the prompt or the output.
 | Hidden skills | quarantined by Hermes's scanner | `disable-model-invocation: true`; load errors |
 | YAML | ruamel.yaml, with a line-split fallback | a strict parser; a parse error drops the skill |
 | Proof | Hermes's own functions at a pinned commit | captures of the pinned CLI |
+| Host text in the list | none | read from the user's pinned CLI on each run |
 
 Both hosts render no personal skills: they differ by machine, and the eval measures the
 repository's skills.
@@ -235,7 +223,8 @@ repository's skills.
 ## Renderer
 
 `skillchecker.llm.copilot_index` renders the `<skill>` section of a session started at an arm's
-root, written from the captures; no CLI code is copied or run. The steps:
+root, written from the captures; no CLI code is copied, and the CLI runs only to capture its
+own text ([CLI text at run time](#cli-text-at-run-time)). The steps:
 
 1. **Roots.** `<arm>/.github/skills`, `<arm>/.agents/skills`, `<arm>/.claude/skills`, in that
    order. A missing root is empty. The trust checks of [Inputs and
@@ -277,15 +266,17 @@ root, written from the captures; no CLI code is copied or run. The steps:
    Only a new case shows it; the regeneration in CI does not.
 4. **Precedence.** A listed or hidden skill takes its name: copies in later roots are shadowed.
    A skill that is not loaded takes nothing.
-5. **Built-ins.** The three built-in entries of 1.0.123, as captured, follow, except those whose
-   name a listed or hidden project skill took.
+5. **Built-ins.** The three built-in skills of 1.0.123 follow, except those whose name a listed
+   or hidden project skill took. Their descriptions are the texts read at run time, inserted as
+   captured (already escaped), not escaped again.
 6. **Order.** Project skills by name, in code point order; then the built-ins in the captured
    order.
 7. **Entries.** Each is `<skill>\n  <name>N</name>\n  <description>D</description>\n  <location>L</location>\n</skill>\n`,
-   with `&`, `<` and `>` in `D` escaped.
+   with `&`, `<` and `>` in a project skill's `D` escaped (a built-in's `D` is inserted as
+   captured).
 8. **Budget.** Entries are kept while their running total, in UTF-16 code units, is at most
-   15,000. From the first that does not fit, the names go on one line,
-   `Additional skills available (invoke by name): ` and the names joined by `, `, then `\n`.
+   15,000. From the first that does not fit, the names go on one line: the names line's prefix,
+   read at run time, then the names joined by `, `, then `\n`.
    `SKILL_CHAR_BUDGET` is not read: the eval renders the default.
 9. **Section.** `<skill>\n<available_skills>\n`, the entries, the names line if any,
    `</available_skills>\n</skill>`. With no skill to list, the CLI sends no section and no
@@ -293,8 +284,8 @@ root, written from the captures; no CLI code is copied or run. The steps:
 
 ### Skills across the arms
 
-Pairing is by *name*, the name the list shows. In each arm, a name is *shown* when its winning
-copy (step 4) is listed, in an entry or on the names line, *hidden* when that copy is hidden,
+Pairing is by *name*, the name the list shows. In each arm, a name is *shown* when its winning copy
+(renderer step 4) is listed, in an entry or on the names line, *hidden* when that copy is hidden,
 and *absent* otherwise; built-in names count as names. Folders are not paired: a copy that is
 shadowed, added or removed, and the folder a name comes from, are reported, not compared.
 
@@ -304,25 +295,27 @@ arms.
 
 The run decides in this order, and stops at the first that applies:
 
-1. **Refusals.** Either arm holds input step 3 refuses: exit `2`.
-2. **Names that come or go.** A name shown in one arm and absent in the other is allowed only
+1. **CLI text.** The run reads the CLI's texts ([CLI text at run time](#cli-text-at-run-time)):
+   exit `2` on any failure, before either arm is read.
+2. **Refusals.** Either arm holds input that renderer step 3 refuses: exit `2`.
+3. **Names that come or go.** A name shown in one arm and absent in the other is allowed only
    when the arm where it is absent holds, in the folder that the other arm's winning copy came
    from, a skill that fails to load; any other such name exits `2`, as the arms do not hold the
    same skills. A name hidden in one arm and absent in the other has no row in either; it is
    reported only.
-3. **Requests.** The request file is checked as for Hermes, against the names below: exit `2`
+4. **Requests.** The request file is checked as for Hermes, against the names below: exit `2`
    on a bad row.
-4. **Regression without calls** (a fresh run only). A name shown in the baseline is absent in
+5. **Regression without calls** (a fresh run only). A name shown in the baseline is absent in
    the candidate because its skill fails to load there: Copilot would silently stop listing a
    skill it lists today. The verdict is `regression` with no call; the report names the skill,
    its folder and the load error. This applies even when the candidate then lists nothing.
-5. **An empty list.** An arm with no skill to list exits `2`: the CLI then sends no section
+6. **An empty list.** An arm with no skill to list exits `2`: the CLI then sends no section
    and no `skill` tool, so no request could load a skill.
-6. **No visible change** (a fresh run only). Byte-identical sections, as for Hermes.
-7. **Resume.** A resumed run takes neither shortcut: its manifest is compared first, as for
+7. **No visible change** (a fresh run only). Byte-identical sections, as for Hermes.
+8. **Resume.** A resumed run takes neither shortcut: its manifest is compared first, as for
    Hermes ([Run directory, manifest and
    resume](llm-layer.md#run-directory-manifest-and-resume)), and a mismatch exits `2`.
-8. **Calls.** Every name shown in both arms, or shown in one and hidden in the other, is
+9. **Calls.** Every name shown in both arms, or shown in one and hidden in the other, is
    scored, and counts as changed only if its row changed. A name absent in the baseline and
    shown in the candidate because its skill now loads is scored as changed.
 
@@ -333,22 +326,77 @@ instructions let the model name an unlisted skill the user asks for.
 ### Fidelity
 
 - **Golden test.** Each case says what the renderer does with it (`renderer` in the fixture).
-  For `render`, the renderer's section equals the captured `section` byte for byte, its
+  The renderer takes the CLI's texts as input. The test job has no CLI, so it passes, for each
+  id in `CLI_TEXT`, a stand-in of the pinned length made of one private-use character per id
+  (`U+E000` and up), which escaping leaves alone and no probe text holds; the budget then sees
+  the CLI's lengths. The test turns each stand-in back into its placeholder. For `render`, that
+  section equals the captured `section` byte for byte, so every part the probe trees decide is
+  checked exactly, and its
   not-loaded skills are the paths of the captured `load_errors`, and a root skill gives the
   captured `load_warnings` entry. For `refuse`, each path in the case's `refusals` is rendered
   alone, with the case's files that are not refused, and the renderer exits `2` naming that path
   and its reason; `.` is the arm as a whole. `outside` cases (a session in a subfolder, personal
   skills, a budget setting) are only regenerated. The decisions that need two arms (the order
-  above) are tested with the command, in delivery step 5.
+  above) are tested with the command, in delivery step 6.
 - **CI job `copilot-capture`.** It downloads the pinned tarball, checks its `sha512` integrity,
-  extracts `package/copilot`, runs `tests/copilot_golden.py --out` into an empty directory and
-  fails unless that directory and `tests/fixtures/copilot-index/` hold the same files, names
-  included. The script needs `unshare -rn`; whether a hosted Ubuntu runner allows it as is, or
-  only after a `sudo` setting change, is not checked yet.
-- **A new CLI version** is a pull request that changes the four pinned values in
-  `tests/copilot_cases.py`, regenerates the captures and shows the diff. The renderer, the
-  built-in entries and the report's CLI version change with it.
+  extracts `package/copilot`, runs `tests/copilot_golden.py --copilot PATH --out DIR` into an
+  empty directory and fails unless that directory and `tests/fixtures/copilot-index/` hold the
+  same files, names included. Once the renderer exists, the job also renders each `render` case
+  with the texts it captured, in memory, and checks the result against the case's
+  `section_digest`; it uploads no capture. The script needs `unshare -rn`; whether a hosted
+  Ubuntu runner allows it as is, or only after a `sudo` setting change, is not checked yet.
+- **A new CLI version** is a pull request that changes the four pinned values and `CLI_TEXT` in
+  `tests/copilot_cases.py` (the script prints the new digest of each text that changed, never the
+  text), regenerates the captures and shows the diff. The renderer, the built-in names, the
+  runtime pins and the report's CLI version change with it.
 - The manifest and the report name the CLI version the renderer follows.
+
+## CLI text at run time
+
+The rendered list and the system text need texts that the CLI writes, not the repository: the
+`skill` tool's description, whose `<skills_instructions>` element the system text holds, the
+three built-in skills' descriptions, and the names line's prefix. GitHub Copilot CLI is under
+its own license, and skillchecker does not redistribute its text. So skillchecker ships none of
+these texts, only their pins (`CLI_TEXT`: by id, the SHA-256 of the UTF-8 bytes and the length
+in UTF-16 code units), and each `eval trigger --host copilot` run reads them from the user's own
+copy of the pinned CLI:
+
+1. **The executable.** `--copilot PATH` names it; there is no default and no search of `PATH`.
+   The run exits `2` when the file is missing or its SHA-256 is not `CLI_SHA256`, the
+   `package/copilot` executable of `@github/copilot-linux-x64@1.0.123`; the message names that
+   package and version, so the user can fetch it from npm, and the SHA-256 found.
+2. **The capture.** Two probe trees of skillchecker's own text, shipped in the package and kept
+   as capture cases so the CI job regenerates them, run as in [How it was
+   captured](#how-it-was-captured): one skill, so the list holds the three built-in entries, and
+   the `budget-over` tree, so it holds the names line. Each runs once, in a fresh private
+   temporary base directory, removed on exit, with an empty `HOME`, `--no-auto-update`,
+   `COPILOT_OFFLINE=true`, a stand-in provider on `127.0.0.1` that hands the request back in
+   memory, and a network namespace whose only interface is loopback (`unshare -rn`), so no
+   request can leave the machine. There is no capture without that namespace: when `unshare` or
+   `ip` is missing or user namespaces are blocked, the run exits `2`. The arms are never shown
+   to the CLI, and the CLI's output is not forwarded; a failed capture is reported by its stage
+   and exit status.
+3. **The check.** The texts are taken from each request by structure, as
+   `tests/copilot_golden.py` takes them. The run exits `2` when a run sends other than one whole
+   request, when any of the six pinned ids is not found in the two requests, when a text's
+   SHA-256 or length is not its pin, or when the tool's description does not hold exactly one
+   `<skills_instructions>` element; the message names the id and the digest found, never the
+   text.
+4. **The cache.** The checked texts are written to
+   `$XDG_CACHE_HOME/skillchecker/copilot/<CLI_SHA256>.json`, or below `~/.cache` when
+   `XDG_CACHE_HOME` is unset or not absolute. The path must resolve outside the trusted root and
+   `--out`, with no symbolic link on it, or the run exits `2`. The file is written to a
+   temporary name with mode `0600` and renamed; a write failure exits `2`. A later run with the
+   same executable reads it and checks each text against its pin again; a file that is missing,
+   unreadable, malformed or off its pins is captured anew. `--dry-run` captures but writes no
+   cache.
+5. **Outputs.** Besides the cache, only the requests sent to the routers hold the texts. Everything
+   skillchecker writes or prints shows the placeholder `<cli-text id="..."/>` in place of a text:
+   the run directory, the manifest, the report, the request bodies in `--log`, the prompt
+   `--dry-run` prints, and error messages; a built-in skill's row in the manifest and the report
+   holds its id and digest. The manifest also records the CLI version and the executable's SHA-256,
+   so a resume with another CLI exits `2`. A router's reply is stored as received, as for every
+   host.
 
 ## Routing call
 
@@ -357,7 +405,7 @@ The call layer, the request file, the run directory and the gate are those of
 
 ```text
 <skills_instructions>
-...the text of the skill tool's instructions, verbatim...
+...the skill tool's instructions, as read at run time...
 </skills_instructions>
 
 <skill>
@@ -373,10 +421,11 @@ replying to the user's message. Do not answer the message. Reply with JSON only:
 
 The user text is the request, verbatim. No tools are offered.
 
-In Copilot the model picks a skill by calling the `skill` tool, and the rest of its system
-prompt (23,620 to 30,288 characters in the probes, by model id) is around the list. The eval
-sends neither: the layer does not send tools ([Skill text](llm-layer.md#skill-text)), and the
-system prompt is not the eval's to redistribute. Both arms get the same framing, so the paired
+The `<skills_instructions>` element is the one in the `skill` tool's description, taken from it by
+its tags. In Copilot the model picks a skill by calling the `skill` tool, and the rest of its system
+prompt (23,620 to 30,288 characters in the probes, by model id) is around the list. The eval sends
+neither: the layer does not send tools ([Skill text](llm-layer.md#skill-text)), and the rest of the
+system prompt is not needed to compare two lists. Both arms get the same framing, so the paired
 comparison measures the change in the list; the absolute rates are a proxy, as they are for the
 hermes host. A mode that offers Copilot's `skill` tool and reads the tool calls as the answer,
 without running anything, is [later](#later).
@@ -428,28 +477,39 @@ The table is a report, not a gate: the verdict and the exit code do not change.
 - A description that the CLI derives from the body, and a monorepo whose sessions start in
   subfolders, exit `2` or are out of scope.
 - VS Code is not covered: it is a different host, and needs its own capture.
+- A run needs the pinned CLI's Linux x64 executable on the machine and an unprivileged network
+  namespace (`unshare -rn`). Any other build, platform or version, or a machine where the
+  namespace cannot be made, exits `2`.
 
 ## Delivery
 
 Each step works and is tested on its own:
 
-1. This design, the case trees, the capture script and the captures.
+1. This design, the case trees, the capture script and the captures, with each text the CLI
+   wrote kept as a digest.
 2. The per-pair confusion table in `eval trigger`, for the hermes host: scoring, JSON, text, and
    tests with the fake adapter.
 3. The `copilot-capture` CI job: fetch the pinned CLI by integrity and regenerate the captures.
-4. The renderer and its golden test against the captures, in the test job (no CLI needed): the
-   `render` cases byte for byte and the `refuse` cases by their exit `2`; and renderer-only
-   tests for the refusals no capture holds (a space inside a name, a control character, a file
-   that is not UTF-8, two skills with one name in one root, each YAML 1.1 spelling and tag).
-5. `--host copilot` in `eval trigger`: arm roots, the decision order across the arms, the system
-   text, the manifest and report fields, end-to-end tests against the local server; README.
-6. A CI recipe for `--host copilot`: the example workflow and its test. It needs no Hermes
-   checkout.
+4. The renderer and its golden test against the captures, in the test job (no CLI needed, the
+   CLI's texts replaced by stand-ins of the pinned lengths): the `render` cases byte for byte and
+   the `refuse` cases by their exit `2`; and renderer-only tests for the refusals no capture
+   holds (a space inside a name, a control character, a file that is not UTF-8, two skills with
+   one name in one root, each YAML 1.1 spelling and tag). The CI job then also checks the
+   `render` cases' `section_digest` with the real texts.
+5. The run-time capture of the CLI's texts: the pins and the probe trees move into the package
+   (`tests/copilot_cases.py` imports them), the one-skill probe case, the executable check, the
+   capture, the checks against `CLI_TEXT`, the cache, each exit `2` tested with a stub
+   executable and stub requests; the real CLI runs in the `copilot-capture` job.
+6. `--host copilot` in `eval trigger`: `--copilot`, arm roots, the decision order across the
+   arms, the system text, the manifest and report fields, end-to-end tests against the local
+   server; README.
+7. A CI recipe for `--host copilot`: the example workflow and its test. It fetches the pinned
+   CLI by integrity and passes it as `--copilot`; it needs no Hermes checkout.
 
 ## Later
 
-- **Tool-call routing**: offer the captured `skill` tool, read the reply's tool calls as the
-  answer, run nothing. It changes the call layer's rule that no request sends tools, on three
+- **Tool-call routing**: offer the `skill` tool captured at run time, read the reply's tool calls as
+  the answer, run nothing. It changes the call layer's rule that no request sends tools, on three
   wires, and needs its own design.
 - **A signed-in capture**, to learn whether retrieval or the state note changes the list.
 - **Sessions in a subfolder**, personal skills, and the body-derived description.

@@ -220,7 +220,10 @@ With GitHub Advanced Security for Azure DevOps on the repository,
 [`AdvancedSecurity-Publish@1`](https://learn.microsoft.com/en-us/azure/devops/pipelines/tasks/reference/advanced-security-publish-v1)
 publishes SARIF, so findings show as code scanning alerts on their file and line. Add two steps
 after the template; `succeededOrFailed()` runs them when the lint step fails too, and
-`--fail-on never` keeps the SARIF step from failing on findings:
+`--fail-on never` keeps the SARIF step from failing on findings. The SARIF is written to a
+temporary file and moved into the published folder only when skillchecker exits 0, and the
+publish step runs only then: a run that stops early (a config error) leaves no empty SARIF, so
+its own error stays the one the build shows:
 
 ```yaml
   - bash: |
@@ -229,12 +232,14 @@ after the template; `succeededOrFailed()` runs them when the lint step fails too
       python -I -m venv "$venv"
       "$venv/bin/python" -I -m pip install --quiet "skillchecker==0.7.0"
       mkdir -p "$AGENT_TEMPDIRECTORY/sarif"
-      "$venv/bin/python" -I -m skillchecker lint --format sarif --fail-on never -- . \
-        > "$AGENT_TEMPDIRECTORY/sarif/skillchecker.sarif"
+      sarif=$(mktemp "$AGENT_TEMPDIRECTORY/skillchecker.sarif.XXXXXX")
+      "$venv/bin/python" -I -m skillchecker lint --format sarif --fail-on never -- . > "$sarif"
+      mv "$sarif" "$AGENT_TEMPDIRECTORY/sarif/skillchecker.sarif"
+      echo "##vso[task.setvariable variable=SKILLCHECKER_SARIF_READY]true"
     displayName: Write skillchecker SARIF
     condition: succeededOrFailed()
   - task: AdvancedSecurity-Publish@1
-    condition: succeededOrFailed()
+    condition: and(succeededOrFailed(), eq(variables['SKILLCHECKER_SARIF_READY'], 'true'))
     inputs:
       SarifsInputDirectory: $(Agent.TempDirectory)/sarif
       Category: skillchecker
