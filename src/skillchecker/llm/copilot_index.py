@@ -29,6 +29,7 @@ from pathlib import Path
 import yaml
 
 from ..frontmatter import _built_key, _load, _PyYAMLLoader
+from .hermes_index import HermesIndexError, _check_flow_colons
 
 CLI_VERSION = "1.0.123"
 # The project roots, below the arm, in the order in which a name is taken.
@@ -65,6 +66,8 @@ class Refusal(Enum):
     YAML11_BOOLEAN = "a YAML 1.1 boolean"
     YAML11_TYPE = "a plain scalar that YAML 1.1 and YAML 1.2 type differently"
     EXPLICIT_TAG = "an explicit tag other than !!str"
+    # `{tags:[release]}`: PyYAML reads a key and a list, libyaml and ruamel do not.
+    FLOW_COLON = "a ':' that a flow indicator follows, which YAML parsers read differently"
     # PyYAML reads 1 and true, or yes and true, as one key; YAML 1.2 tells them apart.
     KEYS_COMPARED_DIFFERENTLY = "keys that only one of PyYAML and YAML 1.2 reads as repeated"
     CONTROL_IN_NAME = "a control character in the name"  # trimming may differ
@@ -219,7 +222,7 @@ def _skill_files(real_arm: str, root: str) -> Iterator[str]:
         top = os.path.join(top, part)
         _check_entry(real_arm, top)
         real = os.path.realpath(top)
-        if real in chain:
+        if _above(real, chain):
             raise CopilotIndexError(_rel(real_arm, top), Refusal.LINK_CYCLE)
         chain.add(real)
     if not os.path.isdir(top):
@@ -239,14 +242,18 @@ def _skill_files(real_arm: str, root: str) -> Iterator[str]:
             continue
         for name in names:
             path = os.path.join(current, name)
-            if name.startswith(".") and os.path.isdir(path):
-                continue  # a folder whose name starts with '.' is not walked
             _check_entry(real_arm, path)
-            if os.path.isdir(path):
+            if os.path.isdir(path) and not name.startswith("."):
                 real = os.path.realpath(path)
-                if real in on_path:
+                if _above(real, on_path):
                     raise CopilotIndexError(_rel(real_arm, path), Refusal.LINK_CYCLE)
                 pending.append((path, on_path | {real}))
+
+
+def _above(real: str, on_path: Iterable[str]) -> bool:
+    """Whether the folder `real` holds, or is, a folder on the path walked down to it: walking
+    it would come back."""
+    return any(_inside(folder, real) for folder in on_path)
 
 
 def _check_entry(real_arm: str, path: str) -> None:
@@ -288,7 +295,7 @@ def _read_skill(real_arm: str, root: str, path: str) -> Loaded | NotLoaded:
     if block is None:
         return NotLoaded(path, root, LoadError.NO_FRONTMATTER)
     try:
-        fields, twice = _parse(block)
+        fields, twice, names = _parse(block)
     except _Refused as exc:
         raise CopilotIndexError(path, exc.reason, exc.detail) from None
     if not isinstance(fields, dict):
@@ -298,10 +305,11 @@ def _read_skill(real_arm: str, root: str, path: str) -> Loaded | NotLoaded:
     # A root skill without a name is named after the root's folder, `skills`.
     folder = path.split("/")[-2]
     raw = fields.get("name", folder)
-    if isinstance(raw, str):
-        if any(unicodedata.category(c) == "Cc" and c not in "\t\n\r" for c in raw):
+    # Every name given, not only the one PyYAML keeps when the key is repeated.
+    for given in names if "name" in fields else [folder]:
+        if any(unicodedata.category(c) == "Cc" and c not in "\t\n\r" for c in given):
             raise CopilotIndexError(path, Refusal.CONTROL_IN_NAME)
-        if " " in raw.strip():
+        if " " in given.strip():
             raise CopilotIndexError(path, Refusal.SPACE_IN_NAME)
     error = _load_error(fields, raw, twice)
     if error is not None:
@@ -350,27 +358,36 @@ def _yaml_text(text: str) -> str | None:
     return None
 
 
-def _parse(block: str) -> tuple[object, bool]:
-    """(the value PyYAML builds, whether a key is given twice). Raises _Refused on YAML the
-    CLI may read otherwise."""
+# What PyYAML raises on input it cannot read or build, besides YAMLError: ValueError for an
+# escape past U+10FFFF and for frontmatter.Unwalkable, TypeError for `!!timestamp {...}`.
+_PYYAML_FAILURES = (yaml.YAMLError, ArithmeticError, AttributeError, LookupError, TypeError, ValueError)
+
+
+def _parse(block: str) -> tuple[object, bool, list[str]]:
+    """(the value PyYAML builds, whether a key is given twice, each string given as `name`).
+    Raises _Refused on YAML the CLI may read otherwise."""
     if any(line_break in block for line_break in _UNICODE_LINE_BREAKS):
         raise _Refused(Refusal.UNICODE_LINE_BREAK, "")
     try:
+        _check_flow_colons(block)
         loader = _Composer(block)
         try:
             node = loader.get_single_node()
         finally:
             loader.dispose()
-    # ValueError: an escape PyYAML cannot build, such as \U00110000
-    except (yaml.YAMLError, ValueError) as exc:
+    except HermesIndexError:
+        raise _Refused(Refusal.FLOW_COLON, "") from None
+    except _PYYAML_FAILURES as exc:
         raise _Refused(Refusal.UNREADABLE_YAML, _problem(exc)) from None
     _check_nodes(node, loader.explicit_tags)
     try:
         repeated = _repeats(node, loader)
         value, _, _ = _load(block, "pyyaml")
-    except (yaml.YAMLError, ValueError) as exc:  # ValueError: frontmatter.Unwalkable
+    except _PYYAML_FAILURES as exc:
         raise _Refused(Refusal.UNREADABLE_YAML, _problem(exc)) from None
-    return value, repeated
+    names = [v.value for k, v in (node.value if isinstance(node, yaml.MappingNode) else [])
+             if k.tag == _STR and k.value == "name" and isinstance(v, yaml.ScalarNode) and v.tag == _STR]
+    return value, repeated, names
 
 
 def _problem(exc: Exception) -> str:
@@ -403,8 +420,9 @@ def _check_nodes(node: yaml.Node | None, explicit: Mapping[int, str]) -> None:
     for n in _nodes(node):
         if isinstance(n, yaml.ScalarNode) and _SURROGATE.search(n.value):
             raise _Refused(Refusal.SURROGATE, _line(n))
-        if isinstance(n, yaml.MappingNode) and any(k.tag == _MERGE for k, _ in n.value):
-            raise _Refused(Refusal.MERGE_KEY, _line(n))
+        merges = [k for k, _ in n.value if k.tag == _MERGE] if isinstance(n, yaml.MappingNode) else []
+        if merges:
+            raise _Refused(Refusal.MERGE_KEY, _line(merges[0]))
     if not isinstance(node, yaml.MappingNode):
         return
     for key, value in node.value:
@@ -434,18 +452,22 @@ def _repeats(node: yaml.Node | None, loader: "_Composer") -> bool:
         if isinstance(n, yaml.MappingNode):
             # PyYAML builds every key or fails: a key that is not a scalar is unhashable.
             pyyaml = _groups(_built_key(loader, k) for k, _ in n.value)
-            if pyyaml != _groups(_yaml12_key(k, loader.explicit_tags) for k, _ in n.value):
-                raise _Refused(Refusal.KEYS_COMPARED_DIFFERENTLY, _line(n))
+            yaml12 = _groups(_yaml12_key(k, loader.explicit_tags) for k, _ in n.value)
+            if pyyaml != yaml12:
+                first = min(i for i in range(len(n.value)) if pyyaml[i] != yaml12[i])
+                raise _Refused(Refusal.KEYS_COMPARED_DIFFERENTLY, _line(n.value[first][0]))
             repeated |= any(len(group) > 1 for group in pyyaml)
     return repeated
 
 
-def _groups(keys: Iterable[object]) -> set[frozenset[int]]:
-    """The positions of the keys, grouped by equal key."""
+def _groups(keys: Iterable[object]) -> list[frozenset[int]]:
+    """For each key, by position, the positions of the keys equal to it."""
     by_key: dict[object, list[int]] = {}
+    positions = []
     for i, key in enumerate(keys):
-        by_key.setdefault(key, []).append(i)
-    return {frozenset(group) for group in by_key.values()}
+        positions.append(by_key.setdefault(key, []))
+        positions[-1].append(i)
+    return [frozenset(group) for group in positions]
 
 
 def _yaml12_key(node: yaml.Node, explicit: Mapping[int, str]) -> tuple[str, object]:
@@ -455,8 +477,8 @@ def _yaml12_key(node: yaml.Node, explicit: Mapping[int, str]) -> tuple[str, obje
         return _STR, text  # quoted, or the non-specific tag: a string
     if tag is None:
         tag = _core_tag(text)
-    elif tag != _core_tag(text):
-        return tag, text  # such as !!str 1, or !!float 1, which YAML 1.2 and PyYAML may read apart
+    elif tag not in _CORE or not _CORE[tag].fullmatch(text):
+        return tag, text  # a tag, or a spelling, the core schema does not build: compared as written
     if tag == _TAG + "int":
         base = 8 if text.startswith("0o") else 16 if text.startswith("0x") else 10
         return tag, int(text[2:] if base != 10 else text, base)
@@ -486,14 +508,14 @@ def _nodes(node: yaml.Node | None) -> Iterator[yaml.Node]:
 
 _PYYAML = yaml.resolver.Resolver()
 # The YAML 1.2 core schema's tag resolution (YAML 1.2.2, section 10.3.2), in its order.
-_CORE = [(_TAG + tag, re.compile(pattern)) for tag, pattern in (
+_CORE = {_TAG + tag: re.compile(pattern) for tag, pattern in (
     ("null", r"null|Null|NULL|~|"),
     ("bool", r"true|True|TRUE|false|False|FALSE"),
     ("int", r"[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+"),
     ("float", r"[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?"
               r"|[-+]?(?:\.inf|\.Inf|\.INF)|\.nan|\.NaN|\.NAN"),
-)]
+)}
 
 
 def _core_tag(value: str) -> str:
-    return next((tag for tag, pattern in _CORE if pattern.fullmatch(value)), _STR)
+    return next((tag for tag, pattern in _CORE.items() if pattern.fullmatch(value)), _STR)

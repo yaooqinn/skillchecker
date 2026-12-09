@@ -323,11 +323,12 @@ def test_keys_only_one_of_pyyaml_and_yaml12_reads_as_repeated_are_refused(keys, 
 
 
 @pytest.mark.parametrize("keys", ["foo: 1\n\"foo\": 2\n", "metadata: {7: a, 7: b}\n",
-                                  "metadata: {1: a, 0x1: b}\n", "metadata: {!!int 1: a, 1: b}\n"])
+                                  "metadata: {1: a, 0x1: b}\n", "metadata: {!!int 1: a, 1: b}\n",
+                                  "metadata: {!!float 1: a, 1.0: b}\n"])
 def test_a_key_both_read_as_repeated_fails_to_load(keys, tmp_path):
     files = {f"{GH}/a/SKILL.md": skill("a", "d.", keys)}
     [skill_] = copilot_index.read_arm(arm(tmp_path, files)).skills
-    assert isinstance(skill_, NotLoaded) and skill_.error is copilot_index.LoadError.KEY_TWICE
+    assert isinstance(skill_, NotLoaded) and skill_.error is LoadError.KEY_TWICE
 
 
 def test_the_renderer_follows_the_cli_version_of_the_captures():
@@ -482,6 +483,7 @@ def test_a_deep_grouping_tree_is_walked(tmp_path):
     assert listed == ["deep", *BUILTINS]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows removes `absent\\..` from a path before it looks")
 def test_a_missing_arm_is_not_read_through_its_dotdot(tmp_path):
     root = arm(tmp_path, {f"{GH}/a/SKILL.md": skill("a", "d.")})
     with pytest.raises(CopilotIndexError) as stop:
@@ -494,3 +496,74 @@ def test_a_refusal_names_the_line_of_the_file(tmp_path):
     with pytest.raises(CopilotIndexError) as stop:
         copilot_index.render(arm(tmp_path, files), STAND_INS)
     assert str(stop.value).endswith("(line 3 of the file)")
+
+
+# Why each skill the CLI logged a load error for fails to load, as the renderer classifies it.
+LOAD_ERRORS = {
+    "project-roots": {
+        "_bad-folder": LoadError.BAD_NAME, "astral1024": LoadError.DESCRIPTION_TOO_LONG,
+        "blank-first": LoadError.NO_FRONTMATTER, "blank-name": LoadError.BAD_NAME,
+        "d1025": LoadError.DESCRIPTION_TOO_LONG, "dash": LoadError.BAD_NAME,
+        "desc-null": LoadError.DESCRIPTION_NOT_STRING, "desc-number": LoadError.DESCRIPTION_NOT_STRING,
+        "dmi-string": LoadError.FLAG_NOT_BOOLEAN, "dup-key": LoadError.KEY_TWICE,
+        "four-dashes": LoadError.NO_FRONTMATTER, "hint-list": LoadError.ARGUMENT_HINT,
+        "hint-number": LoadError.ARGUMENT_HINT, "long-name": LoadError.BAD_NAME,
+        "name-number": LoadError.NAME_NOT_STRING, "no-frontmatter": LoadError.NO_FRONTMATTER,
+        "tools-int": LoadError.ALLOWED_TOOLS, "tools-number": LoadError.ALLOWED_TOOLS,
+        "ui-string": LoadError.FLAG_NOT_BOOLEAN, "under": LoadError.BAD_NAME,
+        "unterminated": LoadError.NO_FRONTMATTER},
+    "shadow": {"broken": LoadError.DESCRIPTION_TOO_LONG, "github-pr-media": LoadError.DESCRIPTION_TOO_LONG,
+               "hidbad": LoadError.DESCRIPTION_TOO_LONG},
+}
+
+
+@pytest.mark.parametrize("case", sorted(LOAD_ERRORS))
+def test_each_captured_load_error_has_its_reason(case, tmp_path):
+    skills = copilot_index.read_arm(make(tmp_path, CASES[case].files)).skills
+    assert {s.path: s.error for s in skills if isinstance(s, NotLoaded)} == \
+        {f"{GH}/{folder}/SKILL.md": error for folder, error in LOAD_ERRORS[case].items()}
+
+
+def test_shadowed_copies_stay_in_the_arm(tmp_path):
+    skills = copilot_index.read_arm(make(tmp_path, CASES["shadow"].files)).skills
+    loaded = {(s.path, s.hidden) for s in skills if not isinstance(s, NotLoaded)}
+    assert loaded == {(f"{GH}/hid/SKILL.md", True), (f"{GH}/pr-stack/SKILL.md", True),
+                      (".agents/skills/hid/SKILL.md", False), (".agents/skills/broken/SKILL.md", False),
+                      (".agents/skills/hidbad/SKILL.md", False)}
+
+
+def test_a_failure_while_pyyaml_builds_a_value_is_refused(tmp_path):
+    files = {f"{GH}/a/SKILL.md": skill("a", "d.", "metadata: !!timestamp {=: x}\n")}
+    assert refused(arm(tmp_path, files)) == (f"{GH}/a/SKILL.md", Refusal.UNREADABLE_YAML)
+
+
+def test_a_root_linked_to_a_physical_ancestor_is_a_cycle(tmp_path):
+    files = {"data/holder/README.md": "x\n", "data/SKILL.md": skill("k", "d."),
+             ".github": Link("data/holder"), "data/holder/skills": Link("..")}
+    assert refused(arm(tmp_path, files)) == (GH, Refusal.LINK_CYCLE)
+
+
+def test_a_dot_folder_link_out_of_the_arm_is_refused(tmp_path):
+    (tmp_path / "elsewhere").mkdir()
+    files = {f"{GH}/.dot": Link("../../../elsewhere")}
+    assert refused(arm(tmp_path, files)) == (f"{GH}/.dot", Refusal.LINK_OUTSIDE)
+
+
+@pytest.mark.parametrize("names_", [("has space", "k"), ("k", "has space")])
+def test_every_name_given_is_checked_for_refusals(names_, tmp_path):
+    files = {f"{GH}/a/SKILL.md": f"---\nname: {names_[0]}\nname: {names_[1]}\ndescription: d.\n---\n"}
+    assert refused(arm(tmp_path, files)) == (f"{GH}/a/SKILL.md", Refusal.SPACE_IN_NAME)
+
+
+def test_a_colon_before_a_flow_indicator_is_refused(tmp_path):
+    # PyYAML reads `{tags:[release]}` as tags: [release]; libyaml and others do not.
+    files = {f"{GH}/a/SKILL.md": skill("a", "d.", "metadata: {tags:[release]}\n")}
+    assert refused(arm(tmp_path, files)) == (f"{GH}/a/SKILL.md", Refusal.FLOW_COLON)
+
+
+@pytest.mark.parametrize("extra,line", [("<<: {a: b}\n", 4), ("x: 1\n1: a\ntrue: b\n", 5)])
+def test_a_key_refusal_names_the_line_of_the_key(extra, line, tmp_path):
+    files = {f"{GH}/a/SKILL.md": skill("a", "d.", extra)}
+    with pytest.raises(CopilotIndexError) as stop:
+        copilot_index.render(arm(tmp_path, files), STAND_INS)
+    assert str(stop.value).endswith(f"(line {line} of the file)")
