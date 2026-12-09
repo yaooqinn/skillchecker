@@ -356,14 +356,19 @@ instructions let the model name an unlisted skill the user asks for.
   the pinned package and fails unless it lists the pinned tarball and `sha512` integrity,
   downloads the tarball and checks its integrity, and writes its `package/copilot`, nothing else,
   after checking its SHA-256. `tests/copilot_golden.py --copilot PATH --out DIR --check-render`
-  then regenerates every case into an empty directory and renders each `render` case with the
-  texts the CLI wrote, in memory, failing unless the result's digest is the `section_digest` the
-  CLI just sent; the job fails unless that directory and `tests/fixtures/copilot-index/` hold the
-  same files, names included. The log shows digests, a failed run shows the CLI's output by
-  digest, and the job uploads nothing. The script needs `unshare -rn`, which Ubuntu 24.04's
-  AppArmor setting `kernel.apparmor_restrict_unprivileged_userns` may block; the job sets it to
-  `0` with `sudo` when `unshare -rn true` fails. The job runs on pull requests, on `main` and
-  nightly, like the `hermes-scan` job that also fetches a pinned dependency.
+  then regenerates every case into an empty directory, with its temporary files under the
+  runner's temporary directory, and renders each `render` case with the texts the CLI wrote, in
+  memory, failing unless the result's digest is the `section_digest` the CLI just sent; the job
+  fails unless that directory and `tests/fixtures/copilot-index/` hold the same files, names
+  included (`diff -qr`, which names files and prints no content). The log shows digests, a
+  failed run shows the output of the CLI and of the stand-in provider by digest, and the job
+  uploads nothing. The script needs `unshare -rn`, which the hosted
+  `ubuntu-latest` runner blocks (image `ubuntu-26.04`, 2026-12-09: `write failed
+  /proc/self/uid_map: Operation not permitted`) through the AppArmor setting
+  `kernel.apparmor_restrict_unprivileged_userns`; the job sets it to `0` with `sudo` when
+  `unshare -rn true` fails, and the namespace then holds only `lo`. The job runs on pull
+  requests, on `main` and nightly, like the `hermes-scan` job that also fetches a pinned
+  dependency.
 - **A new CLI version** is a pull request that changes the four pinned values and `CLI_TEXT` in
   `tests/copilot_cases.py` (the script prints the new digest of each text that changed, never the
   text), regenerates the captures and shows the diff. The renderer, the built-in names, the

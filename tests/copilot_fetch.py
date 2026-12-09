@@ -30,11 +30,16 @@ CHUNK = 1 << 20
 
 def fetch(dest: Path, registry: str = REGISTRY) -> None:
     with urllib.request.urlopen(registry, timeout=60) as reply:
-        dist = json.load(reply).get("dist") or {}
-    listed = (dist.get("tarball"), dist.get("integrity"))
-    if listed != (CLI_TARBALL, CLI_INTEGRITY):
-        sys.exit(f"the registry lists {listed} for {CLI_PACKAGE}@{CLI_VERSION}, not the pinned "
-                 f"{(CLI_TARBALL, CLI_INTEGRITY)}")
+        record = json.load(reply)
+    dist = record.get("dist") or {}
+    listed = (record.get("name"), record.get("version"), dist.get("tarball"),
+              dist.get("integrity"))
+    pinned = (CLI_PACKAGE, CLI_VERSION, CLI_TARBALL, CLI_INTEGRITY)
+    if listed != pinned:
+        fields = [f for f, a, b in zip(("name", "version", "tarball", "integrity"), listed, pinned)
+                  if a != b]
+        sys.exit(f"the registry lists another {', '.join(fields)} for {CLI_PACKAGE}@{CLI_VERSION} "
+                 f"than the pins")
     # Next to DEST, so the executable is renamed into place, not copied.
     with tempfile.TemporaryDirectory(prefix=".copilot-fetch-", dir=dest.parent) as tmp:
         tgz, out = Path(tmp) / "cli.tgz", Path(tmp) / "copilot"

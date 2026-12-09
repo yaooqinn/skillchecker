@@ -250,7 +250,7 @@ def build(base: Path, files: dict) -> None:
 INSIDE = """
 set -eu
 ip link set lo up
-"$PYTHON" "$SCRIPT" --serve "$REQUESTS" & stub=$!
+"$PYTHON" "$SCRIPT" --serve "$REQUESTS" 2> "$LOGS/stand-in" & stub=$!
 for _ in $(seq 100); do (echo > /dev/tcp/127.0.0.1/{port}) 2>/dev/null && break; sleep 0.1; done
 cd "$START"
 status=0
@@ -270,31 +270,38 @@ def capture(name: str, case, copilot: Path, cache: Path) -> tuple[dict, dict]:
         logs, requests = Path(tmp) / "logs", Path(tmp) / "requests"
         logs.mkdir()
         (base / "tmp").mkdir()
-        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "TERM": "dumb",
-               "HOME": str(base / "home"), "XDG_CACHE_HOME": str(cache),
-               "XDG_CONFIG_HOME": str(base / "config"), "XDG_STATE_HOME": str(base / "state"),
-               "TMPDIR": str(base / "tmp"), "COPILOT_OFFLINE": "true",
-               "COPILOT_AUTO_UPDATE": "false",
-               "COPILOT_PROVIDER_BASE_URL": f"http://127.0.0.1:{PORT}/v1",
-               "COPILOT_MODEL": "capture-model", "COPILOT_PROVIDER_MAX_PROMPT_TOKENS": "200000",
-               "COPILOT_PROVIDER_MAX_OUTPUT_TOKENS": "4096",
-               "PYTHON": sys.executable, "SCRIPT": str(Path(__file__).resolve()),
-               "REQUESTS": str(requests), "LOGS": str(logs), "START": str(base / case.cwd),
-               "COPILOT": str(copilot), **case.env}
-        run = subprocess.run(["unshare", "-rn", "bash", "-c", INSIDE], env=env,
+        isolation = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "TERM": "dumb",
+                     "HOME": str(base / "home"), "XDG_CACHE_HOME": str(cache),
+                     "XDG_CONFIG_HOME": str(base / "config"),
+                     "XDG_STATE_HOME": str(base / "state"), "TMPDIR": str(base / "tmp"),
+                     "COPILOT_OFFLINE": "true", "COPILOT_AUTO_UPDATE": "false",
+                     "COPILOT_PROVIDER_BASE_URL": f"http://127.0.0.1:{PORT}/v1",
+                     "COPILOT_MODEL": "capture-model",
+                     "COPILOT_PROVIDER_MAX_PROMPT_TOKENS": "200000",
+                     "COPILOT_PROVIDER_MAX_OUTPUT_TOKENS": "4096",
+                     "PYTHON": sys.executable, "SCRIPT": str(Path(__file__).resolve()),
+                     "REQUESTS": str(requests), "LOGS": str(logs),
+                     "START": str(base / case.cwd), "COPILOT": str(copilot)}
+        # A case may add settings, never replace one of these: the executable, the offline
+        # provider and the session's directories stay the ones checked here.
+        if set(case.env) & set(isolation):
+            sys.exit(f"{name}: the case sets {sorted(set(case.env) & set(isolation))}, which "
+                     "the capture sets itself")
+        run = subprocess.run(["unshare", "-rn", "bash", "-c", INSIDE],
+                             env={**isolation, **case.env},
                              stderr=subprocess.PIPE, text=True, errors="replace")
         if run.returncode != 0:
-            # The CLI's own output is text the CLI wrote, so it is shown by digest only; the
-            # rest of the run's error output (unshare, ip, the stand-in) is shown.
-            cli = {stream: digest((logs / stream).read_text(encoding="utf-8", errors="replace"))
-                   for stream in ("stdout", "stderr") if (logs / stream).exists()}
-            sys.exit(f"{name}: the capture exited {run.returncode}; the CLI's output: {cli}\n"
-                     f"{run.stderr[-2000:]}")
+            # The CLI's output, and the stand-in's, which may quote a request, can hold text
+            # the CLI wrote: they are shown by digest only. The rest (unshare, ip) is shown.
+            held = {stream: digest((logs / stream).read_text(encoding="utf-8", errors="replace"))
+                    for stream in ("stdout", "stderr", "stand-in") if (logs / stream).exists()}
+            sys.exit(f"{name}: the capture exited {run.returncode}; its output by digest: "
+                     f"{held}\n{run.stderr[-2000:]}")
         recorded = [json.loads(p.read_text()) for p in sorted(requests.glob("*.json"))]
         if ([(r["method"], r["path"]) for r in recorded] != [("POST", "/v1/chat/completions")]
                 or recorded[0]["body"] is None):
             sys.exit(f"{name}: expected one whole model request, got "
-                     f"{[(r['method'], r['path']) for r in recorded]}")
+                     f"{[(r['method'], r['path'].partition('?')[0]) for r in recorded]}")
         body = json.loads(recorded[0]["body"])
         where = [(i, m["role"]) for i, m in enumerate(body["messages"])
                  if isinstance(m["content"], str) and SECTION.search(m["content"])]
@@ -339,7 +346,7 @@ def capture(name: str, case, copilot: Path, cache: Path) -> tuple[dict, dict]:
         return doc, texts
 
 
-def check_render(docs: dict, texts: dict, cases: dict = CASES) -> None:
+def check_render(docs: dict, texts: dict, cases: dict) -> None:
     """Render each `render` case of `docs` with `texts`, the texts the CLI wrote into the
     captured sections, and stop unless the result is the section the CLI sent: its
     `section_digest`. The texts stay in memory; a message shows digests and ids only."""
@@ -395,7 +402,7 @@ def main() -> None:
     finally:
         shutil.rmtree(cache, ignore_errors=True)
     if args.check_render:
-        check_render(docs, texts)
+        check_render(docs, texts, CASES)
 
 
 if __name__ == "__main__":

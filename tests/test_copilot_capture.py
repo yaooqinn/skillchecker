@@ -25,14 +25,17 @@ from copilot_cases import CLI_PACKAGE, CLI_TARBALL, CLI_VERSION, Case, skill
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
+REQUIRE_USERNS = "SKILLCHECKER_REQUIRE_USERNS"
 
 
 # --- The job ---
 
 def test_ci_regenerates_the_captures_with_the_fetched_cli_and_compares_them():
-    """The job runs on pull requests too, fetches the CLI with the script below, regenerates
-    every case into an empty directory with the render check, and compares the two trees. It
-    keeps nothing: no artifact, no cache."""
+    """The job runs on pull requests too, fetches the CLI with the script below, makes sure the
+    namespace can be made, runs these tests with none skipped for want of it, regenerates every
+    case into an empty directory with the render check, temporary files under the runner's
+    temporary directory, and compares the two trees by name. It keeps nothing: no artifact, no
+    cache. No step may be skipped or let fail."""
     workflow = yaml.safe_load(WORKFLOW.read_text("utf-8"))
     events = workflow[True]  # YAML 1.1 reads the key `on` as true
     assert "pull_request" in events and events["push"] == {"branches": ["main"]}
@@ -42,17 +45,21 @@ def test_ci_regenerates_the_captures_with_the_fetched_cli_and_compares_them():
             if s.get("uses", "").startswith("actions/setup-python")] == ["3.13"]
     assert not [s for s in job["steps"] if "upload-artifact" in s.get("uses", "")
                 or "cache" in s.get("uses", "")]
-    texts = [s["run"] for s in job["steps"] if "run" in s]
-    runs = [shlex.split(t) for t in texts]
+    assert not [s for s in job["steps"] if "if" in s or "continue-on-error" in s]
+    steps = [s for s in job["steps"] if "run" in s]
+    runs = [shlex.split(s["run"]) for s in steps]
     fetch = ["python", "tests/copilot_fetch.py", "$RUNNER_TEMP/copilot"]
+    tests = ["python", "-m", "pytest", "-q", "-rs", "tests/test_copilot_capture.py"]
     golden = ["python", "tests/copilot_golden.py", "--copilot", "$RUNNER_TEMP/copilot",
               "--out", "$RUNNER_TEMP/captures", "--check-render"]  # every case: no --only
-    compare = ["diff", "-r", "tests/fixtures/copilot-index", "$RUNNER_TEMP/captures"]
-    assert fetch in runs and golden in runs and compare in runs
-    assert runs.index(fetch) < runs.index(golden) < runs.index(compare)
-    # The namespace is checked before the capture, so a runner that blocks it fails there.
-    [userns] = [i for i, t in enumerate(texts) if "unshare -rn" in t]
-    assert userns < runs.index(golden)
+    compare = ["diff", "-qr", "tests/fixtures/copilot-index", "$RUNNER_TEMP/captures"]
+    [userns] = [i for i, s in enumerate(steps) if "unshare -rn true" in s["run"]]
+    assert "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0" in steps[userns]["run"]
+    assert fetch in runs and tests in runs and golden in runs and compare in runs
+    assert runs.index(fetch) < userns < runs.index(tests) < runs.index(golden) \
+        < runs.index(compare)
+    assert steps[runs.index(tests)]["env"] == {REQUIRE_USERNS: "1"}
+    assert steps[runs.index(golden)]["env"] == {"TMPDIR": "${{ runner.temp }}"}
 
 
 # --- Fetching the CLI by integrity ---
@@ -94,10 +101,13 @@ def registry(tmp_path, monkeypatch):
     monkeypatch.setattr(copilot_fetch, "CLI_SHA256", hashlib.sha256(EXECUTABLE).hexdigest())
     record = served / "record.json"
 
-    def serve(tar: bytes = data, listed: str | None = None, url: str | None = None) -> str:
+    def serve(tar: bytes = data, listed: str | None = None, url: str | None = None,
+              **identity) -> str:
         tgz.write_bytes(tar)
-        record.write_text(json.dumps({"name": CLI_PACKAGE, "version": CLI_VERSION, "dist": {
-            "tarball": url or tgz.as_uri(), "integrity": listed or integrity(data)}}), "utf-8")
+        record.write_text(json.dumps({
+            "name": CLI_PACKAGE, "version": CLI_VERSION, **identity,
+            "dist": {"tarball": url or tgz.as_uri(), "integrity": listed or integrity(data)}}),
+            "utf-8")
         return record.as_uri()
     return serve
 
@@ -107,10 +117,18 @@ def test_the_registry_record_and_the_pins_name_the_one_tarball():
     assert CLI_TARBALL.startswith("https://registry.npmjs.org/")
 
 
-def test_the_fetch_writes_the_pinned_executable_and_nothing_else(registry, tmp_path):
+def test_the_fetch_writes_the_pinned_executable_and_nothing_else(registry, tmp_path,
+                                                                 monkeypatch):
+    read = []
+    extractfile = tarfile.TarFile.extractfile
+    monkeypatch.setattr(tarfile.TarFile, "extractfile",
+                        lambda tar, member: read.append(member.name) or extractfile(tar, member))
+    for name in ("extract", "extractall"):
+        monkeypatch.setattr(tarfile.TarFile, name, None)  # nothing is unpacked to disk
     dest = tmp_path / "out" / "copilot"
     dest.parent.mkdir()
     copilot_fetch.fetch(dest, registry())
+    assert read == ["package/copilot"]
     assert dest.read_bytes() == EXECUTABLE
     assert sorted(p.name for p in dest.parent.iterdir()) == ["copilot"]
     if os.name == "posix":
@@ -120,6 +138,8 @@ def test_the_fetch_writes_the_pinned_executable_and_nothing_else(registry, tmp_p
 @pytest.mark.parametrize("change,message", [
     (lambda serve: serve(listed=integrity(b"another tarball")), "the registry lists"),
     (lambda serve: serve(url="https://registry.npmjs.org/other.tgz"), "the registry lists"),
+    (lambda serve: serve(name="@github/other"), "another name"),
+    (lambda serve: serve(version="0.0.1"), "another version"),
     (lambda serve: serve(tar=tarball(b"another executable")), "the tarball's integrity"),
 ])
 def test_the_fetch_stops_on_a_record_or_a_tarball_other_than_the_pins(registry, tmp_path,
@@ -189,6 +209,31 @@ def test_the_render_check_stops_when_no_capture_gave_a_text_it_needs():
     assert "builtin/github-pr-media/description" in str(stop.value)
 
 
+def test_main_checks_every_render_case_it_captured(tmp_path, monkeypatch, capsys):
+    """With --check-render, the script stops when any one `render` case's section is not the
+    one sent, after writing the captures; without it, it does not check."""
+    cases = {"a": CASE["c"], "b": CASE["c"], "out": Case(CASE["c"].files, renderer="outside")}
+    other = {**TEXTS, "builtin/pr-stack/description": "\ue000 another text"}
+    sections = {"a": sent(TEXTS), "b": sent(other), "out": sent(other)}
+    cli = tmp_path / "copilot"
+    cli.write_bytes(b"stand-in")
+    monkeypatch.setattr(copilot_golden, "CLI_SHA256", hashlib.sha256(b"stand-in").hexdigest())
+    monkeypatch.setattr(copilot_golden, "CASES", cases)
+    monkeypatch.setattr(copilot_golden, "capture", lambda name, case, copilot, cache: (
+        {"section": None, "load_errors": [],
+         "section_digest": copilot_golden.digest(sections[name])}, TEXTS))
+    out = tmp_path / "captures"
+    argv = ["copilot_golden.py", "--copilot", str(cli), "--out", str(out)]
+    monkeypatch.setattr(sys, "argv", argv)
+    copilot_golden.main()
+    assert sorted(p.name for p in out.iterdir()) == ["a.json", "b.json", "out.json"]
+    monkeypatch.setattr(sys, "argv", [*argv, "--check-render"])
+    with pytest.raises(SystemExit) as stop:
+        copilot_golden.main()
+    assert str(stop.value).startswith("b: the rendered section is ")
+    assert "a: the rendered section is the one sent" in capsys.readouterr().out
+
+
 def test_the_render_check_skips_cases_the_renderer_does_not_render():
     cases = {"c": Case(CASE["c"].files, renderer="outside")}
     copilot_golden.check_render({"c": {"section_digest": None}}, TEXTS, cases)
@@ -202,7 +247,20 @@ def userns() -> bool:
     return subprocess.run(["unshare", "-rn", "true"], capture_output=True).returncode == 0
 
 
-@pytest.mark.skipif(not userns(), reason="needs `unshare -rn` and `ip` (Linux)")
+# CI's copilot-capture job makes the namespace possible and tells these tests so: there a
+# blocked namespace fails them.
+needs_userns = pytest.mark.skipif(not userns() and os.environ.get(REQUIRE_USERNS) != "1",
+                                  reason="needs `unshare -rn` and `ip` (Linux)")
+
+
+def test_a_case_cannot_replace_a_setting_of_the_capture(tmp_path):
+    case = Case(CASE["c"].files, env={"COPILOT": "/bin/sh", "SKILL_CHAR_BUDGET": "1"})
+    with pytest.raises(SystemExit) as stop:
+        copilot_golden.capture("c", case, tmp_path / "copilot", tmp_path / "cache")
+    assert "['COPILOT']" in str(stop.value)
+
+
+@needs_userns
 def test_a_failed_capture_reports_the_cli_output_by_digest_only(tmp_path):
     stub = tmp_path / "copilot"
     stub.write_text("#!/bin/sh\necho 'text the CLI wrote' >&2\nexit 3\n", encoding="utf-8")
@@ -212,3 +270,4 @@ def test_a_failed_capture_reports_the_cli_output_by_digest_only(tmp_path):
     message = str(stop.value)
     assert "exited 3" in message and "text the CLI wrote" not in message
     assert copilot_golden.digest("text the CLI wrote\n")["sha256"] in message
+    assert "'stand-in'" in message  # the stand-in's output, which may quote a request, too
