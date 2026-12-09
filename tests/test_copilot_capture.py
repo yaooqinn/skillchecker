@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -31,16 +32,14 @@ REQUIRE_USERNS = "SKILLCHECKER_REQUIRE_USERNS"
 # --- The job ---
 
 def test_ci_regenerates_the_captures_with_the_fetched_cli_and_compares_them():
-    """The job runs on pull requests too, fetches the CLI with the script below, makes sure the
-    namespace can be made, runs these tests with none skipped for want of it, regenerates every
-    case into an empty directory with the render check, temporary files under the runner's
-    temporary directory, and compares the two trees by name. It keeps nothing: no artifact, no
-    cache. No step may be skipped or let fail."""
+    """The real CLI's texts stay in the runner's temporary directory and out of the log, and a
+    failure of any step fails the job, which runs before a pull request merges."""
     workflow = yaml.safe_load(WORKFLOW.read_text("utf-8"))
     events = workflow[True]  # YAML 1.1 reads the key `on` as true
     assert "pull_request" in events and events["push"] == {"branches": ["main"]}
     job = workflow["jobs"]["copilot-capture"]
     assert job["runs-on"] == "ubuntu-latest" and "if" not in job
+    assert "continue-on-error" not in job
     assert [s["with"]["python-version"] for s in job["steps"]
             if s.get("uses", "").startswith("actions/setup-python")] == ["3.13"]
     assert not [s for s in job["steps"] if "upload-artifact" in s.get("uses", "")
@@ -253,21 +252,37 @@ needs_userns = pytest.mark.skipif(not userns() and os.environ.get(REQUIRE_USERNS
                                   reason="needs `unshare -rn` and `ip` (Linux)")
 
 
-def test_a_case_cannot_replace_a_setting_of_the_capture(tmp_path):
-    case = Case(CASE["c"].files, env={"COPILOT": "/bin/sh", "SKILL_CHAR_BUDGET": "1"})
+@pytest.mark.parametrize("setting", ["COPILOT", "COPILOT_OFFLINE", "LD_PRELOAD"])
+def test_a_case_sets_only_the_settings_it_may(tmp_path, setting):
+    case = Case(CASE["c"].files, env={setting: "x", "SKILL_CHAR_BUDGET": "1"})
     with pytest.raises(SystemExit) as stop:
         copilot_golden.capture("c", case, tmp_path / "copilot", tmp_path / "cache")
-    assert "['COPILOT']" in str(stop.value)
+    assert f"the case sets ['{setting}']" in str(stop.value)
+    assert not (tmp_path / "cache").exists()  # stopped before any process
 
 
 @needs_userns
-def test_a_failed_capture_reports_the_cli_output_by_digest_only(tmp_path):
+def test_the_cli_runs_with_only_loopback_and_a_failure_shows_output_by_digest(tmp_path):
+    # The stub runs as the CLI: it exits 4 in this test's network namespace and 5 when it sees
+    # an interface other than loopback. It sends the stand-in a request whose bad header the
+    # stand-in's error output quotes, and writes to its own stderr, then exits 3.
+    outside = os.readlink("/proc/self/ns/net")
     stub = tmp_path / "copilot"
-    stub.write_text("#!/bin/sh\necho 'text the CLI wrote' >&2\nexit 3\n", encoding="utf-8")
+    stub.write_text(f"""#!/bin/bash
+[ "$(readlink /proc/self/ns/net)" = '{outside}' ] && exit 4
+[ "$(ip -o link show | wc -l)" = 1 ] && ip -o link show | grep -q ' lo:' || exit 5
+exec 3<>/dev/tcp/127.0.0.1/{copilot_golden.PORT}
+printf 'POST /v1/x HTTP/1.1\\r\\nContent-Length: header-sentinel\\r\\n\\r\\n' >&3
+cat <&3 > /dev/null
+echo 'text the CLI wrote' >&2
+exit 3
+""", encoding="utf-8")
     stub.chmod(0o755)
     with pytest.raises(SystemExit) as stop:
         copilot_golden.capture("c", CASE["c"], stub, tmp_path / "cache")
     message = str(stop.value)
-    assert "exited 3" in message and "text the CLI wrote" not in message
+    assert "exited 3" in message, message
+    assert "text the CLI wrote" not in message and "header-sentinel" not in message
     assert copilot_golden.digest("text the CLI wrote\n")["sha256"] in message
-    assert "'stand-in'" in message  # the stand-in's output, which may quote a request, too
+    # The stand-in's error output, which quotes the header, is there, by digest only.
+    assert re.search(r"'stand-in': \{'sha256': '[0-9a-f]{64}', 'utf16_len': [1-9]", message)

@@ -49,6 +49,8 @@ from copilot_cases import (CASES, CLI_PACKAGE, CLI_SHA256, CLI_TEXT, CLI_VERSION
 
 OUT = HERE / "fixtures" / "copilot-index"
 PORT = 18080
+# The settings a case may give the CLI (Case.env).
+CASE_SETTINGS = {"SKILL_CHAR_BUDGET"}
 SECTION = re.compile(r"<skill>\n<available_skills>.*?</available_skills>\n</skill>", re.S)
 LOAD_LOG = re.compile(r"\[rust:copilot_runtime::shared_api::skills\] "
                       r"(Skill load (?:error|warning)): (.*)$")
@@ -282,11 +284,11 @@ def capture(name: str, case, copilot: Path, cache: Path) -> tuple[dict, dict]:
                      "PYTHON": sys.executable, "SCRIPT": str(Path(__file__).resolve()),
                      "REQUESTS": str(requests), "LOGS": str(logs),
                      "START": str(base / case.cwd), "COPILOT": str(copilot)}
-        # A case may add settings, never replace one of these: the executable, the offline
-        # provider and the session's directories stay the ones checked here.
-        if set(case.env) & set(isolation):
-            sys.exit(f"{name}: the case sets {sorted(set(case.env) & set(isolation))}, which "
-                     "the capture sets itself")
+        # A case may give only the CLI settings it studies, so the executable, the offline
+        # provider, the session's directories and the process setup stay the ones checked here.
+        if set(case.env) - CASE_SETTINGS:
+            sys.exit(f"{name}: the case sets {sorted(set(case.env) - CASE_SETTINGS)}; a case may "
+                     f"set only {sorted(CASE_SETTINGS)}")
         run = subprocess.run(["unshare", "-rn", "bash", "-c", INSIDE],
                              env={**isolation, **case.env},
                              stderr=subprocess.PIPE, text=True, errors="replace")
@@ -300,8 +302,10 @@ def capture(name: str, case, copilot: Path, cache: Path) -> tuple[dict, dict]:
         recorded = [json.loads(p.read_text()) for p in sorted(requests.glob("*.json"))]
         if ([(r["method"], r["path"]) for r in recorded] != [("POST", "/v1/chat/completions")]
                 or recorded[0]["body"] is None):
-            sys.exit(f"{name}: expected one whole model request, got "
-                     f"{[(r['method'], r['path'].partition('?')[0]) for r in recorded]}")
+            # The CLI chose the method and the path: shown by digest.
+            sys.exit(f"{name}: expected one whole POST to /v1/chat/completions, got "
+                     f"{len(recorded)} requests: "
+                     f"{digest(json.dumps([(r['method'], r['path']) for r in recorded]))}")
         body = json.loads(recorded[0]["body"])
         where = [(i, m["role"]) for i, m in enumerate(body["messages"])
                  if isinstance(m["content"], str) and SECTION.search(m["content"])]
@@ -383,7 +387,8 @@ def main() -> None:
                              "to an empty directory and compares the two trees")
     parser.add_argument("--check-render", action="store_true",
                         help="also render each `render` case with the texts the CLI wrote and "
-                             "check it against the case's section_digest")
+                             "check it against the case's section_digest; the cases run must "
+                             "give every text the renderer needs (all cases do)")
     args = parser.parse_args()
     found = hashlib.sha256(args.copilot.read_bytes()).hexdigest()
     if found != CLI_SHA256:
