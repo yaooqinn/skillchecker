@@ -584,14 +584,16 @@ def test_a_dot_folder_link_to_a_folder_above_it_is_a_cycle(tmp_path):
         (f"{GH}/a/.dot", Refusal.LINK_CYCLE)
 
 
-@pytest.mark.parametrize("extra", ["!!bool yes: v\n", "foo: !!int 0b1\n", "metadata: [!!null ~x]\n"])
+@pytest.mark.parametrize("extra", ["!!bool yes: v\n", "foo: !!int 0b1\n", "metadata: [!!null ~x]\n",
+                                   "metadata: !!bool {=: yes}\n"])
 def test_a_core_tag_on_a_spelling_yaml12_cannot_build_is_refused(extra, tmp_path):
     # PyYAML builds `!!bool yes` as true; the YAML 1.2 core schema has no such boolean.
     files = {f"{GH}/a/SKILL.md": skill("a", "d.", extra)}
     assert refused(arm(tmp_path, files)) == (f"{GH}/a/SKILL.md", Refusal.EXPLICIT_TAG)
 
 
-@pytest.mark.parametrize("directive", ["%YAML 1.1", "%YAML 1.3", "%TAG !e! tag:example.com,2000:"])
+@pytest.mark.parametrize("directive", ["%YAML 1.1", "%YAML 1.3", "%TAG !e! tag:example.com,2000:",
+                                       "%TAG !! tag:yaml.org,2002:"])
 def test_a_directive_is_refused(directive, tmp_path):
     # `--- {...}` starts the YAML document; it is not the closing fence.
     files = {f"{GH}/a/SKILL.md": f"---\n{directive}\n--- {{name: a, description: d.}}\n---\n"}
@@ -606,10 +608,21 @@ def test_many_repeated_keys_are_compared_in_linear_space(tmp_path):
     import tracemalloc
     files = {f"{GH}/a/SKILL.md": skill("a", "d.", "x: 1\n" * 2000)}
     root = arm(tmp_path, files)
-    tracemalloc.start()
+    tracing = tracemalloc.is_tracing()  # PYTHONTRACEMALLOC may have started it
+    if tracing:
+        tracemalloc.reset_peak()
+    else:
+        tracemalloc.start()
     try:
+        before = tracemalloc.get_traced_memory()[0]
         [skill_] = copilot_index.read_arm(root).skills
-        peak = tracemalloc.get_traced_memory()[1]
+        grown = tracemalloc.get_traced_memory()[1] - before
     finally:
-        tracemalloc.stop()
-    assert skill_.error is LoadError.KEY_TWICE and peak < 20_000_000, peak
+        if not tracing:
+            tracemalloc.stop()
+    assert skill_.error is LoadError.KEY_TWICE and grown < 20_000_000, grown
+
+
+def test_a_float_key_beyond_decimal_range_renders(tmp_path):
+    files = {f"{GH}/a/SKILL.md": skill("a", "d.", "metadata: {1.0e+9999999999999999999: a}\n")}
+    assert names(arm(tmp_path, files)) == ["a", *BUILTINS]

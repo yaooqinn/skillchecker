@@ -249,7 +249,8 @@ def _skill_files(real_arm: str, root: str) -> Iterator[str]:
                 real = os.path.realpath(path)
                 if _above(real, on_path):
                     raise CopilotIndexError(_rel(real_arm, path), Refusal.LINK_CYCLE)
-                if not name.startswith("."):  # a folder whose name starts with '.' is not walked
+                # Checked above even so: such a link is refused, though the walk does not enter it.
+                if not name.startswith("."):
                     pending.append((path, on_path | {real}))
 
 
@@ -373,10 +374,11 @@ def _parse(block: str) -> tuple[object, bool, list[str]]:
         raise _Refused(Refusal.UNICODE_LINE_BREAK, "")
     try:
         _check_flow_colons(block)
+        directive = any(isinstance(token, yaml.DirectiveToken)
+                        for token in yaml.scan(block, Loader=yaml.SafeLoader))
         loader = _Composer(block)
         try:
             node = loader.get_single_node()
-            directive = loader.yaml_version is not None or set(loader.tag_handles) - {"!", "!!"}
         finally:
             loader.dispose()
     except HermesIndexError:
@@ -427,8 +429,9 @@ def _check_nodes(node: yaml.Node | None, explicit: Mapping[int, str]) -> None:
         if isinstance(n, yaml.ScalarNode) and _SURROGATE.search(n.value):
             raise _Refused(Refusal.SURROGATE, _line(n))
         tag = explicit.get(id(n))
-        if tag in _CORE and isinstance(n, yaml.ScalarNode) and not _CORE[tag].fullmatch(n.value):
-            raise _Refused(Refusal.EXPLICIT_TAG, _line(n))  # `!!bool yes`: true to PyYAML only
+        # `!!bool yes`, or `!!bool {=: yes}`: true to PyYAML, no boolean to YAML 1.2.
+        if tag in _CORE and not (isinstance(n, yaml.ScalarNode) and _CORE[tag].fullmatch(n.value)):
+            raise _Refused(Refusal.EXPLICIT_TAG, _line(n))
         merges = [k for k, _ in n.value if k.tag == _MERGE] if isinstance(n, yaml.MappingNode) else []
         if merges:
             raise _Refused(Refusal.MERGE_KEY, _line(merges[0]))
@@ -485,15 +488,20 @@ def _yaml12_key(node: yaml.Node, explicit: Mapping[int, str]) -> tuple[str, obje
         return _STR, text  # quoted, or the non-specific tag: a string
     if tag is None:
         tag = _core_tag(text)
-    elif tag not in _CORE or not _CORE[tag].fullmatch(text):
-        return tag, text  # a tag, or a spelling, the core schema does not build: compared as written
+    elif tag not in _CORE:
+        return tag, text  # a tag the core schema does not build: compared as written
     if tag == _TAG + "int":
         base = 8 if text.startswith("0o") else 16 if text.startswith("0x") else 10
         return tag, int(text[2:] if base != 10 else text, base)
     if tag == _TAG + "float":
         bare = text.lower().lstrip("+")
-        # By its decimal value: two spellings a binary float rounds to one stay apart.
-        return tag, bare if "inf" in bare or "nan" in bare else Decimal(text)
+        if "inf" in bare or "nan" in bare:
+            return tag, bare
+        try:
+            # By its decimal value: two spellings a binary float rounds to one stay apart.
+            return tag, Decimal(text)
+        except ArithmeticError:  # an exponent beyond Decimal's range: compared as written
+            return tag, text
     if tag == _TAG + "bool":
         return tag, text.lower() == "true"
     return tag, None if tag == _TAG + "null" else text
