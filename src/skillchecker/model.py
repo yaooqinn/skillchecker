@@ -90,32 +90,34 @@ class _Same:
         return isinstance(other, _Same) and other.value is self.value
 
 
-# (rule id, path, host, line) -> the hash of the fingerprint key up to the detail, copied for
-# each finding and never updated; None outside hashing_lines_once.
-_LINE_DIGESTS: ContextVar[dict | None] = ContextVar("line_digests", default=None)
+# [(rule id, path, host, line) -> the hash of the fingerprint key up to the detail, copied for
+# each finding and never updated] inside hashing_lines_once; [None] after it, as a context
+# copied inside it sees; None outside it.
+_LINE_DIGESTS: ContextVar[list | None] = ContextVar("line_digests", default=None)
 
 
 @contextmanager
 def hashing_lines_once() -> Iterator[None]:
     """Inside, a rule's findings on one line hash the line once, as a line may hold thousands of
     findings. The lines stay referenced until forget_lines or the end of the block."""
-    digests: dict = {}
-    token = _LINE_DIGESTS.set(digests)
+    box: list = [{}]
+    token = _LINE_DIGESTS.set(box)
     try:
         yield
     finally:
-        digests.clear()  # also for a context copied inside the block
+        box[0] = None  # closed for a context copied inside the block too
         _LINE_DIGESTS.reset(token)
 
 
 def forget_lines() -> None:
     """Drop the hashes and the lines they hold, as when the next file starts."""
-    if (digests := _LINE_DIGESTS.get()) is not None:
-        digests.clear()
+    if (box := _LINE_DIGESTS.get()) is not None and box[0] is not None:
+        box[0].clear()
 
 
 def _line_digest(rule_id: str, path: str, host: str, line: str) -> Any:  # a hashlib state
-    digests = _LINE_DIGESTS.get()
+    box = _LINE_DIGESTS.get()
+    digests = None if box is None else box[0]
     key = (rule_id, path, host, _Same(line))
     if digests is None or (state := digests.get(key)) is None:
         state = hashlib.sha256("\0".join((rule_id, path, host, line.strip(), ""))
@@ -150,7 +152,7 @@ class Finding:
         # surrogateescape: a POSIX file name may hold bytes that are not UTF-8.
         if isinstance(anchor, LineAnchor):  # the same key as the text and detail joined by \0
             state = _line_digest(rule.id, path, rule.host, anchor.line)
-            state.update(anchor.detail.encode("utf-8", "surrogateescape"))
+            state.update(f"{anchor.detail}".encode("utf-8", "surrogateescape"))  # as joined
         else:
             state = hashlib.sha256("\0".join((rule.id, path, rule.host, anchor))
                                    .encode("utf-8", "surrogateescape"))

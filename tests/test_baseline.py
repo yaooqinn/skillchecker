@@ -159,7 +159,7 @@ def test_a_line_is_stripped_once_and_never_compared(monkeypatch):
     monkeypatch.setattr(_CountingLine, "strips", 0)
     monkeypatch.setattr(_CountingLine, "compares", 0)
     rule = Rule("repo.x", "repo", Severity.ERROR, "https://example.test", "x", None)
-    lines = [_CountingLine("x" * 1000 + "  "), _CountingLine("x" * 1000 + "  ")]  # equal
+    lines = [_CountingLine("x" * 1000 + "  "), _CountingLine("x" * 1000 + "  ")]
     with model.hashing_lines_once():
         for i in range(100):
             for number in (1, 2):
@@ -171,7 +171,7 @@ def test_lint_holds_the_lines_of_one_file_at_a_time(tree, monkeypatch):
     held = []
     real = engine.read
     monkeypatch.setattr(engine, "read", lambda path, root: held.append(
-        len(model._LINE_DIGESTS.get())) or real(path, root))
+        len(model._LINE_DIGESTS.get()[0])) or real(path, root))
     _long_tools_line(tree, 1, 100_000, "a")
     root = _long_tools_line(tree, 1, 100_000, "b")
     assert len(run(root, ["vscode"])) == 2
@@ -185,14 +185,29 @@ def _long_baseline_line(tree, padding: int):
                                   + "x" * padding + "\n"})
 
 
-def _stop_after_the_schema(rules, ctx, reported):
-    raise RuntimeError("stopped")
+@pytest.mark.parametrize("detail", ["d", Severity.ERROR])
+def test_a_line_anchor_hashes_as_the_joined_text_did(detail):
+    # A str enum formats as its name, not as its value.
+    rule = Rule("repo.x", "repo", Severity.ERROR, "https://example.test", "x", None)
+    key = "\0".join(("repo.x", "a.md", "repo", f"x\0{detail}"))
+    joined = hashlib.sha256(key.encode()).hexdigest()[:16]
+    assert Finding.make(rule, "a.md", 1, ["  x  "], detail).fingerprint == joined
+    with model.hashing_lines_once():
+        assert Finding.make(rule, "a.md", 1, ["  x  "], detail).fingerprint == joined
+
+
+def _stop_once_a_line_is_hashed(real):
+    def run_checks(rules, ctx, reported):
+        if model._LINE_DIGESTS.get()[0]:
+            raise RuntimeError("stopped")
+        return real(rules, ctx, reported)
+    return run_checks
 
 
 @pytest.mark.parametrize("make, hosts, mode", [
     (lambda tree, padding: _long_tools_line(tree, 1, padding), ["vscode"], "returns"),
     (_long_baseline_line, ["spec"], "returns"),
-    # The vscode schema finding is made before the checks, which raise.
+    # The checks after the vscode schema finding raise.
     (lambda tree, padding: _long_tools_line(tree, 1, padding), ["vscode"], "raises"),
     # A context copied during the run outlives it.
     (lambda tree, padding: _long_tools_line(tree, 1, padding), ["vscode"], "copied"),
@@ -202,7 +217,7 @@ def test_a_run_keeps_no_line_after_it_returns(tree, monkeypatch, make, hosts, mo
     root = make(tree, 500_000)
     copied = []
     if mode == "raises":
-        monkeypatch.setattr(engine, "_run_checks", _stop_after_the_schema)
+        monkeypatch.setattr(engine, "_run_checks", _stop_once_a_line_is_hashed(engine._run_checks))
     elif mode == "copied":
         real = engine._run_checks
         monkeypatch.setattr(engine, "_run_checks", lambda *args: copied.append(
@@ -225,6 +240,22 @@ def test_a_run_keeps_no_line_after_it_returns(tree, monkeypatch, make, hosts, mo
             tracemalloc.stop()
     assert kept < 250_000, kept
     assert model._LINE_DIGESTS.get() is None  # the caller's own binding is back
+    if copied:  # and the copy no longer caches
+        assert copied[0].run(model._LINE_DIGESTS.get) == [None]
+
+
+def test_a_run_inside_an_open_cache_leaves_it_as_it_was(tree, monkeypatch):
+    rule = Rule("repo.x", "repo", Severity.ERROR, "https://example.test", "x", None)
+    root = _long_tools_line(tree, 1, 10)
+    with model.hashing_lines_once():
+        Finding.make(rule, "a.md", 1, ["x" * 1000], "d")
+        box = model._LINE_DIGESTS.get()
+        entries = dict(box[0])
+        run(root, ["vscode"])
+        monkeypatch.setattr(engine, "_run_checks", _stop_once_a_line_is_hashed(engine._run_checks))
+        with pytest.raises(RuntimeError, match="stopped"):
+            run(root, ["vscode"])
+        assert model._LINE_DIGESTS.get() is box and box[0] == entries
 
 
 def test_a_line_limit_fingerprint_survives_edits_to_the_text(tree):
