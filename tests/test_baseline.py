@@ -472,12 +472,15 @@ def test_a_shared_entry_without_a_size_asks_once_for_the_largest_size(tree, caps
                  "ci/baseline.yaml": f"entries:\n  - fingerprint: {SKILL_MD_LINES}\n"
                                      "    reason: r\n"})
     monkeypatch.chdir(base)
+    prints = set()
     for roots in (["one", "two"], ["two", "one"]):
         assert main(["lint", *roots, "--config", "ci/.skillchecker.yaml", "--hosts", "spec",
                      "--format", "json"]) == 0
         [ask] = json.loads(capsys.readouterr().out)["findings"]
         assert (ask["id"], ask["path"], ask["line"]) == ("repo.baseline-size", "ci/baseline.yaml", 2)
         assert ask["message"].endswith("add 'size: 948'")
+        prints.add(ask["fingerprint"])
+    assert len(prints) == 1
 
 
 def test_an_entry_with_a_size_hides_no_finding_that_has_no_size(tree):

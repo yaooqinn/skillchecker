@@ -628,21 +628,21 @@ def test_a_shared_baseline_entry_is_reported_once_however_the_roots_are_spelled(
 def test_a_shared_baseline_report_has_one_fingerprint_whatever_the_roots(tree, capsys,
                                                                         monkeypatch):
     # Roots at different depths have different paths to the baseline. Its reports hash the
-    # path from the config's directory, as for a root that holds its config.
-    base = tree({"ci/cfg.yaml": "version: 1\nbaseline: b.yaml\n",
-                 "ci/b.yaml": "entries:\n- fingerprint: 0123456789abcdef\n"
-                              "- fingerprint: fedcba9876543210\n  reason: r\n",
+    # path from the config's directory, as for a root that holds its config: here 'b.yaml'.
+    entries = ("entries:\n- fingerprint: 0123456789abcdef\n"
+               "- fingerprint: fedcba9876543210\n  reason: r\n")
+    base = tree({"ci/cfg.yaml": "version: 1\nbaseline: b.yaml\n", "ci/b.yaml": entries,
                  "one/.agents/skills/a/SKILL.md": skill("a"),
-                 "sub/two/.agents/skills/b/SKILL.md": skill("b")})
+                 "sub/two/.agents/skills/b/SKILL.md": skill("b"),
+                 "own/.skillchecker.yaml": "version: 1\nbaseline: b.yaml\n", "own/b.yaml": entries})
     monkeypatch.chdir(base)
-    got = {}
-    for roots in (["one", "sub/two"], ["sub/two", "one"], ["ci"]):
+    own = [(f.id, f.fingerprint) for f in run(base / "own", ["spec"])]
+    assert [i for i, _ in own] == ["repo.baseline-reason", "repo.baseline-unused"]
+    for roots in (["one", "sub/two"], ["sub/two", "one"]):
         assert main(["lint", *roots, "--config", "ci/cfg.yaml", "--hosts", "spec",
                      "--format", "json"]) == 1
         found = json.loads(capsys.readouterr().out)["findings"]
-        got[tuple(roots)] = [(f["id"], f["fingerprint"]) for f in found]
-    assert [i for i, _ in got[("ci",)]] == ["repo.baseline-reason", "repo.baseline-unused"]
-    assert got[("one", "sub/two")] == got[("sub/two", "one")] == got[("ci",)]
+        assert [(f["id"], f["fingerprint"]) for f in found] == own
 
 
 @pytest.mark.parametrize("order", [("a", "b"), ("b", "a")])
