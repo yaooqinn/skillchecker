@@ -162,6 +162,21 @@ def test_a_shared_config_resolves_its_paths_from_its_own_directory(tree, capsys,
     assert got == [("repo.baseline-reason", "ci/baseline.yaml", 2)]
 
 
+def test_a_shared_baseline_finding_keeps_the_fingerprint_of_the_last_root(tree, capsys,
+                                                                          monkeypatch):
+    # Each root hashes the baseline's path from itself; a report has shown the last root's,
+    # which SARIF consumers track.
+    base = tree({"ci/.skillchecker.yaml": "version: 1\nbaseline: baseline.yaml\n",
+                 "ci/baseline.yaml": "entries:\n  - fingerprint: 0123456789abcdef\n",
+                 "one/.agents/skills/a/SKILL.md": skill("a"),
+                 "nest/two/.agents/skills/b/SKILL.md": skill("b")})
+    monkeypatch.chdir(base)
+    main(["lint", "one", "nest/two", "--config", "ci/.skillchecker.yaml", "--hosts", "spec",
+          "--format", "json"])
+    got = [(f["id"], f["fingerprint"]) for f in json.loads(capsys.readouterr().out)["findings"]]
+    assert got == [("repo.baseline-reason", "7edff2b19eb53b5d")]
+
+
 def test_finding_paths_and_sarif_uris_are_slash_separated(tree, capsys, monkeypatch):
     # A root given with the OS separator, 'x\\one' on Windows.
     root = tree({"x/one/.agents/skills/a/SKILL.md": skill("a", "platforms: linux")})
@@ -336,6 +351,10 @@ QUOTED = [
      "link: 'missing.md'", "688b132d875a3606"),
     ("spec", skill("a", body=f"[a](missing.md\\#{FAKE_TOKEN})\n"), "repo.links",
      "link: 'missing.md'", "4b44eabed0fa6fae"),
+    ("spec", skill("a", body=f"[a](missing.md&quest;k={FAKE_TOKEN})\n"), "repo.links",
+     "link: 'missing.md'", "e8a2454404489b52"),
+    ("spec", skill("a", body=f"[a](missing.md&#35;{FAKE_TOKEN})\n"), "repo.links",
+     "link: 'missing.md'", "4dc6a131b57c0485"),
     ("spec", skill("a", body=f"[a](<missing file.md?k={FAKE_TOKEN}>)\n"), "repo.links",
      "link: 'missing file.md'", "8e7a57c0c48f03f3"),
     ("spec", skill("a", body=f"[a](//user:{FAKE_TOKEN}@example.test/x)\n"),
@@ -350,6 +369,10 @@ QUOTED = [
      "repo.link-outside-root", f"{_OUTSIDE}'/example.test'", "d0ff5ea1576d5949"),
     ("spec", skill("a", body=f"[a](///user:{FAKE_TOKEN}@example.test/x)\n"),
      "repo.link-outside-root", f"{_OUTSIDE}'///example.test'", "645d256baaea114e"),
+    ("spec", skill("a", body=f"[a](&sol;&sol;user:{FAKE_TOKEN}&commat;example.test/x)\n"),
+     "repo.links", "link: '//example.test'", "692559210881fb76"),
+    ("spec", skill("a", body=f"[a](//{FAKE_TOKEN}%2Fx@example.test/y)\n"),
+     "repo.link-outside-root", f"{_OUTSIDE}'//'", "fe40128bdb53cae4"),
     ("spec", skill("a", body=f"[a](//hooks.example.test/services/{FAKE_TOKEN})\n"),
      "repo.link-outside-root", f"{_OUTSIDE}'//hooks.example.test'", "32bc4ac81e85399c"),
 ]
@@ -357,9 +380,11 @@ QUOTED_IDS = ["name-value", "name-pattern", "unknown-key", "repo-schema-key", "r
               "map-key", "yaml-alias", "yaml-tag", "unchecked-yaml-alias", "enum-value",
               "pattern-value", "const-value", "max-length-value", "type-value", "not-value",
               "link-query", "link-fragment", "escaped-link-query", "escaped-link-fragment",
+              "entity-link-query", "entity-link-fragment",
               "angle-link-query", "link-user",
               "escaped-link-user", "encoded-link-user", "backslash-link-user",
-              "rooted-link-user", "three-slash-link-user", "link-to-another-host"]
+              "rooted-link-user", "three-slash-link-user", "entity-link-user",
+              "encoded-slash-in-link-user", "link-to-another-host"]
 _CONFIG_RULES = {rule["id"]: rule for rule in (_KEY_RULE, _VALUE_RULE, _LINK_RULE)}
 _CONFIG_RULES["repo.link-outside-root"] = _LINK_RULE
 
@@ -391,8 +416,7 @@ def test_masking_file_text_keeps_its_fingerprint(tree, hosts, text, rule, messag
 
 
 def test_findings_that_show_the_same_message_on_one_line_are_all_reported(tree, capsys):
-    # Each is a finding of its own, with its own fingerprint, though what may hold a
-    # credential is left out of the messages.
+    # Leaving out what may hold a credential makes their messages equal.
     body = "[a](x.md?k=A) [b](x.md?k=B) [c](//host.test/A) [d](//host.test/B)\n"
     root = tree({".agents/skills/a/SKILL.md": skill("a", body=body),
                  ".skillchecker.yaml": {"version": 1, "rules": [_LINK_RULE]}})
@@ -429,6 +453,19 @@ _CLAUDE_VALUE = "value not one the Claude Code subagent frontmatter reference do
         "key-spelled-as-a-named-key"])
 def test_a_schema_finding_shows_only_the_keys_the_schema_names(tree, hosts, path, text, message):
     assert [f.message for f in run(tree({path: text}), [hosts])] == [message]
+
+
+@pytest.mark.parametrize("value, message", [
+    ("license: x", "value: license (enum)"),
+    ("metadata: {k: 1}", "value: '***' (10 characters) (type)")], ids=["named", "map-key"])
+def test_a_field_checked_under_else_is_shown_when_the_schema_names_it(tree, value, message):
+    rule = {**_VALUE_RULE, "check": {"type": "schema", "schema": {
+        "if": {"required": ["compatibility"]},
+        "else": {"properties": {"license": {"enum": ["MIT"]},
+                                "metadata": {"additionalProperties": {"type": "string"}}}}}}}
+    root = tree({".agents/skills/a/SKILL.md": skill("a", value),
+                 ".skillchecker.yaml": {"version": 1, "rules": [rule]}})
+    assert [f.message for f in run(root, ["spec"]) if f.id == "repo.value"] == [message]
 
 
 @pytest.mark.parametrize("line, message", [

@@ -333,14 +333,16 @@ as `YAML error at line 4, column 10`. Masking does not change a finding's finger
 
 A schema finding does not quote the value it rejects: it names the field and the keyword, such
 as `license (enum)`, or a key masked as above. A link finding (`links-exist`,
-`repo.link-outside-root`) quotes the link's path without its query or fragment. Of a link that
-can be read as an address on another machine, one that starts with two slashes or
-backslashes, or whose first name holds a user part (`/user:password@host/x`), it quotes only
-the host, such as `'//host'` for `//user:password@host/hook/secret`, also when the link is
-escaped or percent-encoded. Names are shown as they are, since they say what to fix: each
-finding's path, a link's path and the directory name `name-matches-dir` compares with. A
-`text-absent` rule without `redact` quotes its match on any line, frontmatter included; its
-author chose the pattern, so set `redact: true` when a match can be a credential.
+`repo.link-outside-root`) quotes the link's path without its query or fragment, also one
+spelled with an escape or a character reference (`\?`, `&quest;`). Of a link that, read as
+CommonMark and percent-decoded, is an address on another machine, one that starts with two
+slashes or backslashes, or a rooted one whose first name holds a user part
+(`/user:password@host/x`), it quotes only the host, such as `'//host'` for
+`//user:password@host/hook/secret`, and only the slashes when an `@` comes after the host.
+Names are shown as they are, since they say what to fix: each finding's path, a link's path
+and the directory name `name-matches-dir` compares with. A `text-absent` rule without `redact`
+quotes its match on any line, frontmatter included; its author chose the pattern, so set
+`redact: true` when a match can be a credential.
 
 ## Configure a repository
 

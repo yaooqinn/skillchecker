@@ -1,5 +1,6 @@
 """Walk the tree, classify files by kind and run the data-defined rules on each file."""
 import hashlib
+import html
 import json
 import os
 import posixpath
@@ -821,22 +822,30 @@ def _links(paragraph: list[tuple[int, str]]) -> Iterator[tuple[int, str]]:
                     inactive = len(openers)
 
 
+# A character reference (CommonMark 2.5): a link's target may spell any character with one.
+_REFERENCE = r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{0,31});"
+_READ = re.compile(f"{_ESCAPE.pattern}|{_REFERENCE}")
+# Where a query or a fragment starts in a target as written: '?' or '#', escaped or not, or a
+# character reference to one.
+_SUFFIX = re.compile(r"\\?[?#]|&(?:quest|num|#0*(?:63|35)|#[xX]0*(?:3[fF]|23));")
 # A rooted path's first name, after its slashes: a host when there are two or more ('//host/x',
 # '\\server\x') or when it has a user part ('/user:password@host/x'), as a URL can be read.
 # Either slash may be a backslash, as Windows reads them.
 _ROOTED_HOST = re.compile(r"([/\\]+)([^/\\]+@)?([^/\\]*)")
 
 
-def _shown_link(target: str, path: str) -> str:
-    """What a finding quotes of a link `target` whose decoded path is `path`: the target
-    without a query or fragment, which names the file to fix; for an address on another
-    machine, only its host. A query, a fragment, a user part and a URL path may hold a
-    credential."""
+def _shown_link(target: str) -> str:
+    """What a finding quotes of a link's `target`: the target as written up to its query or
+    fragment, which names the file to fix. Of a target that, read as CommonMark and decoded,
+    is an address on another machine, only its host, and not even that when an '@' follows
+    it, as one in a user part with an encoded '/' does. A query, a fragment, a user part and
+    a URL path may hold a credential."""
+    read = _READ.sub(lambda m: m.group(1) or html.unescape(m.group()), target)
+    path = unquote(re.split("[?#]", read, maxsplit=1)[0])
     rooted = _ROOTED_HOST.match(path)
     if rooted and (len(rooted.group(1)) > 1 or rooted.group(2)):
-        return rooted.group(1) + rooted.group(3)
-    # As the lookup reads it, an escaped '?' or '#' ends the path too.
-    return re.split(r"\\?[?#]", target, maxsplit=1)[0]
+        return rooted.group(1) + ("" if "@" in path[rooted.end():] else rooted.group(3))
+    return _SUFFIX.split(target, maxsplit=1)[0]
 
 
 def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
@@ -869,11 +878,11 @@ def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
                 # The anchor is the line and the link's place on it, so each link is one
                 # finding.
                 yield Finding.make(LINK_OUTSIDE_ROOT, ctx.path, number, ctx.doc.lines,
-                                   f"'{_shown_link(target, path)}'",
+                                   f"'{_shown_link(target)}'",
                                    f"{digests[number]}\0{links[number]}")
             elif not found:
                 # Hashed with the whole target, as before it was cut, so baselines keep matching.
-                yield (number, f"'{_shown_link(target, path)}'",
+                yield (number, f"'{_shown_link(target)}'",
                        line_anchor(ctx.doc.lines, number, f"'{target}'"))
 
 

@@ -113,28 +113,26 @@ def main(argv: list[str] | None = None) -> int:
                           "(default: error)")
     args = parser.parse_args(argv)
     hosts = [h.strip() for h in args.hosts.split(",") if h.strip()] if args.hosts else None
-    findings: list[Finding] = []
-    # A shared config's baseline is read once per root; report each of its findings once.
-    # Roots do not overlap, so no other two findings from two roots share a path. Two from
-    # one root can share all that a report shows, as two links on a line with what may hold
-    # a credential left out, and both are kept.
-    first: dict[tuple, Path] = {}  # sort key -> the root that reported it first
+    by_root: list[list[Finding]] = []
     try:
         # Each root applies its own config: a file under two roots would get two verdicts.
         for (a, ids_a), (b, ids_b) in itertools.combinations(
                 [(p, _identities(p)) for p in args.paths], 2):
             if ids_a and ids_b and (ids_a[0] in ids_b or ids_b[0] in ids_a):
                 raise ConfigError(f"{a} and {b} overlap; lint each directory once")
-        for root in args.paths:
-            for finding in map(lambda f: _under(root, f), run(root, hosts, args.config)):
-                if first.setdefault(finding.sort_key(), root) is root:
-                    findings.append(finding)
+        by_root = [[_under(root, f) for f in run(root, hosts, args.config)]
+                   for root in args.paths]
     except ConfigError as exc:
         # The message can quote file names and config text from the checkout.
         error = {"github": github_error, "azure": azure_error}.get(args.format)
         print(error(f"skillchecker: {exc}") if error else plain(f"skillchecker: {exc}"),
               file=sys.stderr)
         return 2
-    findings.sort(key=Finding.sort_key)
+    # A shared config's baseline is read once per root: each of its findings is printed once,
+    # from the last root, whose fingerprint reports have carried. Roots do not overlap, so no
+    # other findings of two roots share a path; two of one root may share all a report shows.
+    last = {f.sort_key(): i for i, found in enumerate(by_root) for f in found}
+    findings = sorted((f for i, found in enumerate(by_root) for f in found
+                       if last[f.sort_key()] == i), key=Finding.sort_key)
     sys.stdout.write(EMITTERS[args.format](findings))
     return 1 if any(f.severity in FAIL_ON[args.fail_on] for f in findings) else 0
