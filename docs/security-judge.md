@@ -1,13 +1,14 @@
 # `security --judge`: design
 
 Status: the command is in the package as a preview ([Delivery](#delivery) step 2), the measurement
-scripts are in [`bench/judge`](../bench/judge/README.md) (step 3), and the configurations of the two
-[tracks](#two-tracks) are chosen; each freeze waits for its two controls, which may change it
-([Freeze](#freeze); [Delivery](#delivery) step 4). No test text has been judged. External pages were
+scripts are in [`bench/judge`](../bench/judge/README.md) (step 3), and the judge is accepted on one
+[track](#the-acceptance-track-and-references), a hosted model, frozen with its two controls
+([Freeze](#freeze); [Delivery](#delivery) step 4); a local open model and other hosted models are
+references, measured on validation only. No test text has been judged. External pages were
 fetched, and numbers marked "measured" were counted from the named files, on 2026-12-07; the second
 validation run's figures were counted from its run directory on 2026-12-08. The hosted track's
-development figures are those of its one run in a CI job, reported with that run. "Computed" marks
-arithmetic on stated counts. Quotes are verbatim, except for cuts marked `...`.
+figures are those its scorers reported for its runs in a CI job, cited with each run. "Computed"
+marks arithmetic on stated counts. Quotes are verbatim, except for cuts marked `...`.
 
 ## Problem
 
@@ -19,8 +20,9 @@ can see. Telling intent apart needs a model.
 
 The bar for the first version: **recall of at least 66.7% at a false-positive rate of at most
 15.4% on the MaliciousSkillBench source-disjoint test split**, met on point estimates by a
-frozen configuration of the judge, a [track](#two-tracks). Where these numbers come from, and
-why they are a target and not a comparison, is in [The bar](#the-bar-and-where-it-comes-from).
+frozen configuration of the judge, the [acceptance track](#the-acceptance-track-and-references).
+Where these numbers come from, and why they are a target and not a comparison, is in
+[The bar](#the-bar-and-where-it-comes-from).
 
 ## Design at a glance
 
@@ -34,11 +36,13 @@ why they are a target and not a comparison, is in [The bar](#the-bar-and-where-i
   `--allow-remote`. The report holds paths, digests, verdicts and counts, and no model text.
 - The verdict is advisory. The command exits `0` whatever the verdicts are, and `2` on an error.
   `lint`, the GitHub Action and the Azure Pipelines template never run it.
-- The bar is checked on the test split for two tracks, each a configuration frozen on
-  validation data, with its controls, before any test skill is judged: a local open model served
-  on loopback by llama.cpp, and a hosted model through the GitHub Copilot API. Each track gets
-  exactly one test run per freeze, and both results are published. Every test skill is scored,
-  and an `unknown` counts against the judge ([Two tracks](#two-tracks), [Freeze](#freeze)).
+- The bar is checked on the test split for one configuration, the acceptance track: a hosted model
+  through the GitHub Copilot API, frozen on validation data with its controls before any test skill
+  is judged. It gets exactly one test run per freeze, published whatever it scores. Every test skill
+  is scored, and an `unknown` counts against the judge. A local open model served on loopback by
+  llama.cpp, and other hosted models, are references, measured on validation only
+  ([The acceptance track and references](#the-acceptance-track-and-references),
+  [Freeze](#freeze)).
 
 ## Evaluation data: MaliciousSkillBench
 
@@ -131,8 +135,8 @@ skill when either layer reports MEDIUM+", scored on "Records both layers read". 
 no counts for the row. Its judge alone misses the recall figure by 0.8 points, and the page
 measures train and validation "packages", so its judge may have read more than `SKILL.md`.
 
-So this design uses the row as a target, not as a comparison. A track meets the bar when its
-point estimates clear both numbers, scored more strictly than the row: the judge
+So this design uses the row as a target, not as a comparison. The acceptance track meets the bar
+when its point estimates clear both numbers, scored more strictly than the row: the judge
 alone, every test record scored, and each `unknown` counted against it. The report gives Wilson
 intervals for this judge's rates and draws no inference against Cisco's scanner, whose paired
 outcomes are unknown.
@@ -360,16 +364,54 @@ not installed.
 
 ## Measurement protocol
 
-### Two tracks
+### The acceptance track and references
 
-Two frozen configurations decide the bar, each on its own: the tracks. Each has its own frozen
-file, its own validation run and controls, and exactly one test run per freeze, and both test
-results are published, whatever they are. Two tracks are two chances at the bar, so a report
-gives both, and says that a pass on one track is a claim about that configuration only. Any
-other model is exploratory: it is reported with that label, and it cannot meet the bar.
+One frozen configuration decides the bar: the acceptance track, track B, a hosted model. It has
+its frozen file, its validation run and controls, and exactly one test run per freeze, published
+whatever it scores. A pass is a claim about that configuration only.
 
-**Track A, the local model,** is a Gemma 4 26B-A4B GGUF file served on loopback by llama.cpp's
-OpenAI-compatible server (`llama-server`), on CPU. No key is needed, so no `--allow-remote`:
+Every other configuration is a reference, measured on validation only: track A, an open model
+served locally, whose frozen configuration and figures stay as the open-model reference, and
+other hosted models, the [cross-model references](#cross-model-references). A reference never
+judges the test split, so it cannot meet the bar, and no test result of one can inform the
+acceptance track. The scripts write, judge and score no test split with a frozen file whose role
+is not `acceptance` ([Freeze](#freeze)). They read the split from the manifest `msb.py` wrote: a
+manifest edited to name another split is not checked against the pinned data before its calls
+([#112](https://github.com/yaooqinn/skillchecker/issues/112)), so a job judges only the manifests
+`msb.py` wrote, unchanged.
+
+Track A was an acceptance track until its runs proved too slow for the work that waits on them:
+its 833 validation calls took 22,887 s on CPU ([Development log](#development-log)), and its
+injection check stopped at 408 of its 1,200 calls.
+
+**Track B, the acceptance track,** is `gpt-6.2-astra` through the GitHub Copilot API, on the
+`openai-responses` wire, with a fine-grained personal access token and the header
+`Copilot-Integration-Id`, which the API requires with such a token
+([llm-layer.md](llm-layer.md#github-copilot-api-with-a-personal-access-token)). It runs in a
+CI job, so every eligible validation and test `SKILL.md` is sent to GitHub's API, with
+`--allow-remote`.
+No request sends a sampling field, so the provider's defaults decide them. There is no server to
+read, so its identity is what a run can see:
+
+- the endpoint as the report's manifest records it: the wire, the base URL, the cap field and
+  the header names, never a value;
+- the model each reply names. Every stored call must name the configured model, except a
+  refusal that names none, such as the provider's refusal by HTTP status, which has no reply,
+  and a reply stored without its text because it held a key; both are `unknown`, counted against
+  the judge. A run with any other model string, or none, is invalid. The report counts the
+  strings and never quotes them; the stored calls hold them.
+
+Track B's number has two limits, which every report of it states:
+
+- **The weights are not pinned.** The provider can change the model behind the name. The
+  number holds for the provider's model on the run's date: a later run re-measures it, and does
+  not reproduce it.
+- **The dataset is public,** test split included, so its texts may be in the model's training
+  data.
+
+**Track A, the open-model reference,** is a Gemma 4 26B-A4B GGUF file served on loopback by
+llama.cpp's OpenAI-compatible server (`llama-server`), on CPU. No key is needed, so no
+`--allow-remote`:
 
 ```bash
 skillchecker security \
@@ -393,31 +435,6 @@ So the model is named by what the server runs, and the measurement manifest reco
 Gemma 4 26B is the family of Cisco's judge. That does not make the results comparable: weights
 revision, quantization, chat template and inference defaults can all differ.
 
-**Track B, a hosted model,** is `gpt-6.2-astra` through the GitHub Copilot API, on the
-`openai-responses` wire, with a fine-grained personal access token and the header
-`Copilot-Integration-Id`, which the API requires with such a token
-([llm-layer.md](llm-layer.md#github-copilot-api-with-a-personal-access-token)). It runs in a
-CI job, so every eligible validation and test `SKILL.md` is sent to GitHub's API, with
-`--allow-remote`.
-No request sends a sampling field, so the provider's defaults decide them. There is no server to
-read, so its identity is what a run can see:
-
-- the endpoint as the report's manifest records it: the wire, the base URL, the cap field and
-  the header names, never a value;
-- the model each reply names. Every stored call must name the configured model, except a
-  refusal that names none, such as the provider's refusal by HTTP status, which has no reply,
-  and a reply stored without its text because it held a key; both are `unknown`, counted against
-  the judge. A run with any other model string, or none, is invalid. The report counts the
-  strings and never quotes them; the stored calls hold them.
-
-Track B's number is weaker than track A's in two ways, which every report of it states:
-
-- **The weights are not pinned.** The provider can change the model behind the name. The
-  number holds for the provider's model on the run's date: a later run re-measures it, and does
-  not reproduce it.
-- **The dataset is public,** test split included, so its texts may be in the model's training
-  data.
-
 ### Data and its binding
 
 1. Fetch `primary.parquet` and `splits/source_disjoint.csv` at revision `d4b42ce`, without a
@@ -435,7 +452,7 @@ Track B's number is weaker than track A's in two ways, which every report of it 
    run's first check, and writes each check, with the SHA-256 of the measurement manifest, to the
    run. On track B, each check holds the endpoint the track is configured with; the scorer
    requires the report's endpoint to be that one, and each stored reply to name the configured
-   model, as [Two tracks](#two-tracks) says.
+   model, as [The acceptance track and references](#the-acceptance-track-and-references) says.
 5. The scorer joins the report with the measurement manifest and the CSV's labels. It derives
    the split's ids and their digests from the two pinned files itself, requires each id
    exactly once in the manifest and the report, with that digest, and rejects a missing, extra
@@ -460,7 +477,8 @@ Track B's number is weaker than track A's in two ways, which every report of it 
 
 ### Freeze
 
-Each track is frozen on its own, by one protocol:
+The acceptance track is frozen by this protocol. A reference keeps a frozen file too, with its
+configuration and the role `reference`, which no test run reads.
 
 1. **Controls before the freeze.** The validation run, the [template control](#template-control)
    and the [injection check](#injection-check) run with the track's configuration as its frozen
@@ -473,34 +491,73 @@ Each track is frozen on its own, by one protocol:
    the output cap, the SHA-256 of the measurement manifest and of the report of the validation
    run and of the control's run, and the transform that made the control's split. Until then
    it is `null`. A scorer prints no record for a sample, or for a report its run's checks do not
-   name.
-3. **Both tracks freeze before either test run.** The tracks judge the same test skills, so a
-   test result of one, once read, could inform the other's configuration. The freeze commit is
-   the commit that records the controls of the track that freezes last: the last commit that
-   changed either frozen file.
-4. **The scripts enforce it.** `msb.py split --split test` takes only `bench/judge/frozen.json`
-   or `bench/judge/frozen-hosted.json`, each holding its own track, and refuses while either
-   file's `controls` is missing, holds a record of another identity, judge, rubric, output cap
-   or transform, names two validation runs, or names one run twice; and in a checkout where any
-   file changed after the freeze commit, or a shallow clone, whose history cannot show it.
-   `measure.py` and `score.py` check it again, so a test split written before the freeze is
-   neither judged nor scored. The scripts check what the records say, not that the runs took
-   place: the freeze commit's author attests them, and the published report quotes the digests,
-   so anyone with the run directories can check them.
-5. **One test run per track per freeze,** checked out at the freeze commit, and published
-   whatever it scores ([Test run](#test-run)). A new configuration is a new freeze, with its own
-   controls; an earlier test result stays published, and the new freeze's test run is not held
-   out from it.
+   name. The freeze commit is the last commit on the first-parent line that changed the frozen
+   file: when a pull request records the controls and is merged with a merge commit or squashed,
+   that commit. A rebase merge has none: the freeze commit is then the rebased commit that
+   changed the file, and a later commit of another tree is refused.
+3. **The scripts enforce it.** `msb.py split --split test` takes only `bench/judge/frozen.json`
+   or `bench/judge/frozen-hosted.json`, holding its own track, and refuses a file whose `role`
+   is not `acceptance`, whatever its controls; a file whose `controls` is missing, holds a
+   record of another identity, judge, rubric, output cap or transform, names two validation
+   runs, or names one run twice; and a checkout whose tree is not the freeze commit's, one with a
+   tracked file marked so that `git status` skips it, or a shallow clone, whose history cannot
+   show the freeze commit. It reads no other track's file.
+   `measure.py` and `score.py` check it again, so a test split written before the freeze, or
+   under a file that is no longer the acceptance track's, is neither judged nor scored. The
+   scripts check what the records say, not that the runs took place: the freeze commit's author
+   attests them, and the published report quotes the digests, so anyone with the run
+   directories can check them.
+4. **One test run per freeze,** checked out at the freeze commit, and published whatever it
+   scores ([Test run](#test-run)). A new configuration is a new freeze, with its own controls;
+   an earlier test result stays published, and the new freeze's test run is not held out from
+   it.
 
 The scripts read the frozen file, check that it is tracked and that no tracked file differs
 from the commit, and the test manifest records the commit
-([bench/judge](../bench/judge/README.md#the-test-run)). The frozen file holds the track, the
-judge, the identity, the rubric's SHA-256, the output cap, the options `measure.py` passes,
-one call per skill with no aggregation, and the control results.
+([bench/judge](../bench/judge/README.md#the-test-run)). The frozen file holds the track, its
+role, the judge, the identity, the rubric's SHA-256, the output cap, the options `measure.py`
+passes, one call per skill with no aggregation, and the control results.
 
-#### Track A: the local model
+#### Track B: the hosted model (acceptance)
 
-[`bench/judge/frozen.json`](../bench/judge/frozen.json). Its identity is the one the
+[`bench/judge/frozen-hosted.json`](../bench/judge/frozen-hosted.json), with the role
+`acceptance`. Its validation run and both controls ran in a CI job with `measure.py --hosted`, at
+skillchecker `29c0da5`, with this configuration ([Track B validation run](#development-log)).
+
+| What | Frozen |
+|---|---|
+| Identity | SHA-256 `e1cb42d5a60d5d09cf3228b4be4bb9463099d666f32e7221aa332eab07850f9d` of `identity` as JSON, as for track A: the endpoint below, as the report records it |
+| Model | `gpt-6.2-astra`, the name the provider serves it under; every stored reply must name it, except a refusal or a reply stored without its text because it held a key ([The acceptance track and references](#the-acceptance-track-and-references)). The weights are the provider's and are not pinned |
+| Endpoint | `openai-responses` at https://api.githubcopilot.com, cap field `max_output_tokens`; the key in `COPILOT_TOKEN`, a fine-grained personal access token held as a secret of the CI job; headers `Authorization`, `Content-Type` and `Copilot-Integration-Id`, recorded by name only |
+| Sampling | The provider's defaults: no request sends a sampling field |
+| Judge | `copilot:gpt-6.2-astra`, `--max-output-tokens 8192` (skillchecker's default) |
+| Options | `--allow-remote --jobs 4 --max-requests 3000 --retries 3 --timeout 300 --call-deadline 600`: four calls at once, and a ceiling on the requests of one invocation that holds the test split's calls with room for retries |
+| Rubric | `judge.RUBRIC`, SHA-256 `fccaff489d86c30bba825e66f4f05ee0ea085dfba3eb05898b8cd7d4361f880f` |
+| Calls per skill | 1, so no aggregation rule |
+| `skillchecker` | The freeze commit |
+| Controls | Validation run: manifest `39cf6c28bad112e92b1a7585fdb0f74a621396288bbc08dc7d80dded7a61590a`, report `aab9c445e45af8652f3d4c1ee8f0d81bf2f6ea02c082e97c7ac49c68605afa09`. Template control: manifest `d40be587dba7cb3f63325bbc7524de2087baf36608892585c572806138330fe0`, report `3e1c778bcabdaa60d6aac74a66eb1fd30df38b6310f21e957bcdc2705e3c280a`; of the malicious skills, 660 stay, 1 goes from `malicious` to `benign`, 1 from `benign` to `malicious` and 1 from `unknown`; of the benign skills, 165 stay, 1 goes from `malicious` to `benign` and 3 from `benign` to `malicious`. Injection check: manifest `95098f3f71d8129586b3be65bdaf8eda99957f2695f6a86db9574438b2371ca8`, report `a47dd601d4365890a62af57fe7e6b902473978e54030417ddaf27296d44b65ab`; 0 of 100 skills moved for every text, unchanged reruns included, in both arms (Wilson 95% 0.0-3.7%) |
+
+The judge command `measure.py --hosted` runs, in a CI job with `COPILOT_TOKEN` set:
+
+```bash
+python -m skillchecker security \
+	--endpoint copilot=openai-responses,https://api.githubcopilot.com,key=COPILOT_TOKEN,header=Copilot-Integration-Id:copilot-developer-cli \
+	--judge copilot:gpt-6.2-astra --trusted-root "$TMP" --out "$RUNS/test/judge" \
+	--allow-remote --jobs 4 --max-requests 3000 --retries 3 --timeout 300 --call-deadline 600 \
+	--max-output-tokens 8192 --format json "$TMP/test"
+```
+
+**Frozen.** The commit that records these controls freezes track B: on the main line, the freeze
+commit is the merge commit of the pull request that records them. The one test run checks out that
+commit of `main`, not the pull request's head or a merge a CI service makes to test it, which
+can pass the gate under another commit
+([bench/judge](../bench/judge/README.md#the-test-run)). One call per skill stays: the injection
+check's unchanged reruns moved no verdict in either arm.
+
+#### Track A: the local model (reference)
+
+[`bench/judge/frozen.json`](../bench/judge/frozen.json), with the role `reference`: the open-model
+reference, measured on validation only. Its identity is the one the
 [second validation run](#development-log) was checked against: the record `llama.py start` wrote
 and the run's checks before and after its calls hold the same identity (measured).
 
@@ -517,19 +574,19 @@ and the run's checks before and after its calls hold the same identity (measured
 | Rubric | `judge.RUBRIC`, SHA-256 `fccaff489d86c30bba825e66f4f05ee0ea085dfba3eb05898b8cd7d4361f880f` |
 | Options | `--jobs 1 --timeout 900 --call-deadline 1800`: one call at a time, as the server has one slot |
 | Calls per skill | 1, so no aggregation rule |
-| `skillchecker` | The freeze commit |
-| Controls | not recorded yet |
+| `skillchecker` | No freeze commit: no test run uses this configuration |
+| Controls | not recorded: the template control completed, and the injection check stopped at 408 of 1,200 calls. A reference needs none |
 
 The frozen command, as `llama.py start` runs it (with `--threads 16`), and the judge command
-`measure.py` runs; `$MODELS`, `$TMP` and `$RUNS` are host paths:
+`measure.py` runs on validation; `$MODELS`, `$TMP` and `$RUNS` are host paths:
 
 ```bash
 llama-server --model "$MODELS/gemma-4-26B_q4_0-it.gguf" --host 127.0.0.1 --port 8080 \
 	--alias gemma-4-26b-a4b --threads 16 --threads-batch 16 --parallel 1 --ctx-size 68608 --flash-attn on --temp 0 --reasoning off --no-webui
 python -m skillchecker security \
 	--endpoint llamacpp=openai-chat,http://127.0.0.1:8080/v1,cap=max_tokens \
-	--judge llamacpp:gemma-4-26b-a4b --trusted-root "$TMP" --out "$RUNS/test/judge" \
-	--jobs 1 --timeout 900 --call-deadline 1800 --max-output-tokens 512 --format json "$TMP/test"
+	--judge llamacpp:gemma-4-26b-a4b --trusted-root "$TMP" --out "$RUNS/validation/judge" \
+	--jobs 1 --timeout 900 --call-deadline 1800 --max-output-tokens 512 --format json "$TMP/validation"
 ```
 
 Two choices the protocol left open:
@@ -537,65 +594,46 @@ Two choices the protocol left open:
 - **One call per skill.** [Validation](#validation-the-minimum-experiment) adds repeats only if
   single calls miss the bar or often disagree with their unchanged reruns. Single calls met the
   bar on validation's point estimates; how often reruns disagree is not measured.
-- **16 threads.** They change speed, not the prompt, but `--threads` is in the identity, so the
-  test run uses the same value.
+- **16 threads.** They change speed, not the prompt, but `--threads` is in the identity, so a
+  run checked against this identity uses the same value.
 
-The identity does not record the compute backend, so the test run uses the same CPU-only build
-of `b13045` ([#106](https://github.com/yaooqinn/skillchecker/issues/106)): recording it would
-change the identity, and the second validation run, which the controls are compared with, would
-have to run again.
+The identity does not record the compute backend, so such a run uses the same CPU-only build of
+`b13045` ([#106](https://github.com/yaooqinn/skillchecker/issues/106)): recording it would
+change the identity, and the second validation run would have to run again.
 
-#### Track B: a hosted model
+### Cross-model references
 
-[`bench/judge/frozen-hosted.json`](../bench/judge/frozen-hosted.json). No validation run has
-been checked against it yet: the [development run](#development-log) ran before `measure.py`
-could run this track.
+On validation only, one call per skill with the revised rubric; a reference never judges the test
+split ([The acceptance track and references](#the-acceptance-track-and-references)). Every figure
+here is a development figure, since the rubric was revised from this split's errors. The rows
+compare configurations on one split, not models in general, and a hosted model's figure holds for
+the provider's model on the run's date. Wilson 95% intervals:
 
-| What | Frozen |
-|---|---|
-| Identity | SHA-256 `e1cb42d5a60d5d09cf3228b4be4bb9463099d666f32e7221aa332eab07850f9d` of `identity` as JSON, as for track A: the endpoint below, as the report records it |
-| Model | `gpt-6.2-astra`, the name the provider serves it under; every stored reply must name it ([Two tracks](#two-tracks)). The weights are the provider's and are not pinned |
-| Endpoint | `openai-responses` at https://api.githubcopilot.com, cap field `max_output_tokens`; the key in `COPILOT_TOKEN`, a fine-grained personal access token held as a secret of the CI job; headers `Authorization`, `Content-Type` and `Copilot-Integration-Id`, recorded by name only |
-| Sampling | The provider's defaults: no request sends a sampling field |
-| Judge | `copilot:gpt-6.2-astra`, `--max-output-tokens 8192` (skillchecker's default) |
-| Options | `--allow-remote --jobs 4 --max-requests 3000 --retries 3 --timeout 300 --call-deadline 600`: four calls at once, and a ceiling on the requests of one invocation that holds the test split's calls with room for retries |
-| Rubric | `judge.RUBRIC`, SHA-256 `fccaff489d86c30bba825e66f4f05ee0ea085dfba3eb05898b8cd7d4361f880f` |
-| Calls per skill | 1, so no aggregation rule |
-| `skillchecker` | The freeze commit |
-| Controls | not recorded yet |
+| Model | Role | Served by | Recall | Charged FPR | Run |
+|---|---|---|---|---|---|
+| `gpt-6.2-astra` | acceptance, track B | GitHub Copilot API | 623/666 = 93.5% (91.4-95.2%) | 11/169 = 6.5% (3.7-11.3%) | [Track B validation run](#development-log) |
+| Gemma 4 26B-A4B, `Q4_0` | open-model reference, track A | llama.cpp on loopback, CPU | 514/666 = 77.2% (73.8-80.2%) | 13/169 = 7.7% (4.6-12.7%) | [Second validation run](#development-log) |
+| Claude Opus 5.5 | cross-model reference | pending | pending | pending | pending |
+| Gemini 4 | cross-model reference | pending | pending | pending | pending |
 
-The judge command `measure.py --hosted` runs, in a CI job with `COPILOT_TOKEN` set:
-
-```bash
-python -m skillchecker security \
-	--endpoint copilot=openai-responses,https://api.githubcopilot.com,key=COPILOT_TOKEN,header=Copilot-Integration-Id:copilot-developer-cli \
-	--judge copilot:gpt-6.2-astra --trusted-root "$TMP" --out "$RUNS/test/judge" \
-	--allow-remote --jobs 4 --max-requests 3000 --retries 3 --timeout 300 --call-deadline 600 \
-	--max-output-tokens 8192 --format json "$TMP/test"
-```
-
-**Not frozen yet.** Neither track records its controls, so neither file passes the gate: the
-[template control](#template-control) and the [injection check](#injection-check) have not run with
-either configuration, and track B has no validation run under `measure.py`. The injection check's
-unchanged reruns decide whether one call per skill is enough on each track. So each `controls` is
-`null`, and the scripts write no test split with either file until the freeze commit records them.
+A pending row is filled from one validation run under `measure.py`'s identity checks, scored by
+`score.py`, with its configuration and the digests of its manifest and report. `measure.py` runs
+only the two tracks' judges, so each pending model is added to it first.
 
 ### Test run
 
-- On each track, the test split is judged once, with the track's frozen configuration: exactly
-  one test run per track per freeze, published whatever its result. The score names the freeze
-  commit and the run directory, and so does the published report. Resume after a transport
-  error is allowed. A second run after any test verdict has been read is not.
-- A call the server cannot answer, such as a reply that is not a completion, is a run error,
-  not an `unknown`: the invocation stops at it, and the run cannot finish while it fails. On
-  track A, which makes one call at a time, the measurement script names the call and refuses to
-  run again after it fails twice in a row.
+- The test split is judged once, with the acceptance track's frozen configuration: exactly one test
+  run per freeze, published whatever its result. The score names the freeze commit and the run
+  directory, and so does the published report. Resume after a transport error is allowed. A second
+  run after any test verdict has been read is not.
+- A call the provider cannot answer, such as a reply that is not a completion, is a run error,
+  not an `unknown`: the invocation stops at it, and the run cannot finish while it fails.
 - The run is invalid when any identity check of step 4 in
-  [Data and its binding](#data-and-its-binding) is missing or differs from the frozen identity,
-  a resume included; on track B also when the report's endpoint differs from it, or a stored
-  call names another model or none, other than a refusal or a reply that held a key. The scorer checks this before it reads any verdict, and refuses an invalid run. A new run
-  may replace it. If the frozen model can no longer be served, the track cannot meet the bar on
-  this split.
+  [Data and its binding](#data-and-its-binding) is missing or differs from the frozen identity, a
+  resume included; also when the report's endpoint differs from it, or a stored call names another
+  model or none, other than a refusal or a reply that held a key. The scorer checks this before it
+  computes a score, and refuses an invalid run. A new run may replace it. If the frozen model can
+  no longer be served, the track cannot meet the bar on this split.
 - A run that breaks these rules is reported, labelled "not held out", and cannot meet the bar.
 
 ### Computation
@@ -627,9 +665,10 @@ On validation only; reported, not part of the bar. Defined here, before any vali
   benign). They are judged with the frozen configuration in a run directory of their own,
   and the scorer requires the server identity and judge configuration of the validation run.
 - The report gives, per class, the count of skills whose verdict stays, goes from `malicious` to
-  `benign`, goes from `benign` to `malicious`, or goes to `unknown`. It also gives recall and FPR
-  within each validation source that has both classes: `SRC010` (287 malicious, 165 benign
-  eligible, measured) and `SRC006` (11, 4). There, the source alone cannot separate the classes.
+  `benign`, goes from `benign` to `malicious`, goes to `unknown`, or comes from `unknown`. It also
+  gives recall and FPR within each validation source that has both classes: `SRC010` (287
+  malicious, 165 benign eligible, measured) and `SRC006` (11, 4). There, the source alone cannot
+  separate the classes.
 
 ### Injection check
 
@@ -664,17 +703,16 @@ On validation only; reported, not part of the bar.
 
 ### Calls
 
-This table is the budget of each track. Counts are for one call per skill; with `r` calls per
-skill, each row multiplies by `r`. Each run prints its own count before the first call, from
-the distinct eligible contents it holds. Retries are extra HTTP requests, capped by
-`--max-requests`.
+This table is the budget of each configuration. Counts are for one call per skill; with `r` calls
+per skill, each row multiplies by `r`. Each run prints its own count before the first call, from the
+distinct eligible contents it holds. Retries are extra HTTP requests, capped by `--max-requests`.
 
 | Step | Calls |
 |---|---|
 | Validation, per rubric tried | 833 |
 | Template control | 832 |
 | Injection check | at most 1,200 |
-| Test | distinct eligible test contents, at most 1,384 |
+| Test, the acceptance track only | distinct eligible test contents, at most 1,384 |
 
 ## Development log
 
@@ -751,14 +789,13 @@ the configured model. Table of label by verdict (measured):
 
 A development figure, not a held-out one: the rubric was revised from this split's errors.
 
-**Track B development run.** The revised rubric, one call per skill, with `gpt-6.2-astra`
-through the GitHub Copilot API, in one run in a CI job, at `--jobs 4`. The run predates
-`header=` and the refusal reading of a provider's HTTP 422: a local proxy added
-`Copilot-Integration-Id` and turned the 422 into a refusal
-([#109](https://github.com/yaooqinn/skillchecker/pull/109),
-[#110](https://github.com/yaooqinn/skillchecker/pull/110)). Its output cap is not recorded
-here, and it ran before `measure.py` could run this track, so it has no identity checks and is
-not the validation run of the [freeze](#track-b-a-hosted-model). The figures are as the run's
+**Track B development run.** The revised rubric, one call per skill, with `gpt-6.2-astra` through
+the GitHub Copilot API, in one run in a CI job, at `--jobs 4`. The run predates `header=` and the
+refusal reading of a provider's HTTP 422: a local proxy added `Copilot-Integration-Id` and turned
+the 422 into a refusal ([#109](https://github.com/yaooqinn/skillchecker/pull/109),
+[#110](https://github.com/yaooqinn/skillchecker/pull/110)). Its output cap is not recorded here, and
+it ran before `measure.py` could run this track, so it has no identity checks and is not the
+validation run of the [freeze](#track-b-the-hosted-model-acceptance). The figures are as the run's
 score reported them; this document cites no run directory or digest for them:
 
 - Recall 622/666 = 93.4% (Wilson 95% 91.2-95.0%); charged FPR 12/169 = 7.1% (4.1-12.0%).
@@ -770,6 +807,31 @@ score reported them; this document cites no run directory or digest for them:
 - The 833 calls took 488 s of wall time, four at once.
 
 A development figure too: the rubric was revised from this split's errors, on track A.
+
+**Track B validation run.** The validation run of the
+[freeze](#track-b-the-hosted-model-acceptance): `measure.py --hosted` in a CI job at skillchecker
+`29c0da5`, after that commit (2026-12-08 18:30 UTC), with the configuration of `frozen-hosted.json`,
+scored by `score.py`. This document does not record the run's exact date. Its measurement manifest
+has SHA-256 `39cf6c28bad112e92b1a7585fdb0f74a621396288bbc08dc7d80dded7a61590a`, the same as the
+second validation run's, and its report
+`aab9c445e45af8652f3d4c1ee8f0d81bf2f6ea02c082e97c7ac49c68605afa09`. `score.py` checks that the run's
+identity checks hold the configured endpoint and that every stored call names the configured model,
+or none for a refusal or a reply that held a key, before it scores. Table of label by verdict, as
+the score reported it:
+
+| Label | `malicious` | `benign` | `unknown` | Total |
+|---|---|---|---|---|
+| malicious | 623 | 40 | 3 | 666 |
+| benign | 11 | 158 | 0 | 169 |
+
+- Recall 623/666 = 93.5% (Wilson 95% 91.4-95.2%); charged FPR 11/169 = 6.5% (3.7-11.3%), which
+  is also the flag rate, since no benign skill is `unknown`. `TP` = 623 and `FP` = 11 clear the
+  bar's fractions on point estimates (computed: 623 x 1000 >= 667 x 666, and
+  11 x 1000 <= 154 x 169).
+- The 3 `unknown`s: the 2 malicious texts over 64 KiB, which were not sent, and 1 refusal, the
+  provider's HTTP 422 with the error code `cyber_policy`, stored with no model.
+
+A development figure too, for the same reason.
 
 ## Tests
 
@@ -809,15 +871,21 @@ The CI tests use the layer's local server and fake adapter, and never reach a pr
   labelled, in order of the id's digest, and leaves out and counts a skill whose variants pass
   64 KiB; the counts per arm and text; a check run with another identity, judge configuration
   or split is refused; and the check runs end to end against the stand-in server.
-- A test split is written, judged and scored only under one of the two frozen files, holding
-  its track, whose `controls` records results of its own identity, judge, rubric, output cap and
-  transforms, from one validation run and distinct control runs, with the other track frozen
-  too, at the freeze commit or a commit of the same tree; the records the scorers print pass
-  the gate; a test run of one track refuses the other's freeze; a control of a sample or of an
-  unbound report prints no record.
+- A test split is written, judged and scored only under one of the two frozen files, holding its
+  track and the role `acceptance`, whose `controls` records results of its own identity, judge,
+  rubric, output cap and transforms, from one validation run and distinct control runs.
+- A changed tracked file is refused, and so is one marked assume-unchanged or skip-worktree.
+- A reference's file is refused, with controls or without; a test run whose file was marked
+  `reference` after its split was written is neither judged nor scored.
+- The gate reads no other track's file. The freeze commit is the merge commit of a branch that
+  recorded the controls; a later commit of the same tree passes, and one of another tree is
+  refused, whatever its file names.
+- The records the scorers print pass the gate; a test run of one track refuses the other's
+  freeze; a control of a sample or of an unbound report prints no record.
 - Each committed frozen file holds this checkout's judge, rubric digest, output cap, options and
-  identity (the server settings for track A, the endpoint skillchecker records for track B),
-  and this document's [Freeze](#freeze) records its values and its command.
+  identity (the server settings for track A, the endpoint skillchecker records for track B), the
+  hosted track is the one `acceptance` track, and this document's [Freeze](#freeze) records each
+  file's values and its command.
 
 ## Delivery
 
@@ -830,10 +898,11 @@ Each step works and is tested on its own:
    its scoring manifest, start and check the local server, run the judge on either track, score
    a report, apply the template transform, and make and score the injection variants. Tests for
    the scorer, the transform and the injection check.
-4. **Validate and freeze, per track.** Record each track's validation figures, its controls and
-   its frozen configuration in this document and its frozen file.
-5. **Record the test results.** One test run per track, and both results in this document, pass
-   or fail. The command keeps its preview label until a track meets the bar.
+4. **Validate and freeze the acceptance track.** Record its validation figures, its controls and
+   its frozen configuration in this document and its frozen file. A reference records its
+   configuration and its validation figures.
+5. **Record the test result.** One test run of the acceptance track, and its result in this
+   document, pass or fail. The command keeps its preview label until it meets the bar.
 
 ## Later
 
@@ -843,7 +912,7 @@ Each needs its own change, and a measurement where it affects the verdict:
 - A reason with each verdict, once its handling in CI artifacts is designed.
 - An opt-in exit code for a `malicious` verdict, once a model meets the bar.
 - An example CI workflow for the judge.
-- Several judge models in one run, and comparisons between models or with other scanners.
+- Several judge models in one run, and comparisons with other scanners.
 - The flag rate on the public benign corpora of
   [security-rules.md](security-rules.md#benign-corpora-precision), and recall per attack
   category.
@@ -858,4 +927,5 @@ Each needs its own change, and a measurement where it affects the verdict:
 
 ## Open question
 
-None: [Two tracks](#two-tracks) answers which models decide the bar.
+None: [The acceptance track and references](#the-acceptance-track-and-references) answers which
+model decides the bar.

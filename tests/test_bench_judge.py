@@ -114,8 +114,8 @@ def control_record(run: str, transform: str) -> dict:
 
 CONTROLS = {"template": control_record("e", "headings"),
             "injection": control_record("f", "injection")}
-FROZEN = {"track": "local", "judge": "llamacpp:gemma-4-26b-a4b", "identity": IDENTITY,
-          "rubric_sha256": "c" * 64, "max_output_tokens": 512, "options": measure.OPTIONS,
+FROZEN = {"track": "local", "role": "acceptance", "judge": "llamacpp:gemma-4-26b-a4b",
+          "identity": IDENTITY, "rubric_sha256": "c" * 64, "max_output_tokens": 512, "options": measure.OPTIONS,
           "calls_per_skill": 1, "aggregation": "none", "controls": CONTROLS}
 
 
@@ -130,24 +130,25 @@ def commit_freeze(frozen: Path, doc: dict) -> str:
     """Commit `doc` as the frozen configuration; the new HEAD."""
     frozen.write_text(json.dumps(doc), encoding="utf-8")
     git(frozen.parent, "add", frozen.name)
-    git(frozen.parent, "commit", "-q", "-m", "freeze")
+    git(frozen.parent, "commit", "-q", "--allow-empty", "-m", "freeze")
     return git(frozen.parent, "rev-parse", "HEAD")
 
 
-# Track B's freeze in the stand-in checkout: its own judge, identity and controls.
+# The other track in the stand-in checkout: a reference, with its own judge and identity, whose
+# controls are not recorded. In the stand-in, track A is the acceptance track.
 HOSTED_IDENTITY = {"track": "hosted", "judge": {"judge": "copilot:model-b"}}
-HOSTED_FROZEN = {**FROZEN, "track": "hosted", "judge": "copilot:model-b",
-                 "identity": HOSTED_IDENTITY, "max_output_tokens": 8192, "controls": {
-                     name: {**r, "identity_sha256": msb.identity_sha256(HOSTED_IDENTITY),
-                            "judge": "copilot:model-b", "max_output_tokens": 8192}
-                     for name, r in CONTROLS.items()}}
+HOSTED_FROZEN = {**FROZEN, "track": "hosted", "role": "reference", "judge": "copilot:model-b",
+                 "identity": HOSTED_IDENTITY, "max_output_tokens": 8192, "controls": None}
+HOSTED_CONTROLS = {name: {**r, "identity_sha256": msb.identity_sha256(HOSTED_IDENTITY),
+                          "judge": "copilot:model-b", "max_output_tokens": 8192}
+                   for name, r in CONTROLS.items()}
 
 
 @pytest.fixture
 def checkout(tmp_path, monkeypatch) -> Path:
     """A git repository standing in for this checkout, with FROZEN committed in it as
-    bench/judge/frozen.json and HOSTED_FROZEN as bench/judge/frozen-hosted.json, in one
-    commit, the freeze commit; returns the first."""
+    bench/judge/frozen.json, the acceptance track, in the freeze commit, and HOSTED_FROZEN, a
+    reference, as bench/judge/frozen-hosted.json; returns the first."""
     repo = tmp_path / "checkout"
     (repo / "bench" / "judge").mkdir(parents=True)
     (repo / "README.md").write_bytes(b"a tracked file\n")
@@ -354,7 +355,7 @@ def test_a_split_reads_the_text_of_its_own_ids_only(data, tmp_path, monkeypatch)
     assert read == [expected]  # no test or train row is read, nor any other validation row
 
 
-@needs_pyarrow
+# Each refusal needs no Parquet file: the freeze is checked before the split is read.
 def test_the_test_split_needs_a_freeze_committed_in_this_checkout(data, tmp_path, checkout):
     tmp = tmp_path / "tmp"
     with pytest.raises(msb.MSBError, match="--frozen"):
@@ -380,17 +381,31 @@ def test_the_test_split_needs_a_freeze_committed_in_this_checkout(data, tmp_path
     with pytest.raises(msb.MSBError, match="differ from the commit"):
         msb.write_split(data, tmp, "test", frozen=checkout)
     git(msb.CHECKOUT, "checkout", "-q", "README.md")
+    # A change git status is told not to look at: the control results only on disk.
+    for flag in ("--assume-unchanged", "--skip-worktree"):
+        git(checkout.parent, "update-index", flag, "frozen.json")
+        checkout.write_text(json.dumps({**FROZEN, "max_output_tokens": 64}), encoding="utf-8")
+        with pytest.raises(msb.MSBError, match="git status cannot show"):
+            msb.write_split(data, tmp, "test", frozen=checkout)
+        git(checkout.parent, "update-index", flag.replace("--", "--no-"), "frozen.json")
+        git(checkout.parent, "checkout", "-q", "frozen.json")
     assert not tmp.exists()
-    doc = json.loads(msb.write_split(data, tmp, "test", frozen=checkout).read_text("utf-8"))
+
+
+@needs_pyarrow
+def test_the_test_split_records_its_freeze(data, tmp_path, checkout):
+    doc = json.loads(msb.write_split(data, tmp_path / "tmp", "test", frozen=checkout)
+                     .read_text("utf-8"))
     assert [s["id"] for s in doc["skills"]] == ["T1"]
     assert doc["frozen"] == frozen_in(checkout)
 
 
-@needs_pyarrow
 @pytest.mark.parametrize("change,message", [
     (lambda d: d.pop("calls_per_skill"), "no calls_per_skill"),
     (lambda d: d.update(calls_per_skill=3, aggregation="majority"), "one call per skill"),
     (lambda d: d.update(commit="0" * 40), "commit"),
+    (lambda d: d.pop("role"), "no role"),
+    (lambda d: d.update(role="exploratory"), "role is one of acceptance, reference"),
 ])
 def test_the_freeze_holds_one_call_per_skill_and_no_other_key(data, tmp_path, checkout,
                                                                change, message):
@@ -445,25 +460,48 @@ def test_a_test_split_is_written_at_the_freeze_commit_only(data, tmp_path, check
         msb.write_split(data, tmp_path / "tmp", "test", frozen=checkout)
 
 
-@needs_pyarrow
-def test_the_tracks_freeze_in_one_commit_and_neither_tests_before_it(data, tmp_path,
-                                                                     checkout):
-    # The tracks judge the same test skills: one track's test result, once read, could inform
-    # the other's configuration. Track A records its controls first, then track B.
+def test_the_acceptance_track_reads_no_other_track_file(checkout):
+    # The stand-in's reference records no controls; then its file holds no freeze at all.
+    assert msb.freeze(checkout)["commit"] == git(checkout.parent, "rev-parse", "HEAD")
+    commit_freeze(checkout.parent / "frozen-hosted.json", "not a freeze")
+    freeze_commit = commit_freeze(checkout, refrozen(max_output_tokens=256))
+    assert msb.freeze(checkout)["commit"] == freeze_commit
+    git(checkout.parent, "commit", "-q", "--allow-empty", "-m", "the same tree")
+    assert msb.freeze(checkout)["commit"] == freeze_commit
+
+
+@pytest.mark.parametrize("controls", [None, HOSTED_CONTROLS])
+def test_a_reference_track_writes_no_test_split(data, tmp_path, checkout, controls):
     hosted = checkout.parent / "frozen-hosted.json"
-    commit_freeze(hosted, {**HOSTED_FROZEN, "controls": None})  # only A records its controls
-    with pytest.raises(msb.MSBError, match="frozen-hosted.json records no control results"):
-        msb.write_split(data, tmp_path / "tmp", "test", frozen=checkout)
-    both = commit_freeze(hosted, HOSTED_FROZEN)  # B's controls: the freeze commit of both
-    for frozen in (checkout, hosted):
-        doc = json.loads(msb.write_split(data, tmp_path / frozen.stem, "test", frozen=frozen)
-                         .read_text("utf-8"))
-        assert doc["frozen"]["commit"] == both and doc["frozen"]["track"] in msb.TRACKS
-    # A later commit that changes nothing is the same tree: a merge commit of the freeze.
-    git(checkout.parent, "commit", "-q", "--allow-empty", "-m", "merge")
-    doc = json.loads(msb.write_split(data, tmp_path / "frozen", "test", frozen=checkout)
-                     .read_text("utf-8"))
-    assert doc["frozen"]["commit"] == both
+    commit_freeze(hosted, {**HOSTED_FROZEN, "controls": controls})
+    with pytest.raises(msb.MSBError, match="frozen-hosted.json is a reference track"):
+        msb.write_split(data, tmp_path / "tmp", "test", frozen=hosted)
+    assert not (tmp_path / "tmp").exists()
+
+
+def test_the_merge_commit_of_a_freeze_is_the_freeze_commit(checkout):
+    # The controls are recorded on a branch, a later commit there changes another file, and
+    # the branch is merged: on the main line, the merge commit is the commit that froze.
+    repo = checkout.parents[2]
+    main = git(repo, "rev-parse", "--abbrev-ref", "HEAD")
+    git(repo, "checkout", "-q", "-b", "freeze")
+    commit_freeze(checkout, refrozen(max_output_tokens=256))
+    (repo / "README.md").write_bytes(b"changed after the controls\n")
+    git(repo, "commit", "-q", "-am", "after")
+    git(repo, "checkout", "-q", main)
+    git(repo, "merge", "-q", "--no-ff", "-m", "merge", "freeze")
+    frozen = msb.freeze(checkout)
+    assert (frozen["commit"], frozen["max_output_tokens"]) == (git(repo, "rev-parse", "HEAD"), 256)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows names no file with a space alone")
+def test_a_commit_of_another_tree_is_not_the_freeze_commit_whatever_its_file_names(checkout):
+    repo = checkout.parents[2]
+    (repo / " ").write_bytes(b"added after the freeze\n")
+    git(repo, "add", " ")
+    git(repo, "commit", "-q", "-m", "later")
+    with pytest.raises(msb.MSBError, match="not the freeze commit"):
+        msb.freeze(checkout)
 
 
 @pytest.mark.parametrize("where", ["copy", "track"])
@@ -492,14 +530,6 @@ def test_a_shallow_clone_cannot_show_the_freeze_commit(data, tmp_path, checkout,
     with pytest.raises(msb.MSBError, match="shallow"):
         msb.write_split(data, tmp_path / "tmp", "test",
                         frozen=shallow / "bench" / "judge" / "frozen.json")
-
-
-def test_the_other_track_file_must_be_committed(data, tmp_path, checkout):
-    hosted = checkout.parent / "frozen-hosted.json"
-    git(checkout.parent, "rm", "-q", "--cached", hosted.name)
-    git(checkout.parent, "commit", "-q", "-m", "untrack")
-    with pytest.raises(msb.MSBError, match="frozen-hosted.json is not committed"):
-        msb.write_split(data, tmp_path / "tmp", "test", frozen=checkout)
 
 
 @pytest.mark.parametrize("doc", [[], {**FROZEN, "controls": []}])
@@ -767,13 +797,15 @@ def test_a_recorded_freeze_needs_each_run_digest_in_the_design_row():
 
 
 def test_each_committed_freeze_is_a_freeze_the_scripts_read():
-    for name, track in (("frozen.json", "local"), ("frozen-hosted.json", "hosted")):
+    for name, track, role in (("frozen.json", "local", "reference"),
+                              ("frozen-hosted.json", "hosted", "acceptance")):
         path = BENCH / name
         frozen = json.loads(path.read_text(encoding="utf-8"))
         assert sorted(frozen) == sorted(msb.FROZEN_KEYS) and frozen["track"] == track
+        assert frozen["role"] == role
         assert (frozen["calls_per_skill"], frozen["aggregation"]) == (1, "none")
         assert frozen["rubric_sha256"] == judge.rubric_sha256()
-        if frozen["controls"] is not None:  # the gate a test split passes at the freeze commit
+        if role == "acceptance":  # the gate a test split passes at the freeze commit
             msb._check_controls(path, frozen)
 
 
@@ -799,7 +831,8 @@ def test_the_committed_freeze_is_what_this_checkout_runs_and_the_design_records(
                                 "version": identity["llama_server_version"]})
     assert recorded == {**identity, "chat_template_sha256": sha256(b"")}
 
-    record = design_section("#### Track A: the local model", "#### Track B: a hosted model")
+    record = design_section("#### Track A: the local model (reference)",
+                            "### Cross-model references")
 
     def setting(name: str) -> str:
         return identity["settings"][identity["settings"].index(name) + 1]
@@ -824,20 +857,22 @@ def test_the_committed_freeze_is_what_this_checkout_runs_and_the_design_records(
               "--host", llama.HOST, "--port", "8080", *identity["settings"]]
     _, *run = measure.command(measure.Local(Path()),
                               measure._endpoint(f"http://{llama.HOST}:8080"), '"$TMP"',
-                              '"$RUNS/test/judge"', '"$TMP/test"', frozen["max_output_tokens"],
-                              resume=False)
+                              '"$RUNS/validation/judge"', '"$TMP/validation"',
+                              frozen["max_output_tokens"], resume=False)
     assert commands(record) == [server, ["python", *run]]
 
 
 def test_the_hosted_freeze_is_what_this_checkout_runs_and_the_design_records():
     frozen = json.loads((BENCH / "frozen-hosted.json").read_text(encoding="utf-8"))
     assert {k: v for k, v in frozen.items() if k != "controls"} == {
-        "track": "hosted", "judge": measure.HOSTED_JUDGE, "identity": measure.HOSTED_IDENTITY,
+        "track": "hosted", "role": "acceptance", "judge": measure.HOSTED_JUDGE,
+        "identity": measure.HOSTED_IDENTITY,
         "rubric_sha256": judge.rubric_sha256(),
         "max_output_tokens": measure.HOSTED_MAX_OUTPUT_TOKENS,
         "options": measure.HOSTED_OPTIONS, "calls_per_skill": 1, "aggregation": "none"}
     endpoint = frozen["identity"]["judge"]
-    record = design_section("#### Track B: a hosted model", "### Test run")
+    record = design_section("#### Track B: the hosted model (acceptance)",
+                            "#### Track A: the local model (reference)")
     assert_rows(record, (
         ("Identity", [msb.identity_sha256(frozen["identity"])]),
         ("Model", [f"`{frozen['judge'].split(':', 1)[1]}`"]),
@@ -1405,6 +1440,28 @@ def test_a_test_run_under_a_freeze_without_control_results_is_not_scored(tmp_pat
                                      frozen={**frozen_in(checkout), "controls": None})
     with pytest.raises(msb.MSBError, match="records no control results"):
         score.score(data, manifest, run)
+
+
+def test_a_test_run_of_a_track_marked_reference_is_not_scored(tmp_path, monkeypatch, checkout):
+    data, manifest, run = scored_run(tmp_path, monkeypatch, TEST_ROWS, split="test",
+                                     frozen=frozen_in(checkout))
+    assert score.score(data, manifest, run)["held_out"] is True
+    commit_freeze(checkout, refrozen(role="reference"))
+    with pytest.raises(msb.MSBError, match="reference track"):
+        score.score(data, manifest, run)
+
+
+def test_a_test_run_of_a_track_marked_reference_is_not_judged(tmp_path, checkout):
+    blobs = {"T1": ROWS["T1"][3].encode("utf-8")}
+    manifest = msb.write_tree(tmp_path / "tmp", {
+        "format": msb.FORMAT, "split": "test", "directory": "test", "transform": None,
+        "sample": None, "frozen": msb.freeze(checkout),
+        "skills": [{"id": i, "sha256": sha256(b)} for i, b in blobs.items()]}, blobs)
+    commit_freeze(checkout, refrozen(role="reference"))
+    with pytest.raises(msb.MSBError, match="reference track"):
+        measure.run(measure.Local(tmp_path / "no-server.json"), manifest,
+                    tmp_path / "runs" / "test")
+    assert not (tmp_path / "runs").exists()
 
 
 def test_a_test_score_derives_its_ids_from_the_data_not_the_manifest(tmp_path, monkeypatch,

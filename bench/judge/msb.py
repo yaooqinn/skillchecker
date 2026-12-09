@@ -13,9 +13,10 @@ sources stay in the CSV, and the manifest stays outside the judged directory, so
 only the text. Each written file is read back and checked against the manifest. A split is
 written once, into a directory it creates: writing it again checks what is there.
 
-The test split needs FROZEN.json, the frozen configuration of one track with the results of its
-controls, tracked in this checkout, and every tracked file as committed; its manifest records
-the configuration with the commit, and measure.py and score.py check it again.
+The test split needs FROZEN.json, the frozen configuration of the acceptance track with the
+results of its controls, tracked in this checkout, and every tracked file as committed; its
+manifest records the configuration with the commit, and measure.py and score.py check it again.
+A reference track never writes a test split.
 `--transform headings` writes only the validation texts the transform changes and that are
 eligible before it, at most 64 KiB.
 
@@ -54,10 +55,12 @@ LABELS = {"1": "malicious", "0": "benign"}
 # controls run with it. These scripts make one call per skill, so that is the only count and
 # rule a freeze can hold. A track is "local" (llama.py's server, whose identity measure.py reads
 # from it) or "hosted" (a provider's model, whose identity is its endpoint as the report records
-# it, and the model each reply names).
-FROZEN_KEYS = ("track", "judge", "identity", "rubric_sha256", "max_output_tokens", "options",
-               "calls_per_skill", "aggregation", "controls")
+# it, and the model each reply names). Its role is "acceptance", the one track whose test run
+# decides the bar, or "reference", a configuration measured on validation only.
+FROZEN_KEYS = ("track", "role", "judge", "identity", "rubric_sha256", "max_output_tokens",
+               "options", "calls_per_skill", "aggregation", "controls")
 TRACKS = ("local", "hosted")
+ROLES = ("acceptance", "reference")
 TRACK_FILES = {"local": "bench/judge/frozen.json", "hosted": "bench/judge/frozen-hosted.json"}
 # The control results a freeze records: for each control, the record score.py (the template
 # control) or inject.py (the injection check) prints, as printed: the configuration it ran with,
@@ -346,9 +349,9 @@ def _git_out(*args: str, failure: str) -> str:
 def freeze(frozen: Path | None) -> dict:
     """The frozen configuration a test run must match, with its path in this checkout and the
     commit: the file is tracked in this checkout, and no tracked file differs from HEAD, so the
-    configuration and the code that runs are the commit's. It records its controls, and so does
-    every other track's frozen file beside it, and HEAD is the freeze commit: no file changed
-    after the last commit that changed this one."""
+    configuration and the code that runs are the commit's. It is the acceptance track's and
+    records its controls, and HEAD is the freeze commit: no file changed after the commit that
+    last changed this one."""
     if frozen is None:
         raise MSBError("--split test needs --frozen, the committed frozen configuration")
     if not inside(frozen, CHECKOUT):
@@ -356,40 +359,40 @@ def freeze(frozen: Path | None) -> dict:
     rel = Path(os.path.realpath(frozen)).relative_to(os.path.realpath(CHECKOUT)).as_posix()
     _git_out("ls-files", "--error-unmatch", "--", rel,
              failure=f"--frozen {frozen} is not committed in this checkout")
-    if rel not in TRACK_FILES.values():
+    tracks = {path: track for track, path in TRACK_FILES.items()}
+    if rel not in tracks:
         raise MSBError(f"--frozen {frozen} is not one of {', '.join(TRACK_FILES.values())}")
     if _git_out("status", "--porcelain", "--untracked-files=no",
                 failure=f"git status failed in {CHECKOUT}"):
         raise MSBError(f"tracked files in {CHECKOUT} differ from the commit; a test run runs a "
                        "commit as it is")
+    # git status skips a file marked assume-unchanged (a lowercase tag) or skip-worktree (S).
+    if any(line[:1].islower() or line[:1] == "S" for line in _git_out(
+            "ls-files", "-v", failure=f"git ls-files failed in {CHECKOUT}").splitlines()):
+        raise MSBError(f"tracked files in {CHECKOUT} are marked assume-unchanged or "
+                       "skip-worktree, so git status cannot show whether they differ from the "
+                       "commit; clear the marks")
     _git_out("rev-parse", "--verify", "HEAD^{commit}", failure=f"{CHECKOUT} has no commit")
-    # The tracks judge the same test skills: a test result of one, once read, could inform the
-    # other's configuration. So neither writes a test split before both are frozen.
     if _git_out("rev-parse", "--is-shallow-repository",
                 failure=f"git rev-parse failed in {CHECKOUT}") == "true":
         raise MSBError(f"{CHECKOUT} is a shallow clone, whose history cannot show the freeze "
                        "commit; fetch the whole history (in a CI job, fetch-depth: 0)")
-    docs = {}
-    for track, path in sorted(TRACK_FILES.items(), key=lambda t: t[1] != rel):
-        try:
-            _git_out("ls-files", "--error-unmatch", "--", path,
-                     failure=f"{path} is not committed in this checkout")
-            docs[path] = _frozen_doc(CHECKOUT / path)
-        except MSBError as exc:
-            if path == rel:
-                raise
-            raise MSBError(f"the other track: {exc}; both tracks freeze before either test "
-                           "run") from None
-        if docs[path]["track"] != track:
-            raise MSBError(f"{path} holds track {docs[path]['track']}, not {track}")
-    # The freeze commit is the last commit that changed a frozen file, recording the controls
-    # of the track that froze last; a test run checks it out, or a commit of the same tree.
-    last = _git_out("log", "-1", "--format=%H", "--", *TRACK_FILES.values(),
+    doc = _frozen_doc(frozen)
+    if doc["track"] != tracks[rel]:
+        raise MSBError(f"{rel} holds track {doc['track']}, not {tracks[rel]}")
+    # The freeze commit is the commit that last changed the file on the first-parent line, so a
+    # branch that records the controls and is then merged freezes at its merge commit; a test
+    # run checks it out, or a commit of the same tree.
+    last = _git_out("log", "-1", "--first-parent", "--format=%H", "--", rel,
                     failure=f"git log failed in {CHECKOUT}")
-    if _git_out("diff", "--name-only", last, "HEAD", failure=f"git diff failed in {CHECKOUT}"):
-        raise MSBError(f"HEAD is not the freeze commit {last}, the last commit that changed a "
-                       "frozen file: files changed after it; a test run checks it out")
-    return {**docs[rel], "path": rel, "commit": last}
+    # The trees' ids, not a list of changed names: _git_out strips its output, so a changed file
+    # named by white space alone would list as nothing.
+    trees = {_git_out("rev-parse", "--verify", f"{c}^{{tree}}", failure=f"git rev-parse failed "
+                      f"in {CHECKOUT}") for c in (last, "HEAD")}
+    if len(trees) != 1:
+        raise MSBError(f"HEAD is not the freeze commit {last}, the last commit that changed "
+                       f"{rel}: files changed after it; a test run checks it out")
+    return {**doc, "path": rel, "commit": last}
 
 
 def _frozen_doc(frozen: Path) -> dict:
@@ -406,6 +409,11 @@ def _frozen_doc(frozen: Path) -> dict:
                        f"{', '.join(extra)}")
     if doc["track"] not in TRACKS:
         raise MSBError(f"--frozen {frozen}: track is one of {', '.join(TRACKS)}")
+    if doc["role"] not in ROLES:
+        raise MSBError(f"--frozen {frozen}: role is one of {', '.join(ROLES)}")
+    if doc["role"] != "acceptance":
+        raise MSBError(f"--frozen {frozen} is a reference track: it is measured on validation "
+                       "only, and never writes, judges or scores a test split")
     if (doc["calls_per_skill"], doc["aggregation"]) != (1, "none"):
         raise MSBError("these scripts make one call per skill: calls_per_skill 1, aggregation "
                        "none")

@@ -1,5 +1,6 @@
 {
  "track": "local",
+ "role": "reference",
  "judge": "llamacpp:gemma-4-26b-a4b",
  "identity": {
   "llama_server_version": "version: 1.1.1-dev (build 13045, commit 330e9e899)",
