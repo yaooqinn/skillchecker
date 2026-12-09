@@ -103,11 +103,13 @@ def exists_inside(root: str, names: list[str]) -> bool | None:
     return True
 
 
-def discover(root: Path, kind_of: Callable[[str], str | None]
+def discover(root: Path, kind_of: Callable[[str], str | None],
+             skip: Callable[[str], bool] = lambda rel: False
              ) -> tuple[list[tuple[str, str, Path]], list[tuple[str, str]]]:
     """([(relative POSIX path, kind, path to open)], [(relative path, why it was not walked)]).
     Directory links that stay inside the root are followed, as hosts follow them; one that
-    leads back up the tree is skipped, and one that leads outside the root is reported."""
+    leads back up the tree is skipped, and one that leads outside the root is reported. A
+    directory for which `skip` is true, one no path below which can get a kind, is not walked."""
     real_root = os.path.realpath(root)
     files: list[tuple[str, str, Path]] = []
     problems: list[tuple[str, str]] = []
@@ -130,7 +132,7 @@ def discover(root: Path, kind_of: Callable[[str], str | None]
                 if kind is not None:
                     files.append((rel, kind, Path(entry.path)))
                 continue
-            if entry.name in SKIP_DIRS:
+            if entry.name in SKIP_DIRS or skip(rel):
                 continue
             real = os.path.realpath(entry.path)
             if not inside(real, real_root):

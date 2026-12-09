@@ -12,8 +12,8 @@ All notable changes to this project are listed here. The format follows
   so a repository no longer copies the whole `kinds` map to leave out files such as those
   under `.venv/`. Its globs are written and matched as a kind's `exclude`; a glob that is
   absolute, names a drive or has a `..` name is a config error, as in `host-roots`. The walk
-  still enters an excluded folder and reports a link there to a directory outside the root
-  (#118).
+  does not enter a folder that a glob ending in `/**` leaves out whole, so a link there to a
+  directory outside the root is not reported as `repo.not-checked` (#118, #151).
 - A baseline entry takes an optional `size`: for a line or byte limit finding (such as
   `spec.skill-md-max-lines`), the entry hides it only while the file has at most that many
   lines or bytes, so a baselined long `SKILL.md` that keeps growing is reported again. An entry
