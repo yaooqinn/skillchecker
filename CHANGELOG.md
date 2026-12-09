@@ -92,6 +92,18 @@ All notable changes to this project are listed here. The format follows
   `repo.baseline-reason` fingerprint of such an entry changes (#138).
 - With `--config` and several roots, one spelled relative and another absolute, a finding about
   the shared baseline was printed once for each spelling; it is printed once (#145).
+- A repository rule whose id is the id of a finding skillchecker reports itself, such as
+  `repo.not-checked` or `repo.baseline-unused`, is a config error (exit 2) that names the rule
+  and lists the reserved ids. Such a rule used to load, and its findings and the built-in ones
+  shared one SARIF rule descriptor, so one of them showed the other's description, source and
+  level (#147, #149).
+- Two findings under the keys `1` and `'1'` of one mapping no longer share a fingerprint, so a
+  baseline entry for one does not hide the other; on one line, the run used to report only one
+  of them. Fingerprint impact: only a schema finding whose path goes through, or ends at, a key
+  that is not a string and shares its text with another key of the same mapping changes its
+  fingerprint; a `required` finding, and a finding whose path goes through a mapping with a
+  null key (which the validator leaves out of paths), do not. Findings under string keys, list
+  items and non-string keys without such a sibling keep theirs (#144).
 - A `links-exist` finding quoted a missing link's whole target, its query and fragment
   included, and a `repo.link-outside-root` finding the user part and the path of an address on
   another machine, such as `//user:password@host/hook/secret`. Either can hold a credential. A

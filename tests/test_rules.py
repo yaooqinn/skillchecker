@@ -905,3 +905,86 @@ def test_a_schema_check_and_its_validator_go_together():
                   {"check": {"type": "schema", "schema": {"required": ["owner"]}}}]:
         with pytest.raises(ValueError, match="a validator goes with a schema check"):
             dataclasses.replace(rule, **wrong)
+
+
+def _schema_rule(schema: dict) -> dict:
+    return {"id": "repo.owners", "kinds": ["skill"], "severity": "error", "message": "m",
+            "source": "https://example.test", "check": {"type": "schema", "schema": schema}}
+
+
+def test_keys_1_and_quoted_1_give_findings_with_two_fingerprints(tree):
+    # PyYAML keeps the int key 1 and the string key '1' apart. The string key's finding and the
+    # finding under the int key 2, which no key shares its text with, keep their fingerprints.
+    schema = {"properties": {"owners": {"additionalProperties": {
+        "properties": {"owner": {"type": "string"}}}}}}
+    root = tree({".agents/skills/a/SKILL.md": skill(
+                     "a", "owners:", "  1:", "    owner: 2", "  '1':", "    owner: 2", "  2:",
+                     "    owner: 2"),
+                 ".skillchecker.yaml": {"version": 1, "rules": [_schema_rule(schema)]}})
+    prints = {f.line: f.fingerprint for f in run(root, ["spec"]) if f.id == "repo.owners"}
+    assert prints.keys() == {6, 8, 10}
+    assert prints[6] != prints[8]
+    assert (prints[8], prints[10]) == ("5e1bf2e8ac6426c0", "c73f903301fffe48")
+
+
+def test_keys_1_and_quoted_1_on_one_line_give_two_findings(tree):
+    # A string key spelled like the int key's tag gets a third fingerprint. The keys '1',
+    # '!!int 1' and 2 keep the fingerprints they had: the first is the one 1 shared.
+    schema = {"properties": {"owners": {"propertyNames": {"not": {}}}}}
+    frontmatter = "owners: {1: x, '1': x, 2: x, '!!int 1': x}"
+    root = tree({".agents/skills/a/SKILL.md": skill("a", frontmatter),
+                 ".skillchecker.yaml": {"version": 1, "rules": [_schema_rule(schema)]}})
+    prints = [f.fingerprint for f in run(root, ["spec"]) if f.id == "repo.owners"]
+    assert len(set(prints)) == 4
+    assert {"75b10075412984d4", "7c77200f54c8a41f", "7f99079cb92fb748"} <= set(prints)
+
+
+def test_a_key_under_keys_1_and_quoted_1_that_fails_property_names_gets_two_fingerprints(tree):
+    # The finding under '1' keeps the fingerprint the two shared.
+    schema = {"properties": {"owners": {"additionalProperties": {"propertyNames": {"not": {}}}}}}
+    root = tree({".agents/skills/a/SKILL.md": skill(
+                     "a", "owners:", "  1:", "    x: 0", "  '1':", "    x: 0"),
+                 ".skillchecker.yaml": {"version": 1, "rules": [_schema_rule(schema)]}})
+    prints = {f.line: f.fingerprint for f in run(root, ["spec"]) if f.id == "repo.owners"}
+    assert prints.keys() == {6, 8}
+    assert prints[6] != prints[8] == "156c98e2cc8169d0"
+
+
+_LEAVES = {"properties": {"owners": {"additionalProperties": {
+    "additionalProperties": {"type": "string"}}}}}
+_NO_KEYS = {"propertyNames": {"not": {}}}
+
+
+@pytest.mark.parametrize("schema, frontmatter, count, kept", [
+    # Under the int key 1, the int key 1 and the string key '!!int 1' are told apart.
+    (_LEAVES, "owners: {1: {1: 0, '1': 0, '!!int 1': 0}, '1': {}}", 3, set()),
+    # The schema's int key 1 finds the document's key true, whose text is that of 'True'.
+    ({"properties": {"owners": {"properties": {1: _NO_KEYS, "True": _NO_KEYS}}}},
+     "owners: {true: {x: 0}, 'True': {x: 0}}", 2, {"522e78874ade5be4"}),
+])
+def test_findings_under_keys_that_differ_only_in_type_get_distinct_fingerprints(
+        tree, schema, frontmatter, count, kept):
+    root = tree({".agents/skills/a/SKILL.md": skill("a", frontmatter),
+                 ".skillchecker.yaml": {"version": 1, "rules": [_schema_rule(schema)]}})
+    prints = [f.fingerprint for f in run(root, ["spec"]) if f.id == "repo.owners"]
+    assert len(prints) == len(set(prints)) == count
+    assert kept <= set(prints)
+
+
+@pytest.mark.parametrize("schema, frontmatter, prints", [
+    # The validator leaves a null key out of an error's path.
+    ({"properties": {"owners": {"additionalProperties": {
+        "properties": {"x": {"type": "string"}}}}}},
+     "owners: {null: {x: 0}, 'None': {x: 0}}", ["3c247ae144b8c356", "5280badbe630fe1a"]),
+    # The path holds the schema's int key, an object equal to the document's key, not it.
+    ({"properties": {"owners": {"properties": {1000: {"type": "string"}}}}},
+     "owners: {1000: 12345}", ["dbf510ba14c94317"]),
+    # The finding is under the null key, so its path is owners.1 and the walk would end in
+    # the wrong mapping.
+    (_LEAVES, "owners: {null: {1: 0}, 1: {}, '1': {}}", ["7e8573332159c58c"]),
+])
+def test_a_key_that_is_not_a_string_alone_with_its_text_keeps_its_fingerprint(
+        tree, schema, frontmatter, prints):
+    root = tree({".agents/skills/a/SKILL.md": skill("a", frontmatter),
+                 ".skillchecker.yaml": {"version": 1, "rules": [_schema_rule(schema)]}})
+    assert sorted(f.fingerprint for f in run(root, ["spec"]) if f.id == "repo.owners") == prints
