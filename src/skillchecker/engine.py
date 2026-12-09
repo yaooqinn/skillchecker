@@ -1,6 +1,5 @@
 """Walk the tree, classify files by kind and run the data-defined rules on each file."""
 import hashlib
-import html
 import json
 import os
 import posixpath
@@ -822,30 +821,22 @@ def _links(paragraph: list[tuple[int, str]]) -> Iterator[tuple[int, str]]:
                     inactive = len(openers)
 
 
-# A character reference (CommonMark 2.5): a link's target may spell any character with one.
-_REFERENCE = r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{0,31});"
-_READ = re.compile(f"{_ESCAPE.pattern}|{_REFERENCE}")
-# Where a query or a fragment starts in a target as written: '?' or '#', escaped or not, or a
-# character reference to one.
-_SUFFIX = re.compile(r"\\?[?#]|&(?:quest|num|#0*(?:63|35)|#[xX]0*(?:3[fF]|23));")
-# A rooted path's first name, after its slashes: a host when there are two or more ('//host/x',
-# '\\server\x') or when it has a user part ('/user:password@host/x'), as a URL can be read.
-# Either slash may be a backslash, as Windows reads them.
-_ROOTED_HOST = re.compile(r"([/\\]+)([^/\\]+@)?([^/\\]*)")
+# A link target a finding shows, written and as the lookup reads it: printable text with an
+# optional drive, not starting with two slashes or backslashes, as an address on another
+# machine does ('//user:password@host/x'), and without the characters that delimit a user
+# part, a port, a query or a fragment, or that encode another character ('&', '%' but in
+# '%XX'). Any other target may hold a credential.
+_PLAIN = re.compile(r"(?:[A-Za-z]:)?(?![/\\]{2})(?:[^@:?#=&;%]|%[0-9A-Fa-f]{2})+")
 
 
-def _shown_link(target: str) -> str:
-    """What a finding quotes of a link's `target`: the target as written up to its query or
-    fragment, which names the file to fix. Of a target that, read as CommonMark and decoded,
-    is an address on another machine, only its host, and not even that when an '@' follows
-    it, as one in a user part with an encoded '/' does. A query, a fragment, a user part and
-    a URL path may hold a credential."""
-    read = _READ.sub(lambda m: m.group(1) or html.unescape(m.group()), target)
-    path = unquote(re.split("[?#]", read, maxsplit=1)[0])
-    rooted = _ROOTED_HOST.match(path)
-    if rooted and (len(rooted.group(1)) > 1 or rooted.group(2)):
-        return rooted.group(1) + ("" if "@" in path[rooted.end():] else rooted.group(3))
-    return _SUFFIX.split(target, maxsplit=1)[0]
+def _shown_link(target: str, path: str, ordinal: int) -> str:
+    """What a finding quotes of the link `ordinal` on its line: its `target` up to a query or
+    fragment when both that and `path`, the target as the lookup reads it, are plain; else
+    only the link's place on the line."""
+    shown = re.split(r"\\?[?#]", target, maxsplit=1)[0]  # an escaped '?' ends the path too
+    if all(_PLAIN.fullmatch(text) and text.isprintable() for text in (shown, path)):
+        return f"'{shown}'"
+    return f"link {ordinal} on its line (target not shown)"
 
 
 def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
@@ -875,14 +866,13 @@ def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
                     text = ctx.doc.lines[number - 1].strip()
                     digests[number] = hashlib.sha256(
                         text.encode("utf-8", "surrogateescape")).hexdigest()
-                # The anchor is the line and the link's place on it, so each link is one
-                # finding.
+                # The anchor is the line and the link's place on it.
                 yield Finding.make(LINK_OUTSIDE_ROOT, ctx.path, number, ctx.doc.lines,
-                                   f"'{_shown_link(target)}'",
+                                   _shown_link(target, path, links[number]),
                                    f"{digests[number]}\0{links[number]}")
             elif not found:
                 # Hashed with the whole target, as before it was cut, so baselines keep matching.
-                yield (number, f"'{_shown_link(target)}'",
+                yield (number, _shown_link(target, path, links[number]),
                        line_anchor(ctx.doc.lines, number, f"'{target}'"))
 
 

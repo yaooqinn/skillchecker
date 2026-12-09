@@ -113,15 +113,14 @@ def main(argv: list[str] | None = None) -> int:
                           "(default: error)")
     args = parser.parse_args(argv)
     hosts = [h.strip() for h in args.hosts.split(",") if h.strip()] if args.hosts else None
-    by_root: list[list[Finding]] = []
     try:
         # Each root applies its own config: a file under two roots would get two verdicts.
         for (a, ids_a), (b, ids_b) in itertools.combinations(
                 [(p, _identities(p)) for p in args.paths], 2):
             if ids_a and ids_b and (ids_a[0] in ids_b or ids_b[0] in ids_a):
                 raise ConfigError(f"{a} and {b} overlap; lint each directory once")
-        by_root = [[_under(root, f) for f in run(root, hosts, args.config)]
-                   for root in args.paths]
+        by_root: list[list[Finding]] = [[_under(root, f) for f in run(root, hosts, args.config)]
+                                        for root in args.paths]
     except ConfigError as exc:
         # The message can quote file names and config text from the checkout.
         error = {"github": github_error, "azure": azure_error}.get(args.format)

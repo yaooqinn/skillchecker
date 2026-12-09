@@ -305,6 +305,7 @@ _VALUE_RULE = {"id": "repo.value", "kinds": ["skill"], "severity": "error", "mes
 _LINK_RULE = {"id": "repo.links", "kinds": ["skill"], "severity": "error", "message": "link",
               "source": "https://example.test", "check": {"type": "links-exist"}}
 _OUTSIDE = "link leaves the lint root and is not checked: "
+_HIDDEN = "link 1 on its line (target not shown)"
 _MASKED = f"'skc_***' ({len(FAKE_TOKEN)} characters)"
 _REJECTED = "frontmatter is not a YAML mapping; rejected on write: "
 # (hosts, text, rule, message, fingerprint). The fingerprint each finding had before this text
@@ -352,29 +353,29 @@ QUOTED = [
     ("spec", skill("a", body=f"[a](missing.md\\#{FAKE_TOKEN})\n"), "repo.links",
      "link: 'missing.md'", "4b44eabed0fa6fae"),
     ("spec", skill("a", body=f"[a](missing.md&quest;k={FAKE_TOKEN})\n"), "repo.links",
-     "link: 'missing.md'", "e8a2454404489b52"),
+     f"link: {_HIDDEN}", "e8a2454404489b52"),
     ("spec", skill("a", body=f"[a](missing.md&#35;{FAKE_TOKEN})\n"), "repo.links",
-     "link: 'missing.md'", "4dc6a131b57c0485"),
+     f"link: {_HIDDEN}", "4dc6a131b57c0485"),
     ("spec", skill("a", body=f"[a](<missing file.md?k={FAKE_TOKEN}>)\n"), "repo.links",
      "link: 'missing file.md'", "8e7a57c0c48f03f3"),
     ("spec", skill("a", body=f"[a](//user:{FAKE_TOKEN}@example.test/x)\n"),
-     "repo.link-outside-root", f"{_OUTSIDE}'//example.test'", "d993fcd6c9327dfe"),
+     "repo.link-outside-root", f"{_OUTSIDE}{_HIDDEN}", "d993fcd6c9327dfe"),
     ("spec", skill("a", body=f"[a](\\/\\/user:{FAKE_TOKEN}@example.test/x)\n"),
-     "repo.link-outside-root", f"{_OUTSIDE}'//example.test'", "71e031b25dd43165"),
+     "repo.link-outside-root", f"{_OUTSIDE}{_HIDDEN}", "71e031b25dd43165"),
     ("spec", skill("a", body=f"[a](%2F%2Fuser:{FAKE_TOKEN}@example.test/x)\n"),
-     "repo.link-outside-root", f"{_OUTSIDE}'//example.test'", "0a4d726be8145962"),
+     "repo.link-outside-root", f"{_OUTSIDE}{_HIDDEN}", "0a4d726be8145962"),
     ("spec", skill("a", body=f"[a](<\\\\user:{FAKE_TOKEN}@example.test\\x>)\n"),
-     "repo.link-outside-root", f"{_OUTSIDE}'\\example.test'", "0773aa5d8a56beff"),
+     "repo.link-outside-root", f"{_OUTSIDE}{_HIDDEN}", "0773aa5d8a56beff"),
     ("spec", skill("a", body=f"[a](/user:{FAKE_TOKEN}@example.test/x)\n"),
-     "repo.link-outside-root", f"{_OUTSIDE}'/example.test'", "d0ff5ea1576d5949"),
+     "repo.link-outside-root", f"{_OUTSIDE}{_HIDDEN}", "d0ff5ea1576d5949"),
     ("spec", skill("a", body=f"[a](///user:{FAKE_TOKEN}@example.test/x)\n"),
-     "repo.link-outside-root", f"{_OUTSIDE}'///example.test'", "645d256baaea114e"),
+     "repo.link-outside-root", f"{_OUTSIDE}{_HIDDEN}", "645d256baaea114e"),
     ("spec", skill("a", body=f"[a](&sol;&sol;user:{FAKE_TOKEN}&commat;example.test/x)\n"),
-     "repo.links", "link: '//example.test'", "692559210881fb76"),
+     "repo.links", f"link: {_HIDDEN}", "692559210881fb76"),
     ("spec", skill("a", body=f"[a](//{FAKE_TOKEN}%2Fx@example.test/y)\n"),
-     "repo.link-outside-root", f"{_OUTSIDE}'//'", "fe40128bdb53cae4"),
+     "repo.link-outside-root", f"{_OUTSIDE}{_HIDDEN}", "fe40128bdb53cae4"),
     ("spec", skill("a", body=f"[a](//hooks.example.test/services/{FAKE_TOKEN})\n"),
-     "repo.link-outside-root", f"{_OUTSIDE}'//hooks.example.test'", "32bc4ac81e85399c"),
+     "repo.link-outside-root", f"{_OUTSIDE}{_HIDDEN}", "32bc4ac81e85399c"),
 ]
 QUOTED_IDS = ["name-value", "name-pattern", "unknown-key", "repo-schema-key", "repeated-key",
               "map-key", "yaml-alias", "yaml-tag", "unchecked-yaml-alias", "enum-value",
@@ -398,9 +399,11 @@ def _quoted_tree(tree, text, rule):
 
 @pytest.mark.parametrize("hosts, text, rule, message, _", QUOTED, ids=QUOTED_IDS)
 @pytest.mark.parametrize("fmt", list(EMITTERS))
-def test_no_finding_quotes_file_text(tree, capsys, fmt, hosts, text, rule, message, _):
-    root = _quoted_tree(tree, text, rule)
-    main(["lint", str(root), "--hosts", hosts, "--format", fmt, "--fail-on", "never"])
+def test_no_finding_quotes_file_text(tree, capsys, monkeypatch, fmt, hosts, text, rule, message,
+                                     _):
+    # From the root: the report then holds no part of the temporary directory's path.
+    monkeypatch.chdir(_quoted_tree(tree, text, rule))
+    main(["lint", ".", "--hosts", hosts, "--format", fmt, "--fail-on", "never"])
     out, err = capsys.readouterr()
     # Any 5 characters of the token: the 4 a masked text may show are not enough to find.
     shown = [FAKE_TOKEN[i:i + 5] for i in range(len(FAKE_TOKEN) - 4)
@@ -423,7 +426,8 @@ def test_findings_that_show_the_same_message_on_one_line_are_all_reported(tree, 
     main(["lint", str(root), "--hosts", "spec", "--format", "json"])
     found = json.loads(capsys.readouterr().out)["findings"]
     assert sorted((f["id"], f["message"]) for f in found) == [
-        *[("repo.link-outside-root", f"{_OUTSIDE}'//host.test'")] * 2,
+        ("repo.link-outside-root", f"{_OUTSIDE}link 3 on its line (target not shown)"),
+        ("repo.link-outside-root", f"{_OUTSIDE}link 4 on its line (target not shown)"),
         *[("repo.links", "link: 'x.md'")] * 2]
     assert len({f["fingerprint"] for f in found}) == 4
 
