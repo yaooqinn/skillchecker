@@ -276,9 +276,7 @@ def test_different_redacted_matches_on_one_line_have_distinct_fingerprints(tree)
         != _fingerprint(tree, body, pattern="skc_FAKE_BBBB", redact=True)
 
 
-# A credential in each place where a finding used to quote file text, or might: a value, a key,
-# a key below a map, the alias or tag a YAML parser error names, a value a schema keyword
-# rejects, and the query, fragment or user part of a link.
+# A credential in each place where a finding quoted file text, or might.
 _KEY_RULE = {"id": "repo.key-case", "kinds": ["skill"], "severity": "error", "message": "key case",
              "source": "https://example.test", "check": {"type": "schema",
                                          "schema": {"propertyNames": {"pattern": "^[a-z-]+$"}}}}
@@ -334,6 +332,10 @@ QUOTED = [
      "link: 'missing.md'", "adc206875cd5b999"),
     ("spec", skill("a", body=f"[a](missing.md#{FAKE_TOKEN})\n"), "repo.links",
      "link: 'missing.md'", "3a250682517be5cb"),
+    ("spec", skill("a", body=f"[a](missing.md\\?k={FAKE_TOKEN})\n"), "repo.links",
+     "link: 'missing.md'", "688b132d875a3606"),
+    ("spec", skill("a", body=f"[a](missing.md\\#{FAKE_TOKEN})\n"), "repo.links",
+     "link: 'missing.md'", "4b44eabed0fa6fae"),
     ("spec", skill("a", body=f"[a](<missing file.md?k={FAKE_TOKEN}>)\n"), "repo.links",
      "link: 'missing file.md'", "8e7a57c0c48f03f3"),
     ("spec", skill("a", body=f"[a](//user:{FAKE_TOKEN}@example.test/x)\n"),
@@ -342,14 +344,22 @@ QUOTED = [
      "repo.link-outside-root", f"{_OUTSIDE}'//example.test'", "71e031b25dd43165"),
     ("spec", skill("a", body=f"[a](%2F%2Fuser:{FAKE_TOKEN}@example.test/x)\n"),
      "repo.link-outside-root", f"{_OUTSIDE}'//example.test'", "0a4d726be8145962"),
+    ("spec", skill("a", body=f"[a](<\\\\user:{FAKE_TOKEN}@example.test\\x>)\n"),
+     "repo.link-outside-root", f"{_OUTSIDE}'\\example.test'", "0773aa5d8a56beff"),
+    ("spec", skill("a", body=f"[a](/user:{FAKE_TOKEN}@example.test/x)\n"),
+     "repo.link-outside-root", f"{_OUTSIDE}'/example.test'", "d0ff5ea1576d5949"),
+    ("spec", skill("a", body=f"[a](///user:{FAKE_TOKEN}@example.test/x)\n"),
+     "repo.link-outside-root", f"{_OUTSIDE}'///example.test'", "645d256baaea114e"),
     ("spec", skill("a", body=f"[a](//hooks.example.test/services/{FAKE_TOKEN})\n"),
      "repo.link-outside-root", f"{_OUTSIDE}'//hooks.example.test'", "32bc4ac81e85399c"),
 ]
 QUOTED_IDS = ["name-value", "name-pattern", "unknown-key", "repo-schema-key", "repeated-key",
               "map-key", "yaml-alias", "yaml-tag", "unchecked-yaml-alias", "enum-value",
               "pattern-value", "const-value", "max-length-value", "type-value", "not-value",
-              "link-query", "link-fragment", "angle-link-query", "link-user",
-              "escaped-link-user", "encoded-link-user", "link-to-another-host"]
+              "link-query", "link-fragment", "escaped-link-query", "escaped-link-fragment",
+              "angle-link-query", "link-user",
+              "escaped-link-user", "encoded-link-user", "backslash-link-user",
+              "rooted-link-user", "three-slash-link-user", "link-to-another-host"]
 _CONFIG_RULES = {rule["id"]: rule for rule in (_KEY_RULE, _VALUE_RULE, _LINK_RULE)}
 _CONFIG_RULES["repo.link-outside-root"] = _LINK_RULE
 
@@ -363,7 +373,7 @@ def _quoted_tree(tree, text, rule):
 
 @pytest.mark.parametrize("hosts, text, rule, message, _", QUOTED, ids=QUOTED_IDS)
 @pytest.mark.parametrize("fmt", list(EMITTERS))
-def test_no_finding_quotes_frontmatter_text(tree, capsys, fmt, hosts, text, rule, message, _):
+def test_no_finding_quotes_file_text(tree, capsys, fmt, hosts, text, rule, message, _):
     root = _quoted_tree(tree, text, rule)
     main(["lint", str(root), "--hosts", hosts, "--format", fmt, "--fail-on", "never"])
     out, err = capsys.readouterr()
@@ -374,11 +384,24 @@ def test_no_finding_quotes_frontmatter_text(tree, capsys, fmt, hosts, text, rule
 
 
 @pytest.mark.parametrize("hosts, text, rule, message, fingerprint", QUOTED, ids=QUOTED_IDS)
-def test_masking_frontmatter_text_keeps_its_fingerprint(tree, hosts, text, rule, message,
-                                                         fingerprint):
+def test_masking_file_text_keeps_its_fingerprint(tree, hosts, text, rule, message, fingerprint):
     findings = run(_quoted_tree(tree, text, rule), [hosts])
     assert [(f.message, f.fingerprint) for f in findings if f.id == rule] \
         == [(message, fingerprint)]
+
+
+def test_findings_that_show_the_same_message_on_one_line_are_all_reported(tree, capsys):
+    # Each is a finding of its own, with its own fingerprint, though what may hold a
+    # credential is left out of the messages.
+    body = "[a](x.md?k=A) [b](x.md?k=B) [c](//host.test/A) [d](//host.test/B)\n"
+    root = tree({".agents/skills/a/SKILL.md": skill("a", body=body),
+                 ".skillchecker.yaml": {"version": 1, "rules": [_LINK_RULE]}})
+    main(["lint", str(root), "--hosts", "spec", "--format", "json"])
+    found = json.loads(capsys.readouterr().out)["findings"]
+    assert sorted((f["id"], f["message"]) for f in found) == [
+        *[("repo.link-outside-root", f"{_OUTSIDE}'//host.test'")] * 2,
+        *[("repo.links", "link: 'x.md'")] * 2]
+    assert len({f["fingerprint"] for f in found}) == 4
 
 
 def _agent(*extra: str) -> str:
@@ -394,13 +417,16 @@ _CLAUDE_VALUE = "value not one the Claude Code subagent frontmatter reference do
      "metadata must map string keys to string values: metadata (type)"),
     ("claude-code", ".claude/agents/a.md", _agent("mcpServers:", "  - 1"),
      f"{_CLAUDE_VALUE}mcpServers.0 (type)"),
+    ("vscode", ".github/agents/a.agent.md", _agent("target: github-copilot", "handoffs: []"),
+     "the schema this file's target selects does not accept this field: handoffs (not)"),
     # A key the file chose is masked, whatever its type and even when the schema names a key
     # of that spelling at another depth.
     ("claude-code", ".claude/agents/a.md", _agent("mcpServers:", "  - 738291: x"),
      f"{_CLAUDE_VALUE}'mcpS***' (19 characters) (type)"),
     ("spec", ".agents/skills/a/SKILL.md", skill("a", "metadata:", "  metadata:", "    - x"),
      "metadata must map string keys to string values: 'meta***' (17 characters) (type)"),
-], ids=["named-key", "array-index", "number-key", "key-spelled-as-a-named-key"])
+], ids=["named-key", "array-index", "named-key-under-then", "number-key",
+        "key-spelled-as-a-named-key"])
 def test_a_schema_finding_shows_only_the_keys_the_schema_names(tree, hosts, path, text, message):
     assert [f.message for f in run(tree({path: text}), [hosts])] == [message]
 

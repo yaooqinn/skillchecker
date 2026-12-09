@@ -186,9 +186,10 @@ def redact(text: str) -> str:
 # The schema keywords that lead to a key or an array index of the frontmatter only through a
 # name the schema gives (`properties`) or an index (`items`, `prefixItems`), or lead to none,
 # with the count of entries after each in an error's absolute schema path that name its
-# subschema (a property name, a position, `then`).
+# subschema (a property name, a position). An error under `if` is never reported; one under
+# `then` or `else` has that keyword in its path, not `if`.
 _NAMING = {"properties": 1, "items": 0, "prefixItems": 1, "allOf": 1, "anyOf": 1, "oneOf": 1,
-           "if": 1, "dependentSchemas": 1, "$ref": 0, "$dynamicRef": 0}
+           "then": 0, "else": 0, "dependentSchemas": 1, "$ref": 0, "$dynamicRef": 0}
 
 
 def _named(err: ValidationError) -> bool:
@@ -820,9 +821,10 @@ def _links(paragraph: list[tuple[int, str]]) -> Iterator[tuple[int, str]]:
                     inactive = len(openers)
 
 
-# An address on another machine, such as '//host/x' or '\\server\x': its user part, up to
-# an '@', and its host. Either slash may be a backslash, as Windows reads them.
-_NETWORK_PATH = re.compile(r"([/\\]{2})(?:[^/\\]*@)?([^/\\]*)")
+# A rooted path's first name, after its slashes: a host when there are two or more ('//host/x',
+# '\\server\x') or when it has a user part ('/user:password@host/x'), as a URL can be read.
+# Either slash may be a backslash, as Windows reads them.
+_ROOTED_HOST = re.compile(r"([/\\]+)([^/\\]+@)?([^/\\]*)")
 
 
 def _shown_link(target: str, path: str) -> str:
@@ -830,9 +832,11 @@ def _shown_link(target: str, path: str) -> str:
     without a query or fragment, which names the file to fix; for an address on another
     machine, only its host. A query, a fragment, a user part and a URL path may hold a
     credential."""
-    if network := _NETWORK_PATH.match(path):
-        return network.group(1) + network.group(2)
-    return re.split("[?#]", target, maxsplit=1)[0]
+    rooted = _ROOTED_HOST.match(path)
+    if rooted and (len(rooted.group(1)) > 1 or rooted.group(2)):
+        return rooted.group(1) + rooted.group(3)
+    # As the lookup reads it, an escaped '?' or '#' ends the path too.
+    return re.split(r"\\?[?#]", target, maxsplit=1)[0]
 
 
 def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:

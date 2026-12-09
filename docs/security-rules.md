@@ -139,8 +139,8 @@ What this covers: a finding of the pack shows at most 4 characters of its match.
 make a whole report free of file content. Since issue 47, findings of other rules mask the
 frontmatter values and keys they show in the same way, and show a YAML error that could quote
 the file only by its line and column (README, Frontmatter text in findings). A link finding
-quotes the link's path without its query or fragment, and only the host of an address on
-another machine. But
+quotes the link's path without its query or fragment, and only the host of a link that can be
+read as an address on another machine. But
 a `text-absent` rule without `redact` quotes its match on any line, frontmatter included.
 Enabling the pack does not make a report safe to publish.
 

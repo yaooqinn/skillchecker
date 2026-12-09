@@ -320,18 +320,17 @@ def _dir_link(target: Path | str, link: Path) -> None:
     "../../skills/a/SKILL.md",
     "{checkout}/outside.md", "/outside.md", "%2Foutside.md", "\\outside.md", "%5Coutside.md",
     "C:/outside.md", "c:outside.md", "c%3Aoutside.md", "\\\\server\\share\\outside.md",
-    "%5C%5Cserver%5Cshare%5Coutside.md", "//server/share/outside.md"])
+    "%5C%5Cserver%5Cshare%5Coutside.md", "//server/share/outside.md", "/@scope/outside.md"])
 def test_links_exist_does_not_look_up_a_target_outside_the_lint_root(tree, lookups, target):
     root, checkout = _skills_root(tree, "", rules=2)
     target = target.replace("{checkout}", checkout.as_posix())
     (root / "a/SKILL.md").write_text(skill("a", body=f"[x]({target})\n"), encoding="utf-8")
     findings = _link_findings(run(root, ["spec"]))
     assert _outside(lookups, root) == []
-    # Two rules read the link, which is reported once.
-    shown = {
-        "%5C%5Cserver%5Cshare%5Coutside.md": "\\\\server",
-        "//server/share/outside.md": "//server",
-    }.get(target, target)
+    # Two rules read the link, which is reported once. Of an address on another machine, only
+    # the host is shown.
+    shown = {"%5C%5Cserver%5Cshare%5Coutside.md": "\\\\server",
+             "//server/share/outside.md": "//server"}.get(target, target)
     assert findings == [("repo.link-outside-root", "info", f"{LEAVES}: '{shown}'")]
 
 

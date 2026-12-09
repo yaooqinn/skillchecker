@@ -9,10 +9,18 @@ All notable changes to this project are listed here. The format follows
 ### Fixed
 
 - A `links-exist` finding quoted a missing link's whole target, its query and fragment
-  included, and a `repo.link-outside-root` finding all of an address on another machine, such
-  as `//user:password@host/hook/secret`. Either can hold a credential. A link finding now
-  quotes the path without its query or fragment, and of such an address only `'//host'`, also
-  when it is escaped or percent-encoded. Fingerprints do not change (#47).
+  included, and a `repo.link-outside-root` finding all of a link that can be read as an address
+  on another machine, such as `//user:password@host/hook/secret`. Either can hold a credential.
+  A link finding now quotes the path without its query or fragment, and of such an address
+  only its host, `'//host'`, also when the link is escaped or percent-encoded. Fingerprints do
+  not change (#133).
+- A finding of a field that a host schema checks under `then` or `else`, such as `handoffs` of a
+  VS Code agent whose `target` is `github-copilot`, showed the field masked, as
+  `'***' (8 characters)`; it shows the field's name again (#133).
+- `lint` printed one finding for two on one line that showed the same message, such as two
+  masked keys that share a length and a prefix or, now, two links to one path with different
+  queries. Each is printed now; only a finding that two roots report from a shared config's
+  baseline is printed once (#133).
 
 ### Changed
 
