@@ -540,3 +540,88 @@ def test_a_fixed_yaml_error_message_is_not_masked(tree):
     assert [f.message for f in run(root, ["claude-code"])] == [
         "frontmatter does not parse, so these checks did not run: frontmatter has no closing "
         "'---' (claude-code)"]
+
+
+@pytest.mark.parametrize("absolute", [False, True])
+def test_a_shared_baseline_entry_is_unused_only_if_no_root_matches_it(tree, capsys, monkeypatch,
+                                                                      absolute):
+    # The first entry matches a finding in root one only, the second one in root two only.
+    prints = []
+    for name in ("one", "two"):
+        root = tree({f"{name}/.agents/skills/{name}/SKILL.md": skill(name, "platforms: linux")})
+        [finding] = run(root / name, ["spec"])
+        prints.append(finding.fingerprint)
+    base = tree({"ci/.skillchecker.yaml": "version: 1\nbaseline: baseline.yaml\n",
+                 "ci/baseline.yaml": "entries:\n" + "".join(
+                     f"  - fingerprint: {fp}\n    reason: r\n"
+                     for fp in [*prints, "0123456789abcdef"])})
+    monkeypatch.chdir(base)
+    # The roots are spelled differently, so each gives the baseline another path.
+    one = str(base / "one") if absolute else "one"
+    assert main(["lint", one, "two", "--config", "ci/.skillchecker.yaml", "--hosts", "spec",
+                 "--format", "json"]) == 0
+    got = [(f["id"], f["path"], f["line"]) for f in json.loads(capsys.readouterr().out)["findings"]]
+    assert got == [("repo.baseline-unused", "ci/baseline.yaml", 6)]
+
+
+def test_each_entry_of_a_shared_baseline_is_reported_once_per_entry(tree, capsys, monkeypatch):
+    base = tree({"ci/.skillchecker.yaml": "version: 1\nbaseline: baseline.yaml\n",
+                 "ci/baseline.yaml": "entries: [{fingerprint: 0123456789abcdef, reason: r}, "
+                                     "{fingerprint: 0123456789abcdef, reason: r},\n"
+                                     "  {fingerprint: 0123456789abcdef}]\n",
+                 "one/.agents/skills/a/SKILL.md": skill("a"),
+                 "two/.agents/skills/b/SKILL.md": skill("b")})
+    monkeypatch.chdir(base)
+    assert main(["lint", str(base / "one"), "two", "--config", "ci/.skillchecker.yaml",
+                 "--hosts", "spec", "--format", "json"]) == 1
+    got = [(f["id"], f["path"], f["line"]) for f in json.loads(capsys.readouterr().out)["findings"]]
+    assert got == [("repo.baseline-unused", "ci/baseline.yaml", 1),
+                   ("repo.baseline-unused", "ci/baseline.yaml", 1),
+                   ("repo.baseline-reason", "ci/baseline.yaml", 2)]
+
+
+def test_a_shared_baseline_report_keeps_the_fingerprint_of_the_last_root(tree, capsys,
+                                                                       monkeypatch):
+    # 1e3b32ee94f8c4c6 is the fingerprint this report had, relative to the last root, before a
+    # shared baseline was read once.
+    base = tree({"ci/cfg.yaml": "version: 1\nbaseline: b.yaml\n",
+                 "ci/b.yaml": "entries:\n- fingerprint: 0123456789abcdef\n",
+                 "one/.agents/skills/a/SKILL.md": skill("a"),
+                 "sub/two/.agents/skills/b/SKILL.md": skill("b")})
+    monkeypatch.chdir(base)
+    assert main(["lint", "one", "sub/two", "--config", "ci/cfg.yaml", "--hosts", "spec",
+                 "--format", "json"]) == 1
+    [report] = json.loads(capsys.readouterr().out)["findings"]
+    assert (report["id"], report["fingerprint"]) == ("repo.baseline-reason", "1e3b32ee94f8c4c6")
+
+
+@pytest.mark.parametrize("order", [("a", "b"), ("b", "a")])
+def test_a_root_config_cannot_use_another_roots_baseline(tree, capsys, monkeypatch, order):
+    base = tree({"a/.skillchecker.yaml": "version: 1\nbaseline: base.yml\n",
+                 "a/base.yml": "entries: []\n",
+                 "b/.skillchecker.yaml": "version: 1\nbaseline: ../a/base.yml\n"})
+    monkeypatch.chdir(base)
+    assert main(["lint", *order, "--hosts", "spec"]) == 2
+    assert "outside the lint root" in capsys.readouterr().err
+
+
+def test_a_host_named_twice_reports_each_finding_once_with_its_fingerprint(tree, capsys):
+    root = tree({"one/.agents/skills/a/SKILL.md": skill("a", "platforms: linux"),
+                 "two/.claude/skills/a/SKILL.md": "---\nname: a\n"})
+    assert main(["lint", str(root / "one"), "--hosts", "spec,spec", "--format", "json"]) == 1
+    assert [f["id"] for f in json.loads(capsys.readouterr().out)["findings"]] == [
+        "spec.unknown-key"]
+    # f63cdc3c780aafc5 is the fingerprint this finding has always had with the host named twice.
+    main(["lint", str(root / "two"), "--hosts", "claude-code,claude-code", "--format", "json"])
+    [finding] = json.loads(capsys.readouterr().out)["findings"]
+    assert (finding["id"], finding["fingerprint"]) == ("repo.frontmatter-unchecked",
+                                                       "f63cdc3c780aafc5")
+
+
+def test_two_findings_with_one_message_on_one_line_are_both_reported(tree, capsys):
+    root = tree({".github/agents/a.agent.md": "---\ndescription: d\ntarget: github-copilot\n"
+                 "mcp-servers:\n  s: {command: x, args: [], tools: [a], env: {A: [1], B: [2]}}\n"
+                 "---\nx\n"})
+    main(["lint", str(root), "--hosts", "vscode", "--format", "json"])
+    prints = [f["fingerprint"] for f in json.loads(capsys.readouterr().out)["findings"]]
+    assert len(prints) == len(set(prints)) == 2

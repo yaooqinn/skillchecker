@@ -14,6 +14,11 @@ All notable changes to this project are listed here. The format follows
   absolute, names a drive or has a `..` name is a config error, as in `host-roots`. The walk
   still enters an excluded folder and reports a link there to a directory outside the root
   (#118).
+- A baseline entry with a reason that matches no finding in the run is reported as
+  `repo.baseline-unused` (info) at its line in the baseline file, so stale entries show up. It
+  does not fail a default run; `--fail-on info` makes it fail. With `--config` and several
+  roots, an entry is unused only if no root has its finding. Existing fingerprints do not
+  change (#122).
 
 ### Changed
 
@@ -82,6 +87,9 @@ All notable changes to this project are listed here. The format follows
   `--data`, and before any call derives the split its manifest names from the pinned files, as
   `score.py` does: a manifest that does not hold exactly those skills is refused, so a test
   manifest edited to name validation is not judged (#112).
+- With `--config` and several roots, one given as a relative path and another as an absolute
+  one, a baseline entry without a reason was reported once per root; a shared baseline's
+  entries are now reported once, with the path and fingerprint from the last root, as before.
 
 ## [0.7.0] - 2026-12-08
 

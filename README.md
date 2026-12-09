@@ -632,12 +632,18 @@ on the same line. A masked detail is hashed as it was before masking, so masking
 entries. A line-limit finding hashes neither, so it survives edits to the file. An entry
 without a reason is an error (`repo.baseline-reason`) and hides nothing.
 
+An entry with a reason that matches no finding in the run, because the file was fixed, moved or
+deleted, is reported as `repo.baseline-unused` (info) at its line in the baseline file; its fingerprint
+hashes the entry's fingerprint, not the line, so editing the reason keeps it. A default
+run still passes; `--fail-on info` makes a stale entry fail it. With `--config` and several
+roots, an entry is unused only if it matches a finding in none of them. A run with `--hosts`
+reports the entries for the hosts it leaves out as unused too.
+
 ## Limitations
 
 - Azure Pipelines output is tested for format only. Azure has no info issue type, so info
   findings print as plain log lines.
-- There is no command to write a baseline, and no report of baseline entries that no longer
-  match.
+- There is no command to write a baseline.
 - Each host profile covers one version of the host.
 - Outside a Git checkout (no `.git` at or above the lint root), kinds and location rules match
   the directory names above the lint root up to the file system root.
