@@ -250,11 +250,12 @@ def test_an_empty_chat_refusal_is_still_a_refusal(monkeypatch):
     assert (outcome.kind, outcome.text, outcome.value) == (Kind.REFUSAL, "", None)
 
 
-@pytest.mark.parametrize("kind, text, model", [
-    (Kind.PARSE, "", None), (Kind.REFUSAL, "no", None), (Kind.REFUSAL, "", "test-model")])
-def test_only_a_refusal_with_no_reply_is_by_status(kind, text, model):
+@pytest.mark.parametrize("kind, text, usage, model", [
+    (Kind.PARSE, "", Usage(None, None), None), (Kind.REFUSAL, "no", Usage(None, None), None),
+    (Kind.REFUSAL, "", Usage(0, 0), None), (Kind.REFUSAL, "", Usage(None, None), "")])
+def test_only_a_refusal_with_no_reply_is_by_status(kind, text, usage, model):
     with pytest.raises(ValueError, match="by status"):
-        Outcome(kind, text, None, Usage(None, None), model, by_status=True)
+        Outcome(kind, text, None, usage, model, by_status=True)
 
 
 def test_a_chat_reply_with_zero_choices_is_a_refusal_with_its_model_and_usage(monkeypatch):

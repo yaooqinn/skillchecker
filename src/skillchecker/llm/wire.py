@@ -76,8 +76,8 @@ class Outcome(Generic[T]):
     def __post_init__(self):
         if (self.kind is Kind.ANSWER) != (self.value is not None):
             raise ValueError("an outcome has a value exactly when it is an answer")
-        if self.by_status and (self.kind is not Kind.REFUSAL or self.text or self.model
-                               or self.usage != Usage(None, None)):
+        if self.by_status and (self.kind is not Kind.REFUSAL or self.text
+                               or self.model is not None or self.usage != Usage(None, None)):
             raise ValueError("an outcome by status is a refusal with no reply")
 
     def __repr__(self) -> str:

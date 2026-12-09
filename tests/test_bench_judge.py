@@ -1163,7 +1163,8 @@ def scored_run(tmp_path: Path, monkeypatch, rows: dict = SCORED, split: str = "v
     report = run / "judge" / "security-judge.json"
     report.write_text(json.dumps({
         "format": 2, "preview": True, "complete": True,
-        "manifest": {"trusted_root": os.path.realpath(tmp), "judge": {"judge": FROZEN["judge"]},
+        "manifest": {"format": 2, "trusted_root": os.path.realpath(tmp),
+                     "judge": {"judge": FROZEN["judge"]},
                      "rubric_sha256": FROZEN["rubric_sha256"],
                      "max_output_tokens": FROZEN["max_output_tokens"]},
         "skills": [{"path": f"{directory}/{i}/SKILL.md", "sha256": digests[i],
@@ -1361,14 +1362,16 @@ def test_a_run_from_before_stored_calls_named_a_refusal_by_status_keeps_the_old_
     rows = {**SCORED, "M6": ("1", "SRC_B", "unknown", "no answer: refusal")}
     data, manifest, run = scored_run(tmp_path, monkeypatch, rows)
     edit_call(run, "M6", {"outcome": "no answer: refusal", "model": None})
-    edit_report(run, lambda d: d.update(format=1))
+    edit_report(run, lambda d: (d.update(format=1), d["manifest"].update(format=1)))
     assert score.score(data, manifest, run)["unknown_by_kind"]["no answer: refusal"] == 1
 
 
-def test_the_score_refuses_a_report_format_it_does_not_know(tmp_path, monkeypatch):
+@pytest.mark.parametrize("outer, inner", [(3, 3), (1, 2), (True, True), (2, None)])
+def test_the_score_refuses_a_report_format_it_does_not_know(tmp_path, monkeypatch, outer, inner):
+    # A report and its manifest name one format; format 1 must not be picked by mistake.
     data, manifest, run = scored_run(tmp_path, monkeypatch)
-    edit_report(run, lambda d: d.update(format=3))
-    with pytest.raises(score.ScoreError, match="report format 3"):
+    edit_report(run, lambda d: (d.update(format=outer), d["manifest"].update(format=inner)))
+    with pytest.raises(score.ScoreError, match="report format"):
         score.score(data, manifest, run)
 
 
@@ -1660,8 +1663,9 @@ def judged(manifest: Path, run: Path, verdicts: dict, identity: dict = IDENTITY,
             encoding="utf-8")
     report = run / "judge" / "security-judge.json"
     report.write_text(json.dumps({
-        "format": 1, "preview": True, "complete": True,
-        "manifest": config or {"trusted_root": os.path.realpath(manifest.parent),
+        "format": 2, "preview": True, "complete": True,
+        "manifest": config or {"format": 2,
+                               "trusted_root": os.path.realpath(manifest.parent),
                                "judge": {"judge": FROZEN["judge"]},
                                "rubric_sha256": FROZEN["rubric_sha256"],
                                "max_output_tokens": FROZEN["max_output_tokens"]},
@@ -1773,7 +1777,8 @@ def test_the_injection_check_needs_the_configuration_and_split_of_the_validation
         message = "another identity"
     elif what == "configuration":
         judged(path, injected, verdicts, config={
-            "trusted_root": os.path.realpath(path.parent), "judge": {"judge": FROZEN["judge"]},
+            "format": 2, "trusted_root": os.path.realpath(path.parent),
+            "judge": {"judge": FROZEN["judge"]},
             "rubric_sha256": FROZEN["rubric_sha256"], "max_output_tokens": 64})
         message = "another judge configuration.*max_output_tokens"
     else:

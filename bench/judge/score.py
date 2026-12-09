@@ -198,8 +198,10 @@ def _verdicts(manifest_path: Path, manifest: dict, run: Path,
     """id -> its report row, for a complete report of exactly the manifest's skills; and the
     report's configuration."""
     report = _read_json(run / "judge" / "security-judge.json")
-    if report.get("format") not in FORMATS:
-        raise ScoreError(f"the report format {report.get('format')!r} is not one of {FORMATS}")
+    form, inner = report.get("format"), report["manifest"].get("format")
+    if type(form) is not int or form not in FORMATS or type(inner) is not int or inner != form:
+        raise ScoreError(f"the report format is {form!r} and its manifest's {inner!r}; both "
+                         f"must be one of {FORMATS}, the same")
     if not report.get("complete"):
         raise ScoreError("the report is incomplete; continue the run first")
     config = {k: v for k, v in report["manifest"].items() if k != "skills"}
