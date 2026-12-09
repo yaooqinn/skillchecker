@@ -1,0 +1,180 @@
+"""Skill trees for the GitHub Copilot CLI skill-list captures.
+
+Plain data, standard library only: tests/copilot_golden.py runs the pinned Copilot CLI on each
+tree and records the skill list it sends its model. Each case maps a path below a fresh base
+directory to a file's text (written as UTF-8) or a Link. `repo/` becomes a git repository; `home/`
+is the session's HOME. The session starts in `cwd`, below the base.
+
+`rendered` says whether the eval trigger renderer must reproduce the case: the others record
+behaviour the renderer does not cover (a session started in a subfolder, personal skills, a
+description taken from the body), so that a new CLI version that changes it shows up when the
+captures are regenerated.
+"""
+from dataclasses import dataclass, field
+
+# The pinned Copilot CLI: the npm package of the Linux x64 build, and the sha256 of the
+# `package/copilot` executable inside it.
+CLI_VERSION = "1.0.123"
+CLI_PACKAGE = "@github/copilot-linux-x64"
+CLI_TARBALL = "https://registry.npmjs.org/@github/copilot-linux-x64/-/copilot-linux-x64-1.0.123.tgz"
+CLI_INTEGRITY = (
+    "sha512-kbSksDyFLEId44E/rfwhpTQpzLyDmEKlUxf4l04UO0sd1f3WJs+GKqaJzmylG55WBNLQ4o6HS2YAgAVFzU4Ghw==")
+CLI_SHA256 = "5b37a27c8437e7ccde6a8c2d6b570a4fe1d5f235aa234faec509bff7f37783ce"
+
+
+@dataclass(frozen=True)
+class Link:
+    """A symbolic link to `target`, relative to the link's directory."""
+    target: str
+
+
+@dataclass(frozen=True)
+class Case:
+    files: dict
+    cwd: str = "repo"
+    rendered: bool = True
+    env: dict = field(default_factory=dict)
+
+
+def skill(name: str | None, description: str | None, extra: str = "", body: str = "Body.\n") -> str:
+    front = (f"name: {name}\n" if name is not None else "") + (
+        f"description: {description}\n" if description is not None else "") + extra
+    return f"---\n{front}---\n{body}"
+
+
+GH, AG, CL = "repo/.github/skills", "repo/.agents/skills", "repo/.claude/skills"
+
+ROOTS = {
+    # The same name in two or three project roots: .github wins, then .agents, then .claude.
+    f"{GH}/shared/SKILL.md": skill("shared", "shared from .github/skills."),
+    f"{AG}/shared/SKILL.md": skill("shared", "shared from .agents/skills."),
+    f"{CL}/shared/SKILL.md": skill("shared", "shared from .claude/skills."),
+    f"{AG}/agents-vs-claude/SKILL.md": skill("agents-vs-claude", "from .agents/skills."),
+    f"{CL}/agents-vs-claude/SKILL.md": skill("agents-vs-claude", "from .claude/skills."),
+    # One skill only in each root: all three are listed in one list, sorted by name.
+    f"{AG}/beta/SKILL.md": skill("beta", "Beta from .agents/skills."),
+    f"{CL}/gamma/SKILL.md": skill("gamma", "Gamma from .claude/skills."),
+    # No cut at 60 characters; a description of exactly 1,024 characters is listed whole.
+    f"{GH}/alpha/SKILL.md": skill("alpha", "Alpha from .github/skills, longer than sixty "
+                                  "characters, to show that nothing is cut."),
+    f"{GH}/d1024/SKILL.md": skill("d1024", ("len1024 " + "x" * 1100)[:1024]),
+    f"{GH}/bmp1024/SKILL.md": skill("bmp1024", "b" * 1023 + "\u00e9"),
+    # Names: the folder name when the name is missing; a name unlike its folder; capitals sort
+    # first; '.' and ':' are allowed.
+    f"{GH}/folder-name/SKILL.md": skill(None, "No name field."),
+    f"{GH}/renamed-folder/SKILL.md": skill("renamed", "Name differs from its folder."),
+    f"{GH}/upper/SKILL.md": skill("Upper-Case", "Name has capitals."),
+    f"{GH}/dotted/SKILL.md": skill("dot.ted:colon_under", "Name has a dot, a colon and an "
+                                   "underscore."),
+    # disable-model-invocation: true hides a skill; user-invocable: false does not.
+    f"{GH}/hidden/SKILL.md": skill("hidden", "Hidden from the model.",
+                                   "disable-model-invocation: true\n"),
+    f"{GH}/dmi-false/SKILL.md": skill("dmi-false", "Shown.", "disable-model-invocation: false\n"),
+    f"{GH}/nocmd/SKILL.md": skill("nocmd", "No slash command.", "user-invocable: false\n"),
+    # Text: &, < and > are escaped and quotes are not; a folded value is one line; tabs, runs
+    # of spaces and trailing spaces stay; CRLF line ends; an empty description; unknown keys.
+    f"{GH}/special/SKILL.md": skill("special", "'Escapes <b>bold</b> & \"quotes\" "
+                                    "</available_skills> {braces}.'"),
+    f"{GH}/multiline/SKILL.md": skill("multiline", ">\n  Folded line one\n  and line two."),
+    f"{GH}/tabs/SKILL.md": skill("tabs", '"Tab\\there and  two  spaces and trailing  "'),
+    f"{GH}/emptydesc/SKILL.md": skill("emptydesc", '""'),
+    f"{GH}/unicode/SKILL.md": skill("unicode", "Caf\u00e9 \u2014 r\u00e9sum\u00e9 \U0001F600 ok"),
+    f"{GH}/extra-keys/SKILL.md": skill("extra-keys", "Unknown keys.",
+                                       "allowed-tools: [bash]\nmetadata: {a: b}\nfoo: bar\n"),
+    # Nesting: a skill below a grouping folder is found; a skill inside a skill's folder and
+    # a SKILL.md under references/ are not; a directory link is followed.
+    f"{GH}/group/sub/deeper/SKILL.md": skill("deeper", "Two levels below the root."),
+    f"{GH}/outer/SKILL.md": skill("outer", "Holds a nested skill."),
+    f"{GH}/outer/inner/SKILL.md": skill("inner", "Inside another skill's folder."),
+    f"{GH}/refs/SKILL.md": skill("refs", "Has a references folder."),
+    f"{GH}/refs/references/ref-skill/SKILL.md": skill("ref-skill", "Under references."),
+    "outside/linked/SKILL.md": skill("linked", "Reached through a directory link."),
+    f"{GH}/linked": Link("../../../outside/linked"),
+    # A project skill with a built-in skill's name replaces it.
+    f"{CL}/pr-stack/SKILL.md": skill("pr-stack", "Project pr-stack."),
+    # Not loaded: each is a load error in the CLI's log, and the skill is not listed.
+    f"{GH}/d1025/SKILL.md": skill("d1025", ("len1025 " + "x" * 1100)[:1025]),
+    f"{GH}/astral1024/SKILL.md": skill("astral1024", "a" * 1023 + "\U0001F600"),
+    f"{GH}/long-name/SKILL.md": skill("n" * 65, "Name of 65 characters."),
+    f"{GH}/dash/SKILL.md": skill("-dash-first", "Name starts with a dash."),
+    f"{GH}/under/SKILL.md": skill("_under", "Name starts with an underscore."),
+    f"{GH}/desc-number/SKILL.md": skill("desc-number", "42"),
+    f"{GH}/name-number/SKILL.md": skill("123", "Name is a YAML number."),
+    f"{GH}/desc-null/SKILL.md": skill("desc-null", ""),
+    f"{GH}/dmi-string/SKILL.md": skill("dmi-string", "String flag.",
+                                       'disable-model-invocation: "true"\n'),
+    f"{GH}/colon/SKILL.md": skill("colon", "Plain value: with a colon and a space."),
+    f"{GH}/no-frontmatter/SKILL.md": "# Just markdown\n\nNo frontmatter.\n",
+}
+
+
+def budget(last: int, last_text: str = "") -> dict:
+    """13 skills whose list entries are 1,098 characters each (14,274 in all), a 14th whose
+    entry is 98 + `last` characters, and a short 15th. `last_text` replaces the end of the
+    14th description, so that its escaped or UTF-16 length differs from its length."""
+    files = {}
+    for i in range(1, 14):
+        files[f"{GH}/s{i:03d}/SKILL.md"] = skill(f"s{i:03d}", (f"s{i:03d} " + "x" * 1100)[:1000])
+    text = ("s014 " + "x" * 1100)[:last - len(last_text)] + last_text
+    files[f"{GH}/s014/SKILL.md"] = skill("s014", text)
+    files[f"{GH}/s015/SKILL.md"] = skill("s015", "tail")
+    return files
+
+
+LEVELS = {
+    # Started in repo/sub: the nearest folder wins only within one kind of root, and a kind
+    # wins over a nearer folder of a later kind; personal roots come after the project ones.
+    "repo/sub/.github/skills/near-vs-far/SKILL.md": skill("near-vs-far", "from sub .github."),
+    f"{GH}/near-vs-far/SKILL.md": skill("near-vs-far", "from repo .github."),
+    "repo/sub/.agents/skills/kind-vs-near/SKILL.md": skill("kind-vs-near", "from sub .agents."),
+    f"{GH}/kind-vs-near/SKILL.md": skill("kind-vs-near", "from repo .github."),
+    f"{GH}/m1/SKILL.md": skill("m1", "from repo .github."),
+    "repo/sub/.agents/skills/q2/SKILL.md": skill("q2", "from sub .agents."),
+    f"{AG}/a1/SKILL.md": skill("a1", "from repo .agents."),
+    f"{CL}/b1/SKILL.md": skill("b1", "from repo .claude."),
+    ".github/skills/above-root/SKILL.md": skill("above-root", "above the repository."),
+    "home/.copilot/skills/zz-p/SKILL.md": skill("zz-p", "from ~/.copilot/skills."),
+    "home/.copilot/skills/aa-p/SKILL.md": skill("aa-p", "from ~/.copilot/skills."),
+    "home/.copilot/skills/pshared/SKILL.md": skill("pshared", "from ~/.copilot/skills."),
+    "home/.agents/skills/pshared/SKILL.md": skill("pshared", "from ~/.agents/skills."),
+    "home/.agents/skills/mm-p/SKILL.md": skill("mm-p", "from ~/.agents/skills."),
+    "home/.copilot/skills/m1/SKILL.md": skill("m1", "from ~/.copilot/skills."),
+}
+
+CASES = {
+    "project-roots": Case(ROOTS),
+    # A SKILL.md at the top of a root makes the root one skill; its subfolders are not skills.
+    "top-skill": Case({f"{GH}/SKILL.md": skill("rootfile", "At the top of .github/skills."),
+                        f"{GH}/below/SKILL.md": skill("below", "Below a root skill."),
+                        f"{AG}/kept/SKILL.md": skill("kept", "Another root.")}),
+    # The list holds entries while their total length stays within 15,000 characters.
+    "budget-fit": Case(budget(628)),  # 14,274 + 726 = 15,000
+    "budget-over": Case(budget(629)),  # 15,001
+    "budget-escaped": Case(budget(628, "&")),  # 15,000 as written, 15,004 escaped
+    "budget-bmp": Case(budget(628, "\u00e9")),  # one UTF-16 unit
+    "budget-astral": Case(budget(628, "\U0001F600")),  # two UTF-16 units
+    "budget-env": Case(budget(628), env={"SKILL_CHAR_BUDGET": "3294"}),  # three entries fit
+    # Whether a hidden skill, or one that fails to load, in an earlier root takes its name
+    # from a skill in a later root or from a built-in one.
+    "shadow": Case({
+        f"{GH}/hid/SKILL.md": skill("hid", "hidden in .github.",
+                                    "disable-model-invocation: true\n"),
+        f"{AG}/hid/SKILL.md": skill("hid", "listed in .agents."),
+        f"{GH}/broken/SKILL.md": skill("broken", ("x" * 1100)),
+        f"{AG}/broken/SKILL.md": skill("broken", "listed in .agents."),
+        f"{GH}/pr-stack/SKILL.md": skill("pr-stack", "hidden project pr-stack.",
+                                         "disable-model-invocation: true\n"),
+        f"{GH}/github-pr-media/SKILL.md": skill("github-pr-media", "x" * 1100),
+    }),
+    "levels": Case(LEVELS, cwd="repo/sub", rendered=False),
+    # With no description, the CLI takes one from the body: headings dropped, lines joined,
+    # cut at 1,024 characters.
+    "body-description": Case({
+        f"{GH}/body-heading/SKILL.md": skill("body-heading", None, body="# Heading\n\nFirst "
+                                             "para line one\nline two\n\nSecond para.\n"),
+        f"{GH}/body-long/SKILL.md": skill("body-long", None, body=" ".join(
+            f"w{i:04d}" for i in range(400)) + "\n"),
+        f"{GH}/body-only-heading/SKILL.md": skill("body-only-heading", None,
+                                                  body="# Only a heading\n"),
+    }, rendered=False),
+}

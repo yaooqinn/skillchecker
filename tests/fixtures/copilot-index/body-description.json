@@ -1,0 +1,63 @@
+{
+ "cli": {
+  "package": "@github/copilot-linux-x64",
+  "version": "1.0.123"
+ },
+ "cwd": "repo",
+ "env": {},
+ "rendered": false,
+ "request": {
+  "path": "/v1/chat/completions",
+  "fields": [
+   "max_tokens",
+   "messages",
+   "model",
+   "stream",
+   "stream_options",
+   "tools"
+  ],
+  "section_in": {
+   "message": 0,
+   "role": "system"
+  },
+  "tools": [
+   "bash",
+   "read_bash",
+   "stop_bash",
+   "list_bash",
+   "view",
+   "create",
+   "edit",
+   "fetch_copilot_cli_documentation",
+   "skill",
+   "run_dynamic_workflow",
+   "dynamic_workflows_manage",
+   "sql",
+   "session_store_sql",
+   "read_agent",
+   "list_agents",
+   "write_agent",
+   "grep",
+   "glob",
+   "task"
+  ]
+ },
+ "section": "<skill>\n<available_skills>\n<skill>\n  <name>body-heading</name>\n  <description>First para line one line two Second para.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>body-long</name>\n  <description>w0000 w0001 w0002 w0003 w0004 w0005 w0006 w0007 w0008 w0009 w0010 w0011 w0012 w0013 w0014 w0015 w0016 w0017 w0018 w0019 w0020 w0021 w0022 w0023 w0024 w0025 w0026 w0027 w0028 w0029 w0030 w0031 w0032 w0033 w0034 w0035 w0036 w0037 w0038 w0039 w0040 w0041 w0042 w0043 w0044 w0045 w0046 w0047 w0048 w0049 w0050 w0051 w0052 w0053 w0054 w0055 w0056 w0057 w0058 w0059 w0060 w0061 w0062 w0063 w0064 w0065 w0066 w0067 w0068 w0069 w0070 w0071 w0072 w0073 w0074 w0075 w0076 w0077 w0078 w0079 w0080 w0081 w0082 w0083 w0084 w0085 w0086 w0087 w0088 w0089 w0090 w0091 w0092 w0093 w0094 w0095 w0096 w0097 w0098 w0099 w0100 w0101 w0102 w0103 w0104 w0105 w0106 w0107 w0108 w0109 w0110 w0111 w0112 w0113 w0114 w0115 w0116 w0117 w0118 w0119 w0120 w0121 w0122 w0123 w0124 w0125 w0126 w0127 w0128 w0129 w0130 w0131 w0132 w0133 w0134 w0135 w0136 w0137 w0138 w0139 w0140 w0141 w0142 w0143 w0144 w0145 w0146 w0147 w0148 w0149 w0150 w0151 w0152 w0153 w0154 w0155 w0156 w0157 w0158 w0159 w0160 w0161 w0162 w0163 w0164 w0165 w0166 w0167 w0168 w0169 w017</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>body-only-heading</name>\n  <description></description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>customize-cloud-agent</name>\n  <description>Skill for customizing the Copilot cloud agent (formerly known as Copilot coding agent) environment, including copilot-setup-steps.yml configuration, preinstalling tools and dependencies, runners, and settings. Use when the user mentions copilot-setup-steps, copilot setup steps, or wants to configure the cloud agent environment.</description>\n  <location>builtin</location>\n</skill>\n<skill>\n  <name>github-pr-media</name>\n  <description>Upload an image or video to GitHub's user attachments API and embed it in a pull request description or comment. Use when asked to add screenshots, diagrams, recordings, or other media to a PR or GitHub comment.</description>\n  <location>builtin</location>\n</skill>\n<skill>\n  <name>pr-stack</name>\n  <description>Manage GitHub pull request stacks. Use before merging or landing a PR and its dependencies (including partial merges), or creating, splitting, extending, restacking, or rebasing dependent PRs. Uses Git branches/worktrees and native GitHub Stack linking; not for independent PRs.</description>\n  <location>builtin</location>\n</skill>\n</available_skills>\n</skill>",
+ "skill_tool": {
+  "name": "skill",
+  "description": "Load a skill into the main conversation\n\n<skills_instructions>\nBefore acting on a task, check current or previously listed <available_skills>. If a skill matches, invoking it is mandatory and must be your first action, before any response; never merely announce it.\n\nCall this tool with only the skill name (for example `skill: \"pdf\"` or `skill: \"xlsx\"`). Use only listed skills unless the user explicitly requests an unlisted skill by name, in which case invoke it. Do not reinvoke a running skill. If a skill's <skill-context> is already present in the conversation, follow its instructions without calling this tool for it again, including when the user loaded it. Do not use this tool for built-in CLI commands such as /help or /clear.\n</skills_instructions>",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "skill": {
+     "type": "string",
+     "description": "The skill name to invoke. E.g., \"pdf\" or \"code-reviewer\""
+    }
+   },
+   "required": [
+    "skill"
+   ]
+  }
+ },
+ "load_errors": []
+}

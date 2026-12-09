@@ -1,0 +1,183 @@
+"""Record the skill list the pinned GitHub Copilot CLI sends its model, for the trees in
+tests/copilot_cases.py.
+
+    python tests/copilot_golden.py --copilot path/to/copilot
+
+`--copilot` is the `package/copilot` executable of the npm package CLI_PACKAGE at CLI_VERSION;
+the script refuses any other file (CLI_SHA256). Each case runs once, in a fresh base directory
+with its own HOME, as `copilot -p` with a model provider set to a stand-in server on 127.0.0.1
+that records the request and answers "ok". The CLI runs offline (COPILOT_OFFLINE=true) and inside
+a new network namespace whose only interface is loopback (`unshare -rn` and `ip` on Linux), so
+no request can reach a model provider or GitHub. It writes one JSON file per case to
+tests/fixtures/copilot-index/: where the skill list sits in the request, the `<skill>` section
+of the system prompt that holds it, the `skill` tool, the names of the other tools, and the load
+errors the CLI logged. Only these parts are kept: the CLI is not open source, and the rest of its
+prompt is not needed to render the list.
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from copilot_cases import CASES, CLI_PACKAGE, CLI_SHA256, CLI_VERSION, Link  # noqa: E402
+
+OUT = HERE / "fixtures" / "copilot-index"
+PORT = 18080
+SECTION = re.compile(r"<skill>\n<available_skills>.*?</available_skills>\n</skill>", re.S)
+LOAD_LOG = re.compile(r"\[rust:copilot_runtime::shared_api::skills\] "
+                      r"(Skill load (?:error|warning)): (.*)$")
+
+
+def serve(out: Path) -> None:
+    """The stand-in provider: OpenAI chat completions, streamed, one text answer."""
+    out.mkdir(parents=True, exist_ok=True)
+    count = [0]
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, format, *args):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+            count[0] += 1
+            (out / f"{count[0]:03d}.json").write_text(json.dumps({"path": self.path, "body": body}))
+            chunk = {"id": "c1", "object": "chat.completion.chunk", "created": 0,
+                     "model": body.get("model", "stub")}
+            events = [{**chunk, "choices": [{"index": 0, "finish_reason": None,
+                                             "delta": {"role": "assistant", "content": "ok"}}]},
+                      {**chunk, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                       "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}]
+            data = ("".join(f"data: {json.dumps(e)}\n\n" for e in events) + "data: [DONE]\n\n")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(data.encode())))
+            self.end_headers()
+            self.wfile.write(data.encode())
+
+        def do_GET(self):
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+
+
+def build(base: Path, files: dict) -> None:
+    for rel, content in files.items():
+        path = base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, Link):
+            os.symlink(content.target, path)
+        else:
+            path.write_text(content, encoding="utf-8", newline="")
+    (base / "home").mkdir(exist_ok=True)
+    git = ["git", "-c", "user.name=capture", "-c", "user.email=capture@example.com"]
+    subprocess.run([*git, "init", "-q", str(base / "repo")], check=True)
+    subprocess.run([*git, "-C", str(base / "repo"), "add", "-A"], check=True)
+    subprocess.run([*git, "-C", str(base / "repo"), "commit", "-qm", "capture"], check=True)
+
+
+# Runs inside the namespace: loopback up, the stand-in provider, then one prompt.
+INSIDE = """
+set -eu
+ip link set lo up
+"$PYTHON" "$SCRIPT" --serve "$REQUESTS" & stub=$!
+for _ in $(seq 100); do (echo > /dev/tcp/127.0.0.1/{port}) 2>/dev/null && break; sleep 0.1; done
+cd "$START"
+status=0
+timeout 300 "$COPILOT" --no-auto-update -p "Say hello." \
+    > "$LOGS/stdout" 2> "$LOGS/stderr" || status=$?
+kill $stub
+exit $status
+""".format(port=PORT)
+
+
+def capture(name: str, case, copilot: Path, cache: Path) -> dict:
+    with tempfile.TemporaryDirectory(prefix="copilot-capture-") as tmp:
+        base = Path(tmp) / "base"
+        build(base, case.files)
+        logs, requests = Path(tmp) / "logs", Path(tmp) / "requests"
+        logs.mkdir()
+        (base / "tmp").mkdir()
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "TERM": "dumb",
+               "HOME": str(base / "home"), "XDG_CACHE_HOME": str(cache),
+               "XDG_CONFIG_HOME": str(base / "config"), "XDG_STATE_HOME": str(base / "state"),
+               "TMPDIR": str(base / "tmp"), "COPILOT_OFFLINE": "true",
+               "COPILOT_AUTO_UPDATE": "false",
+               "COPILOT_PROVIDER_BASE_URL": f"http://127.0.0.1:{PORT}/v1",
+               "COPILOT_MODEL": "capture-model", "COPILOT_PROVIDER_MAX_PROMPT_TOKENS": "200000",
+               "COPILOT_PROVIDER_MAX_OUTPUT_TOKENS": "4096",
+               "PYTHON": sys.executable, "SCRIPT": str(Path(__file__).resolve()),
+               "REQUESTS": str(requests), "LOGS": str(logs), "START": str(base / case.cwd),
+               "COPILOT": str(copilot), **case.env}
+        run = subprocess.run(["unshare", "-rn", "bash", "-c", INSIDE], env=env)
+        if run.returncode != 0:
+            sys.exit(f"{name}: copilot exited {run.returncode}; see the stderr above")
+        posts = sorted(requests.glob("*.json"))
+        if len(posts) != 1:
+            sys.exit(f"{name}: expected one model request, got {len(posts)}")
+        request = json.loads(posts[0].read_text())
+        body = request["body"]
+        where = [(i, m["role"]) for i, m in enumerate(body["messages"])
+                 if isinstance(m["content"], str) and SECTION.search(m["content"])]
+        if len(where) != 1:
+            sys.exit(f"{name}: the skill section is in {len(where)} messages")
+        index, role = where[0]
+        section = SECTION.findall(body["messages"][index]["content"])
+        if len(section) != 1:
+            sys.exit(f"{name}: {len(section)} skill sections in message {index}")
+        tools = [t["function"] for t in body.get("tools", [])]
+        errors = []
+        for log in sorted((base / "home" / ".copilot" / "logs").glob("*.log")):
+            for line in log.read_text(encoding="utf-8").splitlines():
+                m = LOAD_LOG.search(line)
+                if m:
+                    errors.append(f"{m.group(1)}: {m.group(2).replace(str(base) + '/', '')}")
+        return {
+            "cli": {"package": CLI_PACKAGE, "version": CLI_VERSION},
+            "cwd": case.cwd, "env": case.env, "rendered": case.rendered,
+            "request": {"path": request["path"], "fields": sorted(body),
+                        "section_in": {"message": index, "role": role},
+                        "tools": [t["name"] for t in tools]},
+            "section": section[0],
+            "skill_tool": next(t for t in tools if t["name"] == "skill"),
+            "load_errors": sorted(errors),
+        }
+
+
+def main() -> None:
+    if sys.argv[1:2] == ["--serve"]:
+        serve(Path(sys.argv[2]))
+        return
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--copilot", type=Path, required=True)
+    parser.add_argument("--only", nargs="*", help="cases to record (default: all)")
+    args = parser.parse_args()
+    digest = hashlib.sha256(args.copilot.read_bytes()).hexdigest()
+    if digest != CLI_SHA256:
+        sys.exit(f"{args.copilot} is not the pinned Copilot CLI {CLI_VERSION} (sha256 {digest})")
+    OUT.mkdir(parents=True, exist_ok=True)
+    cache = Path(tempfile.mkdtemp(prefix="copilot-capture-cache-"))
+    try:
+        for name in args.only or CASES:
+            doc = capture(name, CASES[name], args.copilot.resolve(), cache)
+            (OUT / f"{name}.json").write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+            print(f"{name}: {doc['section'].count('<name>')} entries, "
+                  f"{len(doc['load_errors'])} load errors")
+    finally:
+        shutil.rmtree(cache, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()
