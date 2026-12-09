@@ -120,8 +120,8 @@ The freeze commit is the last commit on the first-parent line that changed the a
 track's frozen file, the one that records its controls: when a pull request records them, its
 merge commit. `msb.py split --split test` takes only the two track files, each with its own
 track, and refuses a file whose `role` is not `acceptance`, a file whose `controls` is `null` or
-holds a record of another identity, judge, rubric, output cap or transform, and a checkout where a
-file changed after the freeze commit. `msb.py split --split test --frozen FILE`, `measure.py` and
+holds a record of another identity, judge, rubric, output cap or transform, and a checkout whose
+tree is not the freeze commit's. `msb.py split --split test --frozen FILE`, `measure.py` and
 `score.py` each check, before they read the split, that the file is tracked in this checkout, that
 no tracked file differs from `HEAD`, and that its controls are recorded; the test manifest records
 the file with that commit, and all three must run at it. The test run uses the frozen track,
@@ -132,8 +132,9 @@ Exactly one test run is made per freeze, and its score is published whatever it 
 keep no record across run directories, so that rule is the operator's; the score names the freeze
 commit and the run directory, and the published report quotes both.
 
-In a CI job checked out at the freeze commit with the whole history (`fetch-depth: 0`), with
-`COPILOT_TOKEN` set, and a `$TMP` and `$RUNS` of the test run's own:
+In a CI job checked out at the freeze commit on `main` with the whole history (`fetch-depth: 0`),
+with `COPILOT_TOKEN` set, and a `$TMP` and `$RUNS` of the test run's own. Not on a pull request's
+head or the merge a CI service makes to test it: either can pass the gate under another commit.
 
 ```bash
 python bench/judge/msb.py split --data "$DATA" --tmp "$TMP" --split test \

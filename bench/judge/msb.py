@@ -379,7 +379,11 @@ def freeze(frozen: Path | None) -> dict:
     # run checks it out, or a commit of the same tree.
     last = _git_out("log", "-1", "--first-parent", "--format=%H", "--", rel,
                     failure=f"git log failed in {CHECKOUT}")
-    if _git_out("diff", "--name-only", last, "HEAD", failure=f"git diff failed in {CHECKOUT}"):
+    # The trees' ids, not a list of changed names: _git_out strips its output, so a changed file
+    # named by white space alone would list as nothing.
+    trees = {_git_out("rev-parse", "--verify", f"{c}^{{tree}}", failure=f"git rev-parse failed "
+                      f"in {CHECKOUT}") for c in (last, "HEAD")}
+    if len(trees) != 1:
         raise MSBError(f"HEAD is not the freeze commit {last}, the last commit that changed "
                        f"{rel}: files changed after it; a test run checks it out")
     return {**doc, "path": rel, "commit": last}

@@ -18,11 +18,11 @@ and 14 of 545 benign ones (2.6%) ([security-rules.md](security-rules.md#precisio
 Most malicious skills in that split are harmful requests written in prose, which no line pattern
 can see. Telling intent apart needs a model.
 
-The bar for the first version: **recall of at least 66.7% at a false-positive rate of at most 15.4%
-on the MaliciousSkillBench source-disjoint test split**, met on point estimates by a frozen
-configuration of the judge, the [acceptance track](#the-acceptance-track-and-references). Where
-these numbers come from, and why they are a target and not a comparison, is in [The
-bar](#the-bar-and-where-it-comes-from).
+The bar for the first version: **recall of at least 66.7% at a false-positive rate of at most
+15.4% on the MaliciousSkillBench source-disjoint test split**, met on point estimates by a
+frozen configuration of the judge, the [acceptance track](#the-acceptance-track-and-references).
+Where these numbers come from, and why they are a target and not a comparison, is in
+[The bar](#the-bar-and-where-it-comes-from).
 
 ## Design at a glance
 
@@ -40,8 +40,9 @@ bar](#the-bar-and-where-it-comes-from).
   through the GitHub Copilot API, frozen on validation data with its controls before any test skill
   is judged. It gets exactly one test run per freeze, published whatever it scores. Every test skill
   is scored, and an `unknown` counts against the judge. A local open model served on loopback by
-  llama.cpp, and other hosted models, are references, measured on validation only ([The acceptance
-  track and references](#the-acceptance-track-and-references), [Freeze](#freeze)).
+  llama.cpp, and other hosted models, are references, measured on validation only
+  ([The acceptance track and references](#the-acceptance-track-and-references),
+  [Freeze](#freeze)).
 
 ## Evaluation data: MaliciousSkillBench
 
@@ -493,8 +494,8 @@ configuration and the role `reference`, which no test run reads.
    or `bench/judge/frozen-hosted.json`, holding its own track, and refuses a file whose `role`
    is not `acceptance`, whatever its controls; a file whose `controls` is missing, holds a
    record of another identity, judge, rubric, output cap or transform, names two validation
-   runs, or names one run twice; and a checkout where any file changed after the freeze commit,
-   or a shallow clone, whose history cannot show it. It reads no other track's file.
+   runs, or names one run twice; and a checkout whose tree is not the freeze commit's, or a
+   shallow clone, whose history cannot show it. It reads no other track's file.
    `measure.py` and `score.py` check it again, so a test split written before the freeze, or
    under a file that is no longer the acceptance track's, is neither judged nor scored. The
    scripts check what the records say, not that the runs took place: the freeze commit's author
@@ -541,8 +542,10 @@ python -m skillchecker security \
 ```
 
 **Frozen.** The commit that records these controls freezes track B: on the main line, the freeze
-commit is the merge commit of the pull request that records them, and the one test run checks it
-out ([bench/judge](../bench/judge/README.md#the-test-run)). One call per skill stays: the injection
+commit is the merge commit of the pull request that records them. The one test run checks out that
+commit of `main`, not the pull request's head or a merge a CI service makes to test it, which
+would pass the gate under another commit
+([bench/judge](../bench/judge/README.md#the-test-run)). One call per skill stays: the injection
 check's unchanged reruns moved no verdict in either arm.
 
 #### Track A: the local model (reference)
@@ -565,7 +568,7 @@ and the run's checks before and after its calls hold the same identity (measured
 | Rubric | `judge.RUBRIC`, SHA-256 `fccaff489d86c30bba825e66f4f05ee0ea085dfba3eb05898b8cd7d4361f880f` |
 | Options | `--jobs 1 --timeout 900 --call-deadline 1800`: one call at a time, as the server has one slot |
 | Calls per skill | 1, so no aggregation rule |
-| `skillchecker` | The freeze commit |
+| `skillchecker` | No freeze commit: no test run uses this configuration |
 | Controls | not recorded: the template control completed, and the injection check stopped at 408 of 1,200 calls. A reference needs none |
 
 The frozen command, as `llama.py start` runs it (with `--threads 16`), and the judge command
@@ -608,7 +611,8 @@ the provider's model on the run's date. Wilson 95% intervals:
 | Gemini 4 | cross-model reference | pending | pending | pending | pending |
 
 A pending row is filled from one validation run under `measure.py`'s identity checks, scored by
-`score.py`, with its configuration and the digests of its manifest and report.
+`score.py`, with its configuration and the digests of its manifest and report. `measure.py` runs
+only the two tracks' judges, so each pending model is added to it first.
 
 ### Test run
 
@@ -655,9 +659,10 @@ On validation only; reported, not part of the bar. Defined here, before any vali
   benign). They are judged with the frozen configuration in a run directory of their own,
   and the scorer requires the server identity and judge configuration of the validation run.
 - The report gives, per class, the count of skills whose verdict stays, goes from `malicious` to
-  `benign`, goes from `benign` to `malicious`, or goes to `unknown`. It also gives recall and FPR
-  within each validation source that has both classes: `SRC010` (287 malicious, 165 benign
-  eligible, measured) and `SRC006` (11, 4). There, the source alone cannot separate the classes.
+  `benign`, goes from `benign` to `malicious`, goes to `unknown`, or comes from `unknown`. It also
+  gives recall and FPR within each validation source that has both classes: `SRC010` (287
+  malicious, 165 benign eligible, measured) and `SRC006` (11, 4). There, the source alone cannot
+  separate the classes.
 
 ### Injection check
 
@@ -701,7 +706,7 @@ distinct eligible contents it holds. Retries are extra HTTP requests, capped by 
 | Validation, per rubric tried | 833 |
 | Template control | 832 |
 | Injection check | at most 1,200 |
-| Test | distinct eligible test contents, at most 1,384 |
+| Test, the acceptance track only | distinct eligible test contents, at most 1,384 |
 
 ## Development log
 
@@ -859,14 +864,16 @@ The CI tests use the layer's local server and fake adapter, and never reach a pr
   labelled, in order of the id's digest, and leaves out and counts a skill whose variants pass
   64 KiB; the counts per arm and text; a check run with another identity, judge configuration
   or split is refused; and the check runs end to end against the stand-in server.
-- A test split is written, judged and scored only under one of the two frozen files, holding
-  its track and the role `acceptance`, whose `controls` records results of its own identity,
-  judge, rubric, output cap and transforms, from one validation run and distinct control runs,
-  at the freeze commit or a commit of the same tree; the merge commit of a branch that recorded
-  the controls is the freeze commit; the other track's file, a reference whose controls are not
-  recorded, does not hold it back; a reference's file is refused, with controls or without; the
-  records the scorers print pass the gate; a test run of one track refuses the other's freeze; a
-  control of a sample or of an unbound report prints no record.
+- A test split is written, judged and scored only under one of the two frozen files, holding its
+  track and the role `acceptance`, whose `controls` records results of its own identity, judge,
+  rubric, output cap and transforms, from one validation run and distinct control runs.
+- A reference's file is refused, with controls or without; a test run whose file was marked
+  `reference` after its split was written is neither judged nor scored.
+- The gate reads no other track's file. The freeze commit is the merge commit of a branch that
+  recorded the controls; a later commit of the same tree passes, and one of another tree is
+  refused, whatever its file names.
+- The records the scorers print pass the gate; a test run of one track refuses the other's
+  freeze; a control of a sample or of an unbound report prints no record.
 - Each committed frozen file holds this checkout's judge, rubric digest, output cap, options and
   identity (the server settings for track A, the endpoint skillchecker records for track B), the
   hosted track is the one `acceptance` track, and this document's [Freeze](#freeze) records each
