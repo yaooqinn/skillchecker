@@ -186,6 +186,8 @@ def test_no_skills_render_no_index(tmp_path):
     *((f"---\nname: x\ndescription: >\n  Folded\nmetadata: {flow}\n---\n", "flow") for flow in _FLOW_COLONS),
     *((_literal_after_flow(line_break), "line break") for line_break in _LINE_BREAKS),
     ("---\nname: x\ndescription: first\u2028second\n---\n", "line break"),
+    # Hermes's str() raises on an int with more digits than Python prints.
+    ("---\nname: x\ndescription: 0x" + "f" * 3650 + "\n---\n", "digits"),
     ("---\nname: x\ndescription: [a, b]\n---\n", "description"),
     ("---\nname: {a: 1}\ndescription: x\n---\n", "name"),
     ("---\nname: x\nplatforms: [linux]\n---\n", "platforms"),
