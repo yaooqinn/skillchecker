@@ -11,8 +11,8 @@ a new network namespace whose only interface is loopback (`unshare -rn` and `ip`
 no request can reach a model provider or GitHub. It writes one JSON file per case to
 tests/fixtures/copilot-index/: where the skill list sits in the request, the `<skill>` section
 of the system prompt that holds it, the `skill` tool, the names of the other tools, and the skill
-load errors and warnings the CLI logged. Only these parts are kept: the CLI is not open source, and the rest of its
-prompt is not needed to render the list.
+load errors and warnings the CLI logged. Only these parts are kept: the CLI is not open source,
+and the rest of its prompt is not needed to render the list.
 """
 import argparse
 import hashlib
@@ -55,11 +55,20 @@ def serve(out: Path) -> None:
         def record(self) -> bytes:
             with lock:
                 number = next(numbers)
+            path = out / f"{number:03d}.json"
+            entry = {"method": self.command, "path": self.path, "body": None}
+            path.write_text(json.dumps(entry))  # before the body: a cut request stays visible
             raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-            (out / f"{number:03d}.json").write_text(json.dumps(
-                {"method": self.command, "path": self.path,
-                 "body": raw.decode("utf-8", "replace")}))
+            path.write_text(json.dumps({**entry, "body": raw.decode("utf-8", "replace")}))
             return raw
+
+        def refuse(self):
+            self.record()
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        do_GET = do_HEAD = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = refuse
 
         def do_POST(self):
             body = json.loads(self.record())
@@ -75,12 +84,6 @@ def serve(out: Path) -> None:
             self.send_header("Content-Length", str(len(data.encode())))
             self.end_headers()
             self.wfile.write(data.encode())
-
-        def do_GET(self):
-            self.record()
-            self.send_response(404)
-            self.send_header("Content-Length", "0")
-            self.end_headers()
 
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
 
@@ -137,14 +140,17 @@ def capture(name: str, case, copilot: Path, cache: Path) -> dict:
                "PYTHON": sys.executable, "SCRIPT": str(Path(__file__).resolve()),
                "REQUESTS": str(requests), "LOGS": str(logs), "START": str(base / case.cwd),
                "COPILOT": str(copilot), **case.env}
-        run = subprocess.run(["unshare", "-rn", "bash", "-c", INSIDE], env=env)
+        run = subprocess.run(["unshare", "-rn", "bash", "-c", INSIDE], env=env,
+                             stderr=subprocess.PIPE, text=True, errors="replace")
         if run.returncode != 0:
-            stderr = (logs / "stderr").read_text(encoding="utf-8", errors="replace")
-            sys.exit(f"{name}: copilot exited {run.returncode}; the end of its stderr:\n"
+            cli = logs / "stderr"
+            stderr = cli.read_text(encoding="utf-8", errors="replace") if cli.exists() else ""
+            sys.exit(f"{name}: the capture exited {run.returncode}\n{run.stderr[-2000:]}"
                      f"{stderr[-2000:]}")
         recorded = [json.loads(p.read_text()) for p in sorted(requests.glob("*.json"))]
-        if [(r["method"], r["path"]) for r in recorded] != [("POST", "/v1/chat/completions")]:
-            sys.exit(f"{name}: expected one model request, got "
+        if ([(r["method"], r["path"]) for r in recorded] != [("POST", "/v1/chat/completions")]
+                or recorded[0]["body"] is None):
+            sys.exit(f"{name}: expected one whole model request, got "
                      f"{[(r['method'], r['path']) for r in recorded]}")
         body = json.loads(recorded[0]["body"])
         where = [(i, m["role"]) for i, m in enumerate(body["messages"])
@@ -156,8 +162,10 @@ def capture(name: str, case, copilot: Path, cache: Path) -> dict:
             sys.exit(f"{name}: {len(sections)} skill sections in one message")
         tools = [t["function"] for t in body.get("tools", [])]
         skill_tools = [t for t in tools if t["name"] == "skill"]
-        if len(skill_tools) != len(sections):
-            sys.exit(f"{name}: {len(sections)} skill sections but {len(skill_tools)} skill tools")
+        expected = 1 if case.section else 0
+        if len(sections) != expected or len(skill_tools) != expected:
+            sys.exit(f"{name}: expected {expected} skill section and skill tool, got "
+                     f"{len(sections)} and {len(skill_tools)}")
         log = {"Skill load error": [], "Skill load warning": []}
         for path in sorted((base / "home" / ".copilot" / "logs").glob("*.log")):
             for line in path.read_text(encoding="utf-8").splitlines():
@@ -166,12 +174,11 @@ def capture(name: str, case, copilot: Path, cache: Path) -> dict:
                     log[m.group(1)].append(m.group(2).replace(str(base) + "/", ""))
         return {
             "cli": {"package": CLI_PACKAGE, "version": CLI_VERSION},
-            "cwd": case.cwd, "env": case.env, "rendered": case.rendered,
+            "cwd": case.cwd, "env": case.env, "renderer": case.renderer,
             "request": {"path": recorded[0]["path"], "fields": sorted(body),
                         "section_in": ({"message": where[0][0], "role": where[0][1]}
                                        if where else None),
                         "tools": [t["name"] for t in tools]},
-            # No section and no skill tool when there is no skill to list.
             "section": sections[0] if sections else None,
             "skill_tool": skill_tools[0] if skill_tools else None,
             "load_errors": sorted(log["Skill load error"]),

@@ -5,10 +5,11 @@ tree and records the skill list it sends its model. Each case maps a path below 
 directory to a file's text (written as UTF-8) or a Link. `repo/` becomes a git repository; `home/`
 is the session's HOME. The session starts in `cwd`, below the base.
 
-`rendered` says whether the eval trigger renderer must reproduce the case: the others record
-behaviour the renderer does not cover (a session started in a subfolder, personal skills, a
-description taken from the body), so that a new CLI version that changes it shows up when the
-captures are regenerated.
+`renderer` says what the eval trigger renderer does with the case's arm: "render" it byte for
+byte; "refuse" it (exit 2), because it holds input the renderer cannot render exactly; or
+nothing, for "outside": a session the renderer does not model (started in a subfolder, with
+personal skills or a budget setting), recorded so that a new CLI version that changes it shows
+up when the captures are regenerated. `section` says whether the request has a skill section.
 """
 from dataclasses import dataclass, field
 
@@ -32,7 +33,8 @@ class Link:
 class Case:
     files: dict
     cwd: str = "repo"
-    rendered: bool = True
+    renderer: str = "render"
+    section: bool = True
     env: dict = field(default_factory=dict)
 
 
@@ -168,9 +170,11 @@ LEVELS = {
 CASES = {
     "project-roots": Case(ROOTS),
     # A SKILL.md at the top of a root makes the root one skill; its subfolders are not skills.
+    # Without a name, a root skill is named after the root folder, `skills`.
     "top-skill": Case({f"{GH}/SKILL.md": skill("rootfile", "At the top of .github/skills."),
                         f"{GH}/below/SKILL.md": skill("below", "Below a root skill."),
-                        f"{AG}/kept/SKILL.md": skill("kept", "Another root.")}),
+                        f"{AG}/kept/SKILL.md": skill("kept", "Another root."),
+                        f"{CL}/SKILL.md": skill(None, "Root skill with no name.")}),
     # The list holds entries while their total length stays within 15,000 characters.
     "budget-fit": Case(budget(628)),  # 14,274 + 726 = 15,000
     "budget-over": Case(budget(629)),  # 15,001
@@ -178,7 +182,7 @@ CASES = {
     "budget-bmp": Case(budget(628, "\u00e9")),  # one UTF-16 unit
     "budget-astral": Case(budget(628, "\U0001F600")),  # two UTF-16 units
     # The budget is a setting; the renderer uses the default.
-    "budget-env": Case(budget(628), env={"SKILL_CHAR_BUDGET": "3294"}, rendered=False),
+    "budget-env": Case(budget(628), env={"SKILL_CHAR_BUDGET": "3294"}, renderer="outside"),
     # Whether a hidden skill, or one that fails to load, in an earlier root takes its name
     # from a skill in a later root or from a built-in one.
     "shadow": Case({
@@ -190,13 +194,18 @@ CASES = {
         f"{GH}/pr-stack/SKILL.md": skill("pr-stack", "hidden project pr-stack.",
                                          "disable-model-invocation: true\n"),
         f"{GH}/github-pr-media/SKILL.md": skill("github-pr-media", "x" * 1100),
+        # A hidden skill that fails to load is not loaded: it takes nothing.
+        f"{GH}/hidbad/SKILL.md": skill("hidbad", "x" * 1100, "disable-model-invocation: true\n"),
+        f"{AG}/hidbad/SKILL.md": skill("hidbad", "listed in .agents."),
     }),
     # YAML the CLI cannot parse: the skill is not loaded. The renderer exits 2 on YAML that
     # PyYAML cannot read instead, since the two parsers need not fail on the same input.
     "parse-error": Case({
         f"{GH}/colon/SKILL.md": skill("colon", "Plain value: with a colon and a space."),
+        # PyYAML reads a lone surrogate escape; the CLI's parser does not.
+        f"{GH}/surrogate/SKILL.md": skill("surrogate", '"a\\uD800b"'),
         f"{GH}/ok/SKILL.md": skill("ok", "Loads."),
-    }, rendered=False),
+    }, renderer="refuse"),
     # The CLI reads YAML 1.2: `yes` and `on` are strings, so a flag spelled `yes` is a load error
     # and a name or description spelled so is text. PyYAML reads YAML 1.1, where they are
     # booleans; the renderer exits 2 on them.
@@ -205,14 +214,14 @@ CASES = {
         f"{GH}/dmi-yes/SKILL.md": skill("dmi-yes", "Flag yes.", "disable-model-invocation: yes\n"),
         f"{GH}/desc-yes/SKILL.md": skill("desc-yes", "yes"),
         f"{GH}/name-on/SKILL.md": skill("on", "Name on."),
-    }, rendered=False),
+    }, renderer="refuse"),
     # With no skill to list, the request has no skill section and no skill tool.
     "empty": Case({f"{GH}/{n}/SKILL.md": skill(n, "Hidden.", "disable-model-invocation: true\n")
                    for n in ("customize-cloud-agent", "github-pr-media", "pr-stack")},
-                  rendered=False),
-    "levels": Case(LEVELS, cwd="repo/sub", rendered=False),
+                  renderer="refuse", section=False),
+    "levels": Case(LEVELS, cwd="repo/sub", renderer="outside"),
     # With no description, the CLI takes one from the body: headings dropped, lines joined,
-    # cut at 1,024 characters.
+    # cut at 1,024 characters. Frontmatter that is a list or a scalar counts as no fields.
     "body-description": Case({
         f"{GH}/body-heading/SKILL.md": skill("body-heading", None, body="# Heading\n\nFirst "
                                              "para line one\nline two\n\nSecond para.\n"),
@@ -220,5 +229,7 @@ CASES = {
             f"w{i:04d}" for i in range(400)) + "\n"),
         f"{GH}/body-only-heading/SKILL.md": skill("body-only-heading", None,
                                                   body="# Only a heading\n"),
-    }, rendered=False),
+        f"{GH}/front-list/SKILL.md": "---\n- one\n- two\n---\nBody of a list.\n",
+        f"{GH}/front-scalar/SKILL.md": "---\njust text\n---\nBody of a scalar.\n",
+    }, renderer="refuse"),
 }

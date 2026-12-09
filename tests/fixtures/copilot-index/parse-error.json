@@ -5,7 +5,7 @@
  },
  "cwd": "repo",
  "env": {},
- "rendered": false,
+ "renderer": "refuse",
  "request": {
   "path": "/v1/chat/completions",
   "fields": [
@@ -60,7 +60,8 @@
   }
  },
  "load_errors": [
-  ".github/skills/colon/SKILL.md: failed to parse YAML frontmatter: mapping values are not allowed in this context at line 2 column 25"
+  ".github/skills/colon/SKILL.md: failed to parse YAML frontmatter: mapping values are not allowed in this context at line 2 column 25",
+  ".github/skills/surrogate/SKILL.md: failed to parse YAML frontmatter: found invalid Unicode character escape code at line 2 column 18, while parsing a quoted scalar at line 2 column 14"
  ],
  "load_warnings": []
 }

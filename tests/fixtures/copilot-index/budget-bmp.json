@@ -5,7 +5,7 @@
  },
  "cwd": "repo",
  "env": {},
- "rendered": true,
+ "renderer": "render",
  "request": {
   "path": "/v1/chat/completions",
   "fields": [
