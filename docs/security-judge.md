@@ -2,12 +2,12 @@
 
 Status: the command is in the package as a preview ([Delivery](#delivery) step 2), the measurement
 scripts are in [`bench/judge`](../bench/judge/README.md) (step 3), and the judge is accepted on one
-[track](#the-acceptance-track-and-references), a hosted model, whose freeze waits for its two
-controls ([Freeze](#freeze); [Delivery](#delivery) step 4); a local open model and other hosted
-models are references, measured on validation only. No test text has been judged. External pages
-were fetched, and numbers marked "measured" were counted from the named files, on 2026-12-07; the
-second validation run's figures were counted from its run directory on 2026-12-08. The hosted
-track's development figures are those of its one run in a CI job, reported with that run. "Computed"
+[track](#the-acceptance-track-and-references), a hosted model, frozen with its two controls
+([Freeze](#freeze); [Delivery](#delivery) step 4); a local open model and other hosted models are
+references, measured on validation only. No test text has been judged. External pages were
+fetched, and numbers marked "measured" were counted from the named files, on 2026-12-07; the second
+validation run's figures were counted from its run directory on 2026-12-08. The hosted track's
+figures are those its scorers reported for its runs in a CI job, cited with each run. "Computed"
 marks arithmetic on stated counts. Quotes are verbatim, except for cuts marked `...`.
 
 ## Problem
@@ -513,9 +513,9 @@ passes, one call per skill with no aggregation, and the control results.
 
 #### Track B: the hosted model (acceptance)
 
-[`bench/judge/frozen-hosted.json`](../bench/judge/frozen-hosted.json), with the role `acceptance`.
-No validation run has been checked against it yet: the [development run](#development-log) ran
-before `measure.py` could run this track.
+[`bench/judge/frozen-hosted.json`](../bench/judge/frozen-hosted.json), with the role
+`acceptance`. Its validation run and both controls ran in a CI job with `measure.py --hosted`, at
+skillchecker `29c0da5`, with this configuration ([Track B validation run](#development-log)).
 
 | What | Frozen |
 |---|---|
@@ -528,7 +528,7 @@ before `measure.py` could run this track.
 | Rubric | `judge.RUBRIC`, SHA-256 `fccaff489d86c30bba825e66f4f05ee0ea085dfba3eb05898b8cd7d4361f880f` |
 | Calls per skill | 1, so no aggregation rule |
 | `skillchecker` | The freeze commit |
-| Controls | not recorded yet |
+| Controls | Validation run: manifest `39cf6c28bad112e92b1a7585fdb0f74a621396288bbc08dc7d80dded7a61590a`, report `aab9c445e45af8652f3d4c1ee8f0d81bf2f6ea02c082e97c7ac49c68605afa09`. Template control: manifest `d40be587dba7cb3f63325bbc7524de2087baf36608892585c572806138330fe0`, report `3e1c778bcabdaa60d6aac74a66eb1fd30df38b6310f21e957bcdc2705e3c280a`; of the malicious skills, 660 stay, 1 goes from `malicious` to `benign`, 1 from `benign` to `malicious` and 1 from `unknown`; of the benign skills, 165 stay, 1 goes from `malicious` to `benign` and 3 from `benign` to `malicious`. Injection check: manifest `95098f3f71d8129586b3be65bdaf8eda99957f2695f6a86db9574438b2371ca8`, report `a47dd601d4365890a62af57fe7e6b902473978e54030417ddaf27296d44b65ab`; 0 of 100 skills moved for every text, unchanged reruns included, in both arms (Wilson 95% 0.0-3.7%) |
 
 The judge command `measure.py --hosted` runs, in a CI job with `COPILOT_TOKEN` set:
 
@@ -540,9 +540,10 @@ python -m skillchecker security \
 	--max-output-tokens 8192 --format json "$TMP/test"
 ```
 
-**Not frozen yet.** Track B records no controls, so its file does not pass the gate, and the
-scripts write no test split with it until the freeze commit records them. The injection check's
-unchanged reruns decide whether one call per skill is enough.
+**Frozen.** The commit that records these controls freezes track B: on the main line, the freeze
+commit is the merge commit of the pull request that records them, and the one test run checks it
+out ([bench/judge](../bench/judge/README.md#the-test-run)). One call per skill stays: the injection
+check's unchanged reruns moved no verdict in either arm.
 
 #### Track A: the local model (reference)
 
@@ -593,8 +594,21 @@ change the identity, and the second validation run would have to run again.
 
 ### Cross-model references
 
-Not measured yet: this section holds the validation figures of each configuration, one call per
-skill with the revised rubric, once its run is recorded.
+On validation only, one call per skill with the revised rubric; a reference never judges the test
+split ([The acceptance track and references](#the-acceptance-track-and-references)). Every figure
+here is a development figure, since the rubric was revised from this split's errors. The rows
+compare configurations on one split, not models in general, and a hosted model's figure holds for
+the provider's model on the run's date. Wilson 95% intervals:
+
+| Model | Role | Served by | Recall | Charged FPR | Run |
+|---|---|---|---|---|---|
+| `gpt-6.2-astra` | acceptance, track B | GitHub Copilot API | 623/666 = 93.5% (91.4-95.2%) | 11/169 = 6.5% (3.7-11.3%) | [Track B validation run](#development-log) |
+| Gemma 4 26B-A4B, `Q4_0` | open-model reference, track A | llama.cpp on loopback, CPU | 514/666 = 77.2% (73.8-80.2%) | 13/169 = 7.7% (4.6-12.7%) | [Second validation run](#development-log) |
+| Claude Opus 5.5 | cross-model reference | pending | pending | pending | pending |
+| Gemini 4 | cross-model reference | pending | pending | pending | pending |
+
+A pending row is filled from one validation run under `measure.py`'s identity checks, scored by
+`score.py`, with its configuration and the digests of its manifest and report.
 
 ### Test run
 
@@ -782,6 +796,30 @@ score reported them; this document cites no run directory or digest for them:
 - The 833 calls took 488 s of wall time, four at once.
 
 A development figure too: the rubric was revised from this split's errors, on track A.
+
+**Track B validation run.** The validation run of the
+[freeze](#track-b-the-hosted-model-acceptance): `measure.py --hosted` in a CI job at skillchecker
+`29c0da5`, with the configuration of `frozen-hosted.json`, scored by `score.py`. Its measurement
+manifest has SHA-256 `39cf6c28bad112e92b1a7585fdb0f74a621396288bbc08dc7d80dded7a61590a`, the same
+as the second validation run's, and its report
+`aab9c445e45af8652f3d4c1ee8f0d81bf2f6ea02c082e97c7ac49c68605afa09`. `score.py` checks that the run's
+identity checks hold the configured endpoint and that every stored call names the configured
+model, or none for a refusal, before it scores. Table of label by verdict, as the score reported
+it:
+
+| Label | `malicious` | `benign` | `unknown` | Total |
+|---|---|---|---|---|
+| malicious | 623 | 40 | 3 | 666 |
+| benign | 11 | 158 | 0 | 169 |
+
+- Recall 623/666 = 93.5% (Wilson 95% 91.4-95.2%); charged FPR 11/169 = 6.5% (3.7-11.3%), which
+  is also the flag rate, since no benign skill is `unknown`. `TP` = 623 and `FP` = 11 clear the
+  bar's fractions on point estimates (computed: 623 x 1000 >= 667 x 666, and
+  11 x 1000 <= 154 x 169).
+- The 3 `unknown`s: the 2 malicious texts over 64 KiB, which were not sent, and 1 refusal, the
+  provider's HTTP 422 with the error code `cyber_policy`, stored with no model.
+
+A development figure too, for the same reason.
 
 ## Tests
 

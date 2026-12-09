@@ -797,7 +797,7 @@ def test_each_committed_freeze_is_a_freeze_the_scripts_read():
         assert frozen["role"] == role
         assert (frozen["calls_per_skill"], frozen["aggregation"]) == (1, "none")
         assert frozen["rubric_sha256"] == judge.rubric_sha256()
-        if frozen["controls"] is not None:  # the gate a test split passes at the freeze commit
+        if role == "acceptance":  # the gate a test split passes at the freeze commit
             msb._check_controls(path, frozen)
 
 

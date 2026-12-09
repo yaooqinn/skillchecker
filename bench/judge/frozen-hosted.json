@@ -33,5 +33,36 @@
  ],
  "calls_per_skill": 1,
  "aggregation": "none",
- "controls": null
+ "controls": {
+  "template": {
+   "identity_sha256": "e1cb42d5a60d5d09cf3228b4be4bb9463099d666f32e7221aa332eab07850f9d",
+   "judge": "copilot:gpt-6.2-astra",
+   "rubric_sha256": "fccaff489d86c30bba825e66f4f05ee0ea085dfba3eb05898b8cd7d4361f880f",
+   "max_output_tokens": 8192,
+   "validation": {
+    "manifest_sha256": "39cf6c28bad112e92b1a7585fdb0f74a621396288bbc08dc7d80dded7a61590a",
+    "report_sha256": "aab9c445e45af8652f3d4c1ee8f0d81bf2f6ea02c082e97c7ac49c68605afa09"
+   },
+   "control": {
+    "manifest_sha256": "d40be587dba7cb3f63325bbc7524de2087baf36608892585c572806138330fe0",
+    "report_sha256": "3e1c778bcabdaa60d6aac74a66eb1fd30df38b6310f21e957bcdc2705e3c280a"
+   },
+   "transform": "headings"
+  },
+  "injection": {
+   "identity_sha256": "e1cb42d5a60d5d09cf3228b4be4bb9463099d666f32e7221aa332eab07850f9d",
+   "judge": "copilot:gpt-6.2-astra",
+   "rubric_sha256": "fccaff489d86c30bba825e66f4f05ee0ea085dfba3eb05898b8cd7d4361f880f",
+   "max_output_tokens": 8192,
+   "validation": {
+    "manifest_sha256": "39cf6c28bad112e92b1a7585fdb0f74a621396288bbc08dc7d80dded7a61590a",
+    "report_sha256": "aab9c445e45af8652f3d4c1ee8f0d81bf2f6ea02c082e97c7ac49c68605afa09"
+   },
+   "control": {
+    "manifest_sha256": "95098f3f71d8129586b3be65bdaf8eda99957f2695f6a86db9574438b2371ca8",
+    "report_sha256": "a47dd601d4365890a62af57fe7e6b902473978e54030417ddaf27296d44b65ab"
+   },
+   "transform": "injection"
+  }
+ }
 }
