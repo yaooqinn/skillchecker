@@ -27,6 +27,19 @@ def test_schema_rule_reports_unknown_key_at_its_line_unless_allowed(tree):
     assert found(run(root, ["spec"])) == [("spec.unknown-key", ".agents/skills/a/SKILL.md", 4)]
 
 
+@pytest.mark.parametrize("value", ["invalid", "{k: v}", "[1]"])
+def test_repo_schema_reports_a_field_named_property_names_at_its_line(tree, value):
+    rule = {"id": "repo.prop", "kinds": ["skill"], "severity": "error", "message": "prop",
+            "source": "https://example.test", "check": {"type": "schema", "schema": {
+                "properties": {"propertyNames": {"enum": ["ok"]}}}}}
+    root = tree({".agents/skills/a/SKILL.md": skill("a", f"propertyNames: {value}"),
+                 ".skillchecker.yaml": {"version": 1, "allowed-keys": {"skill": ["propertyNames"]},
+                                        "rules": [rule]}})
+    [finding] = [finding for finding in run(root, ["spec"]) if finding.id == rule["id"]]
+    assert (finding.id, finding.line, finding.message) == (
+        "repo.prop", 4, "prop: propertyNames (enum)")
+
+
 def test_schema_rule_reports_nested_type_error_at_the_nested_key(tree):
     root = tree({".agents/skills/a/SKILL.md": skill("a", "metadata:", "  ok: x", "  bad:", "    - 1")})
     assert found(run(root, ["spec"])) == [

@@ -203,13 +203,25 @@ def _named(err: ValidationError) -> bool:
     return True
 
 
+def _property_name_error(err: ValidationError) -> bool:
+    """The path reaches a propertyNames subschema rather than a field with that name."""
+    path = iter(err.absolute_schema_path)
+    for keyword in path:
+        if keyword == "propertyNames":
+            return True
+        if keyword in {"properties", "patternProperties", "dependentSchemas",
+                       "prefixItems", "allOf", "anyOf", "oneOf"}:
+            next(path, None)  # its following entry is a name or index, not a keyword
+    return False
+
+
 def _schema_errors(validator: Draft202012Validator, doc: Document, allowed: frozenset[str]
                    ) -> Iterator[tuple[ValidationError, int, str, str]]:
     """(error, line, detail, fingerprint anchor). A key that the schema does not name is
     redacted in the detail, but not in the anchor, so baselines keep matching."""
     for err in validator.iter_errors(doc.frontmatter):
         path = tuple(err.absolute_path)
-        if "propertyNames" in err.absolute_schema_path:
+        if _property_name_error(err):
             # propertyNames does not extend the path; the failing instance is the key itself.
             if not path and err.instance in allowed:
                 continue
