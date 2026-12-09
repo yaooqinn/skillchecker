@@ -75,10 +75,13 @@ class Finding:
     source: str
     message: str
     fingerprint: str
+    # A size limit's measured size, in the limit's unit (lines, bytes): a baseline entry with a
+    # size accepts the finding up to it. Not hashed, so an entry survives edits to the file.
+    size: int | None = None
 
     @staticmethod
     def make(rule: Rule, path: str, line: int | None, lines: list[str], detail: str = "",
-             anchor: str | None = None) -> "Finding":
+             anchor: str | None = None, size: int | None = None) -> "Finding":
         """`anchor` is what the fingerprint hashes besides the rule, path and host; by default
         the text of the line and the detail. Not the line number, so a baseline entry survives
         edits above the finding; the detail, so two findings on one line stay apart."""
@@ -89,7 +92,7 @@ class Finding:
         digest = hashlib.sha256(key).hexdigest()
         message = f"{rule.message}: {detail}" if detail else rule.message
         return Finding(rule.id, path, line, rule.host, rule.severity, rule.source, message,
-                       digest[:16])
+                       digest[:16], size)
 
     def to_dict(self) -> dict:
         return {"id": self.id, "path": self.path, "line": self.line, "host": self.host,

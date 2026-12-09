@@ -14,6 +14,11 @@ All notable changes to this project are listed here. The format follows
   absolute, names a drive or has a `..` name is a config error, as in `host-roots`. The walk
   still enters an excluded folder and reports a link there to a directory outside the root
   (#118).
+- A baseline entry takes an optional `size`: for a line or byte limit finding (such as
+  `spec.skill-md-max-lines`), the entry hides it only while the file has at most that many
+  lines or bytes, so a baselined long `SKILL.md` that keeps growing is reported again. An entry
+  for such a finding without a `size` still hides it, and is reported as `repo.baseline-size`
+  (info) with the size to add. Existing fingerprints and entries stay valid (#124).
 - A baseline entry with a reason that matches no finding in the run is reported as
   `repo.baseline-unused` (info) at its line in the baseline file, so stale entries show up. It
   does not fail a default run; `--fail-on info` makes it fail. With `--config` and several

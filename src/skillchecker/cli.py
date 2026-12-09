@@ -130,7 +130,7 @@ def main(argv: list[str] | None = None) -> int:
         # It is read once, and its entries are reported once, from the last root, as when each
         # root reported them: an entry is unused only if no root has its finding. A root's own
         # config names a baseline in that root (data_root), which no other root reads.
-        baselines: dict[tuple, tuple[Path, baseline.Baseline, set[str]]] = {}
+        baselines: dict[tuple, tuple[Path, baseline.Baseline, dict[str, int | None]]] = {}
         for root in args.paths:
             found, cfg = _lint(root, hosts, args.config)
             # A host named twice gives each of its findings twice: report it once. Not baseline
@@ -139,10 +139,10 @@ def main(argv: list[str] | None = None) -> int:
             if cfg.baseline is not None:
                 key = (os.path.abspath(cfg.baseline), cfg.data_root)
                 if key not in baselines:
-                    baselines[key] = (root, baseline.read(root, cfg.baseline, cfg.data_root), set())
+                    baselines[key] = (root, baseline.read(root, cfg.baseline, cfg.data_root), {})
                 _, base, matched = baselines[key]
                 baselines[key] = (root, base, matched)
-                matched.update(f.fingerprint for f in found)
+                baseline.measure(found, matched)
                 found = base.hide(found)
             findings += [_under(root, f) for f in found]
         for root, base, matched in baselines.values():
