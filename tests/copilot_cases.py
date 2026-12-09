@@ -97,10 +97,14 @@ ROOTS = {
     f"{GH}/fold-first/SKILL.md": ("---\ndescription: >\n  Folded one\n  and two.\n"
                                   "name: fold-first\n---\n"),
     # Fences: a byte order mark before the first, and spaces or a tab after either, are fine;
-    # a blank line before the first is not (not loaded). Anchors, aliases and tags resolve.
+    # a blank line before the first, no closing fence, and a fence of four dashes are not (not
+    # loaded). Anchors, aliases and tags resolve.
     f"{GH}/bom/SKILL.md": "\ufeff" + skill("bom", "Byte order mark first."),
     f"{GH}/fence-spaces/SKILL.md": "---  \nname: fence-spaces\ndescription: d.\n---\t\nBody.\n",
     f"{GH}/blank-first/SKILL.md": "\n" + skill("blank-first", "Blank line first."),
+    f"{GH}/unterminated/SKILL.md": ("---\nname: unterminated\ndescription: No closing fence.\n"
+                                    "Body.\n"),
+    f"{GH}/four-dashes/SKILL.md": "----\nname: four-dashes\ndescription: d.\n----\nBody.\n",
     f"{GH}/anchor/SKILL.md": "---\nname: anchor\nx: &a Anchored text.\ndescription: *a\n---\n",
     f"{GH}/tagged/SKILL.md": skill("tagged", "!!str Tagged."),
     # Names are trimmed of spaces, tabs, line breaks and U+00A0.

@@ -22,7 +22,8 @@ golden output of the real host.
   CLI's built-in skills. An arm is a repository root, not a skills directory.
 - The renderer is written from captured requests of the pinned CLI: the CLI is not open source,
   so it cannot be called the way the Hermes code is. The captures are golden files in this
-  repository, and a CI job regenerates them with the pinned CLI and compares them byte for byte.
+  repository, and a CI job will regenerate them with the pinned CLI and compare them byte for
+  byte.
 - The router call is the existing one: one tool-free call, a JSON answer. The system text holds
   Copilot's skill section and its skill instructions verbatim.
 - `eval trigger` gains a per-pair confusion table, for both hosts: for each expected skill and
@@ -133,7 +134,7 @@ Each rule is shown by a case in `tests/copilot_cases.py`; the case's file in
 | With the session at the repository root, the project skills form one list sorted by name, capitals first (`Upper-Case` before `agents-vs-claude`), whatever their root. | `project-roots`, `top-skill` |
 | Descriptions are not cut. One of 1,024 characters is listed whole; one over 1,024 UTF-16 code units is not loaded (a description of 1,023 `a` and one emoji, 1,024 code points, fails; 1,023 `b` and one `é` loads). | `project-roots` |
 | A description is the YAML value as parsed, escaped as XML text: `&`, `<` and `>` become entities, quotes stay. Nothing is trimmed or joined: tabs, runs of spaces, leading and trailing spaces, and line breaks inside the value (a literal block, a quoted `\n`) stay; a folded value is one line, as YAML folds it; an empty string is listed as empty. | `project-roots` |
-| The YAML text is what lies between the `---` lines, without the line break that ends its last line: a block value keeps a final line break only when another line follows it or its chomping keeps it (`literal`, `literal-blank`, `folded-keep`, and `fold-first`, whose folded description comes before `name`). Given this text, PyYAML returns every description of the rendered cases as the CLI shows it. CRLF line ends load. A byte order mark before the first `---`, and spaces or a tab after either `---`, are allowed; a blank line before the first makes the skill not loaded. Anchors, aliases and `!!str` tags resolve. | `project-roots` |
+| The YAML text is what lies between the `---` lines, without the line break that ends its last line: a block value keeps a final line break only when another line follows it or its chomping keeps it (`literal`, `literal-blank`, `folded-keep`, and `fold-first`, whose folded description comes before `name`). Given this text, PyYAML returns every description of the rendered cases as the CLI shows it. CRLF line ends load. A byte order mark before the first `---`, and spaces or a tab after either `---`, are allowed; a blank line before the first, no closing `---`, or a fence of four dashes makes the skill not loaded. Anchors, aliases and `!!str` tags resolve. | `project-roots` |
 | The name is the `name` field, trimmed of whitespace (spaces, tabs, a line break and U+00A0 are captured: `"  padded  "` lists as `padded`), or the folder's name when there is none; it may differ from the folder. Names that do not load: empty after trimming, over 64 characters, a first character that is not an ASCII letter or digit (`-dash-first`, `_under`, and a folder `_bad-folder` with no `name`), a YAML number. `.`, `:` and `_` inside a name load. | `project-roots` |
 | `disable-model-invocation: true` hides a skill from the list; `false` shows it. `user-invocable: false` does not hide it. Type errors are load errors: `disable-model-invocation` or `user-invocable` that is not a boolean (the string `"true"`), `allowed-tools` that is not a string or a list of strings (`42`, `[123]`), `argument-hint` that is neither a string nor null (`42`, `[arg]`), and a key given twice. These loaded: an unknown key `foo`, `metadata` with non-string values, `license: 42`, `tags: [a, b]`, a 600-character `compatibility`. | `project-roots` |
 | A hidden skill still takes its name: a copy in a later root, or a built-in skill of that name, is not listed either. A skill that fails to load takes nothing, even with `disable-model-invocation: true`: the later copy, or the built-in, is listed. | `shadow` |
@@ -243,22 +244,24 @@ root, written from the captures; no CLI code is copied or run. The steps:
 2. **Walk.** In each root, a folder that holds `SKILL.md` is a skill, and the walk does not go
    below it; a folder whose name starts with `.` is skipped. A `SKILL.md` at the top of a root
    makes the root one skill.
-3. **Read.** The frontmatter opens with a first line that is `---`, after an optional byte
-   order mark, and closes with the next line that is `---`; either may end in spaces or tabs. A
-   file whose first line is not such a line has no frontmatter. The YAML text is the lines
-   between, without the line break that ends the last of them (LF or CRLF); PyYAML reads it with
-   a loader that reports a key given twice. The description is the parsed value, untouched. The
-   name is the `name` value with whitespace trimmed from both ends (`str.strip`), or, with no
-   `name` key, the folder's name (for a root skill, the root folder's). The checks run in this
-   order:
+3. **Read.** The frontmatter opens with a first line that is `---`, after an optional byte order
+   mark, and closes with the next line that is `---`; either may end in spaces or tabs. A file
+   whose first line is not such a line, or with no closing line, has no frontmatter. The YAML
+   text is the lines between, without the line break that ends the last of them (LF or CRLF);
+   PyYAML reads it with a loader that reports a key given twice. The description is the parsed
+   value, untouched. The name is the `name` value with whitespace trimmed from both ends
+   (`str.strip`), or, with no `name` key, the folder's name (for a root skill, the root
+   folder's). The checks run in this order:
    1. The run exits `2`, for input it cannot render exactly: frontmatter that is not a mapping,
       or no `description` key (the CLI then takes the description from the body, which is not
       ported); a merge key (`<<`), which the CLI does not apply; a space inside the trimmed name
       (the CLI lists `has space` as `has-space`); YAML that PyYAML cannot read (the CLI's parser
       need not fail on the same input), or a string the CLI's parser rejects and PyYAML reads (a
-      lone surrogate escape); a plain scalar that YAML 1.1 and YAML 1.2 read differently (`yes`
-      and `on` are captured; `y`, `off`, `0o17`, `1_000`, `1:20` and the like are refused too)
-      in a key the CLI checks; a name with a control character other than a tab or a line break
+      lone surrogate escape); in the value of a key the CLI checks, at any depth, a plain scalar
+      whose implicit tag under PyYAML's resolver differs from its tag under the YAML 1.2 core
+      schema (YAML 1.2.2, section 10.3.2), such as `yes` and `on` (captured), `y`, `off`, `0o17`,
+      `1_000` or `1:20`, or an explicit tag other than `!!str`, which that comparison cannot
+      cover; a name with a control character other than a tab or a line break
       (Python's and the CLI's trimming may differ there); a file that is not UTF-8; two skills
       that load with one name in one root.
    2. *Not loaded*, for the reasons the captures pin: no frontmatter; a key given twice; a name
@@ -307,14 +310,19 @@ The run decides in this order, and stops at the first that applies:
    from, a skill that fails to load; any other such name exits `2`, as the arms do not hold the
    same skills. A name hidden in one arm and absent in the other has no row in either; it is
    reported only.
-3. **Regression without calls.** A name shown in the baseline is absent in the candidate
-   because its skill fails to load there: Copilot would silently stop listing a skill it lists
-   today. The verdict is `regression` with no call; the report names the skill, its folder and
-   the load error. This applies even when the candidate then lists nothing.
-4. **An empty list.** An arm with no skill to list exits `2`: the CLI then sends no section
+3. **Requests.** The request file is checked as for Hermes, against the names below: exit `2`
+   on a bad row.
+4. **Regression without calls** (a fresh run only). A name shown in the baseline is absent in
+   the candidate because its skill fails to load there: Copilot would silently stop listing a
+   skill it lists today. The verdict is `regression` with no call; the report names the skill,
+   its folder and the load error. This applies even when the candidate then lists nothing.
+5. **An empty list.** An arm with no skill to list exits `2`: the CLI then sends no section
    and no `skill` tool, so no request could load a skill.
-5. **No visible change.** Byte-identical sections, as for Hermes.
-6. **Calls.** Every name shown in both arms, or shown in one and hidden in the other, is
+6. **No visible change** (a fresh run only). Byte-identical sections, as for Hermes.
+7. **Resume.** A resumed run takes neither shortcut: its manifest is compared first, as for
+   Hermes ([Run directory, manifest and
+   resume](llm-layer.md#run-directory-manifest-and-resume)), and a mismatch exits `2`.
+8. **Calls.** Every name shown in both arms, or shown in one and hidden in the other, is
    scored, and counts as changed only if its row changed. A name absent in the baseline and
    shown in the candidate because its skill now loads is scored as changed.
 
@@ -430,7 +438,9 @@ Each step works and is tested on its own:
    tests with the fake adapter.
 3. The `copilot-capture` CI job: fetch the pinned CLI by integrity and regenerate the captures.
 4. The renderer and its golden test against the captures, in the test job (no CLI needed): the
-   `render` cases byte for byte and the `refuse` cases by their exit `2`.
+   `render` cases byte for byte and the `refuse` cases by their exit `2`; and renderer-only
+   tests for the refusals no capture holds (a space inside a name, a control character, a file
+   that is not UTF-8, two skills with one name in one root, each YAML 1.1 spelling and tag).
 5. `--host copilot` in `eval trigger`: arm roots, the decision order across the arms, the system
    text, the manifest and report fields, end-to-end tests against the local server; README.
 6. A CI recipe for `--host copilot`: the example workflow and its test. It needs no Hermes

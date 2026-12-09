@@ -71,6 +71,7 @@
   ".github/skills/desc-number/SKILL.md: Skill description must be a string",
   ".github/skills/dmi-string/SKILL.md: disable-model-invocation must be a boolean",
   ".github/skills/dup-key/SKILL.md: failed to parse YAML frontmatter: duplicate entry with key \"description\"",
+  ".github/skills/four-dashes/SKILL.md: missing or malformed YAML frontmatter",
   ".github/skills/hint-list/SKILL.md: argument-hint must be a string",
   ".github/skills/hint-number/SKILL.md: argument-hint must be a string",
   ".github/skills/long-name/SKILL.md: Skill name must be at most 64 characters",
@@ -79,7 +80,8 @@
   ".github/skills/tools-int/SKILL.md: allowed-tools must contain only strings",
   ".github/skills/tools-number/SKILL.md: allowed-tools must be a string or array of strings",
   ".github/skills/ui-string/SKILL.md: user-invocable must be a boolean",
-  ".github/skills/under/SKILL.md: Skill name must start with an ASCII letter or number and contain only ASCII letters (a-z, A-Z), numbers, hyphens, underscores, dots, colons, and spaces"
+  ".github/skills/under/SKILL.md: Skill name must start with an ASCII letter or number and contain only ASCII letters (a-z, A-Z), numbers, hyphens, underscores, dots, colons, and spaces",
+  ".github/skills/unterminated/SKILL.md: missing or malformed YAML frontmatter"
  ],
  "load_warnings": []
 }
