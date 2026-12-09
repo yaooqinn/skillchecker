@@ -375,7 +375,10 @@ served locally, whose frozen configuration and figures stay as the open-model re
 other hosted models, the [cross-model references](#cross-model-references). A reference never
 judges the test split, so it cannot meet the bar, and no test result of one can inform the
 acceptance track. The scripts write, judge and score no test split with a frozen file whose role
-is not `acceptance` ([Freeze](#freeze)).
+is not `acceptance` ([Freeze](#freeze)). They read the split from the manifest `msb.py` wrote: a
+manifest edited to name another split is not checked against the pinned data before its calls
+([#112](https://github.com/yaooqinn/skillchecker/issues/112)), so a job judges only the manifests
+`msb.py` wrote, unchanged.
 
 Track A was an acceptance track until its runs proved too slow for the work that waits on them:
 its 833 validation calls took 22,887 s on CPU ([Development log](#development-log)), and its
@@ -489,7 +492,9 @@ configuration and the role `reference`, which no test run reads.
    run and of the control's run, and the transform that made the control's split. Until then
    it is `null`. A scorer prints no record for a sample, or for a report its run's checks do not
    name. The freeze commit is the last commit on the first-parent line that changed the frozen
-   file: when a pull request records the controls, its merge commit.
+   file: when a pull request records the controls and is merged with a merge commit or squashed,
+   that commit. A rebase merge has none: the freeze commit is then the rebased commit that
+   changed the file, and a later commit of another tree is refused.
 3. **The scripts enforce it.** `msb.py split --split test` takes only `bench/judge/frozen.json`
    or `bench/judge/frozen-hosted.json`, holding its own track, and refuses a file whose `role`
    is not `acceptance`, whatever its controls; a file whose `controls` is missing, holds a
@@ -516,7 +521,8 @@ passes, one call per skill with no aggregation, and the control results.
 
 [`bench/judge/frozen-hosted.json`](../bench/judge/frozen-hosted.json), with the role
 `acceptance`. Its validation run and both controls ran in a CI job with `measure.py --hosted`, at
-skillchecker `29c0da5`, with this configuration ([Track B validation run](#development-log)).
+skillchecker `29c0da5`, with this configuration ([Track B validation run](#development-log)),
+after `29c0da5` was committed (2026-12-08 18:30 UTC) and before this file recorded them.
 
 | What | Frozen |
 |---|---|
@@ -804,13 +810,13 @@ A development figure too: the rubric was revised from this split's errors, on tr
 
 **Track B validation run.** The validation run of the
 [freeze](#track-b-the-hosted-model-acceptance): `measure.py --hosted` in a CI job at skillchecker
-`29c0da5`, with the configuration of `frozen-hosted.json`, scored by `score.py`. Its measurement
-manifest has SHA-256 `39cf6c28bad112e92b1a7585fdb0f74a621396288bbc08dc7d80dded7a61590a`, the same
-as the second validation run's, and its report
+`29c0da5`, after that commit (2026-12-08 18:30 UTC), with the configuration of `frozen-hosted.json`,
+scored by `score.py`. This document does not record the run's exact date. Its measurement manifest
+has SHA-256 `39cf6c28bad112e92b1a7585fdb0f74a621396288bbc08dc7d80dded7a61590a`, the same as the
+second validation run's, and its report
 `aab9c445e45af8652f3d4c1ee8f0d81bf2f6ea02c082e97c7ac49c68605afa09`. `score.py` checks that the run's
-identity checks hold the configured endpoint and that every stored call names the configured
-model, or none for a refusal, before it scores. Table of label by verdict, as the score reported
-it:
+identity checks hold the configured endpoint and that every stored call names the configured model,
+or none for a refusal, before it scores. Table of label by verdict, as the score reported it:
 
 | Label | `malicious` | `benign` | `unknown` | Total |
 |---|---|---|---|---|

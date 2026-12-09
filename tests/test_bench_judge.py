@@ -387,7 +387,6 @@ def test_the_test_split_needs_a_freeze_committed_in_this_checkout(data, tmp_path
     assert doc["frozen"] == frozen_in(checkout)
 
 
-@needs_pyarrow
 @pytest.mark.parametrize("change,message", [
     (lambda d: d.pop("calls_per_skill"), "no calls_per_skill"),
     (lambda d: d.update(calls_per_skill=3, aggregation="majority"), "one call per skill"),
@@ -845,7 +844,6 @@ def test_the_committed_freeze_is_what_this_checkout_runs_and_the_design_records(
         ("Controls", controls_row(frozen))))
     server = ["llama-server", "--model", f'"$MODELS/{identity["model_file"]}"',
               "--host", llama.HOST, "--port", "8080", *identity["settings"]]
-    # A reference runs validation only.
     _, *run = measure.command(measure.Local(Path()),
                               measure._endpoint(f"http://{llama.HOST}:8080"), '"$TMP"',
                               '"$RUNS/validation/judge"', '"$TMP/validation"',
