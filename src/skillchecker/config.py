@@ -385,7 +385,6 @@ def _from_root(globs: list[str], where: str) -> tuple[str, ...]:
 
 
 def _host_roots(raw: dict, where: Path) -> dict[str, tuple[str, ...]]:
-    """`host-roots`, whose globs are matched as in-root roots are."""
     return {host: _from_root(globs, f"{where}: host-roots: {host}")
             for host, globs in raw.get("host-roots", {}).items()}
 

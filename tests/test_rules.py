@@ -100,11 +100,27 @@ def test_a_top_level_exclude_takes_a_file_out_of_every_default_kind(tree):
                  "repo/.agents/skills/bad/SKILL.md": bad,
                  "repo/fixtures/.agents/skills/bad/SKILL.md": bad,
                  "repo/fixtures/.github/agents/bad.agent.md": bad,
-                 "repo/fixtures/AGENTS.md": ""})
-    assert {f.path for f in run(base / "repo", ["spec", "copilot", "codex"])} == {
-        ".agents/skills/bad/SKILL.md"}
-    assert run(base / "repo/fixtures", ["spec", "copilot", "codex"],
-               config=base / "repo/.skillchecker.yaml") == []
+                 "repo/fixtures/AGENTS.md": "",
+                 "repo/fixtures/.github/instructions/bad.instructions.md": "---\napplyTo: [x]\n---\n",
+                 "repo/fixtures/plug/.claude-plugin/plugin.json": '{"name": "plug"}\n',
+                 "repo/fixtures/plug/agents/bad.md": "---\nname: bad\n"})
+    hosts = ["spec", "copilot", "codex", "vscode", "claude-code"]
+    assert {f.path for f in run(base / "repo", hosts)} == {".agents/skills/bad/SKILL.md"}
+    assert run(base / "repo/fixtures", hosts, config=base / "repo/.skillchecker.yaml") == []
+
+
+def test_a_top_level_exclude_joins_the_exclude_of_each_kind_in_the_config(tree):
+    # A file the top-level exclude matches gets no kind, rather than the next kind that matches;
+    # a kind's own exclude still passes a file on to the next kind.
+    rules = [{**TODO_RULE, "id": f"repo.todo-{kind}", "kinds": [kind]} for kind in ("notes", "rest")]
+    root = tree({".git/HEAD": "ref: refs/heads/main\n",
+                 ".skillchecker.yaml": {"version": 1, "exclude": ["fixtures/**"], "rules": rules,
+                                        "kinds": {"notes": {"globs": ["**/*.md"],
+                                                            "exclude": ["local/**"]},
+                                                  "rest": ["**/*.md"]}},
+                 "a.md": "TODO\n", "local/b.md": "TODO\n", "fixtures/c.md": "TODO\n"})
+    assert found(run(root, ["spec"])) == [("repo.todo-notes", "a.md", 1),
+                                          ("repo.todo-rest", "local/b.md", 1)]
 
 
 def test_a_kind_without_globs_to_include_is_a_config_error(tree):
