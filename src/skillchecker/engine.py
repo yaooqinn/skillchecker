@@ -41,6 +41,13 @@ LINK_OUTSIDE_ROOT = Rule(
            "only links inside the lint root)",
     message="link leaves the lint root and is not checked", check=None)
 
+SCHEMA_UNCHECKED = Rule(
+    id="repo.schema-unchecked", host="repo", severity=Severity.ERROR,
+    source="https://github.com/yaooqinn/skillchecker#frontmatter-that-does-not-parse (a file "
+           "whose frontmatter checks could not run must not pass)",
+    message="a schema pattern met a key that YAML read as another type than a string, such as "
+            "1, true or null, so the schema check stopped; quote such keys", check=None)
+
 FORMATS = FormatChecker()
 
 
@@ -172,8 +179,8 @@ class Context:
     real_root: str  # os.path.realpath(root), found once per lint run
     above: tuple[str, ...]  # prefixes(root)
     size: int  # bytes in the file
-    # The validator of each `schema` check, by id() of the check: built once per lint run,
-    # while the rules that hold the checks are alive.
+    # The validator of each `schema` check, by id() of the check, while the rules that hold
+    # the checks and their validators are alive.
     validators: dict[int, Draft202012Validator]
     # The paths each (extension manifest, contribution point) lists, read once per lint run.
     contributions: dict[tuple[Path, str], frozenset[str]]
@@ -220,11 +227,55 @@ def _named(err: ValidationError) -> bool:
     return True
 
 
-def _schema_errors(validator: Draft202012Validator, doc: Document, allowed: frozenset[str]
-                   ) -> Iterator[tuple[ValidationError, int, str, LineAnchor]]:
+def _holds(root: object, target: object) -> bool:
+    """`target` is `root` or a mapping or list inside it, by identity; aliases may make cycles."""
+    stack, seen = [root], set()
+    while stack:
+        node = stack.pop()
+        if node is target:
+            return True
+        if id(node) not in seen:
+            seen.add(id(node))
+            stack.extend(node.values() if isinstance(node, dict)
+                         else node if isinstance(node, list) else ())
+    return False
+
+
+def _searched_a_key(exc: TypeError, frontmatter: object) -> bool:
+    """jsonschema called `re.search`, which raised `exc`, on a key that is not a string of a
+    mapping of the frontmatter: how patternProperties meets a key such as YAML's 1 or true."""
+    tb, frames = exc.__traceback__, []
+    while tb is not None:
+        frames.append(tb.tb_frame)
+        tb = tb.tb_next
+    if len(frames) < 2:
+        return False
+    caller, frame = frames[-2:]
+    if (frame.f_globals.get("__name__") != "re" or frame.f_code.co_name != "search"
+            or not caller.f_globals.get("__name__", "").startswith("jsonschema.")):
+        return False
+    key, mapping = frame.f_locals.get("string"), caller.f_locals.get("instance")
+    return (not isinstance(key, str) and isinstance(mapping, dict) and key in mapping
+            and _holds(frontmatter, mapping))
+
+
+def _schema_errors(validator: Draft202012Validator, doc: Document, allowed: frozenset[str],
+                   rel: str) -> Iterator[tuple[ValidationError, int, str, LineAnchor] | Finding]:
     """(error, line, detail, fingerprint anchor). A key that the schema does not name is
-    redacted in the detail, but not in the anchor, so baselines keep matching."""
-    for err in validator.iter_errors(doc.frontmatter):
+    redacted in the detail, but not in the anchor, so baselines keep matching.
+
+    jsonschema matches the patterns of patternProperties with `re`, which raises a TypeError on
+    a key that is not a string, such as YAML's 1 or true. Then the check reports only a
+    SCHEMA_UNCHECKED finding for the file. It names no key or line, and keeps no error found
+    before: which key jsonschema meets first, and what it finds before, can follow set order."""
+    try:
+        errors = list(validator.iter_errors(doc.frontmatter))
+    except TypeError as exc:
+        if not _searched_a_key(exc, doc.frontmatter):
+            raise
+        yield Finding.make(SCHEMA_UNCHECKED, rel, None, doc.lines)
+        return
+    for err in errors:
         path = tuple(err.absolute_path)
         if "propertyNames" in err.absolute_schema_path:
             # propertyNames does not extend the path; the failing instance is the key itself.
@@ -898,8 +949,8 @@ def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
 def check_schema(check: dict, ctx: Context) -> Iterator[Hit]:
     if ctx.doc.error:
         return  # nothing to validate; the parse error is reported once per file
-    for _, line, detail, anchor in _schema_errors(ctx.validators[id(check)], ctx.doc, frozenset()):
-        yield line, detail, anchor
+    for hit in _schema_errors(ctx.validators[id(check)], ctx.doc, frozenset(), ctx.path):
+        yield hit if isinstance(hit, Finding) else hit[1:]
 
 
 CHECKS: dict[str, Callable[[dict, Context], Iterator[Hit]]] = {
@@ -987,10 +1038,10 @@ def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> l
         (p.host, name): (Draft202012Validator(kp.schema, format_checker=FORMATS),
                          {r.id: r for r in kp.rules})
         for p in selected for name, kp in p.kinds.items() if kp.schema is not None}
-    checks = {id(r.check): Draft202012Validator(r.check["schema"], format_checker=FORMATS)
+    checks = {id(r.check): r.validator
               for rules in [*(kp.rules for p in selected for kp in p.kinds.values()),
                             *config.rules.values()]
-              for r in rules if r.check and r.check["type"] == "schema"}
+              for r in rules if r.validator is not None}
     above, real_root = prefixes(root), os.path.realpath(root)
     plugins: dict[str, PluginSkills] = {}
     claude_plugins = Plugins(root)
@@ -1048,7 +1099,13 @@ def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> l
             if schema is not None and doc.error is None and (doc.present or not reports_absent):
                 validator, by_id = schema
                 allowed = config.allowed_keys.get(kind, frozenset())
-                for err, line, detail, anchor in _schema_errors(validator, doc, allowed):
+                for hit in _schema_errors(validator, doc, allowed, rel):
+                    if isinstance(hit, Finding):  # once per file, whatever schema stopped
+                        if hit not in reported:
+                            reported.add(hit)
+                            findings.append(hit)
+                        continue
+                    err, line, detail, anchor = hit
                     findings.append(Finding.make(by_id[_x_rule(err)], rel, line, doc.lines, detail,
                                                  anchor))
             findings.extend(_run_checks(rules, context(owner), reported))

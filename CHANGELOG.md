@@ -114,6 +114,13 @@ All notable changes to this project are listed here. The format follows
 - A rule's findings on one long line hash the line once while lint checks that file, not once
   per finding. A flow sequence of 8,000 bad items on a 0.8 MB line took 6.8 s before this
   change. Fingerprints do not change (#94).
+- A schema check whose `patternProperties` meets a frontmatter key that YAML reads as another
+  type than a string, such as `1: x`, no longer crashes lint. The new `repo.schema-unchecked`
+  error reports it once for the file, in place of that check's other findings. A
+  `patternProperties` name that is not a string, such as an unquoted `1:` in a YAML schema, is a
+  config error; lint crashed when it matched that name against a key (#123).
+- A `schema` rule builds its validator once, when its config or host profile loads. Each lint
+  run built it again, once for each kind the rule checks (#90).
 
 ## [0.7.0] - 2026-12-08
 

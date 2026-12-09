@@ -13,6 +13,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.exceptions import SchemaError, ValidationError
 
 from . import files
+from .engine import FORMATS
 from .frontmatter import PARSERS
 from .model import HostProfile, KindGlobs, KindProfile, RepoConfig, Rule, Severity
 
@@ -189,6 +190,11 @@ def check_schema(schema: dict, where: str) -> None:
     # Another dialect brings keywords the walk above does not visit.
     if any(sub.get("$schema", _DIALECT) not in (_DIALECT, _DIALECT + "#") for sub in subs):
         raise ConfigError(f"{where}: only JSON Schema draft 2020-12 is supported")
+    # YAML reads a name such as 1 as an int, which jsonschema's meta-schema lets through and
+    # `re` cannot use as a pattern.
+    for name in (n for sub in subs for n in sub.get("patternProperties", {})):
+        if not isinstance(name, str):
+            raise ConfigError(f"{where}: patternProperties: {name!r} is not a string; quote it")
 
 
 def check_x_rules(schema: dict, where: str) -> None:
@@ -258,9 +264,15 @@ def _cited(source: str, base: Path, within: Path | None) -> str | None:
     return None if stat.S_ISREG(mode) else NOT_A_FILE
 
 
-def _rule(raw: dict, host: str) -> Rule:
-    return Rule(raw["id"], host, Severity(raw["severity"]), raw["source"], raw["message"],
-                raw.get("check"))
+def _rule(raw: dict, host: str, where: str) -> Rule:
+    """The rule, with the validator of a `schema` check: one per rule, however many kinds it
+    checks and however many runs use the config. `where` names the rule in a config error."""
+    check, validator = raw.get("check"), None
+    if check and check["type"] == "schema":
+        check_schema(check["schema"], f"{where}rule {raw['id']}")
+        validator = Draft202012Validator(check["schema"], format_checker=FORMATS)
+    return Rule(raw["id"], host, Severity(raw["severity"]), raw["source"], raw["message"], check,
+                validator)
 
 
 def schema_rule_ids(node: object) -> set[str]:
@@ -292,10 +304,7 @@ def load_profile(directory: Path, within: Path | None = None) -> HostProfile:
     check_sources([r for spec in raw["kinds"].values() for r in spec["rules"]], directory, within,
                   str(directory))
     for name, spec in raw["kinds"].items():
-        rules = tuple(_rule(r, host) for r in spec["rules"])
-        for rule in rules:
-            if rule.check and rule.check["type"] == "schema":
-                check_schema(rule.check["schema"], f"{directory}: rule {rule.id}")
+        rules = tuple(_rule(r, host, f"{directory}: ") for r in spec["rules"])
         stray = [r.id for r in rules if not r.id.startswith(prefix)]
         if stray:
             raise ConfigError(f"{directory}: rule ids must start with '{prefix}': {stray}")
@@ -408,9 +417,7 @@ def load_config(root: Path, path: Path | None = None) -> RepoConfig:
                          else None)
     check_sources(raw.get("rules", []), path.parent, in_root, str(path))
     for item in raw.get("rules", []) + packs:
-        rule = _rule(item, "repo")
-        if rule.check["type"] == "schema":
-            check_schema(rule.check["schema"], f"rule {rule.id}")
+        rule = _rule(item, "repo", "")
         for kind in item["kinds"]:
             if kind not in rules:
                 raise ConfigError(f"rule {rule.id}: unknown kind '{kind}' (known: {list(kinds)})")

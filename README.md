@@ -337,6 +337,13 @@ the hosts whose checks did not run, so the file cannot pass unchecked. Only the 
 `in-root` rules accept the file count here: one whose location warning the file gets is not
 named, and its rule for the error does not report it.
 
+YAML reads some keys as another type than a string, such as `1`, `true` or `null`. A schema
+pattern (`patternProperties`) cannot be matched against such a key, so a schema check that meets
+one reports only `repo.schema-unchecked` (an error), once for the file, however many schemas
+stop. It names no key and keeps no other finding of that check, since which key a schema meets
+first, and what it finds before, can change from run to run. Quote such keys to have them
+checked.
+
 Like the reference parser, the frontmatter ends at the first later line that is `---`, even
 when that line was meant as a thematic break in the body.
 
@@ -615,7 +622,8 @@ schema error has an id, a severity and a source, and no rule is dead. A host sch
 repository `schema` rule, inline or in a file, cannot use `$ref` or `$dynamicRef`: each schema
 is self-contained, so a lint run never fetches a file or a URL. Schemas use JSON Schema draft
 2020-12; a `$schema` anywhere in a schema, `$defs` included, that names another dialect is a
-config error. A `false` subschema is a config error too; write `{"not": {}}` instead.
+config error. A `false` subschema is a config error too; write `{"not": {}}` instead. So is a
+`patternProperties` name that YAML reads as another type than a string; quote it.
 
 Data files (config, baseline, profiles, schemas) are read as UTF-8 on every platform; one that
 is not UTF-8 stops the run with exit code 2.
