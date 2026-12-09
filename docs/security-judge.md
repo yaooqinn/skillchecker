@@ -261,8 +261,8 @@ value or text around the JSON is `no answer: parse`. The other outcomes are the 
 ([llm-layer.md](llm-layer.md#one-call-from-request-to-outcome)). A provider that refuses a skill
 with HTTP 422 and the error code `cyber_policy`, as the GitHub Copilot API does for content it
 flags, gives `no answer: refusal` too: that skill is `unknown`, and the run goes on. So does an
-`openai-chat` reply with an empty `choices` list, which a hosted provider sent for content it
-filtered without saying so.
+`openai-chat` reply with an empty `choices` list that names its model, which a hosted provider
+sent for some calls without saying why.
 
 Each distinct `SKILL.md` gets one call. An answer is the verdict; a no answer is `unknown`, with
 its kind. Repeats and an aggregation rule are not in the first version: they are added only if

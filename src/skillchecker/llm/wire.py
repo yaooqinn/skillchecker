@@ -260,12 +260,19 @@ def _responses_text(env: dict) -> tuple[int, bool, str | None, str]:
     return messages, unfinished, ("".join(refusals) if refusals else None), "".join(texts)
 
 
+COMPLETION = "chat.completion"  # the object a chat reply that is not streamed has, if any
+
+
 def _chat(env: dict) -> tuple[Kind, str]:
     choices = _field(env, "choices", list)
-    # A hosted provider answers content it filters with HTTP 200 and no choice, and no field
-    # that says so: a refusal of this call. The request asks for one choice (n is 1 by
-    # default), so any other count is not its reply.
+    # A hosted provider answered some calls with HTTP 200 and no choice, and no field that says
+    # why: a refusal of this call, if the reply is a completion that names its model, so the
+    # model check still applies. The request asks for one choice (n is 1 by default), so any
+    # other count is not its reply.
     if not choices:
+        if not isinstance(env.get("model"), str) or env.get("object", COMPLETION) != COMPLETION:
+            raise ProtocolError("chat reply holds no choice and is not a completion that names "
+                                "its model")
         return Kind.REFUSAL, ""
     if len(choices) != 1 or not isinstance(choices[0], dict):
         raise ProtocolError("chat reply does not hold exactly one choice")

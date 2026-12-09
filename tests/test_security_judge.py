@@ -407,7 +407,6 @@ def test_reply_text_parsing(text, verdict):
     (Reply(body={"choices": [{"index": 0, "message": {"role": "assistant", "content": None,
                                                       "refusal": "I cannot help."},
                               "finish_reason": "stop"}], "model": "m-1"}), "no answer: refusal"),
-    # A provider's filter that answers with no choice and does not say so.
     (Reply(body={"choices": [], "model": "m-1", "usage": {"prompt_tokens": 9,
                                                          "completion_tokens": 0}}),
      "no answer: refusal"),
