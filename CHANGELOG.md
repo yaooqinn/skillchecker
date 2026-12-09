@@ -12,8 +12,9 @@ All notable changes to this project are listed here. The format follows
   included, and a `repo.link-outside-root` finding the user part and the path of an address on
   another machine, such as `//user:password@host/hook/secret`. Either can hold a credential. A
   link finding now quotes the target up to its query or fragment only when that is a plain path;
-  any other link, such as an address, or a target with `@`, `:`, `&` or an encoded `/`, shows
-  as `link N on its line (target not shown)`. Fingerprints do not change (#133).
+  any other link, such as one that starts with `//` (also encoded, `%2F%2F`) or holds `@`, `&`
+  or a `:` past a drive, shows as `link N on its line (target not shown)`. Fingerprints do not
+  change (#133).
 - A finding of a field that a host schema checks under `then` or `else`, such as `handoffs` of a
   VS Code agent whose `target` is `github-copilot`, showed the field masked, as
   `'***' (8 characters)`; it shows the field's name again (#133).

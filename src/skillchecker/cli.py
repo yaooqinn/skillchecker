@@ -128,10 +128,11 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return 2
     # A shared config's baseline is read once per root: each of its findings is printed once,
-    # from the last root, whose fingerprint reports have carried. Roots do not overlap, so no
-    # other findings of two roots share a path; two of one root may share all a report shows.
-    last = {f.sort_key(): i for i, found in enumerate(by_root) for f in found}
-    findings = sorted((f for i, found in enumerate(by_root) for f in found
-                       if last[f.sort_key()] == i), key=Finding.sort_key)
+    # from the last root, whose fingerprint reports have carried. A host selected twice gives
+    # each other finding twice, also printed once.
+    last = {f.sort_key(): i for i, found in enumerate(by_root) for f in found
+            if f.id == baseline.MISSING_REASON.id}
+    findings = sorted(dict.fromkeys(f for i, found in enumerate(by_root) for f in found
+                                    if last.get(f.sort_key(), i) == i), key=Finding.sort_key)
     sys.stdout.write(EMITTERS[args.format](findings))
     return 1 if any(f.severity in FAIL_ON[args.fail_on] for f in findings) else 0

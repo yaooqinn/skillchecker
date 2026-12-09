@@ -821,19 +821,22 @@ def _links(paragraph: list[tuple[int, str]]) -> Iterator[tuple[int, str]]:
                     inactive = len(openers)
 
 
-# A link target a finding shows, written and as the lookup reads it: printable text with an
+# A link target a finding shows, as written and as the lookup reads it: printable text with an
 # optional drive, not starting with two slashes or backslashes, as an address on another
 # machine does ('//user:password@host/x'), and without the characters that delimit a user
 # part, a port, a query or a fragment, or that encode another character ('&', '%' but in
 # '%XX'). Any other target may hold a credential.
-_PLAIN = re.compile(r"(?:[A-Za-z]:)?(?![/\\]{2})(?:[^@:?#=&;%]|%[0-9A-Fa-f]{2})+")
+_PLAIN = re.compile(r"(?:[A-Za-z]:)?(?![/\\]{2})(?:[^@:?#=&;%]|%[0-9A-Fa-f]{2})*")
+# What ends the path of a link as written: '?' or '#', escaped or not, after any escapes.
+_PATH_END = re.compile(_ESCAPE.pattern + "|[?#]")
 
 
 def _shown_link(target: str, path: str, ordinal: int) -> str:
-    """What a finding quotes of the link `ordinal` on its line: its `target` up to a query or
-    fragment when both that and `path`, the target as the lookup reads it, are plain; else
-    only the link's place on the line."""
-    shown = re.split(r"\\?[?#]", target, maxsplit=1)[0]  # an escaped '?' ends the path too
+    """What a finding quotes of the link `ordinal` on its line, whose `target` the lookup reads
+    as `path`."""
+    end = next((m.start() for m in _PATH_END.finditer(target) if m.group()[-1] in "?#"),
+               len(target))
+    shown = target[:end]
     if all(_PLAIN.fullmatch(text) and text.isprintable() for text in (shown, path)):
         return f"'{shown}'"
     return f"link {ordinal} on its line (target not shown)"

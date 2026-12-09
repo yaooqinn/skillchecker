@@ -432,6 +432,47 @@ def test_findings_that_show_the_same_message_on_one_line_are_all_reported(tree, 
     assert len({f["fingerprint"] for f in found}) == 4
 
 
+def test_a_host_selected_twice_reports_each_finding_once(tree, capsys):
+    root = tree({".agents/skills/a/SKILL.md": skill("b")})
+    main(["lint", str(root), "--hosts", "spec,spec", "--format", "json", "--fail-on", "never"])
+    found = json.loads(capsys.readouterr().out)["findings"]
+    assert [f["id"] for f in found] == ["spec.name-matches-dir"]
+
+
+@needs_symlinks
+def test_two_roots_shown_at_one_path_keep_their_own_findings(tree, capsys, monkeypatch):
+    # 'jump/../actual' is alt/actual, but shows as 'actual': an error of one root must not be
+    # dropped for an info finding of the other that shows the same message.
+    def rules(severity):
+        return {"version": 1, "rules": [{**_LINK_RULE, "severity": severity}]}
+    base = tree({"actual/.agents/skills/a/SKILL.md": skill("a", body="[x](missing.md?v=A)\n"),
+                 "actual/.skillchecker.yaml": rules("error"),
+                 "alt/actual/.agents/skills/a/SKILL.md": skill("a", body="[x](missing.md?v=B)\n"),
+                 "alt/actual/.skillchecker.yaml": rules("info"),
+                 "alt/child/.keep": ""})
+    os.symlink(base / "alt" / "child", base / "jump", target_is_directory=True)
+    monkeypatch.chdir(base)
+    assert main(["lint", "actual", "jump/../actual", "--hosts", "spec", "--format", "json"]) == 1
+    found = json.loads(capsys.readouterr().out)["findings"]
+    assert sorted(f["severity"] for f in found) == ["error", "info"]
+
+
+# Each target is hidden for one reason, or shown though it looks close to one.
+@pytest.mark.parametrize("target, shown", [
+    ("name@x.md", None), ("sub/d:x.md", None), ("name;x.md", None), ("name=x.md", None),
+    ("name&x.md", None), ("name%x.md", None), ("name%40x.md", None), ("name%3Ax.md", None),
+    ("name%E2%80%8Bx.md", None), ("%2F%2Fhost/x.md", None), ("//host/x.md", None),
+    ("sub%2Fname.md", "'sub%2Fname.md'"), ("my%20file.md", "'my%20file.md'"),
+    ("C:", "'C:'"), ("c:x.md", "'c:x.md'"), ("docs\\?k=x", "'docs'"),
+    ("docs\\\\?k=x", "'docs\\\\'"), ("docs\\\\\\?k=x", "'docs\\\\'"),
+    ("<docs\\\\#part>", "'docs\\\\'")])
+def test_a_link_target_is_shown_only_when_plain(tree, target, shown):
+    root = tree({".agents/skills/a/SKILL.md": skill("a", body=f"[x]({target})\n"),
+                 ".skillchecker.yaml": {"version": 1, "rules": [_LINK_RULE]}})
+    [finding] = [f for f in run(root, ["spec"]) if f.id.startswith("repo.link")]
+    assert finding.message.split(": ", 1)[1] == (shown or "link 1 on its line (target not shown)")
+
+
 def _agent(*extra: str) -> str:
     return "---\n" + "\n".join(["name: a", "description: An agent.", *extra]) + "\n---\nBody\n"
 
