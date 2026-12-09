@@ -328,7 +328,11 @@ def test_links_exist_does_not_look_up_a_target_outside_the_lint_root(tree, looku
     findings = _link_findings(run(root, ["spec"]))
     assert _outside(lookups, root) == []
     # Two rules read the link, which is reported once.
-    assert findings == [("repo.link-outside-root", "info", f"{LEAVES}: '{target}'")]
+    shown = {
+        "%5C%5Cserver%5Cshare%5Coutside.md": "\\\\server",
+        "//server/share/outside.md": "//server",
+    }.get(target, target)
+    assert findings == [("repo.link-outside-root", "info", f"{LEAVES}: '{shown}'")]
 
 
 def test_links_exist_shows_only_the_path_of_a_target_outside_the_lint_root(tree):
