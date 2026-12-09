@@ -158,6 +158,12 @@ def whole_dirs(exclude: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(g[:-len("/**")] for g in exclude if g.endswith("/**"))
 
 
+def _dir_paths(rel: str, above: tuple[str, ...]) -> list[str]:
+    """The paths of the directory `rel` from the root and each directory above it. The root
+    ('') has them only from above: from the root, its files' paths do not start with '/'."""
+    return [p + rel for p in above] if rel else [p[:-1] for p in above if p]
+
+
 @dataclass(frozen=True)
 class Context:
     path: str
@@ -991,7 +997,7 @@ def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> l
     pruned = whole_dirs(config.exclude)  # matched from the root and above it, as kind_of does
     files, problems = discover(
         root, lambda rel: kind_of(rel, above, config.kinds, claude_plugins),
-        lambda rel: bool(pruned) and any(matches(p + rel, pruned) for p in above))
+        lambda rel: bool(pruned) and any(matches(d, pruned) for d in _dir_paths(rel, above)))
     findings = [Finding.make(NOT_CHECKED, rel, None, [], reason) for rel, reason in problems]
     reported: set[Finding] = set()
     contributions: dict[tuple[Path, str], frozenset[str]] = {}

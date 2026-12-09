@@ -109,7 +109,8 @@ def discover(root: Path, kind_of: Callable[[str], str | None],
     """([(relative POSIX path, kind, path to open)], [(relative path, why it was not walked)]).
     Directory links that stay inside the root are followed, as hosts follow them; one that
     leads back up the tree is skipped, and one that leads outside the root is reported. A
-    directory for which `skip` is true, one no path below which can get a kind, is not walked."""
+    directory for which `skip` is true, one no path below which can get a kind, is not walked;
+    `skip("")` is asked for the root itself."""
     real_root = os.path.realpath(root)
     files: list[tuple[str, str, Path]] = []
     problems: list[tuple[str, str]] = []
@@ -140,7 +141,8 @@ def discover(root: Path, kind_of: Callable[[str], str | None],
             elif real not in chain:  # a link back up the tree would loop
                 walk(Path(entry.path), rel + "/", chain | {real})
 
-    walk(Path(root), "", frozenset({real_root}))
+    if not skip(""):
+        walk(Path(root), "", frozenset({real_root}))
     return files, problems
 
 

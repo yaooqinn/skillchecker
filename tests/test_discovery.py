@@ -225,6 +225,14 @@ def test_the_walk_skips_a_folder_the_top_level_exclude_leaves_out_whole(tree):
         ("repo.not-checked", "docs/sub/link", None,
          "not checked: symlink to a directory outside the lint root"),
         ("repo.todo", "docs/sub/a.md", 1, "todo: 'TODO'")]
+    # A lint root inside such a folder, seen from above it, is not walked either; seen from
+    # itself, the root's files are not below it: "*/**" leaves out none of them.
+    assert run(pkg / ".venv", ["spec"], config=pkg / ".skillchecker.yaml") == []
+    repo = base / "repo"
+    (repo / "b.md").write_text("TODO\n")
+    (repo / ".skillchecker.yaml").write_text(json.dumps({
+        "version": 1, "rules": [TODO_RULE], "kinds": {"note": ["**/*.md"]}, "exclude": ["*/**"]}))
+    assert found(run(repo, ["spec"])) == [("repo.todo", "b.md", 1, "todo: 'TODO'")]
 
 
 def test_an_unreadable_directory_is_reported(tree, monkeypatch):
