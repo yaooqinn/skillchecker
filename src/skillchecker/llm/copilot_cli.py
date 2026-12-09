@@ -1,0 +1,600 @@
+"""The texts GitHub Copilot CLI writes into its skill list, read at run time from the user's own
+copy of the pinned CLI (docs/eval-trigger-copilot.md, CLI text at run time).
+
+The CLI is under its own license, and skillchecker does not redistribute its text. This module
+holds the pins of those texts (CLI_TEXT: by id, the SHA-256 of the UTF-8 bytes and the length in
+UTF-16 code units) and two probe trees of skillchecker's own text (PROBES). read_texts checks
+the executable's SHA-256, runs it once on each probe tree, offline and in a network namespace
+whose only interface is loopback, with a stand-in model provider on 127.0.0.1 that hands the
+request back in memory; takes the texts from the requests by their structure; checks them
+against CLI_TEXT; and keeps them in a private cache. Every failure raises CopilotCliError, and the
+command exits 2. No message, and no repr of the texts, holds a text the CLI wrote: they show ids
+and digests. The CLI's own output is not read.
+
+tests/copilot_golden.py records the captures with the same pins, probe trees, structure, stand-in
+provider and environment.
+
+Run as a script (`python -I copilot_cli.py --inside`), the module is the process inside the
+namespace: it imports the standard library only.
+"""
+import hashlib
+import itertools
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import NoReturn
+
+# The pinned Copilot CLI: the npm package of the Linux x64 build, and the SHA-256 of the
+# `package/copilot` executable inside it.
+CLI_VERSION = "1.0.123"
+CLI_PACKAGE = "@github/copilot-linux-x64"
+CLI_TARBALL = "https://registry.npmjs.org/@github/copilot-linux-x64/-/copilot-linux-x64-1.0.123.tgz"
+CLI_INTEGRITY = (
+    "sha512-kbSksDyFLEId44E/rfwhpTQpzLyDmEKlUxf4l04UO0sd1f3WJs+GKqaJzmylG55WBNLQ4o6HS2YAgAVFzU4Ghw==")
+CLI_SHA256 = "5b37a27c8437e7ccde6a8c2d6b570a4fe1d5f235aa234faec509bff7f37783ce"
+# The texts the pinned CLI writes into the skill part of its request, by id: the SHA-256 of the
+# UTF-8 bytes and the length in UTF-16 code units. The texts themselves are not kept.
+CLI_TEXT = {
+    "skill/description": {
+        "sha256": "a24818d95bec4ca96e9cb00836a568f391a894a6d288320274a4c6711ec1ac97",
+        "utf16_len": 762},
+    "skill/parameters/properties/skill/description": {
+        "sha256": "c6d9b442ff5ddee9d13a74191ca60c6a3599f14880f5ca1779eccc98e6cd3158",
+        "utf16_len": 56},
+    "builtin/customize-cloud-agent/description": {
+        "sha256": "b96d547993e3bf5142f5c01773688c2cad8c12a4cfddd3ca54cddf43838b101f",
+        "utf16_len": 329},
+    "builtin/github-pr-media/description": {
+        "sha256": "6911e8b48dad09cfe8ed00b26792dc96939bc2ec9ab7b523d1d41e1109d8c444",
+        "utf16_len": 211},
+    "builtin/pr-stack/description": {
+        "sha256": "13d8211a1ba58bcc468dc604fcf86112a43ae3221b97ee759a72b846929359f0",
+        "utf16_len": 278},
+    "names-line/prefix": {
+        "sha256": "5c7fe5372b7f10e989048d283816ce42b1cbfa79cad93b6baaa3b544085ab0cf",
+        "utf16_len": 46},
+}
+# Seconds a probe's CLI may run.
+TIMEOUT = 300
+
+
+class CopilotCliError(Exception):
+    """The CLI's texts cannot be read: the command exits 2. The message shows ids and digests,
+    never a text the CLI wrote."""
+
+
+# --- The probe trees ---
+
+def skill(name: str | None, description: str | None, extra: str = "", body: str = "Body.\n") -> str:
+    """A SKILL.md with the frontmatter lines given."""
+    front = (f"name: {name}\n" if name is not None else "") + (
+        f"description: {description}\n" if description is not None else "") + extra
+    return f"---\n{front}---\n{body}"
+
+
+GH = "repo/.github/skills"
+
+
+def budget(last: int, last_text: str = "") -> dict:
+    """13 skills whose list entries are 1,098 characters each (14,274 in all), a 14th whose
+    entry is 98 + `last` characters, and a short 15th. `last_text` replaces the end of the
+    14th description, so that its escaped or UTF-16 length differs from its length."""
+    files = {}
+    for i in range(1, 14):
+        files[f"{GH}/s{i:03d}/SKILL.md"] = skill(f"s{i:03d}", (f"s{i:03d} " + "x" * 1100)[:1000])
+    text = ("s014 " + "x" * 1100)[:last - len(last_text)] + last_text
+    files[f"{GH}/s014/SKILL.md"] = skill("s014", text)
+    files[f"{GH}/s015/SKILL.md"] = skill("s015", "tail")
+    return files
+
+
+# The trees the capture runs, by name: paths below a fresh base directory, whose `repo/` is a git
+# repository where the session starts. With one skill, the list holds the built-in entries; over
+# the budget, it holds the names line. Each request also holds the `skill` tool. Both are capture
+# cases (tests/copilot_cases.py), so CI regenerates them with the real CLI.
+PROBES = {
+    "one-skill": {f"{GH}/probe/SKILL.md": skill("probe", "A skill that skillchecker's probe "
+                                                         "lists.")},
+    "budget-over": budget(629),  # 15,001 units of entries
+}
+
+
+# --- The texts, by the structure of a request ---
+
+SECTION = re.compile(r"<skill>\n<available_skills>.*?</available_skills>\n</skill>", re.S)
+HEAD, TAIL = "<skill>\n<available_skills>\n", "</available_skills>\n</skill>"
+# An entry. Probe text is XML-escaped in it, so holds no '<'.
+ENTRY = re.compile(r"<skill>\n  <name>([^<\n]+)</name>\n  <description>([^<]*)</description>\n"
+                   r"  <location>(project|user|builtin)</location>\n</skill>\n")
+# The names on the names line: a listed name has no space (the CLI lists a name with a space
+# with a '-'), so a line of prose does not pass.
+NAMES = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*(?:, [A-Za-z0-9][A-Za-z0-9._:-]*)*\n")
+# The `skill` tool with its two descriptions taken out: any other field, or any other value,
+# is refused, so no other text the CLI wrote is taken.
+TOOL_SHAPE = {"name": "skill", "description": None,
+              "parameters": {"type": "object", "properties": {"skill": {
+                  "type": "string", "description": None}}, "required": ["skill"]}}
+INSTRUCTIONS = ("<skills_instructions>", "</skills_instructions>")
+
+
+def digest(text: str) -> dict:
+    """What may be shown of a text the CLI wrote: the SHA-256 of its UTF-8 bytes and its length
+    in UTF-16 code units (the unit of the CLI's limits)."""
+    return {"sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            "utf16_len": len(text.encode("utf-16-le")) // 2}
+
+
+def placeholder(cli_id: str) -> str:
+    return f'<cli-text id="{cli_id}"/>'
+
+
+def redact_section(section: str) -> tuple[str, dict]:
+    """The section with each span the CLI wrote replaced by a placeholder, and those spans by
+    id: a built-in entry's description and the names line's prefix. A section that is not the
+    wrapper, entries and at most one names line is refused, so no other CLI text is taken."""
+    if not (section.startswith(HEAD) and section.endswith(TAIL)):
+        raise CopilotCliError("the section does not have the expected wrapper")
+    body, pos, out, texts = section[len(HEAD):-len(TAIL)], 0, [HEAD], {}
+    while m := ENTRY.match(body, pos):
+        name, description, location = m.groups()
+        if location == "builtin":
+            texts[f"builtin/{name}/description"] = description
+            description = placeholder(f"builtin/{name}/description")
+        out.append(f"<skill>\n  <name>{name}</name>\n  <description>{description}</description>\n"
+                   f"  <location>{location}</location>\n</skill>\n")
+        pos = m.end()
+    rest = body[pos:]
+    if rest:
+        # The names line: the CLI's prefix, then the names joined by ", ". No listed name holds
+        # ": ", so the prefix ends at the first.
+        prefix, sep, names = rest.partition(": ")
+        if not sep or "<" in prefix or not NAMES.fullmatch(names):
+            raise CopilotCliError(f"unexpected text after the entries, at offset {len(HEAD) + pos}")
+        texts["names-line/prefix"] = prefix + sep
+        out.append(placeholder("names-line/prefix") + names)
+    out.append(TAIL)
+    return "".join(out), texts
+
+
+def redact_tool(tool: dict) -> tuple[dict, dict]:
+    """The `skill` tool with its two descriptions replaced by their digests, and those
+    descriptions by id. A tool of any other shape is refused."""
+    try:
+        texts = {"skill/description": tool["description"],
+                 "skill/parameters/properties/skill/description":
+                     tool["parameters"]["properties"]["skill"]["description"]}
+        shape = json.loads(json.dumps(tool))
+        shape["description"] = shape["parameters"]["properties"]["skill"]["description"] = None
+    except (KeyError, TypeError):
+        shape, texts = None, {}
+    if shape != TOOL_SHAPE or not all(isinstance(t, str) for t in texts.values()):
+        raise CopilotCliError("the skill tool does not have the expected shape")
+    redacted = json.loads(json.dumps(TOOL_SHAPE))
+    redacted["description"] = digest(texts["skill/description"])
+    redacted["parameters"]["properties"]["skill"]["description"] = digest(
+        texts["skill/parameters/properties/skill/description"])
+    return redacted, texts
+
+
+def skill_parts(body: dict) -> tuple[tuple[int, str] | None, str | None, list, dict | None]:
+    """The parts of a chat completions request body that hold the skill list: (the index and
+    role of the message that holds the section, the section, every tool's function, the
+    `skill` tool), None where a part is missing. More than one section or `skill` tool is
+    refused."""
+    try:
+        messages = body["messages"]
+        where = [(i, m["role"]) for i, m in enumerate(messages)
+                 if isinstance(m["content"], str) and SECTION.search(m["content"])]
+        sections = [s for i, _ in where for s in SECTION.findall(messages[i]["content"])]
+        tools = [t["function"] for t in body.get("tools", [])]
+        skill_tools = [t for t in tools if t["name"] == "skill"]
+    except (KeyError, TypeError, AttributeError):
+        raise CopilotCliError("the request does not have the expected shape") from None
+    if len(where) > 1:
+        raise CopilotCliError(f"the skill section is in {len(where)} messages")
+    if len(sections) > 1:
+        raise CopilotCliError(f"{len(sections)} skill sections in one message")
+    if len(skill_tools) > 1:
+        raise CopilotCliError(f"{len(skill_tools)} skill tools")
+    return (where[0] if where else None, sections[0] if sections else None, tools,
+            skill_tools[0] if skill_tools else None)
+
+
+def texts_of_requests(requests: list) -> dict:
+    """The texts the CLI wrote into a probe's request, by id. `requests` is every request the
+    stand-in provider received, as `provider` records them; a run must send one whole POST to
+    /v1/chat/completions, with one skill section and one `skill` tool."""
+    if [(r["method"], r["path"]) for r in requests] != [("POST", "/v1/chat/completions")] \
+            or requests[0]["body"] is None:
+        # The CLI chose the methods and the paths: only the count is shown.
+        raise CopilotCliError(f"the Copilot CLI sent {len(requests)} requests, not one whole "
+                              f"POST to /v1/chat/completions")
+    try:
+        body = json.loads(requests[0]["body"])
+    except ValueError:
+        raise CopilotCliError("the request body is not JSON") from None
+    _, section, _, tool = skill_parts(body)
+    if section is None or tool is None:
+        raise CopilotCliError(f"expected one skill section and one skill tool, got "
+                              f"{int(section is not None)} and {int(tool is not None)}")
+    _, texts = redact_section(section)
+    _, tool_texts = redact_tool(tool)
+    return {**texts, **tool_texts}
+
+
+def check_pinned(texts: Mapping[str, str]) -> None:
+    """Refuse a text that is not the one CLI_TEXT pins under its id, or that no pin names."""
+    for cli_id, text in sorted(texts.items()):
+        if cli_id not in CLI_TEXT:
+            raise CopilotCliError(f"the Copilot CLI wrote a text no pin names: {cli_id}, "
+                                  f"{digest(text)}")
+        if digest(text) != CLI_TEXT[cli_id]:
+            raise CopilotCliError(f"{cli_id} is not the text Copilot CLI {CLI_VERSION} writes: "
+                                  f"found {digest(text)}, pinned {CLI_TEXT[cli_id]}")
+
+
+def check_texts(texts: Mapping[str, str]) -> "CliTexts":
+    """The texts, once each pinned id has its pinned text and the `skill` tool's description
+    holds exactly one <skills_instructions> element."""
+    check_pinned(texts)
+    missing = sorted(set(CLI_TEXT) - set(texts))
+    if missing:
+        raise CopilotCliError(f"the capture gave no {', '.join(missing)}")
+    description = texts["skill/description"]
+    opening, closing = (description.count(tag) for tag in INSTRUCTIONS)
+    if not (opening == closing == 1
+            and description.index(INSTRUCTIONS[0]) < description.index(INSTRUCTIONS[1])):
+        raise CopilotCliError("skill/description does not hold exactly one "
+                              "<skills_instructions> element")
+    return CliTexts(texts)
+
+
+class CliTexts(Mapping):
+    """The texts the CLI wrote, by id, checked against CLI_TEXT. Its repr and str show each id's
+    placeholder, so a log or a message that prints the mapping shows no text."""
+
+    def __init__(self, texts: Mapping[str, str]):
+        self._texts = dict(texts)
+
+    def __getitem__(self, cli_id: str) -> str:
+        return self._texts[cli_id]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._texts)
+
+    def __len__(self) -> int:
+        return len(self._texts)
+
+    def __repr__(self) -> str:
+        return "CliTexts({" + ", ".join(f"{i!r}: {placeholder(i)!r}" for i in self._texts) + "})"
+
+
+# --- The run ---
+
+def read_texts(copilot: Path, protected: Iterable[Path] = (), write_cache: bool = True) -> CliTexts:
+    """The CLI's texts, from the cache or from a capture with the executable `copilot`.
+    `protected` are the folders the cache must not be in (the trusted root, --out); with
+    `write_cache` false (--dry-run), no cache is written."""
+    check_executable(copilot)
+    path = cache_file(protected)
+    cached = _read_cache(path)
+    if cached is not None:
+        return cached
+    texts = check_texts(capture(copilot))
+    if write_cache:
+        _write_cache(path, texts)
+    return texts
+
+
+def check_executable(copilot: Path) -> None:
+    """Refuse any file but the pinned CLI executable."""
+    try:
+        if not stat.S_ISREG(os.stat(copilot).st_mode):
+            raise CopilotCliError(f"the Copilot CLI executable {copilot} is not a file")
+        sha256 = hashlib.sha256()
+        with open(copilot, "rb") as f:
+            while chunk := f.read(1 << 20):
+                sha256.update(chunk)
+    except OSError as exc:
+        raise CopilotCliError(f"the Copilot CLI executable {copilot} cannot be read: "
+                              f"{exc.strerror}") from None
+    if sha256.hexdigest() != CLI_SHA256:
+        raise CopilotCliError(
+            f"{copilot} is not the pinned Copilot CLI: its SHA-256 is {sha256.hexdigest()}. "
+            f"skillchecker reads the CLI's texts from `package/copilot` of the npm package "
+            f"{CLI_PACKAGE}@{CLI_VERSION}, whose SHA-256 is {CLI_SHA256}")
+
+
+def capture(copilot: Path) -> dict:
+    """Run the executable `copilot` once on each probe tree and return the texts it wrote, by
+    id, each the pinned one."""
+    tools = {}
+    for name in ("unshare", "ip", "git"):
+        tools[name] = shutil.which(name)
+        if tools[name] is None:
+            raise CopilotCliError(f"reading the Copilot CLI's texts needs `{name}`, which is not "
+                                  f"on PATH: the CLI runs only in a network namespace with only "
+                                  f"loopback")
+    made = subprocess.run([tools["unshare"], "-rn", tools["ip"], "link", "set", "lo", "up"],
+                          env=_path_only(), stdin=subprocess.DEVNULL, capture_output=True,
+                          text=True, errors="replace")
+    if made.returncode != 0:
+        said = made.stderr.strip()[-500:] or f"exit {made.returncode}"
+        raise CopilotCliError(f"no network namespace with only loopback could be made "
+                              f"(`unshare -rn`), and the Copilot CLI runs only in one: {said}")
+    texts = {}
+    with tempfile.TemporaryDirectory(prefix="skillchecker-copilot-") as tmp:
+        cli_cache = Path(tmp) / "cli-cache"  # the CLI unpacks itself here, once for both probes
+        for probe, files in PROBES.items():
+            try:
+                found = texts_of_requests(_run_probe(Path(tmp) / probe, files, copilot,
+                                                     cli_cache, tools))
+                check_pinned(found)
+            except CopilotCliError as exc:
+                raise CopilotCliError(f"{probe} probe: {exc}") from None
+            texts.update(found)
+    return texts
+
+
+def cli_env(base: Path, cli_cache: Path, url: str) -> dict:
+    """The CLI's whole environment for a session below `base`: its own HOME and folders, offline,
+    with the provider at `url`. Nothing of the caller's environment but PATH."""
+    return {"PATH": os.environ.get("PATH", os.defpath), "TERM": "dumb",
+            "HOME": str(base / "home"), "XDG_CACHE_HOME": str(cli_cache),
+            "XDG_CONFIG_HOME": str(base / "config"), "XDG_STATE_HOME": str(base / "state"),
+            "TMPDIR": str(base / "tmp"),
+            "COPILOT_OFFLINE": "true", "COPILOT_AUTO_UPDATE": "false",
+            "COPILOT_PROVIDER_BASE_URL": url, "COPILOT_MODEL": "capture-model",
+            "COPILOT_PROVIDER_MAX_PROMPT_TOKENS": "200000",
+            "COPILOT_PROVIDER_MAX_OUTPUT_TOKENS": "4096"}
+
+
+def init_repo(repo: Path, home: Path, git: str = "git") -> None:
+    """Make `repo` a git repository of its files, with no user or system git configuration,
+    hooks or signing. Raises subprocess.CalledProcessError."""
+    env = {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(home),
+           "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    command = [git, "-c", "user.name=capture", "-c", "user.email=capture@example.com",
+               "-c", f"core.hooksPath={os.devnull}", "-c", "commit.gpgSign=false",
+               "-C", str(repo)]
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "capture"]):
+        subprocess.run([*command, *args], env=env, check=True, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _path_only() -> dict:
+    return {"PATH": os.environ.get("PATH", os.defpath)}
+
+
+# What the process inside the namespace reports, by stage.
+_STAGES = {"loopback": "loopback could not be brought up in the network namespace",
+           "interfaces": "the network namespace holds an interface other than loopback",
+           "timeout": "the Copilot CLI ran past {timeout} seconds"}
+
+
+def _run_probe(base: Path, files: dict, copilot: Path, cli_cache: Path, tools: dict) -> list:
+    """Every request the CLI sent in a session at the probe tree's `repo/`, run once."""
+    for rel, text in files.items():
+        (base / rel).parent.mkdir(parents=True, exist_ok=True)
+        (base / rel).write_text(text, encoding="utf-8", newline="")
+    for folder in ("home", "tmp", "repo"):
+        (base / folder).mkdir(exist_ok=True)
+    try:
+        init_repo(base / "repo", base / "home", tools["git"])
+    except subprocess.CalledProcessError as exc:
+        raise CopilotCliError(f"git could not make the probe's repository (exit "
+                              f"{exc.returncode})") from None
+    config = {"ip": tools["ip"], "copilot": str(copilot), "start": str(base / "repo"),
+              "env": cli_env(base, cli_cache, ""), "timeout": TIMEOUT}
+    # The process inside reads its configuration from stdin and writes its report to stdout,
+    # requests included: they stay in memory. Its stderr is not read, as it may quote a request.
+    try:
+        # The process inside stops the CLI after TIMEOUT seconds; this bounds the rest.
+        run = subprocess.run([tools["unshare"], "-rn", sys.executable, "-I",
+                              str(Path(__file__).resolve()), "--inside"],
+                             input=json.dumps(config), env=_path_only(), cwd=base,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                             encoding="utf-8", errors="replace", timeout=TIMEOUT + 60)
+    except subprocess.TimeoutExpired:
+        raise CopilotCliError(f"the capture ran past {TIMEOUT + 60} seconds") from None
+    try:
+        report = json.loads(run.stdout) if run.returncode == 0 else None
+    except ValueError:
+        report = None
+    if not isinstance(report, dict):
+        raise CopilotCliError(f"the capture did not start (exit {run.returncode})")
+    if report["stage"] in _STAGES:
+        raise CopilotCliError(_STAGES[report["stage"]].format(timeout=TIMEOUT))
+    if report["status"] != 0:
+        raise CopilotCliError(f"the Copilot CLI exited {report['status']}")
+    return report["requests"]
+
+
+def provider(record: Callable[[int, dict], None]) -> type:
+    """The stand-in provider's request handler: OpenAI chat completions, streamed, one text
+    answer. Every request, whatever its method, is recorded under its own number before its body
+    is read, as {method, path, body: None}, then again with its body once read whole."""
+    numbers = itertools.count(1)
+    lock = threading.Lock()
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, format, *args):
+            pass
+
+        def record(self) -> bytes:
+            with lock:
+                number = next(numbers)
+            entry = {"method": self.command, "path": self.path, "body": None}
+            record(number, entry)  # before the body: a cut request stays visible
+            if "Transfer-Encoding" in self.headers:
+                return b""  # only Content-Length framing is read; the record keeps no body
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(length)
+            if len(raw) == length:
+                record(number, {**entry, "body": raw.decode("utf-8", "replace")})
+            return raw
+
+        def refuse(self):
+            self.record()
+            self.answer_404()
+
+        def answer_404(self):
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def __getattr__(self, name):
+            # http.server answers a method with no do_<METHOD> with 501 and calls nothing, so
+            # every other method is routed here and recorded.
+            if name.startswith("do_"):
+                return self.refuse
+            raise AttributeError(name)
+
+        def do_POST(self):
+            raw = self.record()
+            if not raw:
+                return self.answer_404()
+            try:
+                model = json.loads(raw).get("model", "stub")
+            except (ValueError, AttributeError):
+                return self.answer_404()
+            chunk = {"id": "c1", "object": "chat.completion.chunk", "created": 0, "model": model}
+            events = [{**chunk, "choices": [{"index": 0, "finish_reason": None,
+                                             "delta": {"role": "assistant", "content": "ok"}}]},
+                      {**chunk, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                       "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}]
+            data = ("".join(f"data: {json.dumps(e)}\n\n" for e in events) + "data: [DONE]\n\n")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(data.encode())))
+            self.end_headers()
+            self.wfile.write(data.encode())
+
+    return Handler
+
+
+def _in_namespace() -> None:
+    """The process inside the namespace: bring loopback up, check that it is the only interface,
+    serve the stand-in provider on 127.0.0.1, run the CLI with its output discarded, and report
+    the stage reached, the CLI's exit status and the requests on stdout."""
+    config = json.loads(sys.stdin.read())
+
+    def report(stage: str, status: int | None = None, requests: Iterable = ()) -> NoReturn:
+        sys.stdout.write(json.dumps({"stage": stage, "status": status,
+                                     "requests": list(requests)}))
+        sys.exit(0)
+
+    up = subprocess.run([config["ip"], "link", "set", "lo", "up"], stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if up.returncode != 0:
+        report("loopback", up.returncode)
+    if [name for _, name in socket.if_nameindex()] != ["lo"]:
+        report("interfaces")
+    recorded: dict = {}
+    server = ThreadingHTTPServer(("127.0.0.1", 0), provider(recorded.__setitem__))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    env = {**config["env"],
+           "COPILOT_PROVIDER_BASE_URL": f"http://127.0.0.1:{server.server_address[1]}/v1"}
+    cli = subprocess.Popen([config["copilot"], "--no-auto-update", "-p", "Say hello."],
+                           cwd=config["start"], env=env, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           start_new_session=True)
+    try:
+        status = cli.wait(timeout=config["timeout"])
+    except subprocess.TimeoutExpired:
+        os.killpg(cli.pid, signal.SIGKILL)  # the CLI and any process it started
+        cli.wait()
+        report("timeout")
+    server.shutdown()
+    report("done", status, (recorded[n] for n in sorted(recorded)))
+
+
+# --- The cache ---
+
+def cache_file(protected: Iterable[Path] = ()) -> Path:
+    """$XDG_CACHE_HOME/skillchecker/copilot/<CLI_SHA256>.json, or below ~/.cache when
+    XDG_CACHE_HOME is unset or not absolute. Refused when a symbolic link is on the path, or
+    when it is inside one of the `protected` folders."""
+    base = os.environ.get("XDG_CACHE_HOME", "")
+    if not os.path.isabs(base):
+        home = os.path.expanduser("~")
+        if not os.path.isabs(home):
+            raise CopilotCliError("no cache directory: XDG_CACHE_HOME is not an absolute path "
+                                  "and HOME is not set")
+        base = os.path.join(home, ".cache")
+    path = Path(os.path.abspath(os.path.join(base, "skillchecker", "copilot",
+                                             f"{CLI_SHA256}.json")))
+    for part in (path, *path.parents):
+        if os.path.islink(part):
+            raise CopilotCliError(f"the cache path {path} has a symbolic link on it: {part}")
+    for folder in protected:
+        # Both real: no link is on the path, but Windows may spell a folder two ways.
+        if _contains(os.path.realpath(folder), os.path.realpath(path)):
+            raise CopilotCliError(f"the cache path {path} is inside {folder}: set "
+                                  f"XDG_CACHE_HOME to a directory outside it")
+    return path
+
+
+def _contains(folder: str, path: str) -> bool:
+    try:
+        return os.path.commonpath([path, folder]) == folder
+    except ValueError:  # on Windows, another drive
+        return False
+
+
+def _read_cache(path: Path) -> CliTexts | None:
+    """The cached texts, or None when the file is missing, unreadable, malformed or off its
+    pins: they are captured anew."""
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("cli_sha256") != CLI_SHA256:
+        return None
+    texts = data.get("texts")
+    if not isinstance(texts, dict) or not all(isinstance(t, str) for t in texts.values()):
+        return None
+    try:
+        return check_texts(texts)
+    except CopilotCliError:
+        return None
+
+
+def _write_cache(path: Path, texts: CliTexts) -> None:
+    """Write the texts to a temporary file of mode 0600 beside `path`, then rename it."""
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".", suffix=".tmp")  # mode 0600
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump({"cli_sha256": CLI_SHA256, "texts": dict(texts)}, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+    except OSError as exc:
+        raise CopilotCliError(f"cannot write the cache {path}: {exc.strerror}") from None
+
+
+if __name__ == "__main__" and sys.argv[1:] == ["--inside"]:
+    _in_namespace()

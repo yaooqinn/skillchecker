@@ -1,0 +1,89 @@
+{
+ "cli": {
+  "package": "@github/copilot-linux-x64",
+  "version": "1.0.123"
+ },
+ "cwd": "repo",
+ "env": {},
+ "renderer": "render",
+ "refusals": {},
+ "request": {
+  "path": "/v1/chat/completions",
+  "fields": [
+   "max_tokens",
+   "messages",
+   "model",
+   "stream",
+   "stream_options",
+   "tools"
+  ],
+  "section_in": {
+   "message": 0,
+   "role": "system"
+  },
+  "tools": [
+   "bash",
+   "read_bash",
+   "stop_bash",
+   "list_bash",
+   "view",
+   "create",
+   "edit",
+   "fetch_copilot_cli_documentation",
+   "skill",
+   "run_dynamic_workflow",
+   "dynamic_workflows_manage",
+   "sql",
+   "session_store_sql",
+   "read_agent",
+   "list_agents",
+   "write_agent",
+   "grep",
+   "glob",
+   "task"
+  ]
+ },
+ "section": "<skill>\n<available_skills>\n<skill>\n  <name>probe</name>\n  <description>A skill that skillchecker's probe lists.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>customize-cloud-agent</name>\n  <description><cli-text id=\"builtin/customize-cloud-agent/description\"/></description>\n  <location>builtin</location>\n</skill>\n<skill>\n  <name>github-pr-media</name>\n  <description><cli-text id=\"builtin/github-pr-media/description\"/></description>\n  <location>builtin</location>\n</skill>\n<skill>\n  <name>pr-stack</name>\n  <description><cli-text id=\"builtin/pr-stack/description\"/></description>\n  <location>builtin</location>\n</skill>\n</available_skills>\n</skill>",
+ "section_digest": {
+  "sha256": "a9265c9429a7de2c37727c1a956a77ef7529fa6ac8ceb7ba7912b6b52c7793c4",
+  "utf16_len": 1338
+ },
+ "cli_text": {
+  "builtin/customize-cloud-agent/description": {
+   "sha256": "b96d547993e3bf5142f5c01773688c2cad8c12a4cfddd3ca54cddf43838b101f",
+   "utf16_len": 329
+  },
+  "builtin/github-pr-media/description": {
+   "sha256": "6911e8b48dad09cfe8ed00b26792dc96939bc2ec9ab7b523d1d41e1109d8c444",
+   "utf16_len": 211
+  },
+  "builtin/pr-stack/description": {
+   "sha256": "13d8211a1ba58bcc468dc604fcf86112a43ae3221b97ee759a72b846929359f0",
+   "utf16_len": 278
+  }
+ },
+ "skill_tool": {
+  "name": "skill",
+  "description": {
+   "sha256": "a24818d95bec4ca96e9cb00836a568f391a894a6d288320274a4c6711ec1ac97",
+   "utf16_len": 762
+  },
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "skill": {
+     "type": "string",
+     "description": {
+      "sha256": "c6d9b442ff5ddee9d13a74191ca60c6a3599f14880f5ca1779eccc98e6cd3158",
+      "utf16_len": 56
+     }
+    }
+   },
+   "required": [
+    "skill"
+   ]
+  }
+ },
+ "load_errors": [],
+ "load_warnings": []
+}

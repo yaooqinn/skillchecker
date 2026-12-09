@@ -30,7 +30,6 @@ into an empty directory, and compares that directory with tests/fixtures/copilot
 """
 import argparse
 import hashlib
-import itertools
 import json
 import os
 import re
@@ -38,104 +37,40 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections.abc import Iterator
+from contextlib import contextmanager
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from copilot_cases import (CASES, CLI_PACKAGE, CLI_SHA256, CLI_TEXT, CLI_VERSION,  # noqa: E402
                            Link)
+# The structure a text is taken by, the stand-in provider, the CLI's environment and the git
+# repository are the run-time capture's (skillchecker.llm.copilot_cli), so both run the CLI alike.
+from skillchecker.llm import copilot_cli  # noqa: E402
+from skillchecker.llm.copilot_cli import CopilotCliError, digest, placeholder  # noqa: E402,F401
 
 OUT = HERE / "fixtures" / "copilot-index"
 PORT = 18080
 # The settings a case may give the CLI (Case.env).
 CASE_SETTINGS = {"SKILL_CHAR_BUDGET"}
-SECTION = re.compile(r"<skill>\n<available_skills>.*?</available_skills>\n</skill>", re.S)
 LOAD_LOG = re.compile(r"\[rust:copilot_runtime::shared_api::skills\] "
                       r"(Skill load (?:error|warning)): (.*)$")
-# The parts of a section, by structure. Probe text is XML-escaped in it, so holds no '<'.
-HEAD, TAIL = "<skill>\n<available_skills>\n", "</available_skills>\n</skill>"
-ENTRY = re.compile(r"<skill>\n  <name>([^<\n]+)</name>\n  <description>([^<]*)</description>\n"
-                   r"  <location>(project|user|builtin)</location>\n</skill>\n")
-# The names on the names line: a listed name has no space (the CLI lists a name with a space
-# with a '-'), so a line of prose does not pass.
-NAMES = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*(?:, [A-Za-z0-9][A-Za-z0-9._:-]*)*\n")
 # The path a load message names: an error starts with it, a warning quotes it.
 LOAD_ERROR = re.compile(r"(?P<path>[^\n]+?/SKILL\.md): .+", re.S)
 LOAD_WARNING = re.compile(r".*?'(?P<path>[^'\n]+/SKILL\.md)'.*", re.S)
-# The `skill` tool with its two descriptions taken out: any other field, or any other value,
-# stops the capture, so no other text the CLI wrote is kept.
-TOOL_SHAPE = {"name": "skill", "description": None,
-              "parameters": {"type": "object", "properties": {"skill": {
-                  "type": "string", "description": None}}, "required": ["skill"]}}
 
 
-def digest(text: str) -> dict:
-    """What a fixture keeps of a text the CLI wrote: the SHA-256 of its UTF-8 bytes and its
-    length in UTF-16 code units (the unit of the CLI's limits)."""
-    return {"sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
-            "utf16_len": len(text.encode("utf-16-le")) // 2}
-
-
-def placeholder(cli_id: str) -> str:
-    return f'<cli-text id="{cli_id}"/>'
-
-
-def redact_section(name: str, section: str) -> tuple[str, dict]:
-    """The section with each span the CLI wrote replaced by a placeholder, and those spans by
-    id: a built-in entry's description and the names line's prefix. A section that is not the
-    wrapper, entries and at most one names line stops the capture, so no other CLI text is kept."""
-    if not (section.startswith(HEAD) and section.endswith(TAIL)):
-        sys.exit(f"{name}: the section does not have the expected wrapper")
-    body, pos, out, texts = section[len(HEAD):-len(TAIL)], 0, [HEAD], {}
-    while m := ENTRY.match(body, pos):
-        skill, description, location = m.groups()
-        if location == "builtin":
-            texts[f"builtin/{skill}/description"] = description
-            description = placeholder(f"builtin/{skill}/description")
-        out.append(f"<skill>\n  <name>{skill}</name>\n  <description>{description}</description>\n"
-                   f"  <location>{location}</location>\n</skill>\n")
-        pos = m.end()
-    rest = body[pos:]
-    if rest:
-        # The names line: the CLI's prefix, then the names joined by ", ". No listed name holds
-        # ": ", so the prefix ends at the first.
-        prefix, sep, names = rest.partition(": ")
-        if not sep or "<" in prefix or not NAMES.fullmatch(names):
-            sys.exit(f"{name}: unexpected text after the entries, at offset {len(HEAD) + pos}")
-        texts["names-line/prefix"] = prefix + sep
-        out.append(placeholder("names-line/prefix") + names)
-    out.append(TAIL)
-    return "".join(out), texts
-
-
-def redact_tool(name: str, tool: dict) -> tuple[dict, dict]:
-    """The `skill` tool with its two descriptions replaced by their digests, and those
-    descriptions by id. A tool of any other shape stops the capture."""
+@contextmanager
+def stopping(name: str) -> Iterator[None]:
+    """Stop the capture of case `name` on a request the run-time capture's checks refuse: a
+    section or a `skill` tool of another shape, or a text other than the one CLI_TEXT pins. The
+    message shows ids and digests only."""
     try:
-        texts = {"skill/description": tool["description"],
-                 "skill/parameters/properties/skill/description":
-                     tool["parameters"]["properties"]["skill"]["description"]}
-        shape = json.loads(json.dumps(tool))
-        shape["description"] = shape["parameters"]["properties"]["skill"]["description"] = None
-    except (KeyError, TypeError):
-        shape, texts = None, {}
-    if shape != TOOL_SHAPE or not all(isinstance(t, str) for t in texts.values()):
-        sys.exit(f"{name}: the skill tool does not have the expected shape")
-    redacted = json.loads(json.dumps(TOOL_SHAPE))
-    redacted["description"] = digest(texts["skill/description"])
-    redacted["parameters"]["properties"]["skill"]["description"] = digest(
-        texts["skill/parameters/properties/skill/description"])
-    return redacted, texts
-
-
-def check_pinned(name: str, texts: dict) -> None:
-    """Stop unless each text the CLI wrote is the pinned one (CLI_TEXT), so a fixture never
-    records a new text unnoticed; the message gives the digest, never the text."""
-    for cli_id, text in sorted(texts.items()):
-        if digest(text) != CLI_TEXT.get(cli_id):
-            sys.exit(f"{name}: {cli_id} is not the text CLI_TEXT pins: {digest(text)}")
+        yield
+    except CopilotCliError as exc:
+        sys.exit(f"{name}: {exc}")
 
 
 def skill_paths(case) -> set:
@@ -160,67 +95,13 @@ def load_messages(name: str, lines: list, pattern: re.Pattern, paths: set) -> li
 
 
 def serve(out: Path) -> None:
-    """The stand-in provider: OpenAI chat completions, streamed, one text answer. Every request,
-    whatever its method, is recorded under its own number before its body is read."""
+    """The stand-in provider (copilot_cli.provider), which writes each request it records to
+    `out` under its number."""
     out.mkdir(parents=True, exist_ok=True)
-    numbers = itertools.count(1)
-    lock = threading.Lock()
 
-    class Handler(BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
-
-        def log_message(self, format, *args):
-            pass
-
-        def record(self) -> bytes:
-            with lock:
-                number = next(numbers)
-            path = out / f"{number:03d}.json"
-            entry = {"method": self.command, "path": self.path, "body": None}
-            path.write_text(json.dumps(entry))  # before the body: a cut request stays visible
-            if "Transfer-Encoding" in self.headers:
-                return b""  # only Content-Length framing is read; the record keeps no body
-            length = int(self.headers.get("Content-Length") or 0)
-            raw = self.rfile.read(length)
-            if len(raw) == length:
-                path.write_text(json.dumps({**entry, "body": raw.decode("utf-8", "replace")}))
-            return raw
-
-        def refuse(self):
-            self.record()
-            self.answer_404()
-
-        def answer_404(self):
-            self.send_response(404)
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-
-        def __getattr__(self, name):
-            # http.server answers a method with no do_<METHOD> with 501 and calls nothing, so
-            # every other method is routed here and recorded.
-            if name.startswith("do_"):
-                return self.refuse
-            raise AttributeError(name)
-
-        def do_POST(self):
-            raw = self.record()
-            if not raw:
-                return self.answer_404()
-            body = json.loads(raw)
-            chunk = {"id": "c1", "object": "chat.completion.chunk", "created": 0,
-                     "model": body.get("model", "stub")}
-            events = [{**chunk, "choices": [{"index": 0, "finish_reason": None,
-                                             "delta": {"role": "assistant", "content": "ok"}}]},
-                      {**chunk, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-                       "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}]
-            data = ("".join(f"data: {json.dumps(e)}\n\n" for e in events) + "data: [DONE]\n\n")
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Content-Length", str(len(data.encode())))
-            self.end_headers()
-            self.wfile.write(data.encode())
-
-    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+    def record(number: int, entry: dict) -> None:
+        (out / f"{number:03d}.json").write_text(json.dumps(entry))
+    ThreadingHTTPServer(("127.0.0.1", PORT), copilot_cli.provider(record)).serve_forever()
 
 
 def write_tree(base: Path, files: dict) -> None:
@@ -239,14 +120,7 @@ def build(base: Path, files: dict) -> None:
     write_tree(base, files)
     (base / "home").mkdir(exist_ok=True)
     (base / "repo").mkdir(exist_ok=True)
-    # No user or system git configuration, hooks or signing: only the commit is wanted.
-    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(base / "home"),
-           "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-    git = ["git", "-c", "user.name=capture", "-c", "user.email=capture@example.com",
-           "-c", f"core.hooksPath={os.devnull}", "-c", "commit.gpgSign=false",
-           "-C", str(base / "repo")]
-    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "capture"]):
-        subprocess.run([*git, *args], env=env, check=True)
+    copilot_cli.init_repo(base / "repo", base / "home")
 
 
 INSIDE = """
@@ -272,15 +146,7 @@ def capture(name: str, case, copilot: Path, cache: Path) -> tuple[dict, dict]:
         logs, requests = Path(tmp) / "logs", Path(tmp) / "requests"
         logs.mkdir()
         (base / "tmp").mkdir()
-        isolation = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "TERM": "dumb",
-                     "HOME": str(base / "home"), "XDG_CACHE_HOME": str(cache),
-                     "XDG_CONFIG_HOME": str(base / "config"),
-                     "XDG_STATE_HOME": str(base / "state"), "TMPDIR": str(base / "tmp"),
-                     "COPILOT_OFFLINE": "true", "COPILOT_AUTO_UPDATE": "false",
-                     "COPILOT_PROVIDER_BASE_URL": f"http://127.0.0.1:{PORT}/v1",
-                     "COPILOT_MODEL": "capture-model",
-                     "COPILOT_PROVIDER_MAX_PROMPT_TOKENS": "200000",
-                     "COPILOT_PROVIDER_MAX_OUTPUT_TOKENS": "4096",
+        isolation = {**copilot_cli.cli_env(base, cache, f"http://127.0.0.1:{PORT}/v1"),
                      "PYTHON": sys.executable, "SCRIPT": str(Path(__file__).resolve()),
                      "REQUESTS": str(requests), "LOGS": str(logs),
                      "START": str(base / case.cwd), "COPILOT": str(copilot)}
@@ -307,35 +173,28 @@ def capture(name: str, case, copilot: Path, cache: Path) -> tuple[dict, dict]:
                      f"{len(recorded)} requests: "
                      f"{digest(json.dumps([(r['method'], r['path']) for r in recorded]))}")
         body = json.loads(recorded[0]["body"])
-        where = [(i, m["role"]) for i, m in enumerate(body["messages"])
-                 if isinstance(m["content"], str) and SECTION.search(m["content"])]
-        if len(where) > 1:
-            sys.exit(f"{name}: the skill section is in {len(where)} messages")
-        sections = [s for i, _ in where for s in SECTION.findall(body["messages"][i]["content"])]
-        if len(sections) > 1:
-            sys.exit(f"{name}: {len(sections)} skill sections in one message")
-        tools = [t["function"] for t in body.get("tools", [])]
-        skill_tools = [t for t in tools if t["name"] == "skill"]
+        with stopping(name):
+            where, section, tools, skill_tool = copilot_cli.skill_parts(body)
         expected = 1 if case.section else 0
-        if len(sections) != expected or len(skill_tools) != expected:
+        if (section is not None) != case.section or (skill_tool is not None) != case.section:
             sys.exit(f"{name}: expected {expected} skill section and skill tool, got "
-                     f"{len(sections)} and {len(skill_tools)}")
+                     f"{int(section is not None)} and {int(skill_tool is not None)}")
         log = {"Skill load error": [], "Skill load warning": []}
         for path in sorted((base / "home" / ".copilot" / "logs").glob("*.log")):
             for line in path.read_text(encoding="utf-8").splitlines():
                 m = LOAD_LOG.search(line)
                 if m:
                     log[m.group(1)].append(m.group(2).replace(str(base) + "/", ""))
-        section = sections[0] if sections else None
-        template, texts = redact_section(name, section) if section else (None, {})
-        tool, tool_texts = redact_tool(name, skill_tools[0]) if skill_tools else (None, {})
-        check_pinned(name, {**texts, **tool_texts})
+        with stopping(name):
+            template, texts = copilot_cli.redact_section(section) if section else (None, {})
+            tool, tool_texts = copilot_cli.redact_tool(skill_tool) if skill_tool else (None, {})
+            copilot_cli.check_pinned({**texts, **tool_texts})
         doc = {
             "cli": {"package": CLI_PACKAGE, "version": CLI_VERSION},
             "cwd": case.cwd, "env": case.env, "renderer": case.renderer,
             "refusals": case.refusals,
             "request": {"path": recorded[0]["path"], "fields": sorted(body),
-                        "section_in": ({"message": where[0][0], "role": where[0][1]}
+                        "section_in": ({"message": where[0], "role": where[1]}
                                        if where else None),
                         "tools": [t["name"] for t in tools]},
             "section": template,

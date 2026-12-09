@@ -1,5 +1,7 @@
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -49,3 +51,17 @@ def skill(name: str, *extra: str, body: str = "# Skill\n") -> str:
     """SKILL.md text with a name, a short description, `extra` frontmatter lines and `body`."""
     head = [f"name: {name}", "description: Use when testing. Short."] + list(extra)
     return "---\n" + "\n".join(head) + "\n---\n" + body
+
+
+def userns() -> bool:
+    """Whether a network namespace with only loopback can be made here (`unshare -rn`)."""
+    if not (sys.platform.startswith("linux") and shutil.which("unshare") and shutil.which("ip")):
+        return False
+    return subprocess.run(["unshare", "-rn", "true"], capture_output=True).returncode == 0
+
+
+# CI's copilot-capture job makes the namespace possible and tells the tests so: there a blocked
+# namespace fails them.
+REQUIRE_USERNS = "SKILLCHECKER_REQUIRE_USERNS"
+needs_userns = pytest.mark.skipif(not userns() and os.environ.get(REQUIRE_USERNS) != "1",
+                                  reason="needs `unshare -rn` and `ip` (Linux)")

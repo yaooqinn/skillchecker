@@ -4,7 +4,9 @@ Status: design (issue #119). The [renderer](#renderer), its golden test
 (`src/skillchecker/llm/copilot_index.py`, `tests/test_copilot_index.py`), the
 [per-pair confusion table](#report-the-per-pair-confusion-table) for the hermes host, and the
 `copilot-capture` CI job, which regenerates the captures and checks the `render` cases'
-`section_digest` with the real texts, are implemented; `--host copilot` is not implemented yet.
+`section_digest` with the real texts, and the [run-time capture of the CLI's
+texts](#cli-text-at-run-time) (`src/skillchecker/llm/copilot_cli.py`) are implemented;
+`--host copilot` is not implemented yet.
 It extends [llm-layer.md](llm-layer.md), which stays
 the contract for the call layer, the trust rules, the request file, the run directory and the
 gate. The captures below were recorded on 2026-12-09 with GitHub Copilot CLI 1.0.123. The CLI is
@@ -74,7 +76,7 @@ sign-in, and `COPILOT_OFFLINE` keeps it off the network except for that endpoint
   `cli_text`; in the `skill` tool, each description becomes its digest; a load message becomes the
   path it names and a digest (of the text after the path for an error, of the whole message for a
   warning). `section_digest` is the digest of the section as sent. `CLI_TEXT` in
-  `tests/copilot_cases.py` pins the digests of the six texts with ids (two in the tool, three
+  `skillchecker.llm.copilot_cli`, which `tests/copilot_cases.py` imports, pins the digests of the six texts with ids (two in the tool, three
   built-in descriptions, the prefix). The script stops when a captured text differs from its pin,
   when the section holds anything other than the wrapper, entries and one names line of names, when
   the tool has any other field or value, or when a load message names no `SKILL.md` of the case, so
@@ -368,13 +370,17 @@ instructions let the model name an unlisted skill the user asks for.
   `ubuntu-latest` runner blocks (image `ubuntu-26.04`, 2026-12-09: `write failed
   /proc/self/uid_map: Operation not permitted`) through the AppArmor setting
   `kernel.apparmor_restrict_unprivileged_userns`; the job sets it to `0` with `sudo` when
-  `unshare -rn true` fails, and the namespace then holds only `lo`. The job runs on pull
+  `unshare -rn true` fails, and the namespace then holds only `lo`. Before the regeneration, the
+  job runs `tests/test_copilot_cli.py` with the fetched CLI (`SKILLCHECKER_COPILOT`): it reads the
+  texts at run time, as `eval trigger` will, from the CLI and then from the cache, renders each
+  `render` case with them and checks its `section_digest`, and fails if its output, or any file
+  of the repository, holds a run of 32 characters of a text. The job runs on pull
   requests, on `main` and nightly, like the `hermes-scan` job that also fetches a pinned
   dependency.
 - **A new CLI version** is a pull request that changes the four pinned values and `CLI_TEXT` in
-  `tests/copilot_cases.py` (the script prints the new digest of each text that changed, never the
-  text), regenerates the captures and shows the diff. The renderer, the built-in names, the
-  runtime pins and the report's CLI version change with it.
+  `skillchecker.llm.copilot_cli` (the script prints the new digest of each text that changed,
+  never the text), regenerates the captures and shows the diff. The renderer, the built-in
+  names, the runtime pins and the report's CLI version change with it.
 - The manifest and the report name the CLI version the renderer follows.
 
 ## CLI text at run time
@@ -398,14 +404,17 @@ copy of the pinned CLI:
    temporary base directory, removed on exit, with an empty `HOME`, `--no-auto-update`,
    `COPILOT_OFFLINE=true`, a stand-in provider on `127.0.0.1` that hands the request back in
    memory, and a network namespace whose only interface is loopback (`unshare -rn`), so no
-   request can leave the machine. There is no capture without that namespace: when `unshare` or
-   `ip` is missing or user namespaces are blocked, the run exits `2`. The arms are never shown
-   to the CLI, and the CLI's output is not forwarded; a failed capture is reported by its stage
-   and exit status.
-3. **The check.** The texts are taken from each request by structure, as
-   `tests/copilot_golden.py` takes them. The run exits `2` when a run sends other than one whole
+   request can leave the machine. There is no capture without that namespace: when `unshare`,
+   `ip` or `git` is missing, or user namespaces are blocked, the run exits `2`; inside it, the
+   capture stops unless loopback is the only interface. The CLI's environment holds nothing of
+   the caller's but `PATH`. The arms are never shown to the CLI, and the CLI's output is not
+   read; a failed capture is reported by its probe, its stage and the CLI's exit status. The
+   probes are `one-skill` and `budget-over` in `skillchecker.llm.copilot_cli` (`PROBES`).
+3. **The check.** The texts are taken from each request by structure, by the code
+   `tests/copilot_golden.py` uses. The run exits `2` when a run sends other than one whole
    request, when any of the six pinned ids is not found in the two requests, when a text's
-   SHA-256 or length is not its pin, or when the tool's description does not hold exactly one
+   SHA-256 or length is not its pin, when the CLI wrote a text no pin names (such as another
+   built-in skill's description), or when the tool's description does not hold exactly one
    `<skills_instructions>` element; the message names the id and the digest found, never the
    text.
 4. **The cache.** The checked texts are written to
@@ -414,8 +423,8 @@ copy of the pinned CLI:
    `--out`, with no symbolic link on it, or the run exits `2`. The file is written to a
    temporary name with mode `0600` and renamed; a write failure exits `2`. A later run with the
    same executable reads it and checks each text against its pin again; a file that is missing,
-   unreadable, malformed or off its pins is captured anew. `--dry-run` captures but writes no
-   cache.
+   unreadable, malformed, not a regular file or off its pins is captured anew. `--dry-run` reads
+   the cache or captures, but writes no cache.
 5. **Outputs.** Besides the cache, only the requests sent to the routers hold the texts. Everything
    skillchecker writes or prints shows the placeholder `<cli-text id="..."/>` in place of a text:
    the run directory, the manifest, the report, the request bodies in `--log`, the prompt

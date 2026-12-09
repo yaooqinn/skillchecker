@@ -30,9 +30,9 @@ from pathlib import Path
 import yaml
 
 from ..frontmatter import _built_key, _load, _PyYAMLLoader
+from .copilot_cli import CLI_VERSION
 from .hermes_index import HermesIndexError, _check_flow_colons
 
-CLI_VERSION = "1.0.123"
 # The project roots, below the arm, in the order in which a name is taken.
 ROOTS = (".github/skills", ".agents/skills", ".claude/skills")
 # The built-in skills of CLI_VERSION, in the order the list shows them.

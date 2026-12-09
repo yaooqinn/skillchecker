@@ -24,17 +24,18 @@ import yaml
 import copilot_fetch
 import copilot_golden
 from copilot_cases import CLI_PACKAGE, CLI_TARBALL, CLI_VERSION, Case, skill
+from helpers import REQUIRE_USERNS, needs_userns
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
-REQUIRE_USERNS = "SKILLCHECKER_REQUIRE_USERNS"
 
 
 # --- The job ---
 
 def test_ci_regenerates_the_captures_with_the_fetched_cli_and_compares_them():
-    """The real CLI's texts stay in the runner's temporary directory and out of the log, and a
-    failure of any step fails the job, which runs before a pull request merges."""
+    """The real CLI's texts stay in the runner's temporary directory and out of the log, the
+    run-time capture runs with the real CLI, and a failure of any step fails the job, which runs
+    before a pull request merges."""
     workflow = yaml.safe_load(WORKFLOW.read_text("utf-8"))
     events = workflow[True]  # YAML 1.1 reads the key `on` as true
     assert "pull_request" in events and events["push"] == {"branches": ["main"]}
@@ -49,7 +50,8 @@ def test_ci_regenerates_the_captures_with_the_fetched_cli_and_compares_them():
     steps = [s for s in job["steps"] if "run" in s]
     runs = [shlex.split(s["run"]) for s in steps]
     fetch = ["python", "tests/copilot_fetch.py", "$RUNNER_TEMP/copilot"]
-    tests = ["python", "-m", "pytest", "-q", "-rs", "tests/test_copilot_capture.py"]
+    tests = ["python", "-m", "pytest", "-q", "-rs", "tests/test_copilot_capture.py",
+             "tests/test_copilot_cli.py"]
     golden = ["python", "tests/copilot_golden.py", "--copilot", "$RUNNER_TEMP/copilot",
               "--out", "$RUNNER_TEMP/captures", "--check-render"]  # every case: no --only
     compare = ["diff", "-qr", "tests/fixtures/copilot-index", "$RUNNER_TEMP/captures"]
@@ -58,7 +60,8 @@ def test_ci_regenerates_the_captures_with_the_fetched_cli_and_compares_them():
     assert fetch in runs and tests in runs and golden in runs and compare in runs
     assert runs.index(fetch) < userns < runs.index(tests) < runs.index(golden) \
         < runs.index(compare)
-    assert steps[runs.index(tests)]["env"] == {REQUIRE_USERNS: "1"}
+    assert steps[runs.index(tests)]["env"] == {REQUIRE_USERNS: "1",
+                                               "SKILLCHECKER_COPILOT": "${{ runner.temp }}/copilot"}
     assert steps[runs.index(golden)]["env"] == {"TMPDIR": "${{ runner.temp }}"}
 
 
@@ -278,18 +281,6 @@ def test_the_render_check_skips_cases_the_renderer_does_not_render():
 
 
 # --- A failed capture shows no CLI output ---
-
-def userns() -> bool:
-    if not (sys.platform.startswith("linux") and shutil.which("unshare") and shutil.which("ip")):
-        return False
-    return subprocess.run(["unshare", "-rn", "true"], capture_output=True).returncode == 0
-
-
-# CI's copilot-capture job makes the namespace possible and tells these tests so: there a
-# blocked namespace fails them.
-needs_userns = pytest.mark.skipif(not userns() and os.environ.get(REQUIRE_USERNS) != "1",
-                                  reason="needs `unshare -rn` and `ip` (Linux)")
-
 
 @pytest.mark.parametrize("setting", ["COPILOT", "COPILOT_OFFLINE", "LD_PRELOAD"])
 def test_a_case_sets_only_the_settings_it_may(tmp_path, setting):
