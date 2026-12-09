@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # macOS runs only here: nightly on main, or by hand (hosted macOS runners are scarce).
+  schedule:
+    - cron: "0 18 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,6 +22,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python-version: ["3.10", "3.13"]
+        # Hosted macOS runners are scarce: macOS runs only in the nightly and manual runs.
+        exclude: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '[]' || '[{"os":"macos-latest"}]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -175,6 +181,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        # macOS runs only in the nightly and manual runs (see the test job).
+        exclude: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '[]' || '[{"os":"macos-latest"}]') }}
     steps:
       - uses: actions/checkout@v7
 
@@ -220,6 +228,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        # macOS runs only in the nightly and manual runs (see the test job).
+        exclude: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '[]' || '[{"os":"macos-latest"}]') }}
     steps:
       - uses: actions/checkout@v7
 
