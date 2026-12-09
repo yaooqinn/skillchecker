@@ -90,6 +90,46 @@ jobs:
           SKILLCHECKER_HERMES_SRC: ${{ runner.temp }}/hermes-agent
           SKILLCHECKER_HERMES_PYTHON: ${{ runner.temp }}/hermes-python/bin/python
 
+  # The test job has no Copilot CLI, so it compares the renderer with the captures through
+  # stand-ins of the CLI's texts. This job fetches the pinned CLI by integrity and regenerates
+  # the captures with it (docs/eval-trigger-copilot.md, Fidelity). The CLI's texts stay in memory
+  # and the runner's temporary directory: the log shows digests and file names, and nothing is
+  # uploaded. It runs on pull requests too, like hermes-scan: the tarball is about 180 MB.
+  copilot-capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -e ".[test]"
+      - name: Fetch the pinned Copilot CLI by integrity
+        run: python tests/copilot_fetch.py "$RUNNER_TEMP/copilot"
+      # The capture needs an unprivileged user namespace (`unshare -rn`), which Ubuntu's AppArmor
+      # setting restricts on hosted runners (seen on the ubuntu-26.04 image): the step lifts the
+      # restriction with sudo when it is on.
+      - name: Allow an unprivileged network namespace
+        run: |
+          if ! unshare -rn true; then
+            echo "unprivileged user namespaces are restricted; lifting the restriction with sudo"
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          unshare -rn ip -brief link show
+      # The capture's tests that need the namespace skip where it is blocked; here none may.
+      - run: python -m pytest -q -rs tests/test_copilot_capture.py
+        env:
+          SKILLCHECKER_REQUIRE_USERNS: "1"
+      - name: Regenerate the captures and check the rendered sections
+        run: python tests/copilot_golden.py --copilot "$RUNNER_TEMP/copilot" --out "$RUNNER_TEMP/captures" --check-render
+        env:
+          TMPDIR: ${{ runner.temp }}
+      # Names only: a content diff would print whatever a changed capture holds.
+      - name: Compare with the committed captures
+        run: diff -qr tests/fixtures/copilot-index "$RUNNER_TEMP/captures"
+
   # Runs every command of docs/examples/eval-trigger.yml as written (tests/test_ci_recipe.py
   # checks that they match) against the stand-in router on 127.0.0.1 and with a dummy key. Its
   # other steps stand in for the two checkouts, the hash-pinned release and the provider. Every
