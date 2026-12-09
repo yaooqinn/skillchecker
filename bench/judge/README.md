@@ -10,6 +10,10 @@ python -m venv .venv
 .venv/bin/pip install -e . pyarrow
 ```
 
+Their tests, `tests/test_bench_judge.py`, skip those that read Parquet where `pyarrow` is not
+installed. CI's `bench-judge` job installs the version `tests/bench-requirements.txt` pins by
+hash and runs them all.
+
 Every path is an argument. Keep the data, the written splits (`$TMP`) and the run directories
 (`$RUNS`) outside this repository: the skill texts keep their upstream terms. The scripts
 refuse a `DATA`, `--tmp` or `--out` inside the checkout, and write no file through a link.

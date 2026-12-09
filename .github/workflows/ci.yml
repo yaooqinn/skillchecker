@@ -26,6 +26,22 @@ jobs:
       - run: python -m pip install -e ".[test]"
       - run: python -m pytest -q -rs
 
+  # The test job has no pyarrow, so the judge measurement tests that read Parquet skip there.
+  # This job installs it, pinned by hash, and tells those tests so: a missing pyarrow fails them.
+  bench-judge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -e ".[test]"
+      - run: |
+          python -m pip install --require-hashes --only-binary=:all: --no-deps -r tests/bench-requirements.txt
+      - run: python -m pytest -q -rs tests/test_bench_judge.py
+        env:
+          SKILLCHECKER_REQUIRE_PYARROW: "1"
+
   # The test job has no Hermes repository, so it compares the index with the golden files only.
   # This job also runs Hermes's own scanner from the pinned commit, under Hermes's interpreter
   # with the dependencies the commit locks, as the CI recipe installs them, renders from its

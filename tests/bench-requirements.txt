@@ -1,0 +1,7 @@
+# pyarrow for the bench-judge job in ci.yml, which runs the judge measurement tests that read
+# Parquet. One wheel for CPython 3.13 on Linux x86_64, pinned by its hash; it has no
+# dependencies. Made with `pip download --no-deps --only-binary=:all: --python-version 3.13
+# --implementation cp --abi cp313 --platform manylinux_2_28_x86_64 pyarrow`, then the sha256 of
+# the wheel, which PyPI lists for it too.
+pyarrow==26.0.1 \
+    --hash=sha256:f71221bbc7707e3fad920d0478db9350791d4714ec445299ee0d56559fbc156c

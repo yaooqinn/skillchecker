@@ -3,8 +3,10 @@ writing a split with its manifest, the freeze, the template transform, the llama
 launcher and its identity checks (against tests/llama_stub.py), a run, and the scorer.
 
 No text from the benchmark is used. Tests that read or write Parquet need pyarrow, and the
-launcher's need Linux (/proc and a script run as llama-server); each is skipped otherwise. The
-scorer's own tests read a stand-in for the Parquet file, so they run without pyarrow.
+launcher's need Linux (/proc and a script run as llama-server); each is skipped otherwise,
+except that CI's bench-judge job, which installs pyarrow, fails a test that would skip for
+want of it. The scorer's own tests read a stand-in for the Parquet file, so they run without
+pyarrow.
 """
 import csv
 import hashlib
@@ -20,6 +22,7 @@ import threading
 from pathlib import Path
 
 import pytest
+import yaml
 
 BENCH = Path(__file__).resolve().parents[1] / "bench" / "judge"
 sys.path.insert(0, str(BENCH))
@@ -34,7 +37,12 @@ from helpers import needs_symlinks  # noqa: E402
 
 STUB = Path(__file__).resolve().parent / "llama_stub.py"
 HAS_PYARROW = importlib.util.find_spec("pyarrow") is not None
-needs_pyarrow = pytest.mark.skipif(not HAS_PYARROW,
+# Set in CI's bench-judge job, which installs pyarrow: there a test that needs it runs, and
+# fails without it, so each runs in CI at least once.
+REQUIRE_PYARROW = "SKILLCHECKER_REQUIRE_PYARROW"
+PYARROW_INSTALL = ["python", "-m", "pip", "install", "--require-hashes", "--only-binary=:all:",
+                   "--no-deps"]
+needs_pyarrow = pytest.mark.skipif(not HAS_PYARROW and os.environ.get(REQUIRE_PYARROW) != "1",
                                    reason="writing a split reads Parquet, which needs pyarrow")
 needs_linux = pytest.mark.skipif(not sys.platform.startswith("linux"),
                                  reason="the launcher reads /proc and runs a script as the server")
@@ -42,6 +50,21 @@ needs_linux = pytest.mark.skipif(not sys.platform.startswith("linux"),
 
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def test_ci_runs_the_tests_that_need_pyarrow_in_one_job():
+    """The bench-judge job installs pyarrow pinned by hash and tells these tests it did, so
+    none of them is skipped there for want of it."""
+    root = BENCH.parents[1]
+    job = yaml.safe_load((root / ".github" / "workflows" / "ci.yml").read_text("utf-8"))[
+        "jobs"]["bench-judge"]
+    runs = [step["run"].split() for step in job["steps"] if "run" in step]
+    assert [*PYARROW_INSTALL, "-r", "tests/bench-requirements.txt"] in runs
+    [tests] = [step for step in job["steps"] if "pytest" in step.get("run", "")]
+    assert "tests/test_bench_judge.py" in tests["run"].split()
+    assert tests["env"] == {REQUIRE_PYARROW: "1"}
+    pins = (root / "tests" / "bench-requirements.txt").read_text("utf-8")
+    assert re.search(r"^pyarrow==\S+ \\\n +--hash=sha256:[0-9a-f]{64}$", pins, re.M)
 
 
 # -- a synthetic labelled set ----------------------------------------------------------------

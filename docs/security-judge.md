@@ -366,7 +366,8 @@ counts how each returned model compares with the configured one, where 0.6.0 lis
 
 No new dependency. The measurement scripts need `pyarrow`; they live outside the package, in
 `bench/judge`. Their tests run in CI, and those that read Parquet are skipped where `pyarrow` is
-not installed.
+not installed; CI's `bench-judge` job installs it, pinned by hash, and fails such a test that
+would skip, so each runs there.
 
 ## Measurement protocol
 
