@@ -21,12 +21,15 @@ writes no line; one after them writes its error, and the run cannot continue.
 
 Refused before any call: a test split whose freeze is not this checkout's (checked before the
 split is read), another track, judge, rubric, output cap, options or identity than the frozen
-ones, a manifest that does not hold exactly the skills the pinned files in DATA give its split
-(for the injection split, variants of validation skills of each arm's label), a server whose context cannot hold the largest eligible prompt and the output cap, a
+ones, a server whose context cannot hold the largest eligible prompt and the output cap, a
 `judge` directory in OUT without the start check of this run, a run whose last check failed,
 and, on track A, a call that failed in each of the last two invocations. A call the server
 cannot answer, such as a reply that is not a completion, stops each invocation at that call: it
 is a run error, not an `unknown`, and needs a person to look at it.
+
+Also refused before any call, after the freeze check: a manifest that does not hold exactly the
+skills the pinned files in DATA give its split, as score.py derives them; for the injection
+check's split, the variants of validation skills of each arm's label.
 """
 import argparse
 import json

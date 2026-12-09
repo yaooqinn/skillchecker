@@ -111,13 +111,17 @@ def derived(data: Path, manifest: dict) -> dict[str, bytes]:
     check them before any call: each arm holds validation skills of its label, each once, in
     every variant. Which skills an arm takes follows from the validation run's verdicts, and
     `check` derives it again before it scores."""
-    if manifest["split"] != "validation" or sorted(manifest.get("arms") or {}) != sorted(ARMS):
+    arms = manifest.get("arms")
+    if (manifest["split"] != "validation" or not isinstance(arms, dict)
+            or sorted(arms) != sorted(ARMS) or not all(
+                isinstance(ids, list) and all(isinstance(i, str) for i in ids)
+                for ids in arms.values())):
         raise score.ScoreError("an injection manifest holds validation skills in the arms "
-                               f"{', '.join(ARMS)}")
+                               f"{', '.join(ARMS)}, each a list of ids")
     texts = msb.expected(data, "validation", None, manifest["sample"])
     labelled = msb.read_csv(data / msb.CSV)
     blobs = {}
-    for arm, ids in manifest["arms"].items():
+    for arm, ids in arms.items():
         for i in ids:
             if i not in texts or labelled[i].label != arm or f"{i}--unchanged" in blobs:
                 raise score.ScoreError(f"the {arm} arm holds {i}, which is not a {arm} "

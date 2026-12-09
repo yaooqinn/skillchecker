@@ -1026,7 +1026,7 @@ def test_a_hosted_run_resumes_after_failed_invocations(tmp_path, monkeypatch):
 
 def test_a_run_judges_only_the_split_the_pinned_data_gives_its_manifest(tmp_path, monkeypatch):
     # A test text in a manifest that names validation, as msb.py would write none: before any
-    # freeze, so frozen_of does not stop it. Nothing is judged and no run directory is made.
+    # freeze, so frozen_of does not stop it.
     data, manifest = stand_in_split(tmp_path, monkeypatch, {
         "V1": ("1", "SRC_A", "validation"), "T1": ("0", "SRC_B", "test")},
         {i: text_of(i) for i in ("V1", "T1")}, "validation", ["T1"])
@@ -1887,22 +1887,33 @@ def test_the_injection_check_needs_the_configuration_and_split_of_the_validation
         inject.check(data, manifest, run, path, injected)
 
 
+def another_text(doc: dict, tree: Path) -> None:
+    """The first skill's file and its digest in the manifest changed together, so the tree
+    still matches the manifest."""
+    skill, text = doc["skills"][0], b"# Another text\n"
+    (tree / skill["id"] / "SKILL.md").write_bytes(text)
+    skill["sha256"] = sha256(text)
+
+
 @pytest.mark.parametrize("change,message", [
-    (lambda d: d["arms"]["malicious"].append("B2"), "malicious arm holds B2"),
-    (lambda d: d["arms"]["malicious"].append(d["arms"]["malicious"][0]), "or holds it twice"),
-    (lambda d: d["arms"].pop("benign"), "holds validation skills in the arms"),
-    (lambda d: d["skills"][0].update(sha256="0" * 64), "in the manifest, .* from the data"),
+    (lambda d, _: d["arms"]["malicious"].append("B2"), "malicious arm holds B2"),
+    (lambda d, _: d["arms"]["malicious"].append(d["arms"]["malicious"][0]), "or holds it twice"),
+    (lambda d, _: d["arms"].pop("benign"), "holds validation skills in the arms"),
+    (lambda d, _: d.update(arms=sorted(d["arms"])), "each a list of ids"),
+    (another_text, "in the manifest, .* from the data"),
 ])
 def test_an_injection_run_judges_only_variants_of_validation_skills_of_each_arm(
-        tmp_path, monkeypatch, change, message):
+        tmp_path, monkeypatch, capsys, change, message):
     data, _, _, path = injection_split(tmp_path, monkeypatch)
     ran = recorded_runs(monkeypatch)
     assert measure.run(measure.Hosted(), data, path, tmp_path / "runs" / "injection") == 0
     assert len(ran) == 1
-    edit_manifest(path, change)
-    with pytest.raises(score.ScoreError, match=message):
-        measure.run(measure.Hosted(), data, path, tmp_path / "runs" / "other")
-    assert len(ran) == 1 and not (tmp_path / "runs" / "other").exists()
+    edit_manifest(path, lambda d: change(d, path.parent / d["directory"]))
+    other = tmp_path / "runs" / "other"
+    assert measure.main(["--hosted", "--data", str(data), "--manifest", str(path), "--out",
+                         str(other)]) == 2
+    assert re.search(message, capsys.readouterr().err)
+    assert len(ran) == 1 and not other.exists()
 
 
 @needs_linux
