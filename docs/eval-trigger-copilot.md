@@ -40,10 +40,9 @@ golden output of the real host.
 
 ### How it was captured
 
-Copilot CLI takes a custom model provider from the environment. Per `copilot help environment`,
-with `COPILOT_PROVIDER_BASE_URL` set the CLI sends its model requests to that provider and needs
-no GitHub sign-in, and `COPILOT_OFFLINE` turns off every other network access (sign-in,
-telemetry, web tools, the GitHub MCP server, auto-update) and needs a local provider.
+Copilot CLI takes a custom model provider from the environment (`copilot help environment`):
+`COPILOT_PROVIDER_BASE_URL` points its model requests at another endpoint, with no GitHub
+sign-in, and `COPILOT_OFFLINE` keeps it off the network except for that endpoint.
 
 [`tests/copilot_golden.py`](../tests/copilot_golden.py) runs each tree of
 [`tests/copilot_cases.py`](../tests/copilot_cases.py) as follows:
@@ -61,18 +60,20 @@ telemetry, web tools, the GitHub MCP server, auto-update) and needs a local prov
   a model provider or GitHub. Each run sent exactly one request, a whole `POST` to
   `/v1/chat/completions`; the script fails on any other request, of any method, and checks that
   the section and the `skill` tool are present or absent as the case expects.
-- The script keeps only the skill-related parts of the request: the `<skill>` section of the
-  system prompt, the `skill` tool, the names of the other tools, where the section sits, and the
-  skill load errors and warnings the CLI logged. Of these it keeps the text the probe trees
-  wrote and the structure around it. Each text the CLI wrote is replaced by its digest, the
-  SHA-256 of its UTF-8 bytes and its length in UTF-16 code units: in the section, each built-in
-  entry's description and the names line's prefix become a `<cli-text id="..."/>` placeholder,
-  with the digest in `cli_text`; in the `skill` tool, each description becomes its digest; a load
-  message becomes the path it names and the digest of the rest. `section_digest` is the digest
-  of the section as sent. `CLI_TEXT` in `tests/copilot_cases.py` pins the digests of the six
-  texts with ids (two in the tool, three built-in descriptions, the prefix). The script stops
-  when a captured text differs from its pin, or when the section holds anything other than the
-  wrapper, entries and one names line, so no other CLI text can reach a fixture.
+- The script keeps only the skill-related parts of the request: the `<skill>` section of the system
+  prompt, the `skill` tool, the names of the other tools, where the section sits, and the skill load
+  errors and warnings the CLI logged. Of these it keeps the text the probe trees wrote and the
+  structure around it. Each text the CLI wrote is replaced by its digest, the SHA-256 of its UTF-8
+  bytes and its length in UTF-16 code units: in the section, each built-in entry's description and
+  the names line's prefix become a `<cli-text id="..."/>` placeholder, with the digest in
+  `cli_text`; in the `skill` tool, each description becomes its digest; a load message becomes the
+  path it names and a digest (of the text after the path for an error, of the whole message for a
+  warning). `section_digest` is the digest of the section as sent. `CLI_TEXT` in
+  `tests/copilot_cases.py` pins the digests of the six texts with ids (two in the tool, three
+  built-in descriptions, the prefix). The script stops when a captured text differs from its pin,
+  when the section holds anything other than the wrapper, entries and one names line of names, when
+  the tool has any other field or value, or when a load message names no `SKILL.md` of the case, so
+  no other CLI text can reach a fixture.
 
 Two more runs of all cases, each into an empty directory, gave the same files (`diff -r` against
 `tests/fixtures/copilot-index/`, no output). One probe tree outside the cases (skills
@@ -173,20 +174,16 @@ what a session does:
 
 - The budget: a warning that the skill list went over its budget and that `SKILL_CHAR_BUDGET`
   sets it, and the names line's prefix.
-- A second presentation: a different `skill` tool text that sends the model to a `<skills>`
-  state note for the current `<available_skills>` catalog, and the start of such a note, which
-  replaces every earlier one.
+- A second presentation: another `skill` tool text that points the model to a separate
+  `<skills>` message holding the list, and the header of such a message.
 - Embeddings retrieval, behind a flag (`DYNAMIC_INSTRUCTIONS_RETRIEVAL`) and a credential:
   messages for skipping it when either is missing.
 
 ### What the docs say
 
-`copilot help skills` (1.0.123) gives the project roots as `.github/skills/`, `.agents/skills/`
-and `.claude/skills/`, read from the current folder up to the repository root, and the personal
-roots as `~/.copilot/skills/` (or `$COPILOT_HOME/skills`) and `~/.agents/skills/` (not read when
-`COPILOT_HOME` points elsewhere). Of two skills with one name it keeps the first found: in the
-project, every `.github/skills/` folder comes before every `.agents/skills/` folder, and those
-before `.claude/skills/`; a nearer folder wins only over folders of its own kind.
+`copilot help skills` (1.0.123) documents the same three project roots, searched up to the
+repository root, the two personal roots, and a precedence by kind of root first and nearness to
+the start folder second.
 
 The captures agree with these statements for the project roots, the personal roots under
 `HOME` and the order; no capture set `COPILOT_HOME`. The help does not mention the budget, the
@@ -275,7 +272,8 @@ own text ([CLI text at run time](#cli-text-at-run-time)). The steps:
 6. **Order.** Project skills by name, in code point order; then the built-ins in the captured
    order.
 7. **Entries.** Each is `<skill>\n  <name>N</name>\n  <description>D</description>\n  <location>L</location>\n</skill>\n`,
-   with `&`, `<` and `>` in `D` escaped.
+   with `&`, `<` and `>` in a project skill's `D` escaped (a built-in's `D` is inserted as
+   captured).
 8. **Budget.** Entries are kept while their running total, in UTF-16 code units, is at most
    15,000. From the first that does not fit, the names go on one line: the names line's prefix,
    read at run time, then the names joined by `, `, then `\n`.
@@ -286,8 +284,8 @@ own text ([CLI text at run time](#cli-text-at-run-time)). The steps:
 
 ### Skills across the arms
 
-Pairing is by *name*, the name the list shows. In each arm, a name is *shown* when its winning
-copy (step 4) is listed, in an entry or on the names line, *hidden* when that copy is hidden,
+Pairing is by *name*, the name the list shows. In each arm, a name is *shown* when its winning copy
+(renderer step 4) is listed, in an entry or on the names line, *hidden* when that copy is hidden,
 and *absent* otherwise; built-in names count as names. Folders are not paired: a copy that is
 shadowed, added or removed, and the folder a name comes from, are reported, not compared.
 
@@ -299,7 +297,7 @@ The run decides in this order, and stops at the first that applies:
 
 1. **CLI text.** The run reads the CLI's texts ([CLI text at run time](#cli-text-at-run-time)):
    exit `2` on any failure, before either arm is read.
-2. **Refusals.** Either arm holds input step 3 refuses: exit `2`.
+2. **Refusals.** Either arm holds input that renderer step 3 refuses: exit `2`.
 3. **Names that come or go.** A name shown in one arm and absent in the other is allowed only
    when the arm where it is absent holds, in the folder that the other arm's winning copy came
    from, a skill that fails to load; any other such name exits `2`, as the arms do not hold the
@@ -339,13 +337,14 @@ instructions let the model name an unlisted skill the user asks for.
   alone, with the case's files that are not refused, and the renderer exits `2` naming that path
   and its reason; `.` is the arm as a whole. `outside` cases (a session in a subfolder, personal
   skills, a budget setting) are only regenerated. The decisions that need two arms (the order
-  above) are tested with the command, in delivery step 5.
+  above) are tested with the command, in delivery step 6.
 - **CI job `copilot-capture`.** It downloads the pinned tarball, checks its `sha512` integrity,
-  extracts `package/copilot`, runs `tests/copilot_golden.py --out` into an empty directory and fails
-  unless that directory and `tests/fixtures/copilot-index/` hold the same files, names included.
-  Once the renderer exists, it also renders each `render` case with the texts the job captured and
-  checks the result against the case's `section_digest`. The script needs `unshare -rn`; whether a
-  hosted Ubuntu runner allows it as is, or only after a `sudo` setting change, is not checked yet.
+  extracts `package/copilot`, runs `tests/copilot_golden.py --copilot PATH --out DIR` into an
+  empty directory and fails unless that directory and `tests/fixtures/copilot-index/` hold the
+  same files, names included. Once the renderer exists, the job also renders each `render` case
+  with the texts it captured, in memory, and checks the result against the case's
+  `section_digest`; it uploads no capture. The script needs `unshare -rn`; whether a hosted
+  Ubuntu runner allows it as is, or only after a `sudo` setting change, is not checked yet.
 - **A new CLI version** is a pull request that changes the four pinned values and `CLI_TEXT` in
   `tests/copilot_cases.py` (the script prints the new digest of each text that changed, never the
   text), regenerates the captures and shows the diff. The renderer, the built-in names, the
@@ -363,27 +362,41 @@ in UTF-16 code units), and each `eval trigger --host copilot` run reads them fro
 copy of the pinned CLI:
 
 1. **The executable.** `--copilot PATH` names it; there is no default and no search of `PATH`.
-   The run exits `2` unless the file's SHA-256 is `CLI_SHA256`, the `package/copilot` executable
-   of `@github/copilot-linux-x64@1.0.123`; the message names that package and version, so the
-   user can fetch it from npm, and the SHA-256 found.
+   The run exits `2` when the file is missing or its SHA-256 is not `CLI_SHA256`, the
+   `package/copilot` executable of `@github/copilot-linux-x64@1.0.123`; the message names that
+   package and version, so the user can fetch it from npm, and the SHA-256 found.
 2. **The capture.** Two probe trees of skillchecker's own text, shipped in the package and kept
    as capture cases so the CI job regenerates them, run as in [How it was
    captured](#how-it-was-captured): one skill, so the list holds the three built-in entries, and
-   the `budget-over` tree, so it holds the names line. Each runs once, in a fresh temporary base
-   directory with an empty `HOME`, `--no-auto-update`, `COPILOT_OFFLINE=true`, a stand-in
-   provider on `127.0.0.1` and a network namespace whose only interface is loopback
-   (`unshare -rn`), so no request can leave the machine. The arms are never shown to the CLI.
+   the `budget-over` tree, so it holds the names line. Each runs once, in a fresh private
+   temporary base directory, removed on exit, with an empty `HOME`, `--no-auto-update`,
+   `COPILOT_OFFLINE=true`, a stand-in provider on `127.0.0.1` that hands the request back in
+   memory, and a network namespace whose only interface is loopback (`unshare -rn`), so no
+   request can leave the machine. There is no capture without that namespace: when `unshare` or
+   `ip` is missing or user namespaces are blocked, the run exits `2`. The arms are never shown
+   to the CLI, and the CLI's output is not forwarded; a failed capture is reported by its stage
+   and exit status.
 3. **The check.** The texts are taken from each request by structure, as
-   `tests/copilot_golden.py` takes them. The run exits `2` when a capture fails, when a run sends
-   other than one whole request, when a text is missing, or when a text's SHA-256 or length is
-   not its pin; the message names the id and the digest found, never the text.
-4. **The cache.** The checked texts are written, with mode `0600`, to
-   `$XDG_CACHE_HOME/skillchecker/copilot/<CLI_SHA256>.json` (`~/.cache` when the variable is
-   unset). A later run with the same executable reads that file, checks each text against its
-   pin again and captures anew when one fails. The cache is the only file that holds the texts:
-   they are not written to the arms, the run directory, the manifest, the report or the log, and
-   reach only the routers, in the system text of each call. The manifest records the CLI version,
-   the executable's SHA-256 and the pins, so a resume with another CLI exits `2`.
+   `tests/copilot_golden.py` takes them. The run exits `2` when a run sends other than one whole
+   request, when any of the six pinned ids is not found in the two requests, when a text's
+   SHA-256 or length is not its pin, or when the tool's description does not hold exactly one
+   `<skills_instructions>` element; the message names the id and the digest found, never the
+   text.
+4. **The cache.** The checked texts are written to
+   `$XDG_CACHE_HOME/skillchecker/copilot/<CLI_SHA256>.json`, or below `~/.cache` when
+   `XDG_CACHE_HOME` is unset or not absolute. The path must resolve outside the trusted root and
+   `--out`, with no symbolic link on it, or the run exits `2`. The file is written to a
+   temporary name with mode `0600` and renamed; a write failure exits `2`. A later run with the
+   same executable reads it and checks each text against its pin again; a file that is missing,
+   unreadable, malformed or off its pins is captured anew. `--dry-run` captures but writes no
+   cache.
+5. **Outputs.** Besides the cache, only the requests sent to the routers hold the texts. Everything
+   skillchecker writes or prints shows the placeholder `<cli-text id="..."/>` in place of a text:
+   the run directory, the manifest, the report, the request bodies in `--log`, the prompt
+   `--dry-run` prints, and error messages; a built-in skill's row in the manifest and the report
+   holds its id and digest. The manifest also records the CLI version and the executable's SHA-256,
+   so a resume with another CLI exits `2`. A router's reply is stored as received, as for every
+   host.
 
 ## Routing call
 
@@ -465,7 +478,8 @@ The table is a report, not a gate: the verdict and the exit code do not change.
   subfolders, exit `2` or are out of scope.
 - VS Code is not covered: it is a different host, and needs its own capture.
 - A run needs the pinned CLI's Linux x64 executable on the machine and an unprivileged network
-  namespace (`unshare -rn`). Any other build, platform or version exits `2`.
+  namespace (`unshare -rn`). Any other build, platform or version, or a machine where the
+  namespace cannot be made, exits `2`.
 
 ## Delivery
 
