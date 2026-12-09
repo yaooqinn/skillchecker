@@ -65,10 +65,11 @@ COPILOT_TOKEN=... python bench/judge/measure.py --hosted \
 	--manifest "$TMP/validation.manifest.json" --out "$RUNS/validation"
 ```
 
-Its identity checks hold the endpoint the track is configured with, and `score.py` requires
-the report's endpoint to be that one and each stored reply to name the configured model, except
-a refusal by HTTP status and a reply stored without its text because it held a key. A run whose
-replies name another model is invalid.
+Its identity checks hold the endpoint the track is configured with, and `score.py` requires the
+report's endpoint to be that one and each stored reply to name the configured model, except a
+refusal by HTTP status (stored with `"by": "status"`; in a run of report format 1, any refusal)
+and a reply stored without its text because it held a key. A run whose replies name another
+model is invalid.
 
 ## The controls
 

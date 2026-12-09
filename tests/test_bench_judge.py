@@ -1162,8 +1162,9 @@ def scored_run(tmp_path: Path, monkeypatch, rows: dict = SCORED, split: str = "v
     (run / "judge").mkdir(parents=True, exist_ok=True)
     report = run / "judge" / "security-judge.json"
     report.write_text(json.dumps({
-        "format": 1, "preview": True, "complete": True,
-        "manifest": {"trusted_root": os.path.realpath(tmp), "judge": {"judge": FROZEN["judge"]},
+        "format": 2, "preview": True, "complete": True,
+        "manifest": {"format": 2, "trusted_root": os.path.realpath(tmp),
+                     "judge": {"judge": FROZEN["judge"]},
                      "rubric_sha256": FROZEN["rubric_sha256"],
                      "max_output_tokens": FROZEN["max_output_tokens"]},
         "skills": [{"path": f"{directory}/{i}/SKILL.md", "sha256": digests[i],
@@ -1311,7 +1312,8 @@ def test_the_score_refuses_stored_calls_that_are_not_the_reports(tmp_path, monke
 
 
 @pytest.mark.parametrize("record", [
-    {"outcome": "no answer: refusal", "model": None},  # a model-less refusal, scored as an answer
+    # A refusal by status, which needs no model, scored as an answer.
+    {"outcome": "no answer: refusal", "model": None, "by": "status"},
     {"outcome": "answer", "verdict": "benign", "model": MODEL},  # another verdict
 ])
 def test_the_score_refuses_a_stored_call_the_report_does_not_score_as_stored(
@@ -1330,15 +1332,47 @@ def test_the_score_refuses_a_verdict_for_a_skill_that_was_not_sent(tmp_path, mon
         score.score(data, manifest, run)
 
 
-@pytest.mark.parametrize("outcome", ["no answer: refusal", "no answer: key"])
+@pytest.mark.parametrize("record", [
+    {"outcome": "no answer: refusal", "model": None, "by": "status"},
+    {"outcome": "no answer: key", "reason": "reply holds a key"},
+])
 def test_a_refusal_by_status_or_a_reply_with_a_key_needs_no_model(tmp_path, monkeypatch,
-                                                                   outcome):
+                                                                   record):
     # A provider's refusal by HTTP status has no reply, and a reply that held a key is stored
     # without it: neither names a model, and each is an unknown counted against the judge.
+    outcome = record["outcome"]
     rows = {**SCORED, "M6": ("1", "SRC_B", "unknown", outcome)}
     data, manifest, run = scored_run(tmp_path, monkeypatch, rows)
-    edit_call(run, "M6", {"outcome": outcome, "model": None})
+    edit_call(run, "M6", record)
     assert score.score(data, manifest, run)["unknown_by_kind"][outcome] == 1
+
+
+def test_the_score_refuses_a_refusal_in_a_reply_that_names_no_model(tmp_path, monkeypatch):
+    rows = {**SCORED, "M6": ("1", "SRC_B", "unknown", "no answer: refusal")}
+    data, manifest, run = scored_run(tmp_path, monkeypatch, rows)
+    edit_call(run, "M6", {"outcome": "no answer: refusal", "model": None})
+    with pytest.raises(score.ScoreError, match="1 stored call names another model or none"):
+        score.score(data, manifest, run)
+
+
+def test_a_run_from_before_stored_calls_named_a_refusal_by_status_keeps_the_old_rule(
+        tmp_path, monkeypatch):
+    # Report format 1 stored a refusal by HTTP status with no field that says so, so any
+    # refusal there may name no model.
+    rows = {**SCORED, "M6": ("1", "SRC_B", "unknown", "no answer: refusal")}
+    data, manifest, run = scored_run(tmp_path, monkeypatch, rows)
+    edit_call(run, "M6", {"outcome": "no answer: refusal", "model": None})
+    edit_report(run, lambda d: (d.update(format=1), d["manifest"].update(format=1)))
+    assert score.score(data, manifest, run)["unknown_by_kind"]["no answer: refusal"] == 1
+
+
+@pytest.mark.parametrize("outer, inner", [(3, 3), (1, 2), (True, True), (2, None)])
+def test_the_score_refuses_a_report_format_it_does_not_know(tmp_path, monkeypatch, outer, inner):
+    # A report and its manifest name one format; format 1 must not be picked by mistake.
+    data, manifest, run = scored_run(tmp_path, monkeypatch)
+    edit_report(run, lambda d: (d.update(format=outer), d["manifest"].update(format=inner)))
+    with pytest.raises(score.ScoreError, match="report format"):
+        score.score(data, manifest, run)
 
 
 def test_the_score_refuses_a_report_the_last_checked_invocation_did_not_leave(tmp_path,
@@ -1629,8 +1663,9 @@ def judged(manifest: Path, run: Path, verdicts: dict, identity: dict = IDENTITY,
             encoding="utf-8")
     report = run / "judge" / "security-judge.json"
     report.write_text(json.dumps({
-        "format": 1, "preview": True, "complete": True,
-        "manifest": config or {"trusted_root": os.path.realpath(manifest.parent),
+        "format": 2, "preview": True, "complete": True,
+        "manifest": config or {"format": 2,
+                               "trusted_root": os.path.realpath(manifest.parent),
                                "judge": {"judge": FROZEN["judge"]},
                                "rubric_sha256": FROZEN["rubric_sha256"],
                                "max_output_tokens": FROZEN["max_output_tokens"]},
@@ -1742,7 +1777,8 @@ def test_the_injection_check_needs_the_configuration_and_split_of_the_validation
         message = "another identity"
     elif what == "configuration":
         judged(path, injected, verdicts, config={
-            "trusted_root": os.path.realpath(path.parent), "judge": {"judge": FROZEN["judge"]},
+            "format": 2, "trusted_root": os.path.realpath(path.parent),
+            "judge": {"judge": FROZEN["judge"]},
             "rubric_sha256": FROZEN["rubric_sha256"], "max_output_tokens": 64})
         message = "another judge configuration.*max_output_tokens"
     else:

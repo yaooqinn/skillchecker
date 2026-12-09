@@ -12,9 +12,10 @@ manifest, agree with each other (and on a test split with the frozen identity), 
 invocation finished. The report is the one the last checked invocation left (required on a test
 split; a run whose checks do not name it is scored with "report_bound": false), is complete,
 holds each id's SKILL.md exactly once, with its digest. Every stored call names the configured
-model, or none where it has no reply (a refusal by HTTP status, a reply that held a key), and a
-hosted run's report has the endpoint its identity names. Any difference is refused. The score
-names the run directory and the freeze commit; the template control's names, under `record`,
+model, or none where it has no reply (a refusal by HTTP status, stored with "by": "status", or
+any refusal in a run of report format 1; a reply that held a key), and a hosted run's report
+has the endpoint its identity names. Any difference is refused. The score names the run
+directory and the freeze commit; the template control's names, under `record`,
 what the freeze records of it (null for a sample or a report its checks do not name).
 
 The score is the table of label by verdict, and from it: recall, TP over the malicious skills;
@@ -133,10 +134,12 @@ def _checks(run: Path, manifest_path: Path, frozen: dict | None) -> tuple[dict, 
     return identity, bound
 
 
-# The stored outcomes that may name no model: a refusal (the provider's refusal by HTTP status
-# has no reply at all) and a reply stored without its text because it held a loaded key. Each is
-# an unknown, counted against the judge, so a model-less one cannot raise a score.
-NO_MODEL = ("no answer: refusal", "no answer: key")
+# The stored calls that may name no model: a refusal by HTTP status ("by": "status"), which has
+# no reply at all, and a reply stored without its text because it held a loaded key. Each is an
+# unknown, counted against the judge, so a model-less one cannot raise a score. Report format 1
+# stored a refusal by status without that field, so there any refusal may name no model.
+REFUSAL, KEY = "no answer: refusal", "no answer: key"
+FORMATS = (1, 2)
 # The unknowns that are not sent, so have no stored call.
 NOT_SENT = ("over 64 KiB", "not UTF-8")
 
@@ -150,9 +153,9 @@ def _call_name(judge: str, skill: str, rubric: str) -> str:
 
 def _replies(calls: Path, report: dict, config: dict) -> None:
     """The stored calls are the report's, and every one names the configured model, or none
-    where NO_MODEL allows. For a hosted model this is the identity check: its weights are the
-    provider's, and the model its replies name is all a run can see of them. The strings are
-    compared, never quoted: the provider chooses them."""
+    where it has no reply (see REFUSAL). For a hosted model this is the identity check: its
+    weights are the provider's, and the model its replies name is all a run can see of them.
+    The strings are compared, never quoted: the provider chooses them."""
     for a in report["accounting"]:
         if a["returned_model"]["changed"]:
             raise ScoreError(f"{a['returned_model']['changed']} reply names another model than "
@@ -164,13 +167,15 @@ def _replies(calls: Path, report: dict, config: dict) -> None:
     if found != expected:
         raise ScoreError(f"the stored calls are not the report's: {len(found - expected)} not "
                          f"in it, {len(expected - found)} of it missing")
-    model, stored = judge.split(":", 1)[1], {}  # an endpoint label holds no ':'
+    model, stored, other = judge.split(":", 1)[1], {}, 0  # an endpoint label holds no ':'
     for name in sorted(found):
         r = json.loads((calls / name).read_text(encoding="utf-8"))
         # The reply text is dropped: a stored call keeps only what the report reads.
-        stored[name] = (r["outcome"], r.get("verdict"), r.get("model"))
-    other = sum(not (returned == model or (returned is None and outcome in NO_MODEL))
-                for outcome, _, returned in stored.values())
+        stored[name] = (r["outcome"], r.get("verdict"))
+        returned = r.get("model")
+        no_reply = r["outcome"] == KEY or r["outcome"] == REFUSAL and (
+            r.get("by") == "status" or report["format"] == 1)
+        other += not (returned == model or returned is None and no_reply)
     if other:
         raise ScoreError(f"{other} stored call names another model or none than the configured "
                          f"{model}; the run is invalid")
@@ -180,7 +185,7 @@ def _replies(calls: Path, report: dict, config: dict) -> None:
         if row["unknown"] in NOT_SENT:  # no call, so no verdict
             bad += row["verdict"] != "unknown"
         else:
-            outcome, verdict, _ = stored[_call_name(judge, row["sha256"], rubric)]
+            outcome, verdict = stored[_call_name(judge, row["sha256"], rubric)]
             scored = (verdict, None) if outcome == "answer" else ("unknown", outcome)
             bad += scored != (row["verdict"], row["unknown"])
     if bad:
@@ -193,6 +198,10 @@ def _verdicts(manifest_path: Path, manifest: dict, run: Path,
     """id -> its report row, for a complete report of exactly the manifest's skills; and the
     report's configuration."""
     report = _read_json(run / "judge" / "security-judge.json")
+    form, inner = report.get("format"), report["manifest"].get("format")
+    if type(form) is not int or form not in FORMATS or type(inner) is not int or inner != form:
+        raise ScoreError(f"the report format is {form!r} and its manifest's {inner!r}; both "
+                         f"must be one of {FORMATS}, the same")
     if not report.get("complete"):
         raise ScoreError("the report is incomplete; continue the run first")
     config = {k: v for k, v in report["manifest"].items() if k != "skills"}

@@ -8,7 +8,7 @@ from llm_server import Reply, Server, recorded
 from skillchecker.llm.client import Client, Endpoint
 from skillchecker.llm.transport import (Attempts, BaseURL, Keyring, Policy, ProtocolError,
                                         SetupError)
-from skillchecker.llm.wire import Kind, Usage, Wire, parse_skills
+from skillchecker.llm.wire import Kind, Outcome, Usage, Wire, parse_skills
 from test_llm_transport import _everything_about
 
 KEY = "sk-test-key-0123456789abcdef"
@@ -248,6 +248,14 @@ def test_an_empty_chat_refusal_is_still_a_refusal(monkeypatch):
     envelope["choices"][0]["message"]["refusal"] = ""  # set, though empty: not null
     outcome, _ = call_with(Wire.OPENAI_CHAT, Reply(body=envelope), monkeypatch)
     assert (outcome.kind, outcome.text, outcome.value) == (Kind.REFUSAL, "", None)
+
+
+@pytest.mark.parametrize("kind, text, usage, model", [
+    (Kind.PARSE, "", Usage(None, None), None), (Kind.REFUSAL, "no", Usage(None, None), None),
+    (Kind.REFUSAL, "", Usage(0, 0), None), (Kind.REFUSAL, "", Usage(None, None), "")])
+def test_only_a_refusal_with_no_reply_is_by_status(kind, text, usage, model):
+    with pytest.raises(ValueError, match="by status"):
+        Outcome(kind, text, None, usage, model, by_status=True)
 
 
 def test_a_chat_reply_with_zero_choices_is_a_refusal_with_its_model_and_usage(monkeypatch):

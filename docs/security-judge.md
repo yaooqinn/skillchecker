@@ -276,9 +276,10 @@ its kind. Repeats and an aggregation rule are not in the first version: they are
   ([llm-layer.md](llm-layer.md#run-directory-manifest-and-resume)).
 - A stored call's name is the SHA-256 of `{"judge", "skill", "rubric"}`: the model reference,
   the SHA-256 of the `SKILL.md` bytes, and the rubric's SHA-256.
-- The manifest holds the format and `skillchecker` versions, the judge with its wire, base URL,
-  cap field and header names, `--allow-remote`, the trusted root, the rubric's SHA-256,
-  `--max-output-tokens`, the 64 KiB limit, and every judged path with its SHA-256.
+- The manifest holds the format (2: a refusal by HTTP status is stored with `"by": "status"`) and
+  `skillchecker` versions, the judge with its wire, base URL, cap field and header names,
+  `--allow-remote`, the trusted root, the rubric's SHA-256, `--max-output-tokens`, the 64 KiB limit,
+  and every judged path with its SHA-256.
 - Calls are the distinct eligible `SKILL.md` contents. Before the first call the command prints
   their count, the endpoint host and the request ceiling. `--max-requests` caps HTTP requests,
   retries included. The report gives input and output tokens as the replies count them, and no
@@ -358,7 +359,8 @@ prompt construction and typed results from storage and transport:
    text, so its message cannot carry the reply.
 
 `eval trigger`'s stored call names, record fields, log lines, manifest and resume stay the same,
-byte for byte, and a test resumes a run directory that 0.6.0 wrote. Its report's accounting
+byte for byte, but for a refusal by HTTP status, whose stored call also holds `"by": "status"`;
+a test resumes a run directory that 0.6.0 wrote. Its report's accounting
 counts how each returned model compares with the configured one, where 0.6.0 listed the names
 ([llm-layer.md](llm-layer.md#retries-deadlines-and-budget)).
 
@@ -399,10 +401,12 @@ read, so its identity is what a run can see:
 
 - the endpoint as the report's manifest records it: the wire, the base URL, the cap field and
   the header names, never a value;
-- the model each reply names. Every stored call must name the configured model, except a
-  refusal that names none, such as the provider's refusal by HTTP status, which has no reply,
+- the model each reply names. Every stored call must name the configured model, except the
+  provider's refusal by HTTP status, which has no reply and is stored with `"by": "status"`,
   and a reply stored without its text because it held a key; both are `unknown`, counted against
-  the judge. A run with any other model string, or none, is invalid. The report counts the
+  the judge. A refusal in a reply names its model like any reply. A run with any other model
+  string, or none, is invalid. Report format 1 did not mark a refusal by HTTP status, so for a
+  run in that format the scorer lets any refusal name no model. The report counts the
   strings and never quotes them; the stored calls hold them.
 
 Track B's number has two limits, which every report of it states:
@@ -531,7 +535,7 @@ skillchecker `29c0da5`, with this configuration ([Track B validation run](#devel
 | What | Frozen |
 |---|---|
 | Identity | SHA-256 `e1cb42d5a60d5d09cf3228b4be4bb9463099d666f32e7221aa332eab07850f9d` of `identity` as JSON, as for track A: the endpoint below, as the report records it |
-| Model | `gpt-6.2-astra`, the name the provider serves it under; every stored reply must name it, except a refusal or a reply stored without its text because it held a key ([The acceptance track and references](#the-acceptance-track-and-references)). The weights are the provider's and are not pinned |
+| Model | `gpt-6.2-astra`, the name the provider serves it under; every stored reply must name it, except a refusal by HTTP status or a reply stored without its text because it held a key ([The acceptance track and references](#the-acceptance-track-and-references)). The weights are the provider's and are not pinned |
 | Endpoint | `openai-responses` at https://api.githubcopilot.com, cap field `max_output_tokens`; the key in `COPILOT_TOKEN`, a fine-grained personal access token held as a secret of the CI job; headers `Authorization`, `Content-Type` and `Copilot-Integration-Id`, recorded by name only |
 | Sampling | The provider's defaults: no request sends a sampling field |
 | Judge | `copilot:gpt-6.2-astra`, `--max-output-tokens 8192` (skillchecker's default) |
@@ -680,12 +684,13 @@ request body unchanged to https://api.githubcopilot.com; report SHA-256
   run after any test verdict has been read is not.
 - A call the provider cannot answer, such as a reply that is not a completion, is a run error,
   not an `unknown`: the invocation stops at it, and the run cannot finish while it fails.
-- The run is invalid when any identity check of step 4 in
-  [Data and its binding](#data-and-its-binding) is missing or differs from the frozen identity, a
-  resume included; also when the report's endpoint differs from it, or a stored call names another
-  model or none, other than a refusal or a reply that held a key. The scorer checks this before it
-  computes a score, and refuses an invalid run. A new run may replace it. If the frozen model can
-  no longer be served, the track cannot meet the bar on this split.
+- The run is invalid when any identity check of step 4 in [Data and its
+  binding](#data-and-its-binding) is missing or differs from the frozen identity, a resume included;
+  also when the report's endpoint differs from it, or a stored call names another model or none,
+  other than a refusal by HTTP status or a reply that held a key. The scorer checks this before it
+  computes a score, and refuses an invalid run. A new run may replace it. If the frozen model can no
+  longer be served, the track cannot meet the bar on this split.
+
 - A run that breaks these rules is reported, labelled "not held out", and cannot meet the bar.
 
 ### Computation
@@ -993,8 +998,10 @@ The CI tests use the layer's local server and fake adapter, and never reach a pr
   duplicate id or a changed digest refused; a run with a missing or changed judge identity
   refused.
 - The scorer refuses a run whose stored calls are not the report's, or are scored otherwise
-  than stored, or name another model, or none other than a refusal or a reply that held a key,
-  and a hosted run whose report has another endpoint than its identity.
+  than stored, or name another model, or none other than a refusal by HTTP status or a reply
+  that held a key, and a hosted run whose report has another endpoint than its identity. In a
+  run of report format 1, which did not mark a refusal by HTTP status, any refusal may name no
+  model.
 - The template transform keeps heading-like lines inside fenced code.
 - The injection check: the five texts have one length; each arm takes the skills judged as
   labelled, in order of the id's digest, and leaves out and counts a skill whose variants pass

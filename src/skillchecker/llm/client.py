@@ -134,7 +134,7 @@ class Client:
             reply = self._transport.post(PATHS[self.endpoint.wire], self._headers, body,
                                          self.endpoint.name, self.model, self._key)
             if reply is FLAGGED:
-                return Outcome(Kind.REFUSAL, "", None, Usage(None, None), None)
+                return Outcome(Kind.REFUSAL, "", None, Usage(None, None), None, by_status=True)
             return read_reply(self.endpoint.wire, reply, parse)
         except LLMError as exc:
             # No message holds text the server chose; scrubbing is a second defence.

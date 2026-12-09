@@ -14,6 +14,11 @@ All notable changes to this project are listed here. The format follows
   `security --judge`. A hosted provider was seen to answer some calls that way, with no field
   that says why. An empty list in any other reply, two or more choices, or a `choices` that is
   not a list stays a protocol error (#121).
+- A stored call of a refusal by HTTP status (the `cyber_policy` 422) holds `"by": "status"`, so
+  it is told apart from a refusal stated in a reply, and the `security --judge` report and
+  manifest are format 2. The judge scorer (`bench/judge/score.py`) lets a stored refusal name no
+  model only when it is by status; a run of report format 1, which did not mark it, keeps the
+  old rule that any refusal may name none, and a report of another format is refused (#113).
 
 - `security --judge` stays a preview: the one test run of its acceptance configuration
   (`gpt-6.2-astra` through the GitHub Copilot API) on MaliciousSkillBench's held-out

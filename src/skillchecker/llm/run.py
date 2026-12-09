@@ -432,12 +432,16 @@ class RunFiles:
 
 
 def _record(outcome: Outcome[T], exchange: Exchange[C, T]) -> dict:
-    """The stored call, as the reply gave it; it is scored as stored (see RunFiles.store)."""
+    """The stored call, as the reply gave it; it is scored as stored (see RunFiles.store). A
+    refusal by HTTP status, which has no reply, says so ("by": "status")."""
     usage = outcome.usage
-    return {"outcome": outcome.kind.value, "text": outcome.text,
-            exchange.field: outcome.value,
-            "usage": {"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens},
-            "model": outcome.model}
+    record = {"outcome": outcome.kind.value, "text": outcome.text,
+              exchange.field: outcome.value,
+              "usage": {"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens},
+              "model": outcome.model}
+    if outcome.by_status:
+        record["by"] = "status"
+    return record
 
 
 def send(calls: list[C], clients: dict[str, Client], exchange: Exchange[C, T], files: RunFiles,

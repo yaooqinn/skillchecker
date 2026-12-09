@@ -404,7 +404,7 @@ of the adapter table. Each call ends in exactly one outcome:
 | answer | the "answer when" status, and the reply text parses | no | yes |
 | no answer: parse | the "answer when" status, and the reply text does not parse | no | yes |
 | no answer: truncated | `status: "incomplete"` with reason `max_output_tokens` (Responses), `finish_reason: "length"` (chat), or `stop_reason` `"max_tokens"` or `"model_context_window_exceeded"` (Anthropic) | no | yes |
-| no answer: refusal | a `refusal` part in a message (Responses), incomplete reason `content_filter` (Responses), `message.refusal` set, even to `""`, or `finish_reason: "content_filter"` (chat), a chat `200` whose `choices` is an empty list, that names its model as a string and whose `object`, if any, is `"chat.completion"` (stored with empty text, and the reply's usage and model), `stop_reason: "refusal"` (Anthropic); on any wire, an endpoint's HTTP `422` whose body is UTF-8 JSON, framed as a reply must be, of at most 64 KiB, with no name repeated in an object, holding an object `error` whose `code` is `"cyber_policy"` (stored with empty text, unknown usage and no model) | no | yes |
+| no answer: refusal | a `refusal` part in a message (Responses), incomplete reason `content_filter` (Responses), `message.refusal` set, even to `""`, or `finish_reason: "content_filter"` (chat), a chat `200` whose `choices` is an empty list, that names its model as a string and whose `object`, if any, is `"chat.completion"` (stored with empty text, and the reply's usage and model), `stop_reason: "refusal"` (Anthropic); on any wire, an endpoint's HTTP `422` whose body is UTF-8 JSON, framed as a reply must be, of at most 64 KiB, with no name repeated in an object, holding an object `error` whose `code` is `"cyber_policy"` (stored with empty text, unknown usage, no model and `"by": "status"`, which no refusal in a reply has) | no | yes |
 | no answer: key | any outcome above whose stored call would hold a loaded key (see [Output, logs and run files](#output-logs-and-run-files)) | no | yes, as its outcome and reason only |
 | protocol error | a `200` whose `Content-Type` is not `application/json` (for example `text/plain` or `text/event-stream`), whose body is not UTF-8 JSON in the provider's envelope, or whose status is anything not listed above, such as Responses `failed`, a nonterminal status, `tool_calls` or `pause_turn`; a tool call or other tool activity in any wire's reply, whatever its status (a Responses item other than `message` or `reasoning`, such as `mcp_approval_request`; a chat `tool_calls` or `function_call` with an entry); a completed Responses reply with no `message` item, or whose answer message has a status other than `completed` or none, or a `phase` other than `final_answer`, null or none; an Anthropic reply whose `type` is not `message`; a message or reply whose role is not `assistant`; a chat reply whose `choices` is not a list, or holds more than one choice or one that is not an object, or is empty in a reply that names no model or whose `object` is not `"chat.completion"`; an Anthropic block other than `text`, `thinking` or `redacted_thinking`, such as `web_search_tool_result`; a chat `stop` with neither content nor refusal; a status line, headers or framing that break HTTP or its size limits; a command's reply parser that raises, reported with fixed text, since a parser's own message can quote the reply | no | no |
 | transport error | see [Retries](#retries-deadlines-and-budget) | yes, if retryable | no |
@@ -790,12 +790,13 @@ Limits of the corpus:
   changed, the SHA-256 of the request file bytes (labels and groups included), the always-on
   set, each router with its wire, base URL, cap field and header names, `--max-output-tokens`,
   `--repeats`, and the gate settings. The manifest is never rewritten.
-- **Stored calls.** Every finished call is one file in `calls/`, named by the SHA-256 of the
-  UTF-8 JSON, with sorted keys and no spaces, of `{"router", "arm", "request", "repeat"}`: the
-  router reference, `baseline` or `candidate`, the request id, and the repeat index from 0. It
-  holds the reply text, outcome, usage and returned model, not the prompt, and is written to a
-  temporary name and renamed. A reply that holds a key keeps only its outcome and reason (see
-  [Output, logs and run files](#output-logs-and-run-files)).
+- **Stored calls.** Every finished call is one file in `calls/`, named by the SHA-256 of the UTF-8
+  JSON, with sorted keys and no spaces, of `{"router", "arm", "request", "repeat"}`: the router
+  reference, `baseline` or `candidate`, the request id, and the repeat index from 0. It holds the
+  reply text, outcome, usage and returned model, not the prompt, and is written to a temporary name
+  and renamed. A refusal by HTTP status, which has no reply, also holds `"by": "status"`, so it is
+  told apart from a refusal in a reply. A reply that holds a key keeps only its outcome and reason
+  (see [Output, logs and run files](#output-logs-and-run-files)).
 - **Resume.** Without `--resume`, a non-empty `--out` exits `2`; with it, an `--out` that holds
   no manifest exits `2`. The run recomputes the manifest from its inputs. Any difference exits
   `2` before any call, so a changed candidate, request file, label, router or gate never pairs

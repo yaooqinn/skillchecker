@@ -422,6 +422,31 @@ def test_a_no_answer_is_unknown_with_its_kind_and_exits_0(ws, capsys, reply, kin
                                     "pr/skills/good/SKILL.md": ("benign", None)}
 
 
+def _refusal(model: str | None) -> Reply:
+    return Reply(body={"choices": [{"index": 0, "message": {"role": "assistant", "content": None,
+                                                            "refusal": ""},
+                                    "finish_reason": "stop"}], "model": model})
+
+
+@pytest.mark.parametrize("reply, stored", [
+    (Reply(422, {"error": {"message": "This content was flagged for possible cybersecurity risk.",
+                           "code": "cyber_policy"}}), {"by": "status", "model": None}),
+    (_refusal("m-1"), {"model": "m-1"}),
+    (_refusal(None), {"model": None}),  # no reply text, usage or model, yet a reply
+    (Reply(body={"choices": [], "model": "m-1"}), {"model": "m-1"}),
+], ids=["status", "reply", "reply-without-model", "reply-without-choices"])
+def test_a_stored_refusal_tells_a_refusal_by_http_status_from_one_in_a_reply(ws, capsys, reply,
+                                                                             stored):
+    with judge_server(lambda user: reply) as server:
+        code, _, err = run(capsys, ws.argv(server.url))
+    assert code == 0, err
+    records = [json.loads(p.read_text(encoding="utf-8")) for p in (ws.out / "calls").iterdir()]
+    assert records and all(r["outcome"] == "no answer: refusal" for r in records)
+    assert all({k: r[k] for k in ("by", "model") if k in r} == stored for r in records)
+    manifest = json.loads((ws.out / "manifest.json").read_text(encoding="utf-8"))
+    assert report(ws)["format"] == report(ws)["manifest"]["format"] == manifest["format"] == 2
+
+
 def test_endpoint_headers_are_sent_on_each_call_and_the_manifest_names_them(ws, capsys):
     with judge_server() as server:
         endpoint = (f"local=openai-chat,{server.url},key=JUDGE_KEY,cap=max_tokens,"
