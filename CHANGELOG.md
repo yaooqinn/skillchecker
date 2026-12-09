@@ -67,8 +67,8 @@ All notable changes to this project are listed here. The format follows
 
 - A frontmatter key or value that PyYAML builds but Python cannot encode or print stopped lint
   with a traceback: a lone surrogate escape such as `"\uD800"` cannot be encoded as UTF-8 for
-  a fingerprint, and an integer with over 4,300 decimal digits, such as a long `0x...`, cannot
-  be printed. Such a key is now reported, masked, like any other (for example as an unknown
+  a fingerprint, and an integer with more decimal digits than Python prints (4,300 by
+  default), such as a long `0x...`, cannot be printed. Such a key is now reported, masked, like any other (for example as an unknown
   key), and such an integer prints as written. Fingerprints that could be computed before do
   not change. `eval trigger --host hermes` refuses such an integer as a skill's name or
   description, since Hermes's own `str()` raises on it; the port raised a `ValueError` there

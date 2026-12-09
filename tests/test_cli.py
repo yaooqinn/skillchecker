@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import HAS_DIGIT_LIMIT
 from helpers import needs_symlinks, skill
 from skillchecker.cli import main, run
 from skillchecker.emit import EMITTERS
@@ -500,27 +501,39 @@ def test_a_schema_finding_shows_only_the_keys_the_schema_names(tree, hosts, path
     assert [f.message for f in run(tree({path: text}), [hosts])] == [message]
 
 
-_LONG_HEX = "0x" + "f" * 3650  # PyYAML builds an int with more digits than Python prints
+# PyYAML builds an int with more digits than Python prints by default.
+_LONG_HEX = "0x" + "f" * 3650
+_NO_LIMIT = pytest.mark.skipif(not HAS_DIGIT_LIMIT, reason="Python prints any int before 3.10.7")
 
 
 @pytest.mark.parametrize("hosts, extra, found", [
     ("claude-code", ['"\\uD800": {x: 1}'],
      ("host.claude-code.unknown-key", "'***' (1 characters)")),
-    ("claude-code", [f"? {_LONG_HEX}", ": x"],
-     ("host.claude-code.unknown-key", "'0xff***' (3652 characters)")),
-    ("vscode", [f"name: {_LONG_HEX}"], ("host.vscode.required-field", "name (type)")),
+    pytest.param("claude-code", [f"? {_LONG_HEX}", ": x"],
+                 ("host.claude-code.unknown-key", "'0xff***' (3652 characters)"), marks=_NO_LIMIT),
+    pytest.param("vscode", [f"name: {_LONG_HEX}"], ("host.vscode.required-field", "name (type)"),
+                 marks=_NO_LIMIT),
     ("spec", ['"\\uD800": 1', '"\\uD800": 2'],
      ("spec.duplicate-key", "'***' (1 characters) repeated")),
 ], ids=["lone-surrogate-key", "long-int-key", "long-int-value", "repeated-lone-surrogate-key"])
-def test_a_key_or_value_python_cannot_encode_or_print_is_reported_not_a_crash(tree, capsys, hosts,
-                                                                             extra, found):
-    # A lone surrogate cannot be encoded as UTF-8, and str() of an int over 4,300 digits raises.
+def test_a_key_or_value_python_cannot_encode_or_print_is_reported_not_a_crash(
+        tree, capsys, default_int_digit_limit, hosts, extra, found):
     root = tree({".claude/skills/a/SKILL.md": skill("a", *extra)})
     main(["lint", str(root), "--hosts", hosts, "--format", "json"])
     rule, detail = found
     assert [(f["id"], f["message"].rsplit(": ", 1)[-1])
             for f in json.loads(capsys.readouterr().out)["findings"] if f["id"] == rule] == [
         (rule, detail)]
+
+
+def test_a_lone_surrogate_key_and_the_bytes_it_encodes_to_differ_in_fingerprint(tree):
+    # As UTF-8 with surrogatepass, "\uD800" is the 3 bytes surrogateescape gives for the other;
+    # on one line, the two findings' fingerprints hash the same line text.
+    line = '{name: a, description: ok, "\\uD800": x, "\\uDCED\\uDCA0\\uDC80": y}'
+    root = tree({".claude/skills/a/SKILL.md": f"---\n{line}\n---\nBody\n"})
+    prints = {f.fingerprint for f in run(root, ["claude-code"])
+              if f.id == "host.claude-code.unknown-key"}
+    assert len(prints) == 2
 
 
 @pytest.mark.parametrize("value, message", [
