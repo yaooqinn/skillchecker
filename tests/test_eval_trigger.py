@@ -1104,6 +1104,20 @@ def test_a_no_answer_is_a_regression_by_default(world, capsys):
     assert code == 0 and doc["verdict"] == "pass"
 
 
+def test_a_reply_with_zero_choices_is_a_refusal_and_the_run_finishes(world, capsys):
+    empty = Reply(body={"choices": [], "model": "m-1",
+                        "usage": {"prompt_tokens": 10, "completion_tokens": 0}})
+
+    def decide(arm, user):
+        return empty if arm == "candidate" and user == NONE[0]["text"] else wins(arm, user)
+
+    code, doc = verdict(world, capsys, decide, "--max-no-answer", "0.2")
+    assert code == 0 and doc["complete"] is True and doc["verdict"] == "pass"
+    assert doc["routers"][0]["arms"]["candidate"]["no_answer"]["refusal"] == pytest.approx(1 / 6)
+    [acct] = doc["accounting"]
+    assert (acct["planned"], acct["stored"], acct["unanswered"]) == (12, 12, 0)
+
+
 def test_the_arm_metrics(world, capsys):
     def decide(arm, user):
         if arm == "baseline":

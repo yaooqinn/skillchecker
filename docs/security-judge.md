@@ -260,7 +260,9 @@ value or text around the JSON is `no answer: parse`. The other outcomes are the 
 `no answer: truncated`, `no answer: refusal` and `no answer: key`
 ([llm-layer.md](llm-layer.md#one-call-from-request-to-outcome)). A provider that refuses a skill
 with HTTP 422 and the error code `cyber_policy`, as the GitHub Copilot API does for content it
-flags, gives `no answer: refusal` too: that skill is `unknown`, and the run goes on.
+flags, gives `no answer: refusal` too: that skill is `unknown`, and the run goes on. So does an
+`openai-chat` reply with an empty `choices` list, which a hosted provider sent for content it
+filtered without saying so.
 
 Each distinct `SKILL.md` gets one call. An answer is the verdict; a no answer is `unknown`, with
 its kind. Repeats and an aggregation rule are not in the first version: they are added only if
@@ -663,11 +665,12 @@ request body unchanged to https://api.githubcopilot.com; report SHA-256
   skills, recall is 545/595 = 91.6% (Wilson 95% 89.1-93.6%).
 - The 69 refusals are replies that held zero choices: HTTP 200 with `"choices": []`, top-level
   keys `choices`, `copilot_usage`, `created`, `id`, `model` and `usage`, and no field that names a
-  filter. skillchecker (0.7.0 and `main`) rejects such a reply as `chat reply does not hold exactly
-  one choice`, a protocol error that stops the run. The adapter turned each into one choice with
+  filter. skillchecker 0.7.0 rejected such a reply as `chat reply does not hold exactly one
+  choice`, a protocol error that stops the run, so the adapter turned each into one choice with
   `finish_reason: "content_filter"`, which skillchecker reads as a refusal, and changed no other
-  reply. So the figure depends on that treatment
-  ([#121](https://github.com/yaooqinn/skillchecker/issues/121)).
+  reply. Since [#121](https://github.com/yaooqinn/skillchecker/issues/121), skillchecker reads an
+  empty `choices` list as a refusal itself, so it scores such a reply the same way without the
+  adapter.
 
 ### Test run
 

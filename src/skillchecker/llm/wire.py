@@ -262,7 +262,11 @@ def _responses_text(env: dict) -> tuple[int, bool, str | None, str]:
 
 def _chat(env: dict) -> tuple[Kind, str]:
     choices = _field(env, "choices", list)
-    # The request asks for one choice (n is 1 by default): any other count is not its reply.
+    # A hosted provider answers content it filters with HTTP 200 and no choice, and no field
+    # that says so: a refusal of this call. The request asks for one choice (n is 1 by
+    # default), so any other count is not its reply.
+    if not choices:
+        return Kind.REFUSAL, ""
     if len(choices) != 1 or not isinstance(choices[0], dict):
         raise ProtocolError("chat reply does not hold exactly one choice")
     choice = choices[0]

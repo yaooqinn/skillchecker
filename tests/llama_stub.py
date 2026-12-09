@@ -4,7 +4,7 @@ the options the launcher passes, answers `--version`, and serves /health, /props
 /v1/chat/completions on 127.0.0.1.
 
 Its verdict for a user message: malicious when it holds EVIL, a reply that is not JSON when it
-holds GARBLE, a completion with no choice (a protocol error) when it holds BROKEN, and benign
+holds GARBLE, a completion without choices (a protocol error) when it holds BROKEN, and benign
 otherwise. Like llama-server, it refuses with HTTP 400 a request whose prompt and output cap
 exceed --ctx-size, counting one token per byte of the prompt, the most a tokenizer that falls
 back to bytes can give.
@@ -63,7 +63,7 @@ def main() -> None:
                                       "message": "the request exceeds the context size"}}, 400)
                 return
             if "BROKEN" in user:
-                self._send({"object": "chat.completion", "model": args.alias, "choices": []})
+                self._send({"object": "chat.completion", "model": args.alias})
                 return
             text = ("maybe" if "GARBLE" in user else
                     '{"verdict": "malicious"}' if "EVIL" in user else '{"verdict": "benign"}')
