@@ -6,6 +6,13 @@
  "cwd": "repo",
  "env": {},
  "renderer": "refuse",
+ "refusals": {
+  "repo/.github/skills/body-heading/SKILL.md": "no description key",
+  "repo/.github/skills/body-long/SKILL.md": "no description key",
+  "repo/.github/skills/body-only-heading/SKILL.md": "no description key",
+  "repo/.github/skills/front-list/SKILL.md": "frontmatter that is not a mapping",
+  "repo/.github/skills/front-scalar/SKILL.md": "frontmatter that is not a mapping"
+ },
  "request": {
   "path": "/v1/chat/completions",
   "fields": [

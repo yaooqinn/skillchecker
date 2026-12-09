@@ -6,6 +6,7 @@
  "cwd": "repo",
  "env": {},
  "renderer": "render",
+ "refusals": {},
  "request": {
   "path": "/v1/chat/completions",
   "fields": [

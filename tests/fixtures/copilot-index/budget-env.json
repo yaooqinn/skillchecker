@@ -8,6 +8,7 @@
   "SKILL_CHAR_BUDGET": "3294"
  },
  "renderer": "outside",
+ "refusals": {},
  "request": {
   "path": "/v1/chat/completions",
   "fields": [

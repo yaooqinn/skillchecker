@@ -133,17 +133,17 @@ Each rule is shown by a case in `tests/copilot_cases.py`; the case's file in
 | With the session at the repository root, the project skills form one list sorted by name, capitals first (`Upper-Case` before `agents-vs-claude`), whatever their root. | `project-roots`, `top-skill` |
 | Descriptions are not cut. One of 1,024 characters is listed whole; one over 1,024 UTF-16 code units is not loaded (a description of 1,023 `a` and one emoji, 1,024 code points, fails; 1,023 `b` and one `é` loads). | `project-roots` |
 | A description is the YAML value as parsed, escaped as XML text: `&`, `<` and `>` become entities, quotes stay. Nothing is trimmed or joined: tabs, runs of spaces, leading and trailing spaces, and line breaks inside the value (a literal block, a quoted `\n`) stay; a folded value is one line, as YAML folds it; an empty string is listed as empty. | `project-roots` |
-| The YAML text is what lies between the `---` lines, without the line break that ends its last line: a block value keeps a final line break only when another line follows it or its chomping keeps it (`literal`, `literal-blank`, `folded-keep`, and `fold-first`, whose folded description comes before `name`). Given this text, PyYAML returns every description of the rendered cases as the CLI shows it. CRLF line ends load. | `project-roots` |
-| The name is the `name` field, trimmed (`"  padded  "` lists as `padded`), or the folder's name when there is none; it may differ from the folder. Names that do not load: empty after trimming, over 64 characters, a first character that is not an ASCII letter or digit (`-dash-first`, `_under`, and a folder `_bad-folder` with no `name`), a YAML number. `.`, `:` and `_` inside a name load. | `project-roots` |
-| `disable-model-invocation: true` hides a skill from the list; `false` shows it. `user-invocable: false` does not hide it. Type errors are load errors: `disable-model-invocation` or `user-invocable` that is not a boolean (the string `"true"`), `allowed-tools` that is not a string or a list of strings (`42`, `[123]`), `argument-hint` that is neither a string nor null (`42`, `[arg]`), and a key given twice. Other keys are not checked: unknown keys, `metadata` with non-string values, `license: 42`, `tags`, a 600-character `compatibility` all load. | `project-roots` |
+| The YAML text is what lies between the `---` lines, without the line break that ends its last line: a block value keeps a final line break only when another line follows it or its chomping keeps it (`literal`, `literal-blank`, `folded-keep`, and `fold-first`, whose folded description comes before `name`). Given this text, PyYAML returns every description of the rendered cases as the CLI shows it. CRLF line ends load. A byte order mark before the first `---`, and spaces or a tab after either `---`, are allowed; a blank line before the first makes the skill not loaded. Anchors, aliases and `!!str` tags resolve. | `project-roots` |
+| The name is the `name` field, trimmed of whitespace (spaces, tabs, a line break and U+00A0 are captured: `"  padded  "` lists as `padded`), or the folder's name when there is none; it may differ from the folder. Names that do not load: empty after trimming, over 64 characters, a first character that is not an ASCII letter or digit (`-dash-first`, `_under`, and a folder `_bad-folder` with no `name`), a YAML number. `.`, `:` and `_` inside a name load. | `project-roots` |
+| `disable-model-invocation: true` hides a skill from the list; `false` shows it. `user-invocable: false` does not hide it. Type errors are load errors: `disable-model-invocation` or `user-invocable` that is not a boolean (the string `"true"`), `allowed-tools` that is not a string or a list of strings (`42`, `[123]`), `argument-hint` that is neither a string nor null (`42`, `[arg]`), and a key given twice. These loaded: an unknown key `foo`, `metadata` with non-string values, `license: 42`, `tags: [a, b]`, a 600-character `compatibility`. | `project-roots` |
 | A hidden skill still takes its name: a copy in a later root, or a built-in skill of that name, is not listed either. A skill that fails to load takes nothing, even with `disable-model-invocation: true`: the later copy, or the built-in, is listed. | `shadow` |
-| A skill below grouping folders (`group/sub/deeper`) is found. A `SKILL.md` inside a skill's folder (`outer/inner`, `refs/references/ref-skill`) is not a skill. A directory link to another folder of the repository is followed. | `project-roots` |
+| A skill below grouping folders (`group/sub/deeper`) is found. A `SKILL.md` inside a skill's folder (`outer/inner`, `refs/references/ref-skill`) is not a skill. A directory link to another folder of the repository is followed. A folder whose name starts with `.` is not walked (`.dot/k`); `node_modules` and `references` outside a skill's folder are (`node-dir`, `ref-dir`). | `project-roots` |
 | A `SKILL.md` at the top of a root makes the root one skill, and nothing below it is a skill; the CLI logs a warning. Without a `name`, it is named after the root folder: `skills`. | `top-skill` |
 | A skill that fails to load is left out of the list, with a line in the CLI's log and nothing in the prompt: a description that is not a string (a number, null), a missing frontmatter, the type errors above. A probe's `copilot -p` output (stdout and stderr) showed no error either. | `project-roots` |
 | YAML the CLI cannot parse (`description: Plain value: with a colon and a space.`) is a load error. | `parse-error` |
 | The CLI reads `yes` and `on` as strings, as YAML 1.2 does: `disable-model-invocation: yes` and `user-invocable: yes` are load errors; `name: on` and `description: yes` are text. PyYAML reads them as booleans. Other YAML 1.1 and 1.2 differences were not captured. | `yaml-1.2` |
-| A lone surrogate escape (`"a\uD800b"`) is a YAML parse error in the CLI; PyYAML reads it. | `parse-error` |
-| Three built-in skills follow the project skills, with `<location>builtin</location>`: `customize-cloud-agent`, `github-pr-media`, `pr-stack`. The package holds a fourth, `discover-resources`, which no capture lists (`ls builtin-skills` in the unpacked package gives `customize-cloud-agent`, `discover-resources`, `github-pr-media`, `pr-stack`; an inspection, not a capture). A project skill with a built-in's name replaces it. | `project-roots` |
+| A lone surrogate escape (`"a\uD800b"`) is a YAML parse error in the CLI; PyYAML reads it. A merge key (`<<: {description: ...}`) is not applied: the skill is listed with a description from the body, where PyYAML would merge. | `parse-error` |
+| Three built-in skills follow the project skills, with `<location>builtin</location>`: `customize-cloud-agent`, `github-pr-media`, `pr-stack`. The package holds a fourth, `discover-resources`, which no capture lists (`ls builtin-skills` in the unpacked package gives `customize-cloud-agent`, `discover-resources`, `github-pr-media`, `pr-stack`; an inspection, not a capture). A project skill with a built-in's name replaces it. | `top-skill`, `project-roots` |
 | With no skill to list, the request has neither the section nor the `skill` tool (18 tools instead of 19). | `empty` |
 | The entries are kept while their total length, counted in UTF-16 code units after escaping, is at most 15,000: 13 entries of 1,098 and one of 726 fit, one of 727 does not; an `&` that escaping lengthens to 15,004 does not; an `é` fits where an emoji does not. From the first entry that does not fit, every later skill, built-ins included, is named on one line: `Additional skills available (invoke by name): s014, s015, customize-cloud-agent, ...`. `SKILL_CHAR_BUDGET` changes the limit. | `budget-*` |
 | Started in a subfolder: a folder nearer the session wins within one kind of root (`near-vs-far` from `sub/.github`), and an earlier kind wins over a nearer folder of a later kind (`kind-vs-near` from the root's `.github`, not from `sub/.agents`). Folders above the repository root are not read. Personal skills (`~/.copilot/skills`, then `~/.agents/skills`, each sorted by name) follow the project ones as `<location>user</location>`, and a project skill replaces a personal one of the same name. | `levels` |
@@ -218,7 +218,7 @@ no error in the prompt or the output.
 | | `hermes` | `copilot` |
 |---|---|---|
 | An arm | one skills directory | a repository root; its `.github/skills`, `.agents/skills` and `.claude/skills` |
-| Walk | every `SKILL.md`; excluded and support directories pruned | every `SKILL.md`; nothing below a skill's folder |
+| Walk | every `SKILL.md`; excluded and support directories pruned | every `SKILL.md` outside folders whose name starts with `.`; nothing below a skill's folder |
 | One name in two places | exit `2` | the first root in order wins, even when that copy is hidden; the others are reported as shadowed |
 | Description | cut to 60 characters | whole; over 1,024 UTF-16 code units, not loaded |
 | Shape | categories, `[project] ` prefix | flat XML entries with `<location>` |
@@ -241,22 +241,26 @@ root, written from the captures; no CLI code is copied or run. The steps:
    trust](llm-layer.md#inputs-and-trust) apply unchanged: links stay inside the arm, the arms do
    not overlap, and the run reads a private copy.
 2. **Walk.** In each root, a folder that holds `SKILL.md` is a skill, and the walk does not go
-   below it. A `SKILL.md` at the top of a root makes the root one skill.
-3. **Read.** The YAML text is the lines between the first line, `---`, and the next `---`
-   line, without the line break that ends the last of them (LF or CRLF); PyYAML reads it with a
-   loader that reports a key given twice. The description is the parsed value, untouched. The
-   name is the `name` value with spaces, tabs and line breaks trimmed from both ends, or, with
-   no `name` key, the folder's name (for a root skill, the root folder's). The checks run in
-   this order:
+   below it; a folder whose name starts with `.` is skipped. A `SKILL.md` at the top of a root
+   makes the root one skill.
+3. **Read.** The frontmatter opens with a first line that is `---`, after an optional byte
+   order mark, and closes with the next line that is `---`; either may end in spaces or tabs. A
+   file whose first line is not such a line has no frontmatter. The YAML text is the lines
+   between, without the line break that ends the last of them (LF or CRLF); PyYAML reads it with
+   a loader that reports a key given twice. The description is the parsed value, untouched. The
+   name is the `name` value with whitespace trimmed from both ends (`str.strip`), or, with no
+   `name` key, the folder's name (for a root skill, the root folder's). The checks run in this
+   order:
    1. The run exits `2`, for input it cannot render exactly: frontmatter that is not a mapping,
       or no `description` key (the CLI then takes the description from the body, which is not
-      ported); a space inside the trimmed name (the CLI lists `has space` as `has-space`); YAML
-      that PyYAML cannot read (the CLI's parser need not fail on the same input), or a string
-      the CLI's parser rejects and PyYAML reads (a lone surrogate escape); a plain scalar that
-      YAML 1.1 and YAML 1.2 read differently (`yes` and `on` are captured; `y`, `off`, `0o17`,
-      `1_000`, `1:20` and the like are refused too) in a key the CLI checks; a name with a
-      character that is not ASCII (the CLI's trimming of other whitespace is not captured); a
-      file that is not UTF-8; two skills that load with one name in one root.
+      ported); a merge key (`<<`), which the CLI does not apply; a space inside the trimmed name
+      (the CLI lists `has space` as `has-space`); YAML that PyYAML cannot read (the CLI's parser
+      need not fail on the same input), or a string the CLI's parser rejects and PyYAML reads (a
+      lone surrogate escape); a plain scalar that YAML 1.1 and YAML 1.2 read differently (`yes`
+      and `on` are captured; `y`, `off`, `0o17`, `1_000`, `1:20` and the like are refused too)
+      in a key the CLI checks; a name with a control character other than a tab or a line break
+      (Python's and the CLI's trimming may differ there); a file that is not UTF-8; two skills
+      that load with one name in one root.
    2. *Not loaded*, for the reasons the captures pin: no frontmatter; a key given twice; a name
       that is empty, over 64 characters or outside `[A-Za-z0-9][A-Za-z0-9._: -]*`; a name or
       description that is not a string; a description over 1,024 UTF-16 code units;
@@ -282,8 +286,7 @@ root, written from the captures; no CLI code is copied or run. The steps:
    `SKILL_CHAR_BUDGET` is not read: the eval renders the default.
 9. **Section.** `<skill>\n<available_skills>\n`, the entries, the names line if any,
    `</available_skills>\n</skill>`. With no skill to list, the CLI sends no section and no
-   `skill` tool; such an arm exits `2`, since no request could load a skill, unless the
-   regression rule of the next section applies first.
+   `skill` tool; the next section says what the run then does.
 
 ### Skills across the arms
 
@@ -293,20 +296,27 @@ and *absent* otherwise; built-in names count as names. Folders are not paired: a
 shadowed, added or removed, and the folder a name comes from, are reported, not compared.
 
 Each name's *row* is what the list shows for it: its entry (description and location), its name
-on the names line, or nothing. A row changed when it differs between the arms. Byte-identical
-sections are `no visible change`, as for Hermes.
+on the names line, or nothing (hidden or absent). A row changed when it differs between the
+arms.
 
-- **A name shown in the baseline and absent in the candidate.** If the baseline's winning folder
-  for it holds a skill that fails to load in the candidate, Copilot would silently stop listing
-  a skill it lists today: the verdict is `regression` with no call, and the report names the
-  skill, its folder and the load error. This holds even when the candidate then lists nothing:
-  the rule comes before the empty-list check of step 9. Otherwise (the folder is gone, or its
-  skill now has another name) the arms do not hold the same skills, and the run exits `2`.
-- **A name absent in the baseline and shown in the candidate**: the same, the other way round:
-  a skill that failed to load in the baseline and loads in the candidate is reported, and
-  scored as a changed row; any other new name exits `2`.
-- **Every other name** is shown or hidden in both arms, or hidden in one and shown in the other;
-  it is scored, and counts as changed only if its row changed.
+The run decides in this order, and stops at the first that applies:
+
+1. **Refusals.** Either arm holds input step 3 refuses: exit `2`.
+2. **Names that come or go.** A name shown in one arm and absent in the other is allowed only
+   when the arm where it is absent holds, in the folder that the other arm's winning copy came
+   from, a skill that fails to load; any other such name exits `2`, as the arms do not hold the
+   same skills. A name hidden in one arm and absent in the other has no row in either; it is
+   reported only.
+3. **Regression without calls.** A name shown in the baseline is absent in the candidate
+   because its skill fails to load there: Copilot would silently stop listing a skill it lists
+   today. The verdict is `regression` with no call; the report names the skill, its folder and
+   the load error. This applies even when the candidate then lists nothing.
+4. **An empty list.** An arm with no skill to list exits `2`: the CLI then sends no section
+   and no `skill` tool, so no request could load a skill.
+5. **No visible change.** Byte-identical sections, as for Hermes.
+6. **Calls.** Every name shown in both arms, or shown in one and hidden in the other, is
+   scored, and counts as changed only if its row changed. A name absent in the baseline and
+   shown in the candidate because its skill now loads is scored as changed.
 
 A request may expect a name that at least one arm shows and that is not always-on; any other
 expected name exits `2`. A hit is the expected name in the reply, as for Hermes: the skill
@@ -317,9 +327,11 @@ instructions let the model name an unlisted skill the user asks for.
 - **Golden test.** Each case says what the renderer does with it (`renderer` in the fixture).
   For `render`, the renderer's section equals the captured `section` byte for byte, its
   not-loaded skills are the paths of the captured `load_errors`, and a root skill gives the
-  captured `load_warnings` entry. For `refuse`, the renderer exits `2`, for the reason the case
-  names. `outside` cases (a session in a subfolder, personal skills, a budget setting) are only
-  regenerated.
+  captured `load_warnings` entry. For `refuse`, each path in the case's `refusals` is rendered
+  alone, with the case's files that are not refused, and the renderer exits `2` naming that path
+  and its reason; `.` is the arm as a whole. `outside` cases (a session in a subfolder, personal
+  skills, a budget setting) are only regenerated. The decisions that need two arms (the order
+  above) are tested with the command, in delivery step 5.
 - **CI job `copilot-capture`.** It downloads the pinned tarball, checks its `sha512` integrity,
   extracts `package/copilot`, runs `tests/copilot_golden.py --out` into an empty directory and
   fails unless that directory and `tests/fixtures/copilot-index/` hold the same files, names
@@ -379,9 +391,10 @@ for each expected skill `E`:
 
 The other names of a call are its reply's names minus `E` and the always-on skills. A name the
 arm lists, in an entry or on the names line, built-in skills included, counts under its name;
-any other name (an unknown name, or a hidden or not-loaded skill) becomes `(not listed)`. Each
-of the resulting names counts once per call, so a reply with two unknown names is one
-`(not listed)` call. The same rules give, for each name, the calls of
+all other names (unknown ones, and hidden or not-loaded skills) count together as one bucket,
+`null` in JSON and "names not in the list" in text, so no skill name can collide with it. Each
+name, and the bucket, counts once per call: a reply with two unknown names is one call in the
+bucket. The same rules give, for each name, the calls of
 no-skill requests that loaded it.
 
 JSON holds every row. Text shows the rows with a non-zero count, by candidate `substitute` count,
@@ -418,8 +431,8 @@ Each step works and is tested on its own:
 3. The `copilot-capture` CI job: fetch the pinned CLI by integrity and regenerate the captures.
 4. The renderer and its golden test against the captures, in the test job (no CLI needed): the
    `render` cases byte for byte and the `refuse` cases by their exit `2`.
-5. `--host copilot` in `eval trigger`: arm roots, the states across arms, the system text, the
-   manifest and report fields, end-to-end tests against the local server; README.
+5. `--host copilot` in `eval trigger`: arm roots, the decision order across the arms, the system
+   text, the manifest and report fields, end-to-end tests against the local server; README.
 6. A CI recipe for `--host copilot`: the example workflow and its test. It needs no Hermes
    checkout.
 

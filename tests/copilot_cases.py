@@ -9,7 +9,9 @@ is the session's HOME. The session starts in `cwd`, below the base.
 byte; "refuse" it (exit 2), because it holds input the renderer cannot render exactly; or
 nothing, for "outside": a session the renderer does not model (started in a subfolder, with
 personal skills or a budget setting), recorded so that a new CLI version that changes it shows
-up when the captures are regenerated. `section` says whether the request has a skill section.
+up when the captures are regenerated. For "refuse", `refusals` maps each refused SKILL.md ("."
+for the arm as a whole) to the reason: the renderer refuses each of them alone, with the case's
+other files. `section` says whether the request has a skill section.
 """
 from dataclasses import dataclass, field
 
@@ -34,6 +36,7 @@ class Case:
     files: dict
     cwd: str = "repo"
     renderer: str = "render"
+    refusals: dict = field(default_factory=dict)
     section: bool = True
     env: dict = field(default_factory=dict)
 
@@ -93,6 +96,17 @@ ROOTS = {
     f"{GH}/hint-null/SKILL.md": skill("hint-null", "Null hint.", "argument-hint:\n"),
     f"{GH}/fold-first/SKILL.md": ("---\ndescription: >\n  Folded one\n  and two.\n"
                                   "name: fold-first\n---\n"),
+    # Fences: a byte order mark before the first, and spaces or a tab after either, are fine;
+    # a blank line before the first is not (not loaded). Anchors, aliases and tags resolve.
+    f"{GH}/bom/SKILL.md": "\ufeff" + skill("bom", "Byte order mark first."),
+    f"{GH}/fence-spaces/SKILL.md": "---  \nname: fence-spaces\ndescription: d.\n---\t\nBody.\n",
+    f"{GH}/blank-first/SKILL.md": "\n" + skill("blank-first", "Blank line first."),
+    f"{GH}/anchor/SKILL.md": "---\nname: anchor\nx: &a Anchored text.\ndescription: *a\n---\n",
+    f"{GH}/tagged/SKILL.md": skill("tagged", "!!str Tagged."),
+    # Names are trimmed of spaces, tabs, line breaks and U+00A0.
+    f"{GH}/tab-name/SKILL.md": skill('"\\ttab-name\\t"', "Tabs around the name."),
+    f"{GH}/nl-name/SKILL.md": skill('"nl-name\\n"', "Line break after the name."),
+    f"{GH}/nbsp-name/SKILL.md": skill('"\\u00a0nbsp-name"', "No-break space before the name."),
     f"{GH}/quoted-nl/SKILL.md": skill("quoted-nl", '"ends with a line break\\n"'),
     # The YAML text ends before the line break that precedes the closing '---', so a block
     # value's final line break is kept only when a blank line follows it.
@@ -103,6 +117,11 @@ ROOTS = {
     # Nesting: a skill below a grouping folder is found; a skill inside a skill's folder and
     # a SKILL.md under references/ are not; a directory link is followed.
     f"{GH}/group/sub/deeper/SKILL.md": skill("deeper", "Two levels below the root."),
+    # A folder whose name starts with '.' is not walked; node_modules and references outside a
+    # skill's folder are.
+    f"{GH}/.dot/k/SKILL.md": skill("dot-dir", "Below a dot folder."),
+    f"{GH}/node_modules/k/SKILL.md": skill("node-dir", "Below node_modules."),
+    f"{GH}/references/k/SKILL.md": skill("ref-dir", "Below a top-level references folder."),
     f"{GH}/outer/SKILL.md": skill("outer", "Holds a nested skill."),
     f"{GH}/outer/inner/SKILL.md": skill("inner", "Inside another skill's folder."),
     f"{GH}/refs/SKILL.md": skill("refs", "Has a references folder."),
@@ -200,25 +219,34 @@ CASES = {
     }),
     # YAML the CLI cannot parse: the skill is not loaded. The renderer exits 2 on YAML that
     # PyYAML cannot read instead, since the two parsers need not fail on the same input.
+    # PyYAML reads a lone surrogate escape, which the CLI's parser does not, and applies a
+    # merge key, which the CLI does not (it lists the skill with a description from the body).
     "parse-error": Case({
         f"{GH}/colon/SKILL.md": skill("colon", "Plain value: with a colon and a space."),
-        # PyYAML reads a lone surrogate escape; the CLI's parser does not.
         f"{GH}/surrogate/SKILL.md": skill("surrogate", '"a\\uD800b"'),
+        f"{GH}/merged/SKILL.md": ("---\nname: merged\n<<: {description: From merge.}\n---\n"
+                                  "A body.\n"),
         f"{GH}/ok/SKILL.md": skill("ok", "Loads."),
-    }, renderer="refuse"),
-    # The CLI reads YAML 1.2: `yes` and `on` are strings, so a flag spelled `yes` is a load error
-    # and a name or description spelled so is text. PyYAML reads YAML 1.1, where they are
-    # booleans; the renderer exits 2 on them.
+    }, renderer="refuse", refusals={
+        f"{GH}/colon/SKILL.md": "YAML that PyYAML cannot read",
+        f"{GH}/surrogate/SKILL.md": "a lone surrogate escape",
+        f"{GH}/merged/SKILL.md": "a merge key",
+    }),
+    # The CLI reads `yes` and `on` as strings, as YAML 1.2 does, so a flag spelled `yes` is a
+    # load error and a name or description spelled so is text. PyYAML reads them as booleans,
+    # as YAML 1.1 does; the renderer exits 2 on them.
     "yaml-1.2": Case({
         f"{GH}/ui-yes/SKILL.md": skill("ui-yes", "Flag yes.", "user-invocable: yes\n"),
         f"{GH}/dmi-yes/SKILL.md": skill("dmi-yes", "Flag yes.", "disable-model-invocation: yes\n"),
         f"{GH}/desc-yes/SKILL.md": skill("desc-yes", "yes"),
         f"{GH}/name-on/SKILL.md": skill("on", "Name on."),
-    }, renderer="refuse"),
+    }, renderer="refuse", refusals={
+        f"{GH}/{n}/SKILL.md": "a YAML 1.1 boolean" for n in ("ui-yes", "dmi-yes", "desc-yes",
+                                                               "name-on")}),
     # With no skill to list, the request has no skill section and no skill tool.
     "empty": Case({f"{GH}/{n}/SKILL.md": skill(n, "Hidden.", "disable-model-invocation: true\n")
                    for n in ("customize-cloud-agent", "github-pr-media", "pr-stack")},
-                  renderer="refuse", section=False),
+                  renderer="refuse", refusals={".": "no skill to list"}, section=False),
     "levels": Case(LEVELS, cwd="repo/sub", renderer="outside"),
     # With no description, the CLI takes one from the body: headings dropped, lines joined,
     # cut at 1,024 characters. Frontmatter that is a list or a scalar counts as no fields.
@@ -231,5 +259,9 @@ CASES = {
                                                   body="# Only a heading\n"),
         f"{GH}/front-list/SKILL.md": "---\n- one\n- two\n---\nBody of a list.\n",
         f"{GH}/front-scalar/SKILL.md": "---\njust text\n---\nBody of a scalar.\n",
-    }, renderer="refuse"),
+    }, renderer="refuse", refusals={
+        **{f"{GH}/{n}/SKILL.md": "no description key"
+           for n in ("body-heading", "body-long", "body-only-heading")},
+        **{f"{GH}/{n}/SKILL.md": "frontmatter that is not a mapping"
+           for n in ("front-list", "front-scalar")}}),
 }

@@ -58,20 +58,35 @@ def serve(out: Path) -> None:
             path = out / f"{number:03d}.json"
             entry = {"method": self.command, "path": self.path, "body": None}
             path.write_text(json.dumps(entry))  # before the body: a cut request stays visible
-            raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-            path.write_text(json.dumps({**entry, "body": raw.decode("utf-8", "replace")}))
+            if "Transfer-Encoding" in self.headers:
+                return b""  # only Content-Length framing is read; the record keeps no body
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(length)
+            if len(raw) == length:
+                path.write_text(json.dumps({**entry, "body": raw.decode("utf-8", "replace")}))
             return raw
 
         def refuse(self):
             self.record()
+            self.answer_404()
+
+        def answer_404(self):
             self.send_response(404)
             self.send_header("Content-Length", "0")
             self.end_headers()
 
-        do_GET = do_HEAD = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = refuse
+        def __getattr__(self, name):
+            # http.server answers a method with no do_<METHOD> with 501 and calls nothing, so
+            # every other method is routed here and recorded.
+            if name.startswith("do_"):
+                return self.refuse
+            raise AttributeError(name)
 
         def do_POST(self):
-            body = json.loads(self.record())
+            raw = self.record()
+            if not raw:
+                return self.answer_404()
+            body = json.loads(raw)
             chunk = {"id": "c1", "object": "chat.completion.chunk", "created": 0,
                      "model": body.get("model", "stub")}
             events = [{**chunk, "choices": [{"index": 0, "finish_reason": None,
@@ -175,6 +190,7 @@ def capture(name: str, case, copilot: Path, cache: Path) -> dict:
         return {
             "cli": {"package": CLI_PACKAGE, "version": CLI_VERSION},
             "cwd": case.cwd, "env": case.env, "renderer": case.renderer,
+            "refusals": case.refusals,
             "request": {"path": recorded[0]["path"], "fields": sorted(body),
                         "section_in": ({"message": where[0][0], "role": where[0][1]}
                                        if where else None),

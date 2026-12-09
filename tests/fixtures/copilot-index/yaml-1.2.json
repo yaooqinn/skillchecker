@@ -6,6 +6,12 @@
  "cwd": "repo",
  "env": {},
  "renderer": "refuse",
+ "refusals": {
+  "repo/.github/skills/ui-yes/SKILL.md": "a YAML 1.1 boolean",
+  "repo/.github/skills/dmi-yes/SKILL.md": "a YAML 1.1 boolean",
+  "repo/.github/skills/desc-yes/SKILL.md": "a YAML 1.1 boolean",
+  "repo/.github/skills/name-on/SKILL.md": "a YAML 1.1 boolean"
+ },
  "request": {
   "path": "/v1/chat/completions",
   "fields": [
