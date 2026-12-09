@@ -3,7 +3,8 @@ writing a split with its manifest, the freeze, the template transform, the llama
 launcher and its identity checks (against tests/llama_stub.py), a run, and the scorer.
 
 No text from the benchmark is used. Tests that read or write Parquet need pyarrow, and the
-launcher's need Linux (/proc and a script run as llama-server); each is skipped otherwise. The
+launcher's need Linux (/proc and a script run as llama-server); each is skipped otherwise,
+except in CI's bench-judge job, which installs pyarrow: there none skips for want of it. The
 scorer's own tests read a stand-in for the Parquet file, so they run without pyarrow.
 """
 import csv
@@ -20,6 +21,7 @@ import threading
 from pathlib import Path
 
 import pytest
+import yaml
 
 BENCH = Path(__file__).resolve().parents[1] / "bench" / "judge"
 sys.path.insert(0, str(BENCH))
@@ -34,7 +36,10 @@ from helpers import needs_symlinks  # noqa: E402
 
 STUB = Path(__file__).resolve().parent / "llama_stub.py"
 HAS_PYARROW = importlib.util.find_spec("pyarrow") is not None
-needs_pyarrow = pytest.mark.skipif(not HAS_PYARROW,
+REQUIRE_PYARROW = "SKILLCHECKER_REQUIRE_PYARROW"
+PYARROW_INSTALL = ["python", "-m", "pip", "install", "--require-hashes", "--only-binary=:all:",
+                   "--no-deps"]
+needs_pyarrow = pytest.mark.skipif(not HAS_PYARROW and os.environ.get(REQUIRE_PYARROW) != "1",
                                    reason="writing a split reads Parquet, which needs pyarrow")
 needs_linux = pytest.mark.skipif(not sys.platform.startswith("linux"),
                                  reason="the launcher reads /proc and runs a script as the server")
@@ -42,6 +47,38 @@ needs_linux = pytest.mark.skipif(not sys.platform.startswith("linux"),
 
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def test_ci_runs_the_tests_that_need_pyarrow_in_one_job():
+    """The bench-judge job installs pyarrow pinned by hash and tells these tests it did, so
+    none of them is skipped there for want of it."""
+    root = BENCH.parents[1]
+    job = yaml.safe_load((root / ".github" / "workflows" / "ci.yml").read_text("utf-8"))[
+        "jobs"]["bench-judge"]
+    # Linux, for the launcher's tests; CPython 3.13, the one the pinned wheel is built for.
+    assert job["runs-on"] == "ubuntu-latest"
+    assert [s["with"]["python-version"] for s in job["steps"]
+            if s.get("uses", "").startswith("actions/setup-python")] == ["3.13"]
+    runs = [step["run"].split() for step in job["steps"] if "run" in step]
+    assert [*PYARROW_INSTALL, "-r", "tests/bench-requirements.txt"] in runs
+    [tests] = [step for step in job["steps"] if "pytest" in step.get("run", "")]
+    assert tests["run"].split() == ["python", "-m", "pytest", "-q", "-rs",
+                                    "tests/test_bench_judge.py"]  # the whole file, no selection
+    assert tests["env"] == {REQUIRE_PYARROW: "1"}
+    pins = (root / "tests" / "bench-requirements.txt").read_text("utf-8")
+    assert re.search(r"^pyarrow==\S+ \\\n +--hash=sha256:[0-9a-f]{64}$", pins, re.M)
+
+
+@pytest.mark.parametrize("required,outcome", [(False, "1 skipped"), (True, "1 failed")])
+def test_a_test_that_needs_pyarrow_skips_without_it_unless_required(required, outcome):
+    # pyarrow hidden: a None in sys.modules makes find_spec return None and the import fail.
+    test = f"{__file__}::test_the_test_split_records_its_freeze"
+    run = ("import sys; sys.modules['pyarrow'] = None; import pytest; "
+           f"sys.exit(pytest.main(['-q', '-p', 'no:cacheprovider', {test!r}]))")
+    env = {k: v for k, v in os.environ.items() if k != REQUIRE_PYARROW}
+    done = subprocess.run([sys.executable, "-c", run], capture_output=True, text=True,
+                          env={**env, **({REQUIRE_PYARROW: "1"} if required else {})})
+    assert outcome in done.stdout, done.stdout
 
 
 # -- a synthetic labelled set ----------------------------------------------------------------
@@ -309,11 +346,11 @@ def test_a_split_follows_no_link_into_the_checkout(data, tmp_path, monkeypatch):
     tmp = tmp_path / "tmp"
     tmp.mkdir()
     (tmp / "validation").symlink_to(repo / "inside")
-    with pytest.raises(msb.MSBError, match="link"):
+    with pytest.raises(msb.MSBError, match="is a link;"):  # the path holds "link" too
         msb.write_split(data, tmp, "validation")
     (tmp / "validation").unlink()
     (tmp / "validation.manifest.json").symlink_to(repo / "inside" / "manifest.json")
-    with pytest.raises(msb.MSBError, match="link"):
+    with pytest.raises(msb.MSBError, match="is a link;"):
         msb.write_split(data, tmp, "validation")
     assert list((repo / "inside").iterdir()) == []
 
@@ -560,7 +597,6 @@ def test_a_freeze_that_is_not_an_object_is_an_error(data, tmp_path, checkout, do
         msb.write_split(data, tmp_path / "tmp", "test", frozen=checkout)
 
 
-@needs_pyarrow
 @pytest.mark.parametrize("option", [{"transform": "headings"}, {"sample": 1}])
 def test_the_test_split_takes_no_transform_and_no_sample(data, tmp_path, option):
     with pytest.raises(msb.MSBError, match="validation only"):
