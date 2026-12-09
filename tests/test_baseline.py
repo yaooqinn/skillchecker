@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from helpers import skill
-from skillchecker import baseline, frontmatter, model
+from skillchecker import baseline, engine, frontmatter, model
 from skillchecker.cli import main, run
 
 
@@ -103,9 +103,10 @@ class _CountingSha256:
 
 
 def _long_tools_line(tree, items: int, padding: int):
-    # Each integer is a finding on the tools line, which ends with a long string.
+    # Each integer is a finding on the tools line, which ends with a long string, then spaces
+    # that the fingerprint strips.
     return tree({".github/agents/a.agent.md": "---\ndescription: d\ntools: ["
-                 + "1, " * items + "x" * padding + "]\n---\nx\n"})
+                 + "1, " * items + "x" * padding + "]  \n---\nx\n"})
 
 
 def test_findings_on_one_long_line_hash_the_line_once(tree, monkeypatch):
@@ -126,25 +127,38 @@ def test_findings_on_one_long_line_hash_the_line_once(tree, monkeypatch):
 
 
 def _long_baseline_line(tree, padding: int):
-    # The entry without a reason is a finding on its line, which ends with a long comment.
     return tree({".agents/skills/a/SKILL.md": skill("a"),
                  ".skillchecker.yaml": {"version": 1, "baseline": "baseline.yaml"},
                  "baseline.yaml": "entries:\n  - {fingerprint: 0123456789abcdef} # "
                                   + "x" * padding + "\n"})
 
 
-@pytest.mark.parametrize("make, hosts", [
-    (lambda tree, padding: _long_tools_line(tree, 1, padding), ["vscode"]),
-    (_long_baseline_line, ["spec"])], ids=["lint", "baseline"])
-def test_a_run_keeps_no_line_after_it_returns(tree, make, hosts):
+def _stop_after_the_schema(rules, ctx, reported):
+    raise RuntimeError("stopped")
+
+
+@pytest.mark.parametrize("make, hosts, stop", [
+    (lambda tree, padding: _long_tools_line(tree, 1, padding), ["vscode"], False),
+    (_long_baseline_line, ["spec"], False),
+    # The vscode schema finding is made before the checks, which raise.
+    (lambda tree, padding: _long_tools_line(tree, 1, padding), ["vscode"], True),
+], ids=["lint", "baseline", "lint-raises"])
+def test_a_run_keeps_no_line_after_it_returns(tree, monkeypatch, make, hosts, stop):
     run(make(tree, 10), hosts)  # what a first run loads and keeps
     root = make(tree, 500_000)
+    if stop:
+        monkeypatch.setattr(engine, "_run_checks", _stop_after_the_schema)
     tracing = tracemalloc.is_tracing()  # as PYTHONTRACEMALLOC starts it
     if not tracing:
         tracemalloc.start()
     try:
+        gc.collect()
         before, _ = tracemalloc.get_traced_memory()
-        assert len(run(root, hosts)) == 1
+        if stop:
+            with pytest.raises(RuntimeError, match="stopped"):
+                run(root, hosts)
+        else:
+            assert len(run(root, hosts)) == 1
         gc.collect()
         kept = tracemalloc.get_traced_memory()[0] - before
     finally:

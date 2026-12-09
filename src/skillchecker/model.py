@@ -1,8 +1,10 @@
 """Domain types: rules, host profiles, the repository config and findings."""
 import hashlib
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import Enum
-from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
@@ -73,19 +75,52 @@ def line_anchor(lines: list[str], line: int | None, detail: str) -> LineAnchor:
     return LineAnchor(lines[line - 1] if line is not None and line <= len(lines) else "", detail)
 
 
-@lru_cache(maxsize=16)
-def _line_digest(rule_id: str, path: str, host: str, line: str) -> "hashlib._Hash":
-    """The hash of a fingerprint key up to the detail, to be copied, never updated. A line may
-    be 1 MiB long and hold thousands of findings; the same line object finds its entry without
-    reading the line again, as a str keeps its hash."""
-    key = "\0".join((rule_id, path, host, line.strip(), ""))
-    return hashlib.sha256(key.encode("utf-8", "surrogateescape"))
+class _Same:
+    """A key equal only to a key for the same object, so a line of up to 1 MiB is found without
+    reading it, and two equal lines are not compared."""
+    __slots__ = ("value",)
+
+    def __init__(self, value: str) -> None:
+        self.value = value
+
+    def __hash__(self) -> int:
+        return id(self.value)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _Same) and other.value is self.value
+
+
+# (rule id, path, host, line) -> the hash of the fingerprint key up to the detail, copied for
+# each finding and never updated; None outside hashing_lines_once.
+_LINE_DIGESTS: ContextVar[dict | None] = ContextVar("line_digests", default=None)
+
+
+@contextmanager
+def hashing_lines_once() -> Iterator[None]:
+    """Inside, a rule's findings on one line hash the line once, as a line may hold thousands of
+    findings. The lines stay referenced until forget_lines or the end of the block."""
+    token = _LINE_DIGESTS.set({})
+    try:
+        yield
+    finally:
+        _LINE_DIGESTS.reset(token)
 
 
 def forget_lines() -> None:
-    """Drop the cached hashes and the lines they hold: called by each caller of Finding.make
-    that runs over a file's lines, lint and the baseline, when it ends."""
-    _line_digest.cache_clear()
+    """Drop the hashes and the lines they hold, as when the next file starts."""
+    if (digests := _LINE_DIGESTS.get()) is not None:
+        digests.clear()
+
+
+def _line_digest(rule_id: str, path: str, host: str, line: str) -> "hashlib._Hash":
+    digests = _LINE_DIGESTS.get()
+    key = (rule_id, path, host, _Same(line))
+    if digests is None or (state := digests.get(key)) is None:
+        state = hashlib.sha256("\0".join((rule_id, path, host, line.strip(), ""))
+                               .encode("utf-8", "surrogateescape"))
+        if digests is not None:
+            digests[key] = state
+    return state.copy()
 
 
 @dataclass(frozen=True)
@@ -112,7 +147,7 @@ class Finding:
             anchor = line_anchor(lines, line, detail)
         # surrogateescape: a POSIX file name may hold bytes that are not UTF-8.
         if isinstance(anchor, LineAnchor):  # the same key as the text and detail joined by \0
-            state = _line_digest(rule.id, path, rule.host, anchor.line).copy()
+            state = _line_digest(rule.id, path, rule.host, anchor.line)
             state.update(anchor.detail.encode("utf-8", "surrogateescape"))
         else:
             state = hashlib.sha256("\0".join((rule.id, path, rule.host, anchor))

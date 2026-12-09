@@ -17,7 +17,7 @@ from jsonschema import Draft202012Validator, FormatChecker, ValidationError
 from .files import discover, exists_inside, file_state, inside, read
 from .frontmatter import Document, parse_bytes
 from .model import (Finding, HostProfile, KindGlobs, LineAnchor, RepoConfig, Rule, Severity,
-                    forget_lines, line_anchor)
+                    forget_lines, hashing_lines_once, line_anchor)
 
 # Check types that read the parsed frontmatter mapping; they cannot run when it does not parse.
 MAPPING_CHECKS = frozenset({"schema", "name-matches-dir", "duplicate-keys", "field-pattern",
@@ -964,10 +964,8 @@ def _entry(profile: HostProfile, kind: str, rel: str, above: tuple[str, ...]) ->
 
 
 def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> list[Finding]:
-    try:
+    with hashing_lines_once():
         return _lint(root, config, profiles)
-    finally:
-        forget_lines()
 
 
 def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> list[Finding]:
@@ -988,6 +986,7 @@ def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> l
     reported: set[Finding] = set()
     contributions: dict[tuple[Path, str], frozenset[str]] = {}
     for rel, kind, path in files:
+        forget_lines()  # the previous file's lines
         entries = [(p, name) for p in selected
                    if (name := _entry(p, kind, rel, above)) is not None]
         by_host: list[Owner] = [
