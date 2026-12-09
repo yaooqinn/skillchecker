@@ -355,7 +355,7 @@ def test_a_split_reads_the_text_of_its_own_ids_only(data, tmp_path, monkeypatch)
     assert read == [expected]  # no test or train row is read, nor any other validation row
 
 
-@needs_pyarrow
+# Each refusal needs no Parquet file: the freeze is checked before the split is read.
 def test_the_test_split_needs_a_freeze_committed_in_this_checkout(data, tmp_path, checkout):
     tmp = tmp_path / "tmp"
     with pytest.raises(msb.MSBError, match="--frozen"):
@@ -381,8 +381,21 @@ def test_the_test_split_needs_a_freeze_committed_in_this_checkout(data, tmp_path
     with pytest.raises(msb.MSBError, match="differ from the commit"):
         msb.write_split(data, tmp, "test", frozen=checkout)
     git(msb.CHECKOUT, "checkout", "-q", "README.md")
+    # A change git status is told not to look at: the control results only on disk.
+    for flag in ("--assume-unchanged", "--skip-worktree"):
+        git(checkout.parent, "update-index", flag, "frozen.json")
+        checkout.write_text(json.dumps({**FROZEN, "max_output_tokens": 64}), encoding="utf-8")
+        with pytest.raises(msb.MSBError, match="git status cannot show"):
+            msb.write_split(data, tmp, "test", frozen=checkout)
+        git(checkout.parent, "update-index", flag.replace("--", "--no-"), "frozen.json")
+        git(checkout.parent, "checkout", "-q", "frozen.json")
     assert not tmp.exists()
-    doc = json.loads(msb.write_split(data, tmp, "test", frozen=checkout).read_text("utf-8"))
+
+
+@needs_pyarrow
+def test_the_test_split_records_its_freeze(data, tmp_path, checkout):
+    doc = json.loads(msb.write_split(data, tmp_path / "tmp", "test", frozen=checkout)
+                     .read_text("utf-8"))
     assert [s["id"] for s in doc["skills"]] == ["T1"]
     assert doc["frozen"] == frozen_in(checkout)
 
@@ -784,8 +797,6 @@ def test_a_recorded_freeze_needs_each_run_digest_in_the_design_row():
 
 
 def test_each_committed_freeze_is_a_freeze_the_scripts_read():
-    # One acceptance track, the hosted one, with its controls recorded; the local track is a
-    # reference, which never runs the test split.
     for name, track, role in (("frozen.json", "local", "reference"),
                               ("frozen-hosted.json", "hosted", "acceptance")):
         path = BENCH / name

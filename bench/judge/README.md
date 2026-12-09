@@ -114,14 +114,16 @@ SHA-256, the output cap, the options `measure.py` passes, one call per skill, no
 `controls`. [docs/security-judge.md](../../docs/security-judge.md#freeze) records them with the
 figures they rest on. Track B's role is `acceptance`: its test run decides the bar. Track A's is
 `reference`: it is measured on validation only, and the scripts write, judge and score no test
-split with it.
+split with it, given the manifests `msb.py` writes, unchanged
+([#112](https://github.com/yaooqinn/skillchecker/issues/112)).
 
 The freeze commit is the last commit on the first-parent line that changed the acceptance track's
 frozen file, the one that records its controls: when a pull request records them and is merged with
 a merge commit or squashed, that commit. `msb.py split --split test` takes only the two track files,
 each with its own track, and refuses a file whose `role` is not `acceptance`, a file whose
 `controls` is `null` or holds a record of another identity, judge, rubric, output cap or transform,
-and a checkout whose tree is not the freeze commit's. `msb.py split --split test --frozen FILE`,
+a checkout whose tree is not the freeze commit's, and one with a tracked file marked
+assume-unchanged or skip-worktree. `msb.py split --split test --frozen FILE`,
 `measure.py` and `score.py` each check, before they read the split, that the file is tracked in this
 checkout, that no tracked file differs from `HEAD`, and that its controls are recorded; the test
 manifest records the file with that commit, and all three must run at it. The test run uses the

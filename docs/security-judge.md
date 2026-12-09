@@ -499,8 +499,9 @@ configuration and the role `reference`, which no test run reads.
    or `bench/judge/frozen-hosted.json`, holding its own track, and refuses a file whose `role`
    is not `acceptance`, whatever its controls; a file whose `controls` is missing, holds a
    record of another identity, judge, rubric, output cap or transform, names two validation
-   runs, or names one run twice; and a checkout whose tree is not the freeze commit's, or a
-   shallow clone, whose history cannot show it. It reads no other track's file.
+   runs, or names one run twice; and a checkout whose tree is not the freeze commit's, one with a
+   tracked file marked so that `git status` skips it, or a shallow clone, whose history cannot
+   show the freeze commit. It reads no other track's file.
    `measure.py` and `score.py` check it again, so a test split written before the freeze, or
    under a file that is no longer the acceptance track's, is neither judged nor scored. The
    scripts check what the records say, not that the runs took place: the freeze commit's author
@@ -521,8 +522,7 @@ passes, one call per skill with no aggregation, and the control results.
 
 [`bench/judge/frozen-hosted.json`](../bench/judge/frozen-hosted.json), with the role
 `acceptance`. Its validation run and both controls ran in a CI job with `measure.py --hosted`, at
-skillchecker `29c0da5`, with this configuration ([Track B validation run](#development-log)),
-after `29c0da5` was committed (2026-12-08 18:30 UTC) and before this file recorded them.
+skillchecker `29c0da5`, with this configuration ([Track B validation run](#development-log)).
 
 | What | Frozen |
 |---|---|
@@ -550,7 +550,7 @@ python -m skillchecker security \
 **Frozen.** The commit that records these controls freezes track B: on the main line, the freeze
 commit is the merge commit of the pull request that records them. The one test run checks out that
 commit of `main`, not the pull request's head or a merge a CI service makes to test it, which
-would pass the gate under another commit
+can pass the gate under another commit
 ([bench/judge](../bench/judge/README.md#the-test-run)). One call per skill stays: the injection
 check's unchanged reruns moved no verdict in either arm.
 
@@ -873,6 +873,7 @@ The CI tests use the layer's local server and fake adapter, and never reach a pr
 - A test split is written, judged and scored only under one of the two frozen files, holding its
   track and the role `acceptance`, whose `controls` records results of its own identity, judge,
   rubric, output cap and transforms, from one validation run and distinct control runs.
+- A changed tracked file is refused, and so is one marked assume-unchanged or skip-worktree.
 - A reference's file is refused, with controls or without; a test run whose file was marked
   `reference` after its split was written is neither judged nor scored.
 - The gate reads no other track's file. The freeze commit is the merge commit of a branch that

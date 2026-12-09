@@ -366,6 +366,12 @@ def freeze(frozen: Path | None) -> dict:
                 failure=f"git status failed in {CHECKOUT}"):
         raise MSBError(f"tracked files in {CHECKOUT} differ from the commit; a test run runs a "
                        "commit as it is")
+    # git status skips a file marked assume-unchanged (a lowercase tag) or skip-worktree (S).
+    if any(line[:1].islower() or line[:1] == "S" for line in _git_out(
+            "ls-files", "-v", failure=f"git ls-files failed in {CHECKOUT}").splitlines()):
+        raise MSBError(f"tracked files in {CHECKOUT} are marked assume-unchanged or "
+                       "skip-worktree, so git status cannot show whether they differ from the "
+                       "commit; clear the marks")
     _git_out("rev-parse", "--verify", "HEAD^{commit}", failure=f"{CHECKOUT} has no commit")
     if _git_out("rev-parse", "--is-shallow-repository",
                 failure=f"git rev-parse failed in {CHECKOUT}") == "true":
