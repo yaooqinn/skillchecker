@@ -1,10 +1,11 @@
 # `eval trigger` for GitHub Copilot CLI: design
 
-Status: design (issue #119). The [renderer](#renderer) and its golden test are implemented
-(`src/skillchecker/llm/copilot_index.py`, `tests/test_copilot_index.py`), and so is the
-[per-pair confusion table](#report-the-per-pair-confusion-table) for the hermes host; the check
-of the `render` cases' `section_digest` with the real texts waits for the `copilot-capture` job,
-and `--host copilot` is not implemented yet. It extends [llm-layer.md](llm-layer.md), which stays
+Status: design (issue #119). The [renderer](#renderer), its golden test
+(`src/skillchecker/llm/copilot_index.py`, `tests/test_copilot_index.py`), the
+[per-pair confusion table](#report-the-per-pair-confusion-table) for the hermes host, and the
+`copilot-capture` CI job, which regenerates the captures and checks the `render` cases'
+`section_digest` with the real texts, are implemented; `--host copilot` is not implemented yet.
+It extends [llm-layer.md](llm-layer.md), which stays
 the contract for the call layer, the trust rules, the request file, the run directory and the
 gate. The captures below were recorded on 2026-12-09 with GitHub Copilot CLI 1.0.123. The CLI is
 under its own license, and skillchecker does not redistribute its text: this document describes
@@ -351,13 +352,18 @@ instructions let the model name an unlisted skill the user asks for.
   and its reason; `.` is the arm as a whole. `outside` cases (a session in a subfolder, personal
   skills, a budget setting) are only regenerated. The decisions that need two arms (the order
   above) are tested with the command, in delivery step 6.
-- **CI job `copilot-capture`.** It downloads the pinned tarball, checks its `sha512` integrity,
-  extracts `package/copilot`, runs `tests/copilot_golden.py --copilot PATH --out DIR` into an
-  empty directory and fails unless that directory and `tests/fixtures/copilot-index/` hold the
-  same files, names included. Once the renderer exists, the job also renders each `render` case
-  with the texts it captured, in memory, and checks the result against the case's
-  `section_digest`; it uploads no capture. The script needs `unshare -rn`; whether a hosted
-  Ubuntu runner allows it as is, or only after a `sudo` setting change, is not checked yet.
+- **CI job `copilot-capture`.** `tests/copilot_fetch.py` reads the npm registry's record of
+  the pinned package and fails unless it lists the pinned tarball and `sha512` integrity,
+  downloads the tarball and checks its integrity, and writes its `package/copilot`, nothing else,
+  after checking its SHA-256. `tests/copilot_golden.py --copilot PATH --out DIR --check-render`
+  then regenerates every case into an empty directory and renders each `render` case with the
+  texts the CLI wrote, in memory, failing unless the result's digest is the `section_digest` the
+  CLI just sent; the job fails unless that directory and `tests/fixtures/copilot-index/` hold the
+  same files, names included. The log shows digests, a failed run shows the CLI's output by
+  digest, and the job uploads nothing. The script needs `unshare -rn`, which Ubuntu 24.04's
+  AppArmor setting `kernel.apparmor_restrict_unprivileged_userns` may block; the job sets it to
+  `0` with `sudo` when `unshare -rn true` fails. The job runs on pull requests, on `main` and
+  nightly, like the `hermes-scan` job that also fetches a pinned dependency.
 - **A new CLI version** is a pull request that changes the four pinned values and `CLI_TEXT` in
   `tests/copilot_cases.py` (the script prints the new digest of each text that changed, never the
   text), regenerates the captures and shows the diff. The renderer, the built-in names, the

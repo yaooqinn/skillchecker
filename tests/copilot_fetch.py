@@ -1,0 +1,80 @@
+"""Fetch the pinned GitHub Copilot CLI executable by integrity, for CI's copilot-capture job.
+
+    python tests/copilot_fetch.py DEST
+
+Reads the npm registry's record of CLI_PACKAGE at CLI_VERSION and stops unless it lists the
+pinned tarball (CLI_TARBALL) with the pinned integrity (CLI_INTEGRITY); downloads the tarball and
+stops unless its SHA-512 is that integrity; writes the tarball's `package/copilot`, and nothing
+else of it, to DEST and stops unless its SHA-256 is CLI_SHA256. DEST is written only when every
+check passed. Messages show digests, never the package's content.
+"""
+import base64
+import hashlib
+import json
+import os
+import sys
+import tarfile
+import tempfile
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from copilot_cases import (CLI_INTEGRITY, CLI_PACKAGE, CLI_SHA256, CLI_TARBALL,  # noqa: E402
+                           CLI_VERSION)
+
+REGISTRY = f"https://registry.npmjs.org/{CLI_PACKAGE}/{CLI_VERSION}"
+EXECUTABLE = "package/copilot"
+CHUNK = 1 << 20
+
+
+def fetch(dest: Path, registry: str = REGISTRY) -> None:
+    with urllib.request.urlopen(registry, timeout=60) as reply:
+        dist = json.load(reply).get("dist") or {}
+    listed = (dist.get("tarball"), dist.get("integrity"))
+    if listed != (CLI_TARBALL, CLI_INTEGRITY):
+        sys.exit(f"the registry lists {listed} for {CLI_PACKAGE}@{CLI_VERSION}, not the pinned "
+                 f"{(CLI_TARBALL, CLI_INTEGRITY)}")
+    # Next to DEST, so the executable is renamed into place, not copied.
+    with tempfile.TemporaryDirectory(prefix=".copilot-fetch-", dir=dest.parent) as tmp:
+        tgz, out = Path(tmp) / "cli.tgz", Path(tmp) / "copilot"
+        sha512 = hashlib.sha512()
+        with urllib.request.urlopen(CLI_TARBALL, timeout=60) as reply, tgz.open("wb") as f:
+            while chunk := reply.read(CHUNK):
+                sha512.update(chunk)
+                f.write(chunk)
+        found = "sha512-" + base64.b64encode(sha512.digest()).decode()
+        if found != CLI_INTEGRITY:
+            sys.exit(f"the tarball's integrity is {found}, not the pinned {CLI_INTEGRITY}")
+        sha256 = hashlib.sha256()
+        with tarfile.open(tgz, "r:gz") as tar:
+            try:
+                member = tar.getmember(EXECUTABLE)
+            except KeyError:
+                sys.exit(f"the tarball holds no {EXECUTABLE}")
+            if not member.isfile():
+                sys.exit(f"the tarball's {EXECUTABLE} is not a regular file")
+            with tar.extractfile(member) as src, out.open("wb") as f:
+                while chunk := src.read(CHUNK):
+                    sha256.update(chunk)
+                    f.write(chunk)
+        if sha256.hexdigest() != CLI_SHA256:
+            sys.exit(f"the tarball's {EXECUTABLE} has SHA-256 {sha256.hexdigest()}, not the "
+                     f"pinned {CLI_SHA256}")
+        out.chmod(0o755)
+        os.replace(out, dest)
+    print(f"{CLI_PACKAGE}@{CLI_VERSION}: tarball {CLI_INTEGRITY}, {EXECUTABLE} sha256 "
+          f"{CLI_SHA256}, written to {dest}")
+
+
+def main() -> None:
+    if len(sys.argv) != 2:
+        sys.exit("usage: python tests/copilot_fetch.py DEST")
+    dest = Path(sys.argv[1])
+    if os.path.lexists(dest):
+        sys.exit(f"{dest} exists")
+    fetch(dest)
+
+
+if __name__ == "__main__":
+    main()

@@ -21,7 +21,12 @@ digest in place of each of its two descriptions; for a load message, the path it
 digest (of the text after the path for an error, of the whole message for a warning).
 `section_digest` is the digest of the section as sent. The capture stops when a text with a
 pinned id is not the one CLI_TEXT pins, when the section or the tool holds anything else, or
-when a load message names no SKILL.md of the case.
+when a load message names no SKILL.md of the case. A failed run shows the CLI's output by digest.
+
+With `--check-render`, the script then renders each `render` case with skillchecker's renderer
+and the texts the CLI wrote, and stops unless the result is the section the CLI sent (its
+`section_digest`). The texts stay in memory. CI's copilot-capture job runs every case this way
+into an empty directory, and compares that directory with tests/fixtures/copilot-index/.
 """
 import argparse
 import hashlib
@@ -256,7 +261,9 @@ exit $status
 """.format(port=PORT)
 
 
-def capture(name: str, case, copilot: Path, cache: Path) -> dict:
+def capture(name: str, case, copilot: Path, cache: Path) -> tuple[dict, dict]:
+    """The case's fixture, and the texts the CLI wrote into its section by id. The texts are
+    kept in memory only, for the render check."""
     with tempfile.TemporaryDirectory(prefix="copilot-capture-") as tmp:
         base = Path(tmp) / "base"
         build(base, case.files)
@@ -277,10 +284,12 @@ def capture(name: str, case, copilot: Path, cache: Path) -> dict:
         run = subprocess.run(["unshare", "-rn", "bash", "-c", INSIDE], env=env,
                              stderr=subprocess.PIPE, text=True, errors="replace")
         if run.returncode != 0:
-            cli = logs / "stderr"
-            stderr = cli.read_text(encoding="utf-8", errors="replace") if cli.exists() else ""
-            sys.exit(f"{name}: the capture exited {run.returncode}\n{run.stderr[-2000:]}"
-                     f"{stderr[-2000:]}")
+            # The CLI's own output is text the CLI wrote, so it is shown by digest only; the
+            # rest of the run's error output (unshare, ip, the stand-in) is shown.
+            cli = {stream: digest((logs / stream).read_text(encoding="utf-8", errors="replace"))
+                   for stream in ("stdout", "stderr") if (logs / stream).exists()}
+            sys.exit(f"{name}: the capture exited {run.returncode}; the CLI's output: {cli}\n"
+                     f"{run.stderr[-2000:]}")
         recorded = [json.loads(p.read_text()) for p in sorted(requests.glob("*.json"))]
         if ([(r["method"], r["path"]) for r in recorded] != [("POST", "/v1/chat/completions")]
                 or recorded[0]["body"] is None):
@@ -310,7 +319,7 @@ def capture(name: str, case, copilot: Path, cache: Path) -> dict:
         template, texts = redact_section(name, section) if section else (None, {})
         tool, tool_texts = redact_tool(name, skill_tools[0]) if skill_tools else (None, {})
         check_pinned(name, {**texts, **tool_texts})
-        return {
+        doc = {
             "cli": {"package": CLI_PACKAGE, "version": CLI_VERSION},
             "cwd": case.cwd, "env": case.env, "renderer": case.renderer,
             "refusals": case.refusals,
@@ -327,6 +336,32 @@ def capture(name: str, case, copilot: Path, cache: Path) -> dict:
             "load_warnings": load_messages(name, log["Skill load warning"], LOAD_WARNING,
                                            skill_paths(case)),
         }
+        return doc, texts
+
+
+def check_render(docs: dict, texts: dict, cases: dict = CASES) -> None:
+    """Render each `render` case of `docs` with `texts`, the texts the CLI wrote into the
+    captured sections, and stop unless the result is the section the CLI sent: its
+    `section_digest`. The texts stay in memory; a message shows digests and ids only."""
+    from skillchecker.llm import copilot_index
+    for name, doc in docs.items():
+        case = cases[name]
+        if case.renderer != "render":
+            continue
+        with tempfile.TemporaryDirectory(prefix="copilot-render-") as tmp:
+            write_tree(Path(tmp), case.files)
+            (Path(tmp) / case.cwd).mkdir(parents=True, exist_ok=True)
+            try:
+                section = copilot_index.render(Path(tmp) / case.cwd, texts)
+            except KeyError as missing:
+                if missing.args[0] not in CLI_TEXT:
+                    raise
+                sys.exit(f"{name}: no capture gave the text {missing.args[0]} the renderer needs")
+        found = digest(section)
+        if found != doc["section_digest"]:
+            sys.exit(f"{name}: the rendered section is {found}, not the one sent "
+                     f"{doc['section_digest']}")
+        print(f"{name}: the rendered section is the one sent, {found['sha256']}")
 
 
 def main() -> None:
@@ -339,21 +374,28 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=OUT,
                         help="where to write (default: tests/fixtures/copilot-index); CI writes "
                              "to an empty directory and compares the two trees")
+    parser.add_argument("--check-render", action="store_true",
+                        help="also render each `render` case with the texts the CLI wrote and "
+                             "check it against the case's section_digest")
     args = parser.parse_args()
     found = hashlib.sha256(args.copilot.read_bytes()).hexdigest()
     if found != CLI_SHA256:
         sys.exit(f"{args.copilot} is not the pinned Copilot CLI {CLI_VERSION} (sha256 {found})")
     args.out.mkdir(parents=True, exist_ok=True)
     cache = Path(tempfile.mkdtemp(prefix="copilot-capture-cache-"))
+    docs, texts = {}, {}
     try:
         for name in args.only or CASES:
-            doc = capture(name, CASES[name], args.copilot.resolve(), cache)
-            (args.out / f"{name}.json").write_text(json.dumps(doc, indent=1) + "\n",
+            docs[name], found = capture(name, CASES[name], args.copilot.resolve(), cache)
+            texts.update(found)  # each is its pinned text (check_pinned), whichever case gave it
+            (args.out / f"{name}.json").write_text(json.dumps(docs[name], indent=1) + "\n",
                                                   encoding="utf-8")
-            print(f"{name}: {(doc['section'] or '').count('<name>')} entries, "
-                  f"{len(doc['load_errors'])} load errors")
+            print(f"{name}: {(docs[name]['section'] or '').count('<name>')} entries, "
+                  f"{len(docs[name]['load_errors'])} load errors")
     finally:
         shutil.rmtree(cache, ignore_errors=True)
+    if args.check_render:
+        check_render(docs, texts)
 
 
 if __name__ == "__main__":
