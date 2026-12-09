@@ -1,5 +1,6 @@
 import hashlib
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -79,6 +80,45 @@ def test_findings_under_one_map_on_one_line_have_distinct_fingerprints(tree):
                  "  s: {command: x, args: [], tools: [a], env: {A: [1], B: [2]}}\n---\nx\n"})
     first, second = run(root, ["vscode"])
     assert first.message == second.message and first.fingerprint != second.fingerprint
+
+
+class _CountingSha256:
+    """hashlib.sha256 that adds the bytes it hashes to `counted`."""
+
+    def __init__(self, counted: list[int], data: bytes = b"", state=None):
+        self.counted, self.state = counted, state or hashlib.sha256()
+        self.update(data)
+
+    def update(self, data: bytes) -> None:
+        self.counted[0] += len(data)
+        self.state.update(data)
+
+    def copy(self) -> "_CountingSha256":
+        return _CountingSha256(self.counted, state=self.state.copy())
+
+    def hexdigest(self) -> str:
+        return self.state.hexdigest()
+
+
+def test_findings_on_one_long_line_hash_the_line_once(tree, monkeypatch):
+    counted = [0]
+    monkeypatch.setattr(model, "hashlib", SimpleNamespace(
+        sha256=lambda data=b"": _CountingSha256(counted, data)))
+    padding = "x" * 100_000
+    hashed, prints = [], []
+    for items in (100, 200):
+        # Each integer is a finding on the tools line, which ends with a long string.
+        root = tree({".github/agents/a.agent.md": "---\ndescription: d\ntools: ["
+                     + "1, " * items + padding + "]\n---\nx\n"})
+        counted[0] = 0
+        findings = run(root, ["vscode"])
+        assert len(findings) == items
+        hashed.append(counted[0])
+        prints.append(findings[0].fingerprint)
+    # The other 100 findings on the line hash their details, not the line again.
+    assert 0 < hashed[1] - hashed[0] < len(padding), hashed
+    # The fingerprint the finding had when its whole key was hashed at once, so baselines match.
+    assert prints[1] == "94a5b3593ed4404f"
 
 
 def test_a_line_limit_fingerprint_survives_edits_to_the_text(tree):

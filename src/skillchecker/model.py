@@ -2,7 +2,9 @@
 import hashlib
 from dataclasses import dataclass
 from enum import Enum
+from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
 
 
 class Severity(str, Enum):
@@ -59,10 +61,25 @@ class RepoConfig:
     data_root: Path | None = None
 
 
-def line_anchor(lines: list[str], line: int | None, detail: str) -> str:
-    """The fingerprint anchor of a finding by default: the text of its line and its detail."""
-    text = lines[line - 1].strip() if line is not None and line <= len(lines) else ""
-    return f"{text}\0{detail}"
+class LineAnchor(NamedTuple):
+    """The fingerprint anchor of a finding by default: the text of its line, stripped, and its
+    detail. The line is kept whole, not joined to the detail, so that the findings on one line
+    hash it once (see Finding.make)."""
+    line: str
+    detail: str
+
+
+def line_anchor(lines: list[str], line: int | None, detail: str) -> LineAnchor:
+    return LineAnchor(lines[line - 1] if line is not None and line <= len(lines) else "", detail)
+
+
+@lru_cache(maxsize=16)
+def _line_digest(rule_id: str, path: str, host: str, line: str) -> "hashlib._Hash":
+    """The hash of a fingerprint key up to the detail, to be copied, never updated. A line may
+    be 1 MiB long and hold thousands of findings; the same line object finds its entry without
+    reading the line again, as a str keeps its hash."""
+    key = "\0".join((rule_id, path, host, line.strip(), ""))
+    return hashlib.sha256(key.encode("utf-8", "surrogateescape"))
 
 
 @dataclass(frozen=True)
@@ -81,15 +98,20 @@ class Finding:
 
     @staticmethod
     def make(rule: Rule, path: str, line: int | None, lines: list[str], detail: str = "",
-             anchor: str | None = None, size: int | None = None) -> "Finding":
+             anchor: str | LineAnchor | None = None, size: int | None = None) -> "Finding":
         """`anchor` is what the fingerprint hashes besides the rule, path and host; by default
         the text of the line and the detail. Not the line number, so a baseline entry survives
         edits above the finding; the detail, so two findings on one line stay apart."""
         if anchor is None:
             anchor = line_anchor(lines, line, detail)
         # surrogateescape: a POSIX file name may hold bytes that are not UTF-8.
-        key = "\0".join((rule.id, path, rule.host, anchor)).encode("utf-8", "surrogateescape")
-        digest = hashlib.sha256(key).hexdigest()
+        if isinstance(anchor, LineAnchor):  # the same key as the text and detail joined by \0
+            state = _line_digest(rule.id, path, rule.host, anchor.line).copy()
+            state.update(anchor.detail.encode("utf-8", "surrogateescape"))
+        else:
+            state = hashlib.sha256("\0".join((rule.id, path, rule.host, anchor))
+                                   .encode("utf-8", "surrogateescape"))
+        digest = state.hexdigest()
         message = f"{rule.message}: {detail}" if detail else rule.message
         return Finding(rule.id, path, line, rule.host, rule.severity, rule.source, message,
                        digest[:16], size)
