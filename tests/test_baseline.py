@@ -314,6 +314,8 @@ def test_a_large_baseline_applies(tree):
     ("entries:\n  - fingerprint: 0123456789abcdef\nentries:\n  - fingerprint: 0123456789abcdef\n", 4),
     # An entry that starts a line belongs to that line, not to the one before.
     ("entries: [\n{fingerprint: 0123456789abcdef}]\n", 2),
+    # An alias counts where it is written, not where its anchor is.
+    ("entries: [&e {fingerprint: 0123456789abcdef}]\nentries:\n - *e\n", 3),
 ])
 def test_entries_are_read_and_reported_as_yaml_builds_them(tree, text, line):
     root = tree({".agents/skills/a/SKILL.md": skill("a"),
@@ -353,7 +355,7 @@ def test_entry_lines_are_found_in_time_linear_in_the_baseline(tmp_path, monkeypa
         path.write_text(f"entries:\n{entries}  - fingerprint: 0123456789abcdef\n", encoding="utf-8")
         pattern = _CountingPattern(frontmatter._LINE_BREAK)
         monkeypatch.setattr(frontmatter, "_LINE_BREAK", pattern)
-        *unused, finding = baseline.apply([], tmp_path, path, tmp_path)
+        *unused, finding = baseline.apply([], tmp_path, tmp_path, path, tmp_path)
         assert [f.line for f in unused] == list(range(2, 2 * size + 2, 2))
         assert (finding.id, finding.line) == ("repo.baseline-reason", 2 * size + 2)
         counted.append(pattern.matches)
@@ -388,7 +390,7 @@ def test_stale_entries_on_one_line_are_reported_in_time_linear_in_the_line(tmp_p
             return real(data)
 
         monkeypatch.setattr(model.hashlib, "sha256", sha256)
-        assert len(baseline.apply([], tmp_path, path, tmp_path)) == size
+        assert len(baseline.apply([], tmp_path, tmp_path, path, tmp_path)) == size
         monkeypatch.undo()
         hashed.append(counted[0])
     # Twice the entries, at most about twice the bytes hashed: not the whole line per entry.

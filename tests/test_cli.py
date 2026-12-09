@@ -163,21 +163,6 @@ def test_a_shared_config_resolves_its_paths_from_its_own_directory(tree, capsys,
     assert got == [("repo.baseline-reason", "ci/baseline.yaml", 2)]
 
 
-def test_a_shared_baseline_finding_keeps_the_fingerprint_of_the_last_root(tree, capsys,
-                                                                          monkeypatch):
-    # Each root hashes the baseline's path from itself; a report has shown the last root's,
-    # which SARIF consumers track.
-    base = tree({"ci/.skillchecker.yaml": "version: 1\nbaseline: baseline.yaml\n",
-                 "ci/baseline.yaml": "entries:\n  - fingerprint: 0123456789abcdef\n",
-                 "one/.agents/skills/a/SKILL.md": skill("a"),
-                 "nest/two/.agents/skills/b/SKILL.md": skill("b")})
-    monkeypatch.chdir(base)
-    main(["lint", "one", "nest/two", "--config", "ci/.skillchecker.yaml", "--hosts", "spec",
-          "--format", "json"])
-    got = [(f["id"], f["fingerprint"]) for f in json.loads(capsys.readouterr().out)["findings"]]
-    assert got == [("repo.baseline-reason", "7edff2b19eb53b5d")]
-
-
 def test_finding_paths_and_sarif_uris_are_slash_separated(tree, capsys, monkeypatch):
     # A root given with the OS separator, 'x\\one' on Windows.
     root = tree({"x/one/.agents/skills/a/SKILL.md": skill("a", "platforms: linux")})
@@ -620,19 +605,44 @@ def test_each_entry_of_a_shared_baseline_is_reported_once_per_entry(tree, capsys
                    ("repo.baseline-reason", "ci/baseline.yaml", 2)]
 
 
-def test_a_shared_baseline_report_keeps_the_fingerprint_of_the_last_root(tree, capsys,
-                                                                       monkeypatch):
-    # 1e3b32ee94f8c4c6 is the fingerprint this report had, relative to the last root, before a
-    # shared baseline was read once.
+@pytest.mark.parametrize("absolute", ["one", "two"])
+def test_a_shared_baseline_entry_is_reported_once_however_the_roots_are_spelled(tree, capsys,
+                                                                             monkeypatch,
+                                                                             absolute):
+    # A relative and an absolute root give the baseline two paths from the roots.
+    base = tree({"config.yaml": "version: 1\nbaseline: b.yaml\n",
+                 "b.yaml": "entries:\n- fingerprint: 0123456789abcdef\n",
+                 "one/.agents/skills/a/SKILL.md": skill("a"),
+                 "two/.agents/skills/b/SKILL.md": skill("b")})
+    monkeypatch.chdir(base)
+    roots = [str(base / r) if r == absolute else r for r in ("one", "two")]
+    lint = ["--config", "config.yaml", "--hosts", "spec", "--format", "json"]
+    assert main(["lint", *roots, *lint]) == 1
+    got = [(f["id"], f["line"]) for f in json.loads(capsys.readouterr().out)["findings"]]
+    assert got == [("repo.baseline-reason", 2)]
+    # One root spelled two ways is one directory: refused as any overlap.
+    assert main(["lint", "one", str(base / "one"), *lint]) == 2
+    assert "overlap" in capsys.readouterr().err
+
+
+def test_a_shared_baseline_report_has_one_fingerprint_whatever_the_roots(tree, capsys,
+                                                                        monkeypatch):
+    # Roots at different depths have different paths to the baseline. Its reports hash the
+    # path from the config's directory, as for a root that holds its config.
     base = tree({"ci/cfg.yaml": "version: 1\nbaseline: b.yaml\n",
-                 "ci/b.yaml": "entries:\n- fingerprint: 0123456789abcdef\n",
+                 "ci/b.yaml": "entries:\n- fingerprint: 0123456789abcdef\n"
+                              "- fingerprint: fedcba9876543210\n  reason: r\n",
                  "one/.agents/skills/a/SKILL.md": skill("a"),
                  "sub/two/.agents/skills/b/SKILL.md": skill("b")})
     monkeypatch.chdir(base)
-    assert main(["lint", "one", "sub/two", "--config", "ci/cfg.yaml", "--hosts", "spec",
-                 "--format", "json"]) == 1
-    [report] = json.loads(capsys.readouterr().out)["findings"]
-    assert (report["id"], report["fingerprint"]) == ("repo.baseline-reason", "1e3b32ee94f8c4c6")
+    got = {}
+    for roots in (["one", "sub/two"], ["sub/two", "one"], ["ci"]):
+        assert main(["lint", *roots, "--config", "ci/cfg.yaml", "--hosts", "spec",
+                     "--format", "json"]) == 1
+        found = json.loads(capsys.readouterr().out)["findings"]
+        got[tuple(roots)] = [(f["id"], f["fingerprint"]) for f in found]
+    assert [i for i, _ in got[("ci",)]] == ["repo.baseline-reason", "repo.baseline-unused"]
+    assert got[("one", "sub/two")] == got[("sub/two", "one")] == got[("ci",)]
 
 
 @pytest.mark.parametrize("order", [("a", "b"), ("b", "a")])
