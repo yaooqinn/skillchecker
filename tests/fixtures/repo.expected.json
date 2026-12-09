@@ -161,13 +161,6 @@
   "severity": "warning"
  },
  {
-  "id": "host.claude-code.unknown-key",
-  "path": ".agents/skills/platforms-flow/SKILL.md",
-  "line": 4,
-  "host": "claude-code",
-  "severity": "info"
- },
- {
   "id": "spec.frontmatter-yaml",
   "path": ".agents/skills/platforms-flow/SKILL.md",
   "line": 4,
@@ -217,20 +210,6 @@
   "severity": "warning"
  },
  {
-  "id": "host.claude-code.agent-unknown-key",
-  "path": ".github/agents/bar.agent.md",
-  "line": 5,
-  "host": "claude-code",
-  "severity": "warning"
- },
- {
-  "id": "host.claude-code.agent-unknown-key",
-  "path": ".github/agents/bar.agent.md",
-  "line": 6,
-  "host": "claude-code",
-  "severity": "warning"
- },
- {
   "id": "host.copilot.agent-unknown-key",
   "path": ".github/agents/bar.agent.md",
   "line": 6,
@@ -270,13 +249,6 @@
   "path": "misc/agents/foo.agent.md",
   "line": null,
   "host": "copilot",
-  "severity": "warning"
- },
- {
-  "id": "host.claude-code.agent-name-required",
-  "path": "misc/agents/foo.agent.md",
-  "line": 1,
-  "host": "claude-code",
   "severity": "warning"
  }
 ]

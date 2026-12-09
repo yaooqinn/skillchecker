@@ -20,6 +20,18 @@ All notable changes to this project are listed here. The format follows
   model only when it is by status; a run of report format 1, which did not mark it, keeps the
   old rule that any refusal may name none, and a report of another format is refused (#113).
 
+- A file that fails a host's `in-root` rule (its location warning, such as
+  `host.hermes.not-in-root`) gets that finding and no other from that host. A Copilot-only
+  skill under `.github/skills`, linted for `spec, copilot, hermes`, used to get Hermes rules
+  such as `host.hermes.description-over-60` as well. A folder declared under `host-roots`
+  passes the rule, so the host's rules check it. Those findings leave reports, and baselines no
+  longer need them. Other findings keep their fingerprints, except
+  `repo.frontmatter-unchecked`, which now counts only the hosts whose `in-root` rules accept
+  the file: where it named another host with others, its text and fingerprint change. And as
+  a host that does not load the file no longer reports its parse error, a file whose only such
+  report came from that host now gets a `repo.frontmatter-unchecked` error, which can fail a
+  run that passed (#117).
+
 - `security --judge` stays a preview: the one test run of its acceptance configuration
   (`gpt-6.2-astra` through the GitHub Copilot API) on MaliciousSkillBench's held-out
   source-disjoint test split does not meet the bar. Recall is 692/839 = 82.5%, above 66.7%; the

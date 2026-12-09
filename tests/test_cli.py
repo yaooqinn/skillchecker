@@ -304,9 +304,9 @@ QUOTED = [
      f"{_REJECTED}YAML error at line 4, column 10", "100b373039423bae"),
     ("hermes", skill("a", f"license: !{FAKE_TOKEN} x"), "host.hermes.frontmatter-yaml",
      f"{_REJECTED}YAML error at line 4, column 10", "f2050723c7f26ded"),
-    ("claude-code", skill("a", f"license: *{FAKE_TOKEN}"), "repo.frontmatter-unchecked",
+    ("codex", skill("a", f"license: *{FAKE_TOKEN}"), "repo.frontmatter-unchecked",
      "frontmatter does not parse, so these checks did not run: YAML error at line 4, column 10 "
-     "(claude-code)", "61744361fca8f4e2"),
+     "(codex)", "6d9849e88b1880fc"),
 ]
 QUOTED_IDS = ["name-value", "name-pattern", "unknown-key", "repo-schema-key", "repeated-key",
               "map-key", "yaml-alias", "yaml-tag", "unchecked-yaml-alias"]

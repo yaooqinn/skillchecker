@@ -257,6 +257,11 @@ each finding as a code scanning alert on its line, with the file path resolved f
 Read the `source` of a finding to see where its rule comes from. The rule files are in
 [`src/skillchecker/data/hosts`](src/skillchecker/data/hosts).
 
+A file that fails a host's `in-root` rule (its location warning, such as
+`host.hermes.not-in-root`) gets that finding and no other from that host: the host's other
+rules describe how it reads a file it does not load. To have a host's rules check such a
+folder, declare it under `host-roots`.
+
 ## Files it checks
 
 Each file gets one kind: the first kind whose glob matches its path from the root or, as for
@@ -305,7 +310,9 @@ When a file's frontmatter is not closed or is not a YAML mapping, the schema che
 host cannot run. A host rule reports this where the host has one, such as
 `spec.frontmatter-yaml` or `host.hermes.unclosed-frontmatter`. If none of the selected hosts
 has such a rule, `repo.frontmatter-unchecked` (an error) reports it once for the file and names
-the hosts whose checks did not run, so the file cannot pass unchecked.
+the hosts whose checks did not run, so the file cannot pass unchecked. Only the hosts whose
+`in-root` rules accept the file count here: one whose location warning the file gets is not
+named, and its rule for the error does not report it.
 
 Like the reference parser, the frontmatter ends at the first later line that is `---`, even
 when that line was meant as a thematic break in the body.
@@ -357,7 +364,8 @@ loads files for the user. For example, the
 say: "For personal skills, shared across projects, create a `~/.copilot/skills` or
 `~/.agents/skills` directory in your local home directory." A repository that keeps its skills
 in `.copilot/skills/<name>/SKILL.md` and copies that folder to `~/.copilot/skills` declares
-`copilot: [".copilot/skills/*/SKILL.md"]`. Then the `copilot` in-root rules accept those skills.
+`copilot: [".copilot/skills/*/SKILL.md"]`. Then the `copilot` in-root rules accept those skills,
+and the other `copilot` rules check them.
 The globs match the path from the lint root and from each directory above it up to the Git
 root, as `in-root` roots do, not the path from the config's directory. Other hosts' findings
 do not change, and a file that matches no root gets the same finding as without the key,
@@ -678,7 +686,8 @@ without a reason is an error (`repo.baseline-reason`) and hides nothing.
 - The `vscode` host does not model skill, agent or instructions locations added by settings
   (`chat.agentSkillsLocations`, `chat.agentFilesLocations`, `chat.instructionsFilesLocations`),
   by agent plugins or by extensions (`chatInstructions`); files there get a location warning
-  that says how VS Code can still load them. It reads skills an extension contributes
+  that says how VS Code can still load them, and no other `vscode` finding unless `host-roots`
+  declares their folder. It reads skills an extension contributes
   (`chatSkills`) only from a `package.json` inside the lint root, and does not check that a
   listed `SKILL.md` exists.
 - The `vscode` host does not check Claude rules, the `.md` files under `.claude/rules`, which

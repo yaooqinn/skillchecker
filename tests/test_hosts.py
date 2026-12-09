@@ -132,17 +132,58 @@ def test_a_host_root_in_the_config_is_where_only_that_host_loads_skills_from(tre
     root = tree(skills)
     before = run(root, ["copilot", "claude-code"])
     assert Counter(f.id for f in before if f.host == "copilot") == {
-        "host.copilot.not-in-root": 23, "host.copilot.agent-not-in-root": 1,
-        "host.copilot.agent-required-field": 1}
+        "host.copilot.not-in-root": 23, "host.copilot.agent-not-in-root": 1}
     assert Counter(f.id for f in before)["host.claude-code.not-in-root"] == 23
     roots = [".copilot/skills/*/SKILL.md", ".copilot/agents/*.agent.md"]
     tree({".skillchecker.yaml": {"version": 1, "host-roots": {"copilot": roots}}})
     after = run(root, ["copilot", "claude-code"])
-    # Only location findings go, and a finding that stays is the same finding, fingerprint
-    # included, so baselines still match it.
-    assert set(after) == {f for f in before if f.host == "claude-code"
-                          or f.id == "host.copilot.agent-required-field"
-                          or f.path == ".copilot/skills/group/s/SKILL.md"}
+    # Copilot's location findings go and its other rules run, and a finding that stays is the
+    # same finding, fingerprint included, so baselines still match it.
+    assert {f for f in after if f.id != "host.copilot.agent-required-field"} == {
+        f for f in before
+        if f.host == "claude-code" or f.path == ".copilot/skills/group/s/SKILL.md"}
+    assert found(f for f in after if f.id == "host.copilot.agent-required-field") == [
+        ("host.copilot.agent-required-field", ".copilot/agents/x.agent.md", 1)]
+
+
+def test_a_host_reports_only_its_location_for_a_file_it_does_not_load(tree):
+    long_desc, mismatch = ".github/skills/long-desc/SKILL.md", ".github/skills/mismatch/SKILL.md"
+    root = tree({long_desc: skill("long-desc").replace("Use when testing. Short.", "x" * 61),
+                 mismatch: skill("other-name")})
+    assert found(run(root, ["spec", "copilot", "hermes"])) == [
+        ("host.hermes.not-in-root", long_desc, None),
+        ("host.hermes.not-in-root", mismatch, None),
+        ("spec.name-matches-dir", mismatch, 2)]
+    tree({".skillchecker.yaml": {"version": 1,
+                                  "host-roots": {"hermes": [".github/skills/*/SKILL.md"]}}})
+    assert found(run(root, ["spec", "copilot", "hermes"])) == [
+        ("host.hermes.description-over-60", long_desc, 3),
+        ("host.hermes.name-matches-dir", mismatch, 2),
+        ("spec.name-matches-dir", mismatch, 2)]
+
+
+def test_a_host_that_does_not_load_a_file_is_not_named_for_its_parse_error(tree):
+    # Codex has no rule for an unclosed frontmatter, so its schema checks are reported as not run
+    # only where Codex loads the file.
+    unclosed = "---\nname: a\ndescription: Use when testing.\n# A\n"
+    root = tree({SKILL_A: unclosed, "elsewhere/a/SKILL.md": unclosed})
+    assert found(run(root, ["codex"])) == [
+        ("host.codex.not-in-root", "elsewhere/a/SKILL.md", None),
+        ("repo.frontmatter-unchecked", SKILL_A, 1)]
+    # The hosts that load the file are named in the order of the hosts, which the fingerprint
+    # hashes; one that does not load it is left out, though it has a rule for the error.
+    agent = ".github/agents/a.agent.md"
+    tree({agent: "---\nname: a\n"})
+    unchecked = "frontmatter does not parse, so these checks did not run: frontmatter has no " \
+                "closing '---'"
+    findings = [f for f in run(root, ["vscode", "claude-code", "codex"])
+                if f.path in (SKILL_A, agent)]
+    assert found(findings) == [("host.claude-code.agent-not-in-root", agent, None),
+                               ("host.claude-code.not-in-root", SKILL_A, None),
+                               ("repo.frontmatter-unchecked", SKILL_A, 1),
+                               ("repo.frontmatter-unchecked", agent, 1)]
+    assert sorted(f.message for f in findings if f.id == "repo.frontmatter-unchecked") == [
+        f"{unchecked} (vscode)", f"{unchecked} (vscode, codex)"]
 
 
 def test_host_roots_for_a_profile_named_repo_leave_repository_rules_alone(tree):
@@ -496,12 +537,10 @@ def test_claude_code_leaves_subagents_in_a_plugin_agents_folder_unchecked(tree):
              "agents/review/bad.agent.md": "---\nname: [x\n---\nBody\n"}
     plugin = tree({**{f"plug/{rel}": text for rel, text in files.items()},
                    "plug/.claude-plugin/plugin.json": "{}\n",
-                   **{f"loose/{rel}": text for rel, text in files.items()}})
+                   **{f"loose/.claude/{rel}": text for rel, text in files.items()}})
     assert found(run(plugin, ["claude-code"])) == [
-        ("host.claude-code.agent-frontmatter-yaml", "loose/agents/review/bad.agent.md", 2),
-        ("host.claude-code.agent-name-required", "loose/agents/nameless.agent.md", 1),
-        ("host.claude-code.agent-not-in-root", "loose/agents/nameless.agent.md", None),
-        ("host.claude-code.agent-not-in-root", "loose/agents/review/bad.agent.md", None)]
+        ("host.claude-code.agent-frontmatter-yaml", "loose/.claude/agents/review/bad.agent.md", 2),
+        ("host.claude-code.agent-name-required", "loose/.claude/agents/nameless.agent.md", 1)]
 
 
 PLUGIN = {"plug/.claude-plugin/plugin.json": '{"name": "plug"}\n'}
