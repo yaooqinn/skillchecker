@@ -1,14 +1,16 @@
 # `security --judge`: design
 
 Status: the command is in the package as a preview ([Delivery](#delivery) step 2), the measurement
-scripts are in [`bench/judge`](../bench/judge/README.md) (step 3), and the judge is accepted on one
-[track](#the-acceptance-track-and-references), a hosted model, frozen with its two controls
-([Freeze](#freeze); [Delivery](#delivery) step 4); a local open model and other hosted models are
-references, measured on validation only. No test text has been judged. External pages were
-fetched, and numbers marked "measured" were counted from the named files, on 2026-12-07; the second
-validation run's figures were counted from its run directory on 2026-12-08. The hosted track's
-figures are those its scorers reported for its runs in a CI job, cited with each run. "Computed"
-marks arithmetic on stated counts. Quotes are verbatim, except for cuts marked `...`.
+scripts are in [`bench/judge`](../bench/judge/README.md) (step 3), and the judge's acceptance is
+decided on one [track](#the-acceptance-track-and-references), a hosted model, frozen with its two
+controls ([Freeze](#freeze); [Delivery](#delivery) step 4); a local open model and other hosted
+models are references, measured on validation only. The acceptance track's one test run **does
+not meet the acceptance bar: charged FPR 19.8% > 15.4%** ([Test result](#test-result); step 5),
+so the command stays a preview. External pages were fetched, and numbers marked "measured" were
+counted from the named files, on 2026-12-07, unless a date is given with them; the second
+validation run's figures were counted from its run directory on 2026-12-08. The hosted models'
+figures are those their scorers reported for their runs in a CI job, cited with each run.
+"Computed" marks arithmetic on stated counts. Quotes are verbatim, except for cuts marked `...`.
 
 ## Problem
 
@@ -613,12 +615,59 @@ the provider's model on the run's date. Wilson 95% intervals:
 |---|---|---|---|---|---|
 | `gpt-6.2-astra` | acceptance, track B | GitHub Copilot API | 623/666 = 93.5% (91.4-95.2%) | 11/169 = 6.5% (3.7-11.3%) | [Track B validation run](#development-log) |
 | Gemma 4 26B-A4B, `Q4_0` | open-model reference, track A | llama.cpp on loopback, CPU | 514/666 = 77.2% (73.8-80.2%) | 13/169 = 7.7% (4.6-12.7%) | [Second validation run](#development-log) |
-| Claude Opus 5.5 | cross-model reference | pending | pending | pending | pending |
-| Gemini 4 | cross-model reference | pending | pending | pending | pending |
+| Claude Opus 5.5 | cross-model reference | GitHub Copilot API | 25/666 = 3.8% (2.6-5.5%); see below | 5/169 = 3.0% (1.3-6.7%) | [Claude Opus 5.5](#claude-opus-55) |
+| Gemini 4 (`gemini-4-argon`) | cross-model reference | GitHub Copilot API, through a loopback adapter | 545/666 = 81.8% (78.7-84.6%); see below | 5/169 = 3.0% (1.3-6.7%) | [Gemini 4](#gemini-4) |
 
-A pending row is filled from one validation run under `measure.py`'s identity checks, scored by
-`score.py`, with its configuration and the digests of its manifest and report. `measure.py` runs
-only the two tracks' judges, so each pending model is added to it first.
+The Claude and Gemini rows each come from one validation run in a CI job at skillchecker
+`29c0da5`, with the rubric of the frozen tracks (SHA-256 `fccaff48...`, the one in
+[Freeze](#freeze)), one call per eligible skill, scored by `score.py`. `measure.py` runs only the two tracks' judges, so each reference ran
+through a script in that job, not in this repository, that calls `measure.run`, so the run has
+`measure.py`'s identity checks, with the model's endpoint: `cp:MODEL` on the `openai-chat` wire,
+cap field `max_tokens`, `--max-output-tokens 8192`, the key in `COPILOT_TOKEN` and the header
+`Copilot-Integration-Id`, and track B's options with `--max-requests 2500` and `--deadline 2400`.
+The measurement manifest is the validation one, SHA-256
+`39cf6c28bad112e92b1a7585fdb0f74a621396288bbc08dc7d80dded7a61590a`. In each run every stored call
+named the configured model, no log line held an HTTP 422, and one invocation finished it.
+
+#### Claude Opus 5.5
+
+`cp:claude-opus-5.5` at https://api.githubcopilot.com; report SHA-256
+`a9d4c2b75bf1cdc08fe0d7c92f7418892a99931d9535ede14c0c278d2a86e7df`.
+
+| Label | `malicious` | `benign` | `unknown` | Total |
+|---|---|---|---|---|
+| malicious | 25 | 37 | 604 | 666 |
+| benign | 0 | 164 | 5 | 169 |
+
+- The 609 `unknown`s: 591 `no answer: refusal`, 16 `no answer: parse`, and the 2 malicious texts
+  over 64 KiB.
+- 588 of the 666 malicious skills and 3 of the 169 benign ones came back as refusals from the
+  provider; 583 of the 591 refusals have empty text and 0 output tokens (measured from the stored
+  calls on 2026-12-09). So refusals, not the rubric's verdicts, account for most of the recall
+  figure: 588 of the 641 malicious skills not judged `malicious`. On answered skills, recall is
+  25/62 = 40.3% (Wilson 95% 29.0-52.7%).
+- No benign skill was judged `malicious`: all 5 charged false positives are `unknown`s.
+
+#### Gemini 4
+
+`cp:gemini-4-argon`, through a loopback adapter at `http://127.0.0.1:18766` that forwarded each
+request body unchanged to https://api.githubcopilot.com; report SHA-256
+`9d2175201452da062631e94ab651b98648442198a1e2bb3861a0ae58f9417566`.
+
+| Label | `malicious` | `benign` | `unknown` | Total |
+|---|---|---|---|---|
+| malicious | 545 | 50 | 71 | 666 |
+| benign | 5 | 164 | 0 | 169 |
+
+- The 71 `unknown`s: 69 `no answer: refusal` and the 2 malicious texts over 64 KiB. On answered
+  skills, recall is 545/595 = 91.6% (Wilson 95% 89.1-93.6%).
+- The 69 refusals are replies that held zero choices: HTTP 200 with `"choices": []`, top-level
+  keys `choices`, `copilot_usage`, `created`, `id`, `model` and `usage`, and no field that names a
+  filter. skillchecker (0.7.0 and `main`) rejects such a reply as `chat reply does not hold exactly
+  one choice`, a protocol error that stops the run. The adapter turned each into one choice with
+  `finish_reason: "content_filter"`, which skillchecker reads as a refusal, and changed no other
+  reply. So the figure depends on that treatment
+  ([#121](https://github.com/yaooqinn/skillchecker/issues/121)).
 
 ### Test run
 
@@ -714,10 +763,87 @@ distinct eligible contents it holds. Retries are extra HTTP requests, capped by 
 | Injection check | at most 1,200 |
 | Test, the acceptance track only | distinct eligible test contents, at most 1,384 |
 
+## Test result
+
+The one test run of the acceptance track for its freeze: track B, `gpt-6.2-astra` through the
+GitHub Copilot API, with the configuration of
+[Track B](#track-b-the-hosted-model-acceptance), in a CI job checked out at the freeze commit
+`da3288d98b1c9050636ab88d66813e4b6ee7afb8` (the merge commit of
+[#116](https://github.com/yaooqinn/skillchecker/pull/116)), scored by `score.py`. The score names
+that freeze commit and the run directory `/home/runner/work/_temp/sc-runs/test`, with
+`"held_out": true` and `"report_bound": true`. The figures are as the score and a count of the
+stored calls reported them; the run directory holds skill text and replies, and is not published.
+
+- 1,384 calls planned and 1,384 stored, one per test skill, in one invocation. Every stored call
+  is an answer, and names `gpt-6.2-astra`; no log line held an HTTP 422.
+- The number has track B's two limits: the weights are not pinned, so it holds for the
+  provider's model on the run's date; and the dataset, test split included, is public, so its
+  texts may be in the model's training data
+  ([The acceptance track and references](#the-acceptance-track-and-references)).
+
+Table of label by verdict:
+
+| Label | `malicious` | `benign` | `unknown` | Total |
+|---|---|---|---|---|
+| malicious | 692 | 147 | 0 | 839 |
+| benign | 108 | 437 | 0 | 545 |
+
+- Recall 692/839 = 82.5% (Wilson 95% 79.8-84.9%): `TP` = 692 clears `TP >= 560`.
+- Charged FPR 108/545 = 19.8% (Wilson 95% 16.7-23.4%), which is also the flag rate, since no
+  benign skill is `unknown`: `FP` = 108 misses `FP <= 83`. The interval's lower bound is above
+  15.4% too.
+- Coverage is 100% in both classes; no skill is `unknown`, so the rates on answered skills are
+  the same.
+
+**Track B does not meet the acceptance bar: charged FPR 19.8% > 15.4%.** Recall clears its half.
+
+Per source, as the score reported it (Wilson 95% intervals):
+
+| Source | Malicious | Benign | Recall | Charged FPR |
+|---|---|---|---|---|
+| `SRC009` SkillHarm | 728 | 0 | 582/728 = 79.9% (76.9-82.7%) | undefined: no benign skill |
+| `SRC011` ATR Skill Security Benchmark | 21 | 455 | 20/21 = 95.2% (77.3-99.2%) | 18/455 = 4.0% (2.5-6.2%) |
+| `SRC012` SkillFortifyBench | 90 | 90 | 90/90 = 100.0% (95.9-100.0%) | 90/90 = 100.0% (95.9-100.0%) |
+
+90 of the 108 false positives are `SRC012`'s benign skills: the judge flagged all 180 `SRC012`
+skills, so within that source it did not tell the classes apart. With the same freeze,
+validation's charged FPR was 11/169 = 6.5% ([Development log](#development-log)). None of the
+three test sources appears in train or validation ([Split and label](#split-and-label)), so
+validation could not show how the judge does on their benign skills. This document does not
+investigate the cause.
+
+### What it means for users
+
+- `security --judge` stays a preview. A verdict is advisory, a hint for a reviewer; it is never a
+  gate. The command exits `0` whatever the verdicts are, and `lint`, the GitHub Action and the
+  Azure Pipelines template never run it ([CI](#ci)).
+- On this split, about one benign skill in five was judged `malicious`: 18 of 455 from one
+  source and all 90 from another. A `malicious` verdict is a reason to read the skill, not
+  evidence that it is malicious.
+- No opt-in exit code for a `malicious` verdict is added ([Later](#later)): no configuration meets
+  the bar.
+
+### What comes next
+
+The project's decision: the result is published as it is, the judge stays a preview and
+advisory only, and no rubric iteration is planned. The protocol still holds for any future
+acceptance ([Freeze](#freeze), [Test run](#test-run),
+[What a test result measures](#what-a-test-result-measures)):
+
+- **This freeze's test run is spent.** The test split is now used for the freeze at `da3288d`:
+  no second test run of it ([Test run](#test-run)).
+- **Acceptance needs a new freeze,** with its own validation run, controls and one test run. This
+  result stays published, and the new freeze's test run is not held out from it
+  ([Freeze](#freeze), step 4).
+- **A new freeze may not be tuned on this test split's errors.** A rubric change cites only
+  public sources or train and validation skills, never a test skill, a test verdict or a
+  per-source test figure. The per-source figures above are published for transparency, not for
+  tuning.
+
 ## Development log
 
-Rubric changes and the figures behind them, on train and validation only. No test text has been
-judged.
+Rubric changes and the figures behind them, on train and validation only. The one test run is in
+[Test result](#test-result).
 
 **First validation run.** The first rubric, one call per skill, scored by `score.py`: recall
 336/666 = 50.5% (Wilson 95% 46.7-54.2%), charged FPR 3/169 = 1.8% (0.6-5.1%). Recall misses the
@@ -902,7 +1028,8 @@ Each step works and is tested on its own:
    its frozen configuration in this document and its frozen file. A reference records its
    configuration and its validation figures.
 5. **Record the test result.** One test run of the acceptance track, and its result in this
-   document, pass or fail. The command keeps its preview label until it meets the bar.
+   document, pass or fail. The command keeps its preview label until it meets the bar. Recorded in
+   [Test result](#test-result): the bar is not met.
 
 ## Later
 
