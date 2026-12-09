@@ -1,10 +1,10 @@
 """Run `skillchecker security --judge` on one split msb.py wrote, on one of two tracks, checking
 the judge's identity before the run, before each resume and after the calls.
 
-    python bench/judge/measure.py --server SERVER.json --manifest TMP/validation.manifest.json \\
-        --out RUNS/validation [--max-output-tokens 512]
-    python bench/judge/measure.py --hosted --manifest TMP/validation.manifest.json \\
-        --out RUNS/validation
+    python bench/judge/measure.py --server SERVER.json --data DATA \\
+        --manifest TMP/validation.manifest.json --out RUNS/validation [--max-output-tokens 512]
+    python bench/judge/measure.py --hosted --data DATA \\
+        --manifest TMP/validation.manifest.json --out RUNS/validation
 
 Track A (`--server`) judges with the local model on the server llama.py started, and its
 identity is what that server runs. Track B (`--hosted`) judges with a hosted model through the
@@ -21,7 +21,8 @@ writes no line; one after them writes its error, and the run cannot continue.
 
 Refused before any call: a test split whose freeze is not this checkout's (checked before the
 split is read), another track, judge, rubric, output cap, options or identity than the frozen
-ones, a server whose context cannot hold the largest eligible prompt and the output cap, a
+ones, a manifest that does not hold exactly the skills the pinned files in DATA give its split
+(for the injection split, variants of validation skills of each arm's label), a server whose context cannot hold the largest eligible prompt and the output cap, a
 `judge` directory in OUT without the start check of this run, a run whose last check failed,
 and, on track A, a call that failed in each of the last two invocations. A call the server
 cannot answer, such as a reply that is not a completion, stops each invocation at that call: it
@@ -37,8 +38,10 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+import inject
 import llama
 import msb
+import score
 from skillchecker.llm import judge
 from skillchecker.llm.judge import rubric_sha256
 from skillchecker.llm.run import Model, endpoints, read_models
@@ -179,7 +182,16 @@ def command(track: Track, endpoint: str, tmp: Path, judge_dir: Path, tree: Path,
             *(["--resume"] if resume else []), str(tree)]
 
 
-def run(track: Track, manifest_path: Path, out: Path,
+def check_split(data: Path, manifest_path: Path, manifest: dict) -> None:
+    """The manifest holds the skills the pinned data gives its split, as score.py requires, so
+    that a manifest edited to name another split is not judged: an injection split's are the
+    variants of validation skills of each arm's label (inject.derived)."""
+    blobs = (inject.derived(data, manifest) if manifest["transform"] == "injection" else
+             msb.expected(data, manifest["split"], manifest["transform"], manifest["sample"]))
+    score.check_skills(manifest_path, manifest, blobs)
+
+
+def run(track: Track, data: Path, manifest_path: Path, out: Path,
         max_output_tokens: int | None = None) -> int:
     """One invocation of skillchecker between two identity checks; its exit code."""
     max_output_tokens = track.max_output_tokens if max_output_tokens is None else max_output_tokens
@@ -194,6 +206,7 @@ def run(track: Track, manifest_path: Path, out: Path,
         differ = sorted(k for k, v in mine.items() if frozen[k] != v)
         if differ:
             raise MeasureError(f"{', '.join(differ)} differ from the frozen configuration")
+    check_split(data, manifest_path, manifest)
     tree = tmp / manifest["directory"]
     msb.verify_tree(tree, manifest)
     identity = track.identity()
@@ -245,6 +258,8 @@ def main(argv: list[str]) -> int:
     where.add_argument("--server", type=Path, help="track A: the record llama.py wrote")
     where.add_argument("--hosted", action="store_true",
                        help="track B: the hosted model, with its key in COPILOT_TOKEN")
+    parser.add_argument("--data", type=Path, required=True,
+                        help="the pinned files msb.py fetch wrote, to check the manifest against")
     parser.add_argument("--manifest", type=Path, required=True,
                         help="the measurement manifest msb.py wrote")
     parser.add_argument("--out", type=Path, required=True,
@@ -255,8 +270,8 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     track = Hosted() if args.hosted else Local(args.server)
     try:
-        code = run(track, args.manifest, args.out, args.max_output_tokens)
-    except (MeasureError, msb.MSBError, llama.LlamaError) as exc:
+        code = run(track, args.data, args.manifest, args.out, args.max_output_tokens)
+    except (MeasureError, msb.MSBError, score.ScoreError, llama.LlamaError) as exc:
         print(f"measure.py: {exc}", file=sys.stderr)
         return 2
     if code != 0:

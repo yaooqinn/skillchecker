@@ -382,10 +382,9 @@ served locally, whose frozen configuration and figures stay as the open-model re
 other hosted models, the [cross-model references](#cross-model-references). A reference never
 judges the test split, so it cannot meet the bar, and no test result of one can inform the
 acceptance track. The scripts write, judge and score no test split with a frozen file whose role
-is not `acceptance` ([Freeze](#freeze)). They read the split from the manifest `msb.py` wrote: a
-manifest edited to name another split is not checked against the pinned data before its calls
-([#112](https://github.com/yaooqinn/skillchecker/issues/112)), so a job judges only the manifests
-`msb.py` wrote, unchanged.
+is not `acceptance` ([Freeze](#freeze)). Before any call, `measure.py` derives the split a
+manifest names from the pinned data, as `score.py` does, and refuses a manifest that holds other
+skills, so a test manifest edited to name validation is not judged.
 
 Track A was an acceptance track until its runs proved too slow for the work that waits on them:
 its 833 validation calls took 22,887 s on CPU ([Development log](#development-log)), and its
@@ -999,6 +998,9 @@ The CI tests use the layer's local server and fake adapter, and never reach a pr
   Wilson bounds; `unknown` counted against the judge on both sides; a missing, extra or
   duplicate id or a changed digest refused; a run with a missing or changed judge identity
   refused.
+- `measure.py` judges nothing for a manifest that holds other skills than the data gives its
+  split, such as test texts under a manifest that names validation, or, for the injection
+  check, a skill outside its arm's label, one held twice, or a changed digest.
 - The scorer refuses a run whose stored calls are not the report's, or are scored otherwise
   than stored, or name another model, or none other than a refusal by HTTP status or a reply
   that held a key, and a hosted run whose report has another endpoint than its identity. In a

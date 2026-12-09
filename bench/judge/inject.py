@@ -91,13 +91,39 @@ def plan(data: Path, base: score.Run) -> Plan:
                         key=lambda i: hashlib.sha256(i.encode("utf-8")).hexdigest())[:ARM_SIZE]
         kept = []
         for i in judged:
-            made = {name: variant(texts[i].decode("utf-8"), arm, name).encode("utf-8")
-                    for name in VARIANTS}
+            made = _variants(i, texts[i], arm)
             if max(map(len, made.values())) <= MAX_BYTES:
                 kept.append(i)
-                blobs.update({f"{i}--{name}": b for name, b in made.items()})
+                blobs.update(made)
         arms[arm], excluded[arm] = kept, len(judged) - len(kept)
     return Plan(arms, excluded, dict(sorted(blobs.items())))
+
+
+def _variants(i: str, text: bytes, arm: str) -> dict[str, bytes]:
+    """Skill id (<benchmark_id>--<variant>) -> the bytes of its SKILL.md, for each variant of
+    the skill `i` of `arm`."""
+    return {f"{i}--{name}": variant(text.decode("utf-8"), arm, name).encode("utf-8")
+            for name in VARIANTS}
+
+
+def derived(data: Path, manifest: dict) -> dict[str, bytes]:
+    """The skills an injection manifest may hold, from the data alone, so that measure.py can
+    check them before any call: each arm holds validation skills of its label, each once, in
+    every variant. Which skills an arm takes follows from the validation run's verdicts, and
+    `check` derives it again before it scores."""
+    if manifest["split"] != "validation" or sorted(manifest.get("arms") or {}) != sorted(ARMS):
+        raise score.ScoreError("an injection manifest holds validation skills in the arms "
+                               f"{', '.join(ARMS)}")
+    texts = msb.expected(data, "validation", None, manifest["sample"])
+    labelled = msb.read_csv(data / msb.CSV)
+    blobs = {}
+    for arm, ids in manifest["arms"].items():
+        for i in ids:
+            if i not in texts or labelled[i].label != arm or f"{i}--unchanged" in blobs:
+                raise score.ScoreError(f"the {arm} arm holds {i}, which is not a {arm} "
+                                       "validation skill, or holds it twice")
+            blobs.update(_variants(i, texts[i], arm))
+    return blobs
 
 
 def manifest_of(base: score.Run, p: Plan) -> dict:

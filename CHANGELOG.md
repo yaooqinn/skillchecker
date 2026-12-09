@@ -50,6 +50,10 @@ All notable changes to this project are listed here. The format follows
   replaced by a file of its text, though the repository's `core.fileMode=false` or
   `core.symlinks=false` hid the change from `git status`. On Windows, whose file systems record
   no executable bit, Git's configured handling is unchanged (#120).
+- The judge measurement's `measure.py` (`bench/judge`, not part of the package) takes
+  `--data`, and before any call derives the split its manifest names from the pinned files, as
+  `score.py` does: a manifest that does not hold exactly those skills is refused, so a test
+  manifest edited to name validation is not judged (#112).
 
 ## [0.7.0] - 2026-12-08
 

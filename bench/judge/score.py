@@ -238,7 +238,17 @@ def load(data: Path, manifest_path: Path, run: Path) -> Run:
     """The run, once every binding holds."""
     manifest = _read_json(manifest_path)
     frozen = msb.frozen_of(manifest)
-    blobs = msb.expected(data, manifest["split"], manifest["transform"], manifest["sample"])
+    check_skills(manifest_path, manifest, msb.expected(data, manifest["split"],
+                                                       manifest["transform"], manifest["sample"]))
+    labelled = msb.read_csv(data / msb.CSV)
+    return bind(manifest_path, manifest, run, frozen,
+                {s["id"]: labelled[s["id"]] for s in manifest["skills"]})
+
+
+def check_skills(manifest_path: Path, manifest: dict, blobs: dict[str, bytes]) -> None:
+    """The manifest binds the pinned files and holds exactly the skills of `blobs` (id -> the
+    bytes of its SKILL.md, as the caller derived them from the data), each once, with its
+    digest."""
     if manifest["dataset"]["files"] != {n: d for n, (_, d) in msb.PINNED.items()}:
         raise ScoreError(f"{manifest_path} binds other dataset files than the pinned ones")
     ids = [s["id"] for s in manifest["skills"]]
@@ -255,8 +265,6 @@ def load(data: Path, manifest_path: Path, run: Path) -> Run:
         if s["sha256"] != digest:
             raise ScoreError(f"{s['id']}: SHA-256 {s['sha256']} in the manifest, {digest} from "
                              "the data")
-    labelled = msb.read_csv(data / msb.CSV)
-    return bind(manifest_path, manifest, run, frozen, {i: labelled[i] for i in ids})
 
 
 def bind(manifest_path: Path, manifest: dict, run: Path, frozen: dict | None,
