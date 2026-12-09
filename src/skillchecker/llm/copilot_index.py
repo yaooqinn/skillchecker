@@ -21,7 +21,7 @@ import os
 import re
 import stat
 import unicodedata
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -146,9 +146,7 @@ def render(arm: Path, texts: Mapping[str, str]) -> str:
 
 
 def render_section(arm: Arm, texts: Mapping[str, str]) -> str:
-    """The section: the listed project skills by name in code point order, then the built-ins
-    whose name no project skill took, each an entry while the entries' total stays within
-    BUDGET, then the names of the rest on one line."""
+    """The section for the skills `read_arm` gave, with the CLI's `texts` by id."""
     taken = arm.winners()
     rows = [(s.name, _entry(s.name, _escape(s.description), "project"))
             for s in sorted(taken.values(), key=lambda s: s.name) if not s.hidden]
@@ -187,9 +185,10 @@ def _utf16_len(text: str) -> int:
 def read_arm(arm: Path) -> Arm:
     """Every SKILL.md of the arm's roots, loaded or not. Raises CopilotIndexError on input
     the list cannot be rendered from exactly."""
-    real_arm = os.path.realpath(arm)
-    if not os.path.isdir(real_arm):
+    # Asked of the path as given: realpath reads absent/../arm as arm.
+    if not os.path.isdir(arm):
         raise CopilotIndexError(".", Refusal.UNLISTABLE)
+    real_arm = os.path.realpath(arm)
     skills = [_read_skill(real_arm, root, path) for root in ROOTS
               for path in sorted(_skill_files(real_arm, root))]
     first: dict[tuple[str, str], str] = {}
@@ -219,32 +218,35 @@ def _skill_files(real_arm: str, root: str) -> Iterator[str]:
             return  # a missing root is empty
         top = os.path.join(top, part)
         _check_entry(real_arm, top)
-        chain.add(os.path.realpath(top))
+        real = os.path.realpath(top)
+        if real in chain:
+            raise CopilotIndexError(_rel(real_arm, top), Refusal.LINK_CYCLE)
+        chain.add(real)
     if not os.path.isdir(top):
         return  # a file is no root
-    above = {top: frozenset(chain)}
-
-    def unlisted(exc: OSError) -> None:
-        raise CopilotIndexError(_rel(real_arm, exc.filename), Refusal.UNLISTABLE, exc.strerror or "")
-
-    for current, dirs, files in os.walk(top, onerror=unlisted, followlinks=True):
-        on_path = above.pop(current)
-        if "SKILL.md" in files or "SKILL.md" in dirs:
+    # Walked with a stack, not os.walk, which recurses once per level before Python 3.12.
+    pending = [(top, frozenset(chain))]
+    while pending:
+        current, on_path = pending.pop()
+        try:
+            names = sorted(os.listdir(current))
+        except OSError as exc:
+            raise CopilotIndexError(_rel(real_arm, current), Refusal.UNLISTABLE, exc.strerror or "") from None
+        if "SKILL.md" in names:
             path = os.path.join(current, "SKILL.md")
             _check_entry(real_arm, path)
-            dirs[:] = []
             yield _rel(real_arm, path)
             continue
-        dirs[:] = [d for d in dirs if not d.startswith(".")]
-        for name in files:
-            _check_entry(real_arm, os.path.join(current, name))
-        for name in dirs:
+        for name in names:
             path = os.path.join(current, name)
+            if name.startswith(".") and os.path.isdir(path):
+                continue  # a folder whose name starts with '.' is not walked
             _check_entry(real_arm, path)
-            real = os.path.realpath(path)
-            if real in on_path:
-                raise CopilotIndexError(_rel(real_arm, path), Refusal.LINK_CYCLE)
-            above[path] = on_path | {real}
+            if os.path.isdir(path):
+                real = os.path.realpath(path)
+                if real in on_path:
+                    raise CopilotIndexError(_rel(real_arm, path), Refusal.LINK_CYCLE)
+                pending.append((path, on_path | {real}))
 
 
 def _check_entry(real_arm: str, path: str) -> None:
@@ -261,7 +263,8 @@ def _rel(real_arm: str, path: str) -> str:
 
 
 def _inside(path: str, directory: str) -> bool:
-    path, directory = os.path.normcase(path), os.path.normcase(directory)
+    # Real paths as the OS spells them, not case-folded: a case-sensitive folder on Windows
+    # can hold `ARM` beside `arm`.
     try:
         return os.path.commonpath([path, directory]) == directory
     except ValueError:  # on Windows, another drive
@@ -399,16 +402,16 @@ def _check_nodes(node: yaml.Node | None, explicit: Mapping[int, str]) -> None:
     PyYAML (YAML 1.1) types differently from the YAML 1.2 core schema."""
     for n in _nodes(node):
         if isinstance(n, yaml.ScalarNode) and _SURROGATE.search(n.value):
-            raise _Refused(Refusal.SURROGATE, f"line {n.start_mark.line + 1}")
+            raise _Refused(Refusal.SURROGATE, _line(n))
         if isinstance(n, yaml.MappingNode) and any(k.tag == _MERGE for k, _ in n.value):
-            raise _Refused(Refusal.MERGE_KEY, f"line {n.start_mark.line + 1}")
+            raise _Refused(Refusal.MERGE_KEY, _line(n))
     if not isinstance(node, yaml.MappingNode):
         return
     for key, value in node.value:
         if not (isinstance(key, yaml.ScalarNode) and key.tag == _STR and key.value in _CHECKED):
             continue
         for n in _nodes(value):
-            tag, line = explicit.get(id(n)), f"line {n.start_mark.line + 1}"
+            tag, line = explicit.get(id(n)), _line(n)
             if tag is not None and tag != _STR:
                 raise _Refused(Refusal.EXPLICIT_TAG, line)
             if isinstance(n, yaml.ScalarNode) and tag is None and n.style is None:
@@ -418,32 +421,42 @@ def _check_nodes(node: yaml.Node | None, explicit: Mapping[int, str]) -> None:
                     raise _Refused(reason, line)
 
 
+def _line(node: yaml.Node) -> str:
+    return f"line {node.start_mark.line + 2} of the file"  # the block starts on file line 2
+
+
 def _repeats(node: yaml.Node | None, loader: "_Composer") -> bool:
     """Whether a mapping of the document repeats a key. PyYAML compares keys as the Python
-    values it builds; YAML 1.2 by type and text, a plain key typed by the core schema. When the
-    two disagree on the document, _Refused."""
-    pyyaml = yaml12 = False
+    values it builds; YAML 1.2 by type and value, a plain key typed by the core schema. When
+    the two group any mapping's keys differently, _Refused."""
+    repeated = False
     for n in _nodes(node):
         if isinstance(n, yaml.MappingNode):
-            keys = [k for k, _ in n.value]
-            built = [_built_key(loader, k) for k in keys]
-            typed = [_yaml12_key(k, loader.explicit_tags) if isinstance(k, yaml.ScalarNode)
-                     else id(k) for k in keys]
-            pyyaml |= len(set(built)) < len(built)
-            yaml12 |= len(set(typed)) < len(typed)
-    if pyyaml != yaml12:
-        raise _Refused(Refusal.KEYS_COMPARED_DIFFERENTLY, "")
-    return pyyaml
+            # PyYAML builds every key or fails: a key that is not a scalar is unhashable.
+            pyyaml = _groups(_built_key(loader, k) for k, _ in n.value)
+            if pyyaml != _groups(_yaml12_key(k, loader.explicit_tags) for k, _ in n.value):
+                raise _Refused(Refusal.KEYS_COMPARED_DIFFERENTLY, _line(n))
+            repeated |= any(len(group) > 1 for group in pyyaml)
+    return repeated
 
 
-def _yaml12_key(node: yaml.ScalarNode, explicit: Mapping[int, str]) -> tuple[str, object]:
+def _groups(keys: Iterable[object]) -> set[frozenset[int]]:
+    """The positions of the keys, grouped by equal key."""
+    by_key: dict[object, list[int]] = {}
+    for i, key in enumerate(keys):
+        by_key.setdefault(key, []).append(i)
+    return {frozenset(group) for group in by_key.values()}
+
+
+def _yaml12_key(node: yaml.Node, explicit: Mapping[int, str]) -> tuple[str, object]:
     """A key as YAML 1.2 compares it: its tag, and its value in that tag's canonical form."""
-    tag = explicit.get(id(node))
+    tag, text = explicit.get(id(node)), node.value
     if tag == "!" or (tag is None and node.style is not None):
-        return _STR, node.value  # quoted, or the non-specific tag: a string
-    if tag is not None:
-        return tag, node.value
-    tag, text = _core_tag(node.value), node.value
+        return _STR, text  # quoted, or the non-specific tag: a string
+    if tag is None:
+        tag = _core_tag(text)
+    elif tag != _core_tag(text):
+        return tag, text  # such as !!str 1, or !!float 1, which YAML 1.2 and PyYAML may read apart
     if tag == _TAG + "int":
         base = 8 if text.startswith("0o") else 16 if text.startswith("0x") else 10
         return tag, int(text[2:] if base != 10 else text, base)

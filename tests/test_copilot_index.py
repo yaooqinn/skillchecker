@@ -11,6 +11,7 @@ import difflib
 import json
 import os
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -38,6 +39,7 @@ def golden(case: str) -> dict:
 
 
 def with_placeholders(section: str) -> str:
+    assert "<cli-text" not in section, "the renderer wrote a placeholder, not the text it was given"
     for cli_id, stand_in in STAND_INS.items():
         section = section.replace(stand_in, copilot_golden.placeholder(cli_id))
     assert not PRIVATE_USE.search(section), "a stand-in was cut short or run into another"
@@ -64,7 +66,9 @@ def make(tmp_path: Path, files: dict, base: str = "") -> Path:
             try:
                 copilot_golden.write_tree(tmp_path, {f"{base}{rel}": content})
             except OSError as exc:
-                pytest.skip(f"cannot create a symlink: {exc}")  # Windows without the privilege
+                if getattr(exc, "winerror", None) != 1314:  # ERROR_PRIVILEGE_NOT_HELD
+                    raise
+                pytest.skip(f"cannot create a symlink: {exc}")
     (tmp_path / "repo").mkdir(exist_ok=True)
     return tmp_path / "repo"
 
@@ -216,13 +220,13 @@ def test_spellings_both_yaml_versions_type_alike_render_as_typed(tmp_path):
     files = {f"{GH}/y/SKILL.md": skill("y", "y"),  # a string to both
              f"{GH}/flag/SKILL.md": skill("flag", "d.", "user-invocable: true\n"),
              f"{GH}/hex/SKILL.md": skill("hex", "0x1F"),  # a number to both: not loaded
-             f"{GH}/nul/SKILL.md": skill("nul", "~")}  # null to both: not loaded
+             f"{GH}/tilde/SKILL.md": skill("tilde", "~")}  # null to both: not loaded
     out = section(arm(tmp_path, files))
     assert "<name>y</name>\n  <description>y</description>" in out and "<name>flag</name>" in out
     errors = {s.path: s.error for s in copilot_index.read_arm(arm(tmp_path, files)).skills
               if isinstance(s, NotLoaded)}
     assert errors == {f"{GH}/hex/SKILL.md": LoadError.DESCRIPTION_NOT_STRING,
-                      f"{GH}/nul/SKILL.md": LoadError.DESCRIPTION_NOT_STRING}
+                      f"{GH}/tilde/SKILL.md": LoadError.DESCRIPTION_NOT_STRING}
 
 
 @pytest.mark.parametrize("extra", ["user-invocable: !!bool true\n", "allowed-tools: !!seq [a]\n",
@@ -309,7 +313,8 @@ def budget_over_files() -> dict:
 @pytest.mark.parametrize("keys", ["1: a\ntrue: b\n", "yes: a\ntrue: b\n",
                                   '"on": a\non: b\n', "metadata: {on: a, yes: b}\n",
                                   'metadata: {on: a, "on": b}\n', "0o10: a\n8: b\n", "010: a\n10: b\n",
-                                  "1: a\n1.0: b\n", '! 1: a\n"1": b\n'])
+                                  "1: a\n1.0: b\n", '! 1: a\n"1": b\n', "metadata: {!!int 010: a, 10: b}\n",
+                                  "metadata: {1: a, true: b, x: c, x: d}\n"])
 def test_keys_only_one_of_pyyaml_and_yaml12_reads_as_repeated_are_refused(keys, tmp_path):
     # PyYAML reads 1 and true as one Python key, `on` as true and 010 as 8; YAML 1.2 compares
     # keys by type and value, `on` a string, 0o10 an int and 010 ten.
@@ -318,7 +323,7 @@ def test_keys_only_one_of_pyyaml_and_yaml12_reads_as_repeated_are_refused(keys, 
 
 
 @pytest.mark.parametrize("keys", ["foo: 1\n\"foo\": 2\n", "metadata: {7: a, 7: b}\n",
-                                  "metadata: {1: a, 0x1: b}\n"])
+                                  "metadata: {1: a, 0x1: b}\n", "metadata: {!!int 1: a, 1: b}\n"])
 def test_a_key_both_read_as_repeated_fails_to_load(keys, tmp_path):
     files = {f"{GH}/a/SKILL.md": skill("a", "d.", keys)}
     [skill_] = copilot_index.read_arm(arm(tmp_path, files)).skills
@@ -347,8 +352,10 @@ def test_a_description_that_fails_to_load_says_why(description, error, tmp_path)
     assert skill_ == NotLoaded(f"{GH}/a/SKILL.md", GH, error)
 
 
-def test_a_name_that_is_not_a_string_says_why(tmp_path):
-    [skill_] = copilot_index.read_arm(arm(tmp_path, {f"{GH}/a/SKILL.md": skill("12", "d.")})).skills
+@pytest.mark.parametrize("name", ["12", "null"])
+def test_a_name_that_is_not_a_string_says_why(name, tmp_path):
+    # Only a missing name key falls back to the folder's name, not a null one.
+    [skill_] = copilot_index.read_arm(arm(tmp_path, {f"{GH}/a/SKILL.md": skill(name, "d.")})).skills
     assert skill_ == NotLoaded(f"{GH}/a/SKILL.md", GH, LoadError.NAME_NOT_STRING)
 
 
@@ -456,3 +463,34 @@ def test_a_root_that_is_a_file_is_empty(tmp_path):
     (skill("has space", "x" * 1025), Refusal.SPACE_IN_NAME)])  # and a description too long
 def test_refusals_come_before_load_errors(front, reason, tmp_path):
     assert refused(arm(tmp_path, {f"{GH}/a/SKILL.md": front})) == (f"{GH}/a/SKILL.md", reason)
+
+
+def test_a_root_linked_to_a_folder_above_it_is_a_cycle(tmp_path):
+    files = {GH: Link(".."), "docs/k/SKILL.md": skill("k", "outside the roots.")}
+    assert refused(arm(tmp_path, files)) == (GH, Refusal.LINK_CYCLE)
+
+
+def test_a_deep_grouping_tree_is_walked(tmp_path):
+    # os.walk recurses once per level before Python 3.12; the walk must not.
+    root = arm(tmp_path, {f"{GH}/{'d/' * 300}SKILL.md": skill("deep", "d.")})
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(250)  # below the depth, above what the test itself needs
+    try:
+        listed = names(root)
+    finally:
+        sys.setrecursionlimit(limit)
+    assert listed == ["deep", *BUILTINS]
+
+
+def test_a_missing_arm_is_not_read_through_its_dotdot(tmp_path):
+    root = arm(tmp_path, {f"{GH}/a/SKILL.md": skill("a", "d.")})
+    with pytest.raises(CopilotIndexError) as stop:
+        copilot_index.render(tmp_path / "absent" / ".." / root.name, STAND_INS)
+    assert (stop.value.path, stop.value.reason) == (".", Refusal.UNLISTABLE)
+
+
+def test_a_refusal_names_the_line_of_the_file(tmp_path):
+    files = {f"{GH}/a/SKILL.md": "---\nname: k\ndescription: yes\n---\n"}
+    with pytest.raises(CopilotIndexError) as stop:
+        copilot_index.render(arm(tmp_path, files), STAND_INS)
+    assert str(stop.value).endswith("(line 3 of the file)")
