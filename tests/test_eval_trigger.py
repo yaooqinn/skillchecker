@@ -694,47 +694,54 @@ def test_resume_sends_only_the_calls_not_stored(world, capsys):
     assert acct["attempts"] == {"this_run": 12 - stored, "total": 12 + 1}
 
 
-def fail_stores(monkeypatch, times: int) -> None:
-    """The next `times` writes of a stored call fail, as on a full disk."""
-    real, left = llm_run.write, [times]
+def test_resume_after_a_failed_store_sends_that_call_again_and_no_stored_one(world, capsys, monkeypatch):
+    real, stores = llm_run.write, []
 
     def write(path: Path, text: str) -> None:
-        if path.parent.name == "calls" and left[0] > 0:
-            left[0] -= 1
-            raise OSError(errno.ENOSPC, "No space left on device")
+        if path.parent.name == "calls":
+            stores.append(path.name)
+            if len(stores) == 2:  # the second answer is lost, as on a full disk
+                raise OSError(errno.ENOSPC, "No space left on device")
         real(path, text)
-    monkeypatch.setattr(llm_run, "write", write)
 
-
-def test_a_call_answered_but_not_stored_is_sent_again_on_resume_and_counted(world, capsys, monkeypatch):
-    # No intent journal: a call is done once its answer is stored, so resume sends it again,
-    # and the accounting counts both requests.
-    fail_stores(monkeypatch, 1)
     with router(wins) as server:
-        code, _, err = run(capsys, world.argv(server.url))
+        with monkeypatch.context() as m:
+            m.setattr(llm_run, "write", write)
+            code, _, err = run(capsys, world.argv(server.url))
         assert code == 2 and "No space left on device" in err and "--resume" in err
-        assert len(server.requests) == 1 and not list((world.out / "calls").iterdir())
+        assert len(server.requests) == 2
+        assert [p.name for p in (world.out / "calls").glob("*.json")] == stores[:1]
         code, out, err = run(capsys, world.argv(server.url, "--resume", "--format", "json"))
     assert code == 0, err
-    assert len(server.requests) == 13
-    assert server.requests[0].json() == server.requests[1].json()  # the same call, sent twice
+    bodies = [json.dumps(r.json(), sort_keys=True) for r in server.requests]
+    assert len(bodies) == 13 and len(set(bodies)) == 12
+    assert (bodies.count(bodies[0]), bodies.count(bodies[1])) == (1, 2)
     [acct] = json.loads(out)["accounting"]
     assert (acct["planned"], acct["stored"]) == (12, 12)
-    assert acct["attempts"] == {"this_run": 12, "total": 13}
+    assert acct["attempts"] == {"this_run": 11, "total": 13}
 
 
 def test_a_failed_store_stops_the_run_so_at_most_jobs_calls_are_sent_unstored(world, capsys, monkeypatch):
-    real = llm_run.write
-    fail_stores(monkeypatch, 12)
+    # The stores fail only once each of the three workers holds an answered call.
+    real, together = llm_run.write, threading.Barrier(3, timeout=30)
+
+    def write(path: Path, text: str) -> None:
+        if path.parent.name == "calls":
+            together.wait()
+            raise OSError(errno.ENOSPC, "No space left on device")
+        real(path, text)
+
     with router(wins) as server:
-        code, _, err = run(capsys, world.argv(server.url, "--jobs", "3"))
+        with monkeypatch.context() as m:
+            m.setattr(llm_run, "write", write)
+            code, _, err = run(capsys, world.argv(server.url, "--jobs", "3"))
         assert code == 2, err
-        lost = len(server.requests)
-        assert 1 <= lost <= 3 and not list((world.out / "calls").iterdir())
-        monkeypatch.setattr(llm_run, "write", real)
+        assert len(server.requests) == 3 and not list((world.out / "calls").glob("*.json"))
         code, out, err = run(capsys, world.argv(server.url, "--resume", "--format", "json"))
     assert code == 0, err
-    assert len(server.requests) == 12 + lost
+    assert len(server.requests) == 15
+    [acct] = json.loads(out)["accounting"]
+    assert acct["attempts"] == {"this_run": 12, "total": 15}
 
 
 def test_a_second_invocation_on_a_run_in_use_exits_2_and_no_call_is_sent_twice(world, capsys):
