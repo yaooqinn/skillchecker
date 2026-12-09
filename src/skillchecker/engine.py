@@ -186,9 +186,10 @@ def redact(text: str) -> str:
 # The schema keywords that lead to a key or an array index of the frontmatter only through a
 # name the schema gives (`properties`) or an index (`items`, `prefixItems`), or lead to none,
 # with the count of entries after each in an error's absolute schema path that name its
-# subschema (a property name, a position, `then`).
+# subschema (a property name, a position). An error under `if` is never reported; one under
+# `then` or `else` has that keyword in its path, not `if`.
 _NAMING = {"properties": 1, "items": 0, "prefixItems": 1, "allOf": 1, "anyOf": 1, "oneOf": 1,
-           "if": 1, "dependentSchemas": 1, "$ref": 0, "$dynamicRef": 0}
+           "then": 0, "else": 0, "dependentSchemas": 1, "$ref": 0, "$dynamicRef": 0}
 
 
 def _named(err: ValidationError) -> bool:
@@ -820,6 +821,27 @@ def _links(paragraph: list[tuple[int, str]]) -> Iterator[tuple[int, str]]:
                     inactive = len(openers)
 
 
+# A link target a finding shows, as written and as the lookup reads it: printable text with an
+# optional drive, not starting with two slashes or backslashes, as an address on another
+# machine does ('//user:password@host/x'), and without the characters that delimit a user
+# part, a port, a query or a fragment, or that encode another character ('&', '%' but in
+# '%XX'). Any other target may hold a credential.
+_PLAIN = re.compile(r"(?:[A-Za-z]:)?(?![/\\]{2})(?:[^@:?#=&;%]|%[0-9A-Fa-f]{2})*")
+# What ends the path of a link as written: '?' or '#', escaped or not, after any escapes.
+_PATH_END = re.compile(_ESCAPE.pattern + "|[?#]")
+
+
+def _shown_link(target: str, path: str, ordinal: int) -> str:
+    """What a finding quotes of the link `ordinal` on its line, whose `target` the lookup reads
+    as `path`."""
+    end = next((m.start() for m in _PATH_END.finditer(target) if m.group()[-1] in "?#"),
+               len(target))
+    shown = target[:end]
+    if all(_PLAIN.fullmatch(text) and text.isprintable() for text in (shown, path)):
+        return f"'{shown}'"
+    return f"link {ordinal} on its line (target not shown)"
+
+
 def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
     """Relative markdown link targets in the body, outside code, must exist on disk. A target
     that leaves the lint root is not looked up: it gets one LINK_OUTSIDE_ROOT finding."""
@@ -847,13 +869,14 @@ def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
                     text = ctx.doc.lines[number - 1].strip()
                     digests[number] = hashlib.sha256(
                         text.encode("utf-8", "surrogateescape")).hexdigest()
-                # The path only: a query or a fragment may hold a credential. The anchor is
-                # the line and the link's place on it, so each link is one finding.
-                shown = re.split("[?#]", target, maxsplit=1)[0]
+                # The anchor is the line and the link's place on it.
                 yield Finding.make(LINK_OUTSIDE_ROOT, ctx.path, number, ctx.doc.lines,
-                                   f"'{shown}'", f"{digests[number]}\0{links[number]}")
+                                   _shown_link(target, path, links[number]),
+                                   f"{digests[number]}\0{links[number]}")
             elif not found:
-                yield number, f"'{target}'"
+                # Hashed with the whole target, as before it was cut, so baselines keep matching.
+                yield (number, _shown_link(target, path, links[number]),
+                       line_anchor(ctx.doc.lines, number, f"'{target}'"))
 
 
 def check_schema(check: dict, ctx: Context) -> Iterator[Hit]:

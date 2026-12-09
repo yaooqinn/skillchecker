@@ -351,15 +351,22 @@ def _dir_link(target: Path | str, link: Path) -> None:
     "../../skills/a/SKILL.md",
     "{checkout}/outside.md", "/outside.md", "%2Foutside.md", "\\outside.md", "%5Coutside.md",
     "C:/outside.md", "c:outside.md", "c%3Aoutside.md", "\\\\server\\share\\outside.md",
-    "%5C%5Cserver%5Cshare%5Coutside.md", "//server/share/outside.md"])
+    "%5C%5Cserver%5Cshare%5Coutside.md", "//server/share/outside.md", "/@scope/outside.md"])
 def test_links_exist_does_not_look_up_a_target_outside_the_lint_root(tree, lookups, target):
     root, checkout = _skills_root(tree, "", rules=2)
     target = target.replace("{checkout}", checkout.as_posix())
     (root / "a/SKILL.md").write_text(skill("a", body=f"[x]({target})\n"), encoding="utf-8")
     findings = _link_findings(run(root, ["spec"]))
     assert _outside(lookups, root) == []
-    # Two rules read the link, which is reported once.
-    assert findings == [("repo.link-outside-root", "info", f"{LEAVES}: '{target}'")]
+    # Two rules read the link, which is reported once. One that may be an address on another
+    # machine, or holds a user part, is not shown.
+    hidden = {"\\\\server\\share\\outside.md", "%5C%5Cserver%5Cshare%5Coutside.md",
+              "//server/share/outside.md", "/@scope/outside.md"}
+    shown = "link 1 on its line (target not shown)" if target in hidden else f"'{target}'"
+    if checkout.as_posix() in target:  # whether it is shown depends on the temporary path
+        assert [f[:2] for f in findings] == [("repo.link-outside-root", "info")]
+    else:
+        assert findings == [("repo.link-outside-root", "info", f"{LEAVES}: {shown}")]
 
 
 def test_links_exist_shows_only_the_path_of_a_target_outside_the_lint_root(tree):
@@ -489,10 +496,13 @@ def test_links_exist_does_not_look_up_a_name_that_is_not_one_entry(tree, lookups
     root, _ = _skills_root(tree, f"[x]({target})\n", **{"a/sub/x.md": "x\n"})
     findings = _link_findings(run(root, ["spec"]))
     assert _outside(lookups, root) == []
+    # A NUL, or a ':' past a drive, is not shown: such text may hold a credential.
+    shown = ("link 1 on its line (target not shown)" if target in {"a%00b.md", "sub/d:x.md"}
+             else f"'{target}'")
     if windows_only and os.name != "nt":
-        assert findings == [("repo.links0", "error", f"broken link: '{target}'")]
+        assert findings == [("repo.links0", "error", f"broken link: {shown}")]
     else:
-        assert findings == [("repo.link-outside-root", "info", f"{LEAVES}: '{target}'")]
+        assert findings == [("repo.link-outside-root", "info", f"{LEAVES}: {shown}")]
 
 
 def test_links_exist_compares_an_absolute_link_target_as_the_os_spells_paths(tree, lookups):

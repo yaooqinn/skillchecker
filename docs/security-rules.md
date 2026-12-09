@@ -138,9 +138,10 @@ such as `'curl***' (52 characters)`. Redacting a match does not change its finge
 What this covers: a finding of the pack shows at most 4 characters of its match. It does not
 make a whole report free of file content. Since issue 47, findings of other rules mask the
 frontmatter values and keys they show in the same way, and show a YAML error that could quote
-the file only by its line and column (README, Frontmatter text in findings). But `links-exist`
-quotes a link target, and a `text-absent` rule without `redact` its match on any line,
-frontmatter included. Enabling the pack does not make a report safe to publish.
+the file only by its line and column (README, Frontmatter text in findings). A link finding
+quotes a link's target up to its query or fragment only when it is a plain path, and else
+only the link's place on its line. But a `text-absent` rule without `redact` quotes its match
+on any line, frontmatter included. Enabling the pack does not make a report safe to publish.
 
 The prototype ran the rules with `redact: true` on skillchecker at pull request 46. A check
 read every report and failed if a finding of a text rule other than `invisible-unicode`
