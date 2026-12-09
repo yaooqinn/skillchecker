@@ -196,6 +196,37 @@ def test_a_line_anchor_hashes_as_the_joined_text_did(detail):
         assert Finding.make(rule, "a.md", 1, ["  x  "], detail).fingerprint == joined
 
 
+class _Shouting(str):
+    def strip(self, *args):
+        return self
+
+    def __format__(self, spec):
+        return self.upper()
+
+
+class _Folded(str):
+    def __eq__(self, other):
+        return self.lower() == str(other).lower()
+
+    def __hash__(self):
+        return hash(self.lower())
+
+
+def test_a_cached_line_hashes_as_the_joined_text_did():
+    # The joined key formatted the line, and compared the rule, path and host by their text.
+    def joined(rule_id, path, text):
+        key = "\0".join((rule_id, path, "repo", f"{text}\0d"))
+        return hashlib.sha256(key.encode()).hexdigest()[:16]
+    rules = {name: Rule(name, "repo", Severity.ERROR, "https://example.test", "x", None)
+             for name in ("repo.x", "repo.y")}
+    lines = [_Shouting("x")]
+    with model.hashing_lines_once():
+        for rule_id, path in [("repo.x", _Folded("A.md")), ("repo.x", _Folded("a.md")),
+                              ("repo.y", "a.md")]:
+            found = Finding.make(rules[rule_id], path, 1, lines, "d").fingerprint
+            assert found == joined(rule_id, str(path), "X"), (rule_id, path)
+
+
 def _stop_once_a_line_is_hashed(real):
     def run_checks(rules, ctx, reported):
         if model._LINE_DIGESTS.get()[0]:

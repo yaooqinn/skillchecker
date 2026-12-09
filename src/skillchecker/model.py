@@ -118,9 +118,9 @@ def forget_lines() -> None:
 def _line_digest(rule_id: str, path: str, host: str, line: str) -> Any:  # a hashlib state
     box = _LINE_DIGESTS.get()
     digests = None if box is None else box[0]
-    key = (rule_id, path, host, _Same(line))
+    key = (str(rule_id), str(path), str(host), _Same(line))  # by text, as joined
     if digests is None or (state := digests.get(key)) is None:
-        state = hashlib.sha256("\0".join((rule_id, path, host, line.strip(), ""))
+        state = hashlib.sha256("\0".join((rule_id, path, host, f"{line.strip()}", ""))
                                .encode("utf-8", "surrogateescape"))
         if digests is not None:
             digests[key] = state
