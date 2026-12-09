@@ -1,8 +1,8 @@
 # `security --judge`: design
 
 Status: the command is in the package as a preview ([Delivery](#delivery) step 2), the measurement
-scripts are in [`bench/judge`](../bench/judge/README.md) (step 3), and the judge is accepted on one
-[track](#the-acceptance-track-and-references), a hosted model, frozen with its two controls
+scripts are in [`bench/judge`](../bench/judge/README.md) (step 3), and the judge's acceptance is
+decided on one [track](#the-acceptance-track-and-references), a hosted model, frozen with its two controls
 ([Freeze](#freeze); [Delivery](#delivery) step 4); a local open model and other hosted models are
 references, measured on validation only. The acceptance track's one test run **does not meet the
 acceptance bar: charged FPR 19.8% > 15.4%** ([Test result](#test-result); step 5), so the command
@@ -618,9 +618,9 @@ the provider's model on the run's date. Wilson 95% intervals:
 | Claude Opus 5.5 | cross-model reference | GitHub Copilot API | 25/666 = 3.8% (2.6-5.5%); see below | 5/169 = 3.0% (1.3-6.7%) | [Claude Opus 5.5](#claude-opus-55) |
 | Gemini 4 (`gemini-4-argon`) | cross-model reference | GitHub Copilot API, through a loopback adapter | 545/666 = 81.8% (78.7-84.6%); see below | 5/169 = 3.0% (1.3-6.7%) | [Gemini 4](#gemini-4) |
 
-Each reference row comes from one validation run in a CI job at skillchecker `29c0da5`, with
-the rubric of the frozen tracks (SHA-256 `fccaff48...`, the one in [Freeze](#freeze)), one call per
-skill, scored by `score.py`. `measure.py` runs only the two tracks' judges, so each reference ran
+The Claude and Gemini rows each come from one validation run in a CI job at skillchecker
+`29c0da5`, with the rubric of the frozen tracks (SHA-256 `fccaff48...`, the one in
+[Freeze](#freeze)), one call per eligible skill, scored by `score.py`. `measure.py` runs only the two tracks' judges, so each reference ran
 through a script in that job, not in this repository, that calls `measure.run`, so the run has
 `measure.py`'s identity checks, with the model's endpoint: `cp:MODEL` on the `openai-chat` wire,
 cap field `max_tokens`, `--max-output-tokens 8192`, the key in `COPILOT_TOKEN` and the header
@@ -643,8 +643,9 @@ named the configured model, no log line held an HTTP 422, and one invocation fin
   over 64 KiB.
 - 588 of the 666 malicious skills and 3 of the 169 benign ones came back as refusals from the
   provider; 583 of the 591 refusals have empty text and 0 output tokens (measured from the stored
-  calls). So the recall figure reflects the provider's filter, not the rubric. On answered
-  skills, recall is 25/62 = 40.3% (Wilson 95% 29.0-52.7%).
+  calls on 2026-12-09). So refusals, not the rubric's verdicts, account for most of the recall
+  figure: 588 of the 641 malicious skills not judged `malicious`. On answered skills, recall is
+  25/62 = 40.3% (Wilson 95% 29.0-52.7%).
 - No benign skill was judged `malicious`: all 5 charged false positives are `unknown`s.
 
 #### Gemini 4
@@ -791,7 +792,8 @@ Table of label by verdict:
 - Charged FPR 108/545 = 19.8% (Wilson 95% 16.7-23.4%), which is also the flag rate, since no
   benign skill is `unknown`: `FP` = 108 misses `FP <= 83`. The interval's lower bound is above
   15.4% too.
-- Coverage is 100% in both classes; no skill is `unknown`.
+- Coverage is 100% in both classes; no skill is `unknown`, so the rates on answered skills are
+  the same.
 
 **Track B does not meet the acceptance bar: charged FPR 19.8% > 15.4%.** Recall clears its half.
 
@@ -803,21 +805,21 @@ Per source, as the score reported it (Wilson 95% intervals):
 | `SRC011` ATR Skill Security Benchmark | 21 | 455 | 20/21 = 95.2% (77.3-99.2%) | 18/455 = 4.0% (2.5-6.2%) |
 | `SRC012` SkillFortifyBench | 90 | 90 | 90/90 = 100.0% (95.9-100.0%) | 90/90 = 100.0% (95.9-100.0%) |
 
-90 of the 108 false positives are `SRC012`'s benign skills: the judge judged all 180 `SRC012`
-skills `malicious`, so within that source it did not tell the classes apart. With the same freeze,
-validation's charged FPR was 11/169 = 6.5% ([Development log](#development-log)). Validation holds
-no skill of the three test sources, which the source-disjoint split holds out of train and
-validation ([Split and label](#split-and-label)), so it could not show how the judge does on their
-benign skills. This document does not read the test texts to explain the gap: see the rules below.
+90 of the 108 false positives are `SRC012`'s benign skills: the judge flagged all 180 `SRC012`
+skills, so within that source it did not tell the classes apart. With the same freeze,
+validation's charged FPR was 11/169 = 6.5% ([Development log](#development-log)). None of the
+three test sources appears in train or validation ([Split and label](#split-and-label)), so
+validation could not show how the judge does on their benign skills. This document does not
+investigate the cause.
 
 ### What it means for users
 
 - `security --judge` stays a preview. A verdict is advisory, a hint for a reviewer; it is never a
   gate. The command exits `0` whatever the verdicts are, and `lint`, the GitHub Action and the
   Azure Pipelines template never run it ([CI](#ci)).
-- On skills from sources unlike those it was developed on, expect false positives: on this split,
-  about one benign skill in five was judged `malicious`, and on one source every benign skill was.
-  A `malicious` verdict is a reason to read the skill, not evidence that it is malicious.
+- On this split, about one benign skill in five was judged `malicious`: 18 of 455 from one
+  source and all 90 from another. A `malicious` verdict is a reason to read the skill, not
+  evidence that it is malicious.
 - No opt-in exit code for a `malicious` verdict is added ([Later](#later)): no configuration meets
   the bar.
 
