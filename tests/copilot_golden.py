@@ -223,7 +223,7 @@ def write_tree(base: Path, files: dict) -> None:
         path = base / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         if isinstance(content, Link):
-            os.symlink(content.target, path)
+            path.symlink_to(Path(content.target))  # native separators, for Windows
         else:
             path.write_text(content, encoding="utf-8", newline="")
 

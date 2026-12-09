@@ -1,12 +1,14 @@
 # `eval trigger` for GitHub Copilot CLI: design
 
 Status: design (issue #119). The [renderer](#renderer) and its golden test are implemented
-(`src/skillchecker/llm/copilot_index.py`, `tests/test_copilot_index.py`); `--host copilot` is
-not yet. It extends [llm-layer.md](llm-layer.md), which stays the contract for the call layer,
-the trust rules, the request file, the run directory and the gate. The captures below were
-recorded on 2026-12-09 with GitHub Copilot CLI 1.0.123. The CLI is under its own license, and
-skillchecker does not redistribute its text: this document describes the CLI's output in its own
-words, and the fixtures and the package identify each text the CLI writes by its digest only.
+(`src/skillchecker/llm/copilot_index.py`, `tests/test_copilot_index.py`); the check of the
+`render` cases' `section_digest` with the real texts waits for the `copilot-capture` job, and
+`--host copilot` is not implemented yet. It extends [llm-layer.md](llm-layer.md), which stays
+the contract for the call layer, the trust rules, the request file, the run directory and the
+gate. The captures below were recorded on 2026-12-09 with GitHub Copilot CLI 1.0.123. The CLI is
+under its own license, and skillchecker does not redistribute its text: this document describes
+the CLI's output in its own words, and the fixtures and the package identify each text the CLI
+writes by its digest only.
 
 ## Problem
 
@@ -253,7 +255,12 @@ own text ([CLI text at run time](#cli-text-at-run-time)). The steps:
       `1_000` or `1:20` (not `y`, a string to both), or an explicit tag other than `!!str`,
       which that comparison cannot cover; a name with a control character other than a tab or
       a line break (Python's and the CLI's trimming may differ there); a file that is not
-      UTF-8; two skills that load with one name in one root.
+      UTF-8; U+0085, U+2028 or U+2029 in the YAML text, line breaks to PyYAML (YAML 1.1) and
+      text to YAML 1.2; two skills that load with one name in one root; a key that PyYAML
+      reads as given twice and YAML 1.2, comparing keys by type and text, does not, or the
+      other way round (`1` and `true`, `yes` and `true`, `"on"` and `on`). A link the walk
+      meets that leads out of the arm, into its own path or to nothing, and a `SKILL.md` that
+      is not a regular file, exit `2` too.
    2. *Not loaded*, for the reasons the captures pin: no frontmatter; a key given twice; a name
       that is empty, over 64 characters or outside `[A-Za-z0-9][A-Za-z0-9._: -]*`; a name or
       description that is not a string; a description over 1,024 UTF-16 code units;

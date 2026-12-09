@@ -15,10 +15,11 @@ load is NotLoaded: it is left out, and takes no name.
 
 The arm is read where it is. The command's trust checks and the private copy it reads are not
 here (docs/llm-layer.md, Inputs and trust); a link the walk meets that leads out of the arm,
-into its own path or to nothing is refused.
+into its own path or to nothing, and a SKILL.md that is not a regular file, are refused.
 """
 import os
 import re
+import stat
 import unicodedata
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
@@ -27,7 +28,7 @@ from pathlib import Path
 
 import yaml
 
-from ..frontmatter import _load, _PyYAMLLoader
+from ..frontmatter import _built_key, _load, _PyYAMLLoader
 
 CLI_VERSION = "1.0.123"
 # The project roots, below the arm, in the order in which a name is taken.
@@ -39,7 +40,7 @@ DESCRIPTION_LIMIT = 1024  # UTF-16 code units; a longer description is not loade
 NAME_LIMIT = 64
 BUDGET = 15_000  # UTF-16 code units of entries; the CLI's SKILL_CHAR_BUDGET default
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._: -]*")
-_FENCE = re.compile(r"---[ \t]*\r?")
+_FENCE = re.compile(r"---[ \t]*")
 _HEAD, _TAIL = "<skill>\n<available_skills>\n", "</available_skills>\n</skill>"
 _FLAGS = ("disable-model-invocation", "user-invocable")
 # The frontmatter keys whose values the CLI checks: a value YAML 1.1 and 1.2 read as different
@@ -48,6 +49,8 @@ _CHECKED = ("name", "description", *_FLAGS, "allowed-tools", "argument-hint")
 _TAG = "tag:yaml.org,2002:"
 _STR, _MERGE = _TAG + "str", _TAG + "merge"
 _SURROGATE = re.compile("[\ud800-\udfff]")
+# Line breaks to YAML 1.1 (PyYAML), text to YAML 1.2.
+_UNICODE_LINE_BREAKS = ("\x85", "\u2028", "\u2029")
 
 
 class Refusal(Enum):
@@ -58,9 +61,12 @@ class Refusal(Enum):
     SPACE_IN_NAME = "a space inside the name"  # the CLI lists `a b` as `a-b`
     UNREADABLE_YAML = "YAML that PyYAML cannot read"
     SURROGATE = "a lone surrogate escape"  # the CLI's parser rejects it, PyYAML reads it
+    UNICODE_LINE_BREAK = "a line break YAML 1.2 reads as text (U+0085, U+2028 or U+2029)"
     YAML11_BOOLEAN = "a YAML 1.1 boolean"
     YAML11_TYPE = "a plain scalar that YAML 1.1 and YAML 1.2 type differently"
     EXPLICIT_TAG = "an explicit tag other than !!str"
+    # PyYAML reads 1 and true, or yes and true, as one key; YAML 1.2 tells them apart.
+    KEYS_COMPARED_DIFFERENTLY = "keys that only one of PyYAML and YAML 1.2 reads as repeated"
     CONTROL_IN_NAME = "a control character in the name"  # trimming may differ
     NOT_UTF8 = "a file that is not UTF-8"
     SHARED_NAME = "two skills with one name in one root"
@@ -200,13 +206,23 @@ def _skill_files(real_arm: str, root: str) -> Iterator[str]:
     """The SKILL.md files the CLI loads from one root, below the arm: a folder that holds a
     SKILL.md is a skill and is not walked further, a folder whose name starts with '.' is not
     walked, and directory links are followed. A SKILL.md at the top makes the root one skill."""
-    top = real_arm
+    top, chain = real_arm, {real_arm}  # the real folders on the path down to the root
     for part in root.split("/"):
-        top = os.path.join(top, part)
-        if not os.path.lexists(top):
+        try:
+            # By its exact spelling: a case-insensitive volume would find `.GITHUB` too.
+            found = part in os.listdir(top)
+        except (FileNotFoundError, NotADirectoryError):
+            found = False
+        except OSError as exc:
+            raise CopilotIndexError(_rel(real_arm, top), Refusal.UNLISTABLE, exc.strerror or "") from None
+        if not found:
             return  # a missing root is empty
-        _check_link(real_arm, top)
-    above = {top: frozenset([os.path.realpath(top)])}
+        top = os.path.join(top, part)
+        _check_entry(real_arm, top)
+        chain.add(os.path.realpath(top))
+    if not os.path.isdir(top):
+        return  # a file is no root
+    above = {top: frozenset(chain)}
 
     def unlisted(exc: OSError) -> None:
         raise CopilotIndexError(_rel(real_arm, exc.filename), Refusal.UNLISTABLE, exc.strerror or "")
@@ -215,26 +231,29 @@ def _skill_files(real_arm: str, root: str) -> Iterator[str]:
         on_path = above.pop(current)
         if "SKILL.md" in files or "SKILL.md" in dirs:
             path = os.path.join(current, "SKILL.md")
-            _check_link(real_arm, path)
+            _check_entry(real_arm, path)
             dirs[:] = []
             yield _rel(real_arm, path)
             continue
         dirs[:] = [d for d in dirs if not d.startswith(".")]
+        for name in files:
+            _check_entry(real_arm, os.path.join(current, name))
         for name in dirs:
             path = os.path.join(current, name)
+            _check_entry(real_arm, path)
             real = os.path.realpath(path)
-            _check_link(real_arm, path)
             if real in on_path:
                 raise CopilotIndexError(_rel(real_arm, path), Refusal.LINK_CYCLE)
             above[path] = on_path | {real}
 
 
-def _check_link(real_arm: str, path: str) -> None:
-    if os.path.islink(path):
-        if not os.path.exists(path):
-            raise CopilotIndexError(_rel(real_arm, path), Refusal.LINK_BROKEN)
-        if not _inside(os.path.realpath(path), real_arm):
-            raise CopilotIndexError(_rel(real_arm, path), Refusal.LINK_OUTSIDE)
+def _check_entry(real_arm: str, path: str) -> None:
+    """Refuse an entry the walk meets that leads to nothing or out of the arm, by its real
+    path: a Windows junction is not a link to os.path.islink, but the walk enters it."""
+    if not os.path.exists(path):
+        raise CopilotIndexError(_rel(real_arm, path), Refusal.LINK_BROKEN)
+    if not _inside(os.path.realpath(path), real_arm):
+        raise CopilotIndexError(_rel(real_arm, path), Refusal.LINK_OUTSIDE)
 
 
 def _rel(real_arm: str, path: str) -> str:
@@ -242,12 +261,20 @@ def _rel(real_arm: str, path: str) -> str:
 
 
 def _inside(path: str, directory: str) -> bool:
-    return os.path.commonpath([path, directory]) == directory
+    path, directory = os.path.normcase(path), os.path.normcase(directory)
+    try:
+        return os.path.commonpath([path, directory]) == directory
+    except ValueError:  # on Windows, another drive
+        return False
 
 
 def _read_skill(real_arm: str, root: str, path: str) -> Loaded | NotLoaded:
+    full = os.path.join(real_arm, path)
     try:
-        data = Path(real_arm, path).read_bytes()
+        # A FIFO would block the read: only a regular file is read.
+        if not stat.S_ISREG(os.stat(full).st_mode):
+            raise CopilotIndexError(path, Refusal.UNREADABLE, "not a regular file")
+        data = Path(full).read_bytes()
     except OSError as exc:
         raise CopilotIndexError(path, Refusal.UNREADABLE, exc.strerror or "") from None
     try:
@@ -309,38 +336,44 @@ def _yaml_text(text: str) -> str | None:
     allowed to end in spaces or tabs. The text is the lines between, without the line break
     (LF or CRLF) that ends the last of them."""
     lines = text.removeprefix("\ufeff").split("\n")
-    if not _FENCE.fullmatch(lines[0]):
+    # Each line but the last ended with LF; a CR before it made the end a CRLF.
+    bare = [line[:-1] if i < len(lines) - 1 and line.endswith("\r") else line
+            for i, line in enumerate(lines)]
+    if not _FENCE.fullmatch(bare[0]):
         return None
     for end in range(1, len(lines)):
-        if _FENCE.fullmatch(lines[end]):
-            block = "\n".join(lines[1:end])
-            return block[:-1] if end > 1 and block.endswith("\r") else block
+        if _FENCE.fullmatch(bare[end]):
+            return "\n".join(lines[1:end - 1] + bare[end - 1:end]) if end > 1 else ""
     return None
 
 
 def _parse(block: str) -> tuple[object, bool]:
     """(the value PyYAML builds, whether a key is given twice). Raises _Refused on YAML the
     CLI may read otherwise."""
-    loader = _Composer(block)
+    if any(line_break in block for line_break in _UNICODE_LINE_BREAKS):
+        raise _Refused(Refusal.UNICODE_LINE_BREAK, "")
     try:
-        node = loader.get_single_node()
-    except yaml.YAMLError as exc:
+        loader = _Composer(block)
+        try:
+            node = loader.get_single_node()
+        finally:
+            loader.dispose()
+    # ValueError: an escape PyYAML cannot build, such as \U00110000
+    except (yaml.YAMLError, ValueError) as exc:
         raise _Refused(Refusal.UNREADABLE_YAML, _problem(exc)) from None
-    finally:
-        loader.dispose()
     _check_nodes(node, loader.explicit_tags)
     try:
-        value, _, repeats = _load(block, "pyyaml")
+        repeated = _repeats(node, loader)
+        value, _, _ = _load(block, "pyyaml")
     except (yaml.YAMLError, ValueError) as exc:  # ValueError: frontmatter.Unwalkable
         raise _Refused(Refusal.UNREADABLE_YAML, _problem(exc)) from None
-    return value, bool(repeats)
+    return value, repeated
 
 
 def _problem(exc: Exception) -> str:
-    """A parse error without the file's text: its problem and line."""
+    """A parse error by its kind and line: PyYAML's message may quote the file."""
     mark = getattr(exc, "problem_mark", None)
-    where = f" on line {mark.line + 1}" if mark is not None else ""
-    return f"{getattr(exc, 'problem', None) or type(exc).__name__}{where}"
+    return type(exc).__name__ + (f" on line {mark.line + 2} of the file" if mark is not None else "")
 
 
 class _Composer(_PyYAMLLoader):
@@ -383,6 +416,43 @@ def _check_nodes(node: yaml.Node | None, explicit: Mapping[int, str]) -> None:
                 if pyyaml != _core_tag(n.value):
                     reason = Refusal.YAML11_BOOLEAN if pyyaml == _TAG + "bool" else Refusal.YAML11_TYPE
                     raise _Refused(reason, line)
+
+
+def _repeats(node: yaml.Node | None, loader: "_Composer") -> bool:
+    """Whether a mapping of the document repeats a key. PyYAML compares keys as the Python
+    values it builds; YAML 1.2 by type and text, a plain key typed by the core schema. When the
+    two disagree on the document, _Refused."""
+    pyyaml = yaml12 = False
+    for n in _nodes(node):
+        if isinstance(n, yaml.MappingNode):
+            keys = [k for k, _ in n.value]
+            built = [_built_key(loader, k) for k in keys]
+            typed = [_yaml12_key(k, loader.explicit_tags) if isinstance(k, yaml.ScalarNode)
+                     else id(k) for k in keys]
+            pyyaml |= len(set(built)) < len(built)
+            yaml12 |= len(set(typed)) < len(typed)
+    if pyyaml != yaml12:
+        raise _Refused(Refusal.KEYS_COMPARED_DIFFERENTLY, "")
+    return pyyaml
+
+
+def _yaml12_key(node: yaml.ScalarNode, explicit: Mapping[int, str]) -> tuple[str, object]:
+    """A key as YAML 1.2 compares it: its tag, and its value in that tag's canonical form."""
+    tag = explicit.get(id(node))
+    if tag == "!" or (tag is None and node.style is not None):
+        return _STR, node.value  # quoted, or the non-specific tag: a string
+    if tag is not None:
+        return tag, node.value
+    tag, text = _core_tag(node.value), node.value
+    if tag == _TAG + "int":
+        base = 8 if text.startswith("0o") else 16 if text.startswith("0x") else 10
+        return tag, int(text[2:] if base != 10 else text, base)
+    if tag == _TAG + "float":
+        bare = text.lower().lstrip("+")
+        return tag, bare if "inf" in bare or "nan" in bare else float(text)
+    if tag == _TAG + "bool":
+        return tag, text.lower() == "true"
+    return tag, None if tag == _TAG + "null" else text
 
 
 def _nodes(node: yaml.Node | None) -> Iterator[yaml.Node]:
