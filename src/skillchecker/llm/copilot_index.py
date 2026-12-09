@@ -426,8 +426,11 @@ def _check_nodes(node: yaml.Node | None, explicit: Mapping[int, str]) -> None:
     if not isinstance(node, yaml.MappingNode):
         return
     for key, value in node.value:
-        if not (isinstance(key, yaml.ScalarNode) and key.tag == _STR and key.value in _CHECKED):
+        # By its text, whatever its tag: PyYAML builds `!!value name` as the key `name`.
+        if not (isinstance(key, yaml.ScalarNode) and key.value in _CHECKED):
             continue
+        if explicit.get(id(key), _STR) != _STR:
+            raise _Refused(Refusal.EXPLICIT_TAG, _line(key))
         for n in _nodes(value):
             tag, line = explicit.get(id(n)), _line(n)
             if tag is not None and tag != _STR:

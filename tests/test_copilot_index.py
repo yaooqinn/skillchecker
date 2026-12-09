@@ -313,7 +313,8 @@ def budget_over_files() -> dict:
 @pytest.mark.parametrize("keys", ["1: a\ntrue: b\n", "yes: a\ntrue: b\n",
                                   '"on": a\non: b\n', "metadata: {on: a, yes: b}\n",
                                   'metadata: {on: a, "on": b}\n', "0o10: a\n8: b\n", "010: a\n10: b\n",
-                                  "1: a\n1.0: b\n", '! 1: a\n"1": b\n', "metadata: {!!int 010: a, 10: b}\n",
+                                  "1: a\n1.0: b\n", '! 1: a\n"1": b\n', "metadata: {!!float 1000: 1, 1e3: 2}\n",
+                                  "metadata: {!!int 010: a, 10: b}\n",
                                   "metadata: {1: a, true: b, x: c, x: d}\n"])
 def test_keys_only_one_of_pyyaml_and_yaml12_reads_as_repeated_are_refused(keys, tmp_path):
     # PyYAML reads 1 and true as one Python key, `on` as true and 010 as 8; YAML 1.2 compares
@@ -567,3 +568,12 @@ def test_a_key_refusal_names_the_line_of_the_key(extra, line, tmp_path):
     with pytest.raises(CopilotIndexError) as stop:
         copilot_index.render(arm(tmp_path, files), STAND_INS)
     assert str(stop.value).endswith(f"(line {line} of the file)")
+
+
+@pytest.mark.parametrize("extra,reason", [
+    ("!!value user-invocable: yes\n", Refusal.EXPLICIT_TAG),
+    ("!!str user-invocable: yes\n", Refusal.YAML11_BOOLEAN),
+    ("? !!value allowed-tools\n: [read]\n", Refusal.EXPLICIT_TAG)])
+def test_a_checked_key_is_checked_whatever_its_tag(extra, reason, tmp_path):
+    files = {f"{GH}/a/SKILL.md": skill("a", "d.", extra)}
+    assert refused(arm(tmp_path, files)) == (f"{GH}/a/SKILL.md", reason)
