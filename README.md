@@ -331,9 +331,13 @@ start any token` or `expected ',' or ']', but got '<stream end>'`. Any other, su
 undefined alias, an unknown tag or a value Python cannot convert, shows only where it is, such
 as `YAML error at line 4, column 10`. Masking does not change a finding's fingerprint.
 
-Other file text is not masked: `links-exist` quotes the link target (the path only, for a
-target outside the lint root), and a `text-absent` rule without `redact` quotes its match on
-any line, frontmatter included.
+A schema finding names the field and the keyword that failed, such as `license (enum)`, never
+the value. A link finding (`links-exist`, `repo.link-outside-root`) quotes the link's path,
+which names the file to fix, without its query or fragment, and shows the user part of a
+`//user:password@host` address as `//***@host`. The one finding that quotes file text as it
+is: a `text-absent` rule without `redact`, which quotes its match on any line, frontmatter
+included; its author chose the pattern, so set `redact: true` when a match can be a
+credential.
 
 ## Configure a repository
 

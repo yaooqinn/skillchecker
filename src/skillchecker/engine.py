@@ -820,6 +820,14 @@ def _links(paragraph: list[tuple[int, str]]) -> Iterator[tuple[int, str]]:
                     inactive = len(openers)
 
 
+def _shown_link(target: str) -> str:
+    """The part of a link target a finding quotes: the path, which names the file to fix,
+    without a query or fragment, or the user part of a '//host' address. Those may hold a
+    credential."""
+    path = re.split("[?#]", target, maxsplit=1)[0]
+    return re.sub("^//[^/]*@", "//***@", path)
+
+
 def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
     """Relative markdown link targets in the body, outside code, must exist on disk. A target
     that leaves the lint root is not looked up: it gets one LINK_OUTSIDE_ROOT finding."""
@@ -847,13 +855,15 @@ def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
                     text = ctx.doc.lines[number - 1].strip()
                     digests[number] = hashlib.sha256(
                         text.encode("utf-8", "surrogateescape")).hexdigest()
-                # The path only: a query or a fragment may hold a credential. The anchor is
-                # the line and the link's place on it, so each link is one finding.
-                shown = re.split("[?#]", target, maxsplit=1)[0]
+                # The anchor is the line and the link's place on it, so each link is one
+                # finding.
                 yield Finding.make(LINK_OUTSIDE_ROOT, ctx.path, number, ctx.doc.lines,
-                                   f"'{shown}'", f"{digests[number]}\0{links[number]}")
+                                   f"'{_shown_link(target)}'",
+                                   f"{digests[number]}\0{links[number]}")
             elif not found:
-                yield number, f"'{target}'"
+                # Hashed with the whole target, as before it was cut, so baselines keep matching.
+                yield (number, f"'{_shown_link(target)}'",
+                       line_anchor(ctx.doc.lines, number, f"'{target}'"))
 
 
 def check_schema(check: dict, ctx: Context) -> Iterator[Hit]:

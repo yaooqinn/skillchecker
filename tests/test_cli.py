@@ -276,11 +276,22 @@ def test_different_redacted_matches_on_one_line_have_distinct_fingerprints(tree)
         != _fingerprint(tree, body, pattern="skc_FAKE_BBBB", redact=True)
 
 
-# A credential in each place where a finding used to quote frontmatter text: a value, a key, a
-# key below a map, and the alias or tag a YAML parser error names.
+# A credential in each place where a finding used to quote file text, or might: a value, a key,
+# a key below a map, the alias or tag a YAML parser error names, a value a schema keyword
+# rejects, and the query, fragment or user part of a link.
 _KEY_RULE = {"id": "repo.key-case", "kinds": ["skill"], "severity": "error", "message": "key case",
              "source": "https://example.test", "check": {"type": "schema",
                                          "schema": {"propertyNames": {"pattern": "^[a-z-]+$"}}}}
+_VALUE_RULE = {"id": "repo.value", "kinds": ["skill"], "severity": "error", "message": "value",
+               "source": "https://example.test", "check": {"type": "schema", "schema": {
+                   "properties": {"license": {"enum": ["MIT"]},
+                                  "compatibility": {"pattern": "^[a-z]+$"},
+                                  "version": {"const": "1"}, "argument-hint": {"maxLength": 4},
+                                  "model": {"type": "integer"},
+                                  "allowed-tools": {"not": {"pattern": "skc"}}}}}}
+_LINK_RULE = {"id": "repo.links", "kinds": ["skill"], "severity": "error", "message": "link",
+              "source": "https://example.test", "check": {"type": "links-exist"}}
+_OUTSIDE = "link leaves the lint root and is not checked: "
 _MASKED = f"'skc_***' ({len(FAKE_TOKEN)} characters)"
 _REJECTED = "frontmatter is not a YAML mapping; rejected on write: "
 # (hosts, text, rule, message, fingerprint). The fingerprint each finding had before this text
@@ -307,15 +318,39 @@ QUOTED = [
     ("codex", skill("a", f"license: *{FAKE_TOKEN}"), "repo.frontmatter-unchecked",
      "frontmatter does not parse, so these checks did not run: YAML error at line 4, column 10 "
      "(codex)", "6d9849e88b1880fc"),
+    ("spec", skill("a", f"license: {FAKE_TOKEN}"), "repo.value", "value: license (enum)",
+     "fe90605445925079"),
+    ("spec", skill("a", f"compatibility: {FAKE_TOKEN}"), "repo.value",
+     "value: compatibility (pattern)", "b3fb820047d26128"),
+    ("spec", skill("a", f"version: {FAKE_TOKEN}"), "repo.value", "value: version (const)",
+     "75aea3131d84ac9b"),
+    ("spec", skill("a", f"argument-hint: {FAKE_TOKEN}"), "repo.value",
+     "value: argument-hint (maxLength)", "cb862fe3510754ff"),
+    ("spec", skill("a", f"model: {FAKE_TOKEN}"), "repo.value", "value: model (type)",
+     "5b8962adc4b1f085"),
+    ("spec", skill("a", f"allowed-tools: {FAKE_TOKEN}"), "repo.value",
+     "value: allowed-tools (not)", "6a0ac9895a904c37"),
+    ("spec", skill("a", body=f"[a](missing.md?token={FAKE_TOKEN})\n"), "repo.links",
+     "link: 'missing.md'", "adc206875cd5b999"),
+    ("spec", skill("a", body=f"[a](missing.md#{FAKE_TOKEN})\n"), "repo.links",
+     "link: 'missing.md'", "3a250682517be5cb"),
+    ("spec", skill("a", body=f"[a](<missing file.md?k={FAKE_TOKEN}>)\n"), "repo.links",
+     "link: 'missing file.md'", "8e7a57c0c48f03f3"),
+    ("spec", skill("a", body=f"[a](//user:{FAKE_TOKEN}@example.test/x)\n"),
+     "repo.link-outside-root", f"{_OUTSIDE}'//***@example.test/x'", "d993fcd6c9327dfe"),
 ]
 QUOTED_IDS = ["name-value", "name-pattern", "unknown-key", "repo-schema-key", "repeated-key",
-              "map-key", "yaml-alias", "yaml-tag", "unchecked-yaml-alias"]
+              "map-key", "yaml-alias", "yaml-tag", "unchecked-yaml-alias", "enum-value",
+              "pattern-value", "const-value", "max-length-value", "type-value", "not-value",
+              "link-query", "link-fragment", "angle-link-query", "link-user"]
+_CONFIG_RULES = {rule["id"]: rule for rule in (_KEY_RULE, _VALUE_RULE, _LINK_RULE)}
+_CONFIG_RULES["repo.link-outside-root"] = _LINK_RULE
 
 
 def _quoted_tree(tree, text, rule):
     files = {".agents/skills/a/SKILL.md": text}
-    if rule == _KEY_RULE["id"]:
-        files[".skillchecker.yaml"] = {"version": 1, "rules": [_KEY_RULE]}
+    if rule in _CONFIG_RULES:
+        files[".skillchecker.yaml"] = {"version": 1, "rules": [_CONFIG_RULES[rule]]}
     return tree(files)
 
 
