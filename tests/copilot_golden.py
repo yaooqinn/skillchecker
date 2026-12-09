@@ -216,7 +216,9 @@ def serve(out: Path) -> None:
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
 
 
-def build(base: Path, files: dict) -> None:
+def write_tree(base: Path, files: dict) -> None:
+    """Write a case's files below `base`: each text as UTF-8 with its line ends as written, and
+    each Link. tests/test_copilot_index.py builds the trees the renderer reads with it."""
     for rel, content in files.items():
         path = base / rel
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -224,6 +226,10 @@ def build(base: Path, files: dict) -> None:
             os.symlink(content.target, path)
         else:
             path.write_text(content, encoding="utf-8", newline="")
+
+
+def build(base: Path, files: dict) -> None:
+    write_tree(base, files)
     (base / "home").mkdir(exist_ok=True)
     (base / "repo").mkdir(exist_ok=True)
     # No user or system git configuration, hooks or signing: only the commit is wanted.

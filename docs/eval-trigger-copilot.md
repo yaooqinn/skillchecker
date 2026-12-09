@@ -1,11 +1,12 @@
 # `eval trigger` for GitHub Copilot CLI: design
 
-Status: design; nothing in this document is implemented yet (issue #119). It extends
-[llm-layer.md](llm-layer.md), which stays the contract for the call layer, the trust rules, the
-request file, the run directory and the gate. The captures below were recorded on 2026-12-09 with
-GitHub Copilot CLI 1.0.123. The CLI is under its own license, and skillchecker does not
-redistribute its text: this document describes the CLI's output in its own words, and the
-fixtures and the package identify each text the CLI writes by its digest only.
+Status: design (issue #119). The [renderer](#renderer) and its golden test are implemented
+(`src/skillchecker/llm/copilot_index.py`, `tests/test_copilot_index.py`); `--host copilot` is
+not yet. It extends [llm-layer.md](llm-layer.md), which stays the contract for the call layer,
+the trust rules, the request file, the run directory and the gate. The captures below were
+recorded on 2026-12-09 with GitHub Copilot CLI 1.0.123. The CLI is under its own license, and
+skillchecker does not redistribute its text: this document describes the CLI's output in its own
+words, and the fixtures and the package identify each text the CLI writes by its digest only.
 
 ## Problem
 
@@ -248,11 +249,11 @@ own text ([CLI text at run time](#cli-text-at-run-time)). The steps:
       need not fail on the same input), or a string the CLI's parser rejects and PyYAML reads (a
       lone surrogate escape); in the value of a key the CLI checks, at any depth, a plain scalar
       whose implicit tag under PyYAML's resolver differs from its tag under the YAML 1.2 core
-      schema (YAML 1.2.2, section 10.3.2), such as `yes` and `on` (captured), `y`, `off`, `0o17`,
-      `1_000` or `1:20`, or an explicit tag other than `!!str`, which that comparison cannot
-      cover; a name with a control character other than a tab or a line break
-      (Python's and the CLI's trimming may differ there); a file that is not UTF-8; two skills
-      that load with one name in one root.
+      schema (YAML 1.2.2, section 10.3.2), such as `yes` and `on` (captured), `off`, `0o17`,
+      `1_000` or `1:20` (not `y`, a string to both), or an explicit tag other than `!!str`,
+      which that comparison cannot cover; a name with a control character other than a tab or
+      a line break (Python's and the CLI's trimming may differ there); a file that is not
+      UTF-8; two skills that load with one name in one root.
    2. *Not loaded*, for the reasons the captures pin: no frontmatter; a key given twice; a name
       that is empty, over 64 characters or outside `[A-Za-z0-9][A-Za-z0-9._: -]*`; a name or
       description that is not a string; a description over 1,024 UTF-16 code units;
