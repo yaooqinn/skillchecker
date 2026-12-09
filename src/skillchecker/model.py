@@ -3,10 +3,12 @@ import hashlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any, NamedTuple
+
+from jsonschema.protocols import Validator
 
 
 class Severity(str, Enum):
@@ -23,6 +25,15 @@ class Rule:
     source: str
     message: str
     check: dict | None  # None: raised by the kind's JSON Schema through x-rule
+    # The validator of a `schema` check, built once when the rule is loaded; else None.
+    validator: Validator | None = field(default=None, compare=False, repr=False)
+
+    def __post_init__(self) -> None:
+        schema = bool(self.check) and self.check["type"] == "schema"
+        if schema != (self.validator is not None) or \
+                schema and self.validator.schema is not self.check["schema"]:
+            raise ValueError(f"rule {self.id}: a validator goes with a schema check, and only "
+                             "with the schema it was built from")
 
 
 @dataclass(frozen=True)

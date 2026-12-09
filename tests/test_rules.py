@@ -1,8 +1,10 @@
 """One test per check kind, run through the public entry point on a temporary tree."""
 import builtins
+import dataclasses
 import hashlib
 import io
 import os
+import re
 import time
 from pathlib import Path, PurePath
 
@@ -11,7 +13,9 @@ import pytest
 from helpers import link_chain, needs_symlinks, skill
 from skillchecker import engine
 from skillchecker.cli import main, run
-from skillchecker.config import ConfigError
+from skillchecker.config import ConfigError, load_config, load_profiles
+from skillchecker.frontmatter import parse_bytes
+from skillchecker.model import Rule, Severity
 
 KINDS = {"skill": ["**/skills/*/SKILL.md"], "skill-file": ["**/skills/*/**"],
          "agents-md": ["**/AGENTS.md"], "agent": ["**/*.agent.md"]}
@@ -754,19 +758,150 @@ def test_each_schema_rule_validates_its_own_schema(tree):
                                         "rules": rules}})
     assert found(run(root, ["spec"])) == [("repo.team", ".agents/skills/a/SKILL.md", 1)]
 
-def test_a_schema_rule_builds_its_validator_once_per_run(tree, monkeypatch):
-    built = []
-    real = engine.Draft202012Validator
-    monkeypatch.setattr(engine, "Draft202012Validator",
-                        lambda *args, **kwargs: built.append(1) or real(*args, **kwargs))
-    rules = [{"id": "repo.owner", "kinds": ["skill"], "severity": "error", "message": "owner",
+def _owners_rule(tree, schema: dict, *lines: str):
+    rules = [{"id": "repo.owners", "kinds": ["skill"], "severity": "error", "message": "owners",
               "source": "https://example.test",
-              "check": {"type": "schema", "schema": {"required": ["owner"]}}}]
-    counts = []
-    for names in (["a"], ["a", "b", "c"]):
-        built.clear()
-        root = tree({**{f".agents/skills/{n}/SKILL.md": skill(n) for n in names},
-                     ".skillchecker.yaml": {"version": 1, "rules": rules}})
-        assert [f.id for f in run(root, ["spec"])] == ["repo.owner"] * len(names)
-        counts.append(len(built))
-    assert counts[0] == counts[1]
+              "check": {"type": "schema", "schema": {"properties": {"owners": schema}}}}]
+    return tree({".agents/skills/a/SKILL.md": skill("a", "owners:", *lines),
+                 ".skillchecker.yaml": {"version": 1, "allowed-keys": {"skill": ["owners"]},
+                                        "rules": rules}})
+
+
+UNCHECKED = (None, engine.SCHEMA_UNCHECKED.message)
+
+
+@pytest.mark.parametrize("schema, found", [
+    ({"patternProperties": {"^[0-9]+$": {"type": "string"}}}, [UNCHECKED]),
+    # Each keyword that matches the patterns, met first.
+    ({"additionalProperties": {"not": {}}, "patternProperties": {"^[a-z]+$": {}}}, [UNCHECKED]),
+    ({"unevaluatedProperties": {"not": {}}, "patternProperties": {"^[a-z]+$": {}}}, [UNCHECKED]),
+    # A subschema that names the dialect is validated by jsonschema's own class.
+    ({"anyOf": [{"$schema": "https://json-schema.org/draft/2020-12/schema",
+                 "patternProperties": {"^[a-z]+$": {}}}]}, [UNCHECKED]),
+    # An error found before the stop is dropped: what jsonschema finds first can follow set order.
+    ({"properties": {"ok": {"type": "integer"}}, "patternProperties": {"^[a-z]+$": {}}},
+     [UNCHECKED]),
+])
+def test_a_key_a_pattern_cannot_match_is_reported_not_a_crash(tree, schema, found):
+    root = _owners_rule(tree, schema, "  ok: x", "  1: 2")
+    findings = run(root, ["spec"])
+    assert [(f.line, f.message) for f in findings] == found
+    # The file, not a key, so the fingerprint does not depend on which key jsonschema met first.
+    assert findings[0].fingerprint == "ceb18f37c8061244"
+    assert findings[0].severity is Severity.ERROR  # a stopped check fails the run
+
+
+def test_the_stop_is_reported_once_per_file(tree):
+    # Three schemas, each stopped by another key.
+    rules = [{"id": f"repo.{name}", "kinds": ["skill"], "severity": "error", "message": name,
+              "source": "https://example.test",
+              "check": {"type": "schema", "schema": {"properties": {name: {
+                  "patternProperties": {"^[a-z]+$": {}}}}}}}
+             for name in ("one", "two", "three")]
+    root = tree({".agents/skills/a/SKILL.md": skill("a", "one: {1: x}", "two: {true: x}",
+                                                    "three: {null: x}"),
+                 ".agents/skills/b/SKILL.md": skill("b", "one: {1: x}"),
+                 ".skillchecker.yaml": {"version": 1, "rules": rules,
+                                        "allowed-keys": {"skill": ["one", "two", "three"]}}})
+    assert [(f.id, f.path, f.line) for f in run(root, ["claude-code"])
+            if f.id.startswith("repo.")] == [
+        ("repo.schema-unchecked", ".agents/skills/a/SKILL.md", None),
+        ("repo.schema-unchecked", ".agents/skills/b/SKILL.md", None)]
+
+
+def test_a_host_schema_reports_the_stop_alone_and_with_a_rule(tree):
+    files = {".agents/skills/a/SKILL.md": skill("a", "1: x")}
+    for host in ("acme", "beta"):
+        files[f"hosts/{host}/profile.yaml"] = (f"host: {host}\ntitle: {host}\nkinds:\n  skill:\n"
+                                               "    schema: skill.schema.json\n    rules: []\n")
+        files[f"hosts/{host}/skill.schema.json"] = '{"patternProperties": {"^[a-z]+$": {}}}'
+    root = tree({**files, ".skillchecker.yaml": {"version": 1, "host-dirs": ["hosts"]}})
+    assert [(f.id, f.line) for f in run(root, ["acme"])] == [("repo.schema-unchecked", None)]
+    assert [(f.id, f.line) for f in run(root, ["acme", "beta"])] == [
+        ("repo.schema-unchecked", None)]
+    rules = [{"id": "repo.keys", "kinds": ["skill"], "severity": "error", "message": "keys",
+              "source": "https://example.test",
+              "check": {"type": "schema", "schema": {"patternProperties": {"^[a-z]+$": {}}}}}]
+    root = tree({".skillchecker.yaml": {"version": 1, "host-dirs": ["hosts"], "rules": rules}})
+    assert [(f.id, f.line) for f in run(root, ["acme"])] == [("repo.schema-unchecked", None)]
+
+
+@pytest.mark.parametrize("call", ["raise", "compile", "escape", "search-value", "search-list",
+                                  "search-key", "another-instance"])
+def test_a_type_error_that_is_not_jsonschema_searching_a_key_is_raised(call):
+    # Each call raises in the frame that holds the frontmatter, with keys that are not strings,
+    # as `instance`; the value 1 equals the key true.
+    class Raising:
+        def iter_errors(self, instance):
+            if call == "raise":
+                raise TypeError("not from a key")
+            if call == "compile":
+                re.compile(None)
+            if call == "escape":
+                re.escape(1)
+            if call == "search-value":
+                re.search("x", instance["number"])
+            if call == "search-list":
+                re.search("x", instance["list"])
+            if call == "search-key":  # not jsonschema
+                re.search("x", next(key for key in instance if key is None))
+            if call == "another-instance":  # jsonschema, but not on the frontmatter
+                engine.Draft202012Validator({"patternProperties": {"x": {}}}).validate({1: "x"})
+            yield
+    doc = parse_bytes(b"---\nname: a\nnull: x\ntrue: x\nnumber: 1\nlist: []\n---\n", "pyyaml")
+    with pytest.raises(TypeError) as raised:
+        list(engine._schema_errors(Raising(), doc, frozenset(), "SKILL.md"))
+    assert "unhashable" not in str(raised.value)  # the validator's own error
+
+
+@pytest.mark.parametrize("schema, line, found", [
+    ({"additionalProperties": {"type": "string"}}, "  null: 2",
+     [(4, "'***' (6 characters) (type)", "bf10b2c8c2b1fb24")]),
+    ({"allOf": [{"propertyNames": {"type": "string"}, "additionalProperties": {"type": "string"}}],
+      "unevaluatedProperties": {"not": {}}}, "  1: x",
+     [(4, "owners (unevaluatedProperties)", "615ddaa11b5f1ae6"),
+      (5, "'***' (1 characters)", "cf281aaafd1246ec")]),
+])
+def test_a_schema_without_patterns_checks_a_key_that_is_not_a_string_as_before(tree, schema, line,
+                                                                               found):
+    # The findings and fingerprints of 0.7.0.
+    assert [(f.line, f.message, f.fingerprint)
+            for f in run(_owners_rule(tree, schema, line), ["spec"])] == [
+        (n, f"owners: {detail}", fingerprint) for n, detail, fingerprint in found]
+
+
+def test_a_pattern_that_is_not_a_string_is_a_config_error(tree):
+    root = _owners_rule(tree, {"patternProperties": {1: {}}}, "  ok: x")
+    with pytest.raises(ConfigError, match="patternProperties: 1 is not a string"):
+        run(root, ["spec"])
+
+
+def test_a_schema_rule_builds_its_validator_once_per_config(tree, monkeypatch):
+    schema = {"required": ["owner"]}
+    built = []
+    real = engine.Draft202012Validator.__init__
+    monkeypatch.setattr(engine.Draft202012Validator, "__init__", lambda self, *args, **kwargs:
+                        built.append(args[0] if args else kwargs["schema"])
+                        or real(self, *args, **kwargs))
+    rules = [{"id": "repo.owner", "kinds": ["skill", "agent"], "severity": "error",
+              "message": "owner", "source": "https://example.test",
+              "check": {"type": "schema", "schema": schema}}]
+    root = tree({".agents/skills/a/SKILL.md": skill("a"),
+                 ".skillchecker.yaml": {"version": 1, "kinds": KINDS, "hosts": ["spec"],
+                                        "rules": rules}})
+    config = load_config(root)
+    assert built.count(schema) == 1
+    profiles = load_profiles([])
+    for _ in range(2):
+        assert [f.id for f in engine.lint(root, config, profiles)] == ["repo.owner"]
+    assert built.count(schema) == 1
+
+
+def test_a_schema_check_and_its_validator_go_together():
+    check = {"type": "schema", "schema": {}}
+    rule = Rule("repo.x", "repo", Severity.ERROR, "https://example.test", "x", check,
+                engine.Draft202012Validator(check["schema"]))
+    for wrong in [{"validator": None}, {"check": None},
+                  {"check": {"type": "schema", "schema": {"required": ["owner"]}}}]:
+        with pytest.raises(ValueError, match="a validator goes with a schema check"):
+            dataclasses.replace(rule, **wrong)
