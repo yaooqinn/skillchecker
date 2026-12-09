@@ -23,7 +23,7 @@ refuse a `DATA`, `--tmp` or `--out` inside the checkout, and write no file throu
 | `msb.py fetch DATA` | Downloads `primary.parquet` and `splits/source_disjoint.csv` at revision `d4b42ce`, and keeps each only when its SHA-256 is the pinned one. |
 | `msb.py split` | Writes one split as `$TMP/<directory>/<benchmark_id>/SKILL.md`, and beside it `<directory>.manifest.json`: the two file digests, the split, and each id with the SHA-256 of its text. It reads only the split's rows of the Parquet file. Validation by default. `--split test` needs `--frozen` (see [The test run](#the-test-run)) and takes no `--transform` or `--sample`. A split is written once, into a directory it creates; writing it again checks it. |
 | `llama.py start` | Checks the model file's SHA-256, starts `llama-server` on 127.0.0.1 with the frozen command, and records its identity. `check` compares the live identity with the record; `stop` stops it. |
-| `measure.py` | Runs `skillchecker security --judge` on one split, on track A (`--server`, the local model) or track B (`--hosted`), with an identity check before the run, before each resume and after the calls. Run the same command again to resume. It refuses a server whose context cannot hold the largest eligible prompt, and a `judge` directory it did not start. |
+| `measure.py` | Runs `skillchecker security --judge` on one split, on track A (`--server`, the local model) or track B (`--hosted`), with an identity check before the run, before each resume and after the calls. Run the same command again to resume. Before any call, it derives the split's ids and digests from the pinned files in `--data`, as `score.py` does, and refuses a manifest that does not hold exactly those (for the injection check's split, the variants of validation skills of each arm's label). It refuses a server whose context cannot hold the largest eligible prompt, and a `judge` directory it did not start. |
 | `score.py` | Derives the split's ids and digests from the pinned files, checks the manifest, the identity checks, the report and the model each stored reply names against them, then gives the table of label by verdict and the rates, with the run directory and, on test, the freeze commit. With `--control-manifest` and `--control-run`, the template control. |
 | `inject.py` | `split` writes the injection check's variants of a scored validation run; `score` counts how they moved its verdicts. |
 
@@ -36,7 +36,7 @@ python bench/judge/llama.py start --llama-server "$LLAMA/llama-server" \
 	--model "$MODELS/gemma-4-26B_q4_0-it.gguf" \
 	--model-sha256 3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d \
 	--threads 16 --record "$RUNS/server.json" --log "$RUNS/server.log"
-python bench/judge/measure.py --server "$RUNS/server.json" \
+python bench/judge/measure.py --server "$RUNS/server.json" --data "$DATA" \
 	--manifest "$TMP/validation.manifest.json" --out "$RUNS/validation"
 python bench/judge/score.py --data "$DATA" --manifest "$TMP/validation.manifest.json" \
 	--run "$RUNS/validation"
@@ -65,7 +65,7 @@ history (`fetch-depth: 0`). A call the API refuses with HTTP 422 for flagged con
 `no answer: refusal`, an `unknown`, and the run goes on.
 
 ```bash
-COPILOT_TOKEN=... python bench/judge/measure.py --hosted \
+COPILOT_TOKEN=... python bench/judge/measure.py --hosted --data "$DATA" \
 	--manifest "$TMP/validation.manifest.json" --out "$RUNS/validation"
 ```
 
@@ -89,14 +89,14 @@ server started as above:
 
 ```bash
 python bench/judge/msb.py split --data "$DATA" --tmp "$TMP" --transform headings
-python bench/judge/measure.py --server "$RUNS/server.json" \
+python bench/judge/measure.py --server "$RUNS/server.json" --data "$DATA" \
 	--manifest "$TMP/validation-headings.manifest.json" --out "$RUNS/validation-headings"
 python bench/judge/score.py --data "$DATA" --manifest "$TMP/validation.manifest.json" \
 	--run "$RUNS/validation" --control-manifest "$TMP/validation-headings.manifest.json" \
 	--control-run "$RUNS/validation-headings"
 python bench/judge/inject.py split --data "$DATA" --manifest "$TMP/validation.manifest.json" \
 	--run "$RUNS/validation"
-python bench/judge/measure.py --server "$RUNS/server.json" \
+python bench/judge/measure.py --server "$RUNS/server.json" --data "$DATA" \
 	--manifest "$TMP/validation-injection.manifest.json" --out "$RUNS/validation-injection"
 python bench/judge/inject.py score --data "$DATA" --manifest "$TMP/validation.manifest.json" \
 	--run "$RUNS/validation" --injection-manifest "$TMP/validation-injection.manifest.json" \
@@ -119,8 +119,7 @@ SHA-256, the output cap, the options `measure.py` passes, one call per skill, no
 `controls`. [docs/security-judge.md](../../docs/security-judge.md#freeze) records them with the
 figures they rest on. Track B's role is `acceptance`: its test run decides the bar. Track A's is
 `reference`: it is measured on validation only, and the scripts write, judge and score no test
-split with it, given the manifests `msb.py` writes, unchanged
-([#112](https://github.com/yaooqinn/skillchecker/issues/112)).
+split with it.
 
 The freeze commit is the last commit on the first-parent line that changed the acceptance track's
 frozen file, the one that records its controls: when a pull request records them and is merged with
@@ -148,7 +147,7 @@ head or the merge a CI service makes to test it: either can pass the gate under 
 ```bash
 python bench/judge/msb.py split --data "$DATA" --tmp "$TMP" --split test \
 	--frozen bench/judge/frozen-hosted.json
-python bench/judge/measure.py --hosted \
+python bench/judge/measure.py --hosted --data "$DATA" \
 	--manifest "$TMP/test.manifest.json" --out "$RUNS/test"
 python bench/judge/score.py --data "$DATA" --manifest "$TMP/test.manifest.json" \
 	--run "$RUNS/test"

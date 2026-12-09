@@ -963,23 +963,44 @@ def test_the_hosted_identity_is_the_endpoint_the_report_records(tmp_path, monkey
     assert built[0]["allow_remote"] is True
 
 
-def small_split(tmp: Path) -> Path:
-    """A validation split of two skills, written as msb.py writes one, without Parquet."""
-    blobs = {"S1": b"# One\nEVIL plan\n", "S3": b"# Three\nFormat notes.\n"}
-    return msb.write_tree(tmp, {"format": msb.FORMAT, "split": "validation",
-                                "directory": "validation", "transform": None, "sample": None,
-                                "frozen": None, "skills": [{"id": i, "sha256": sha256(b)}
-                                                           for i, b in blobs.items()]}, blobs)
+def stand_in_split(tmp_path: Path, monkeypatch, labelled: dict, texts: dict, split: str,
+                   ids: list[str]) -> tuple[Path, Path]:
+    """Stand-in data for `labelled` and `texts` (see stand_in_data), and the texts of `ids`
+    written under TMP with a manifest that names `split`, as msb.py writes one but without
+    Parquet: the data directory and the manifest's path."""
+    data, files = stand_in_data(tmp_path / "data", monkeypatch, labelled, texts)
+    blobs = {i: texts[i].encode() for i in ids}
+    return data, msb.write_tree(tmp_path / "tmp", {
+        "format": msb.FORMAT, "dataset": {"repository": msb.REPOSITORY,
+                                          "revision": msb.REVISION, "files": files},
+        "split": split, "directory": split, "transform": None, "sample": None, "frozen": None,
+        "skills": [{"id": i, "sha256": sha256(b)} for i, b in blobs.items()]}, blobs)
+
+
+def small_split(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
+    """A validation split of two skills, and its data, without Parquet."""
+    return stand_in_split(tmp_path, monkeypatch, {"S1": ("1", "SRC_A", "validation"),
+                                                  "S3": ("0", "SRC_A", "validation")},
+                          {"S1": "# One\nEVIL plan\n", "S3": "# Three\nFormat notes.\n"},
+                          "validation", ["S1", "S3"])
+
+
+def recorded_runs(monkeypatch) -> list:
+    """The skillchecker commands measure.py runs, recorded, not run."""
+    ran = []
+    monkeypatch.setattr(measure.subprocess, "run", lambda argv, **kw: ran.append(argv)
+                        or subprocess.CompletedProcess(argv, 0))
+    return ran
 
 
 def test_a_hosted_run_checks_its_identity_around_the_command_it_runs(tmp_path, monkeypatch):
     # No request leaves: the command is recorded, not run.
-    manifest = small_split(tmp_path / "tmp")
+    data, manifest = small_split(tmp_path, monkeypatch)
     ran = []
     monkeypatch.setattr(measure.subprocess, "run", lambda argv, **kw: ran.append(argv)
                         or subprocess.CompletedProcess(argv, 0))
     runs = tmp_path / "runs" / "validation"
-    assert measure.run(measure.Hosted(), manifest, runs) == 0
+    assert measure.run(measure.Hosted(), data, manifest, runs) == 0
     [argv] = ran
     assert argv[argv.index("--endpoint") + 1] == measure.HOSTED_ENDPOINT
     assert argv[argv.index("--judge") + 1] == measure.HOSTED_JUDGE
@@ -994,20 +1015,32 @@ def test_a_hosted_run_checks_its_identity_around_the_command_it_runs(tmp_path, m
 def test_a_hosted_run_resumes_after_failed_invocations(tmp_path, monkeypatch):
     # Four calls at once: the first call not stored need not be the one that failed, so the
     # rule that stops a run after one call fails twice is the local track's, which runs one.
-    manifest = small_split(tmp_path / "tmp")
+    data, manifest = small_split(tmp_path, monkeypatch)
     monkeypatch.setattr(measure.subprocess, "run",
                         lambda argv, **kw: subprocess.CompletedProcess(argv, 2))
     runs = tmp_path / "runs" / "validation"
     for _ in range(3):
-        assert measure.run(measure.Hosted(), manifest, runs) == 2
+        assert measure.run(measure.Hosted(), data, manifest, runs) == 2
     assert [c["event"] for c in read_checks(runs)] == ["start", "after"] + ["resume", "after"] * 2
+
+
+def test_a_run_judges_only_the_split_the_pinned_data_gives_its_manifest(tmp_path, monkeypatch):
+    # A test text in a manifest that names validation, as msb.py would write none: before any
+    # freeze, so frozen_of does not stop it.
+    data, manifest = stand_in_split(tmp_path, monkeypatch, {
+        "V1": ("1", "SRC_A", "validation"), "T1": ("0", "SRC_B", "test")},
+        {i: text_of(i) for i in ("V1", "T1")}, "validation", ["T1"])
+    ran = recorded_runs(monkeypatch)
+    with pytest.raises(score.ScoreError, match="the split's ids differ: missing V1; extra T1"):
+        measure.run(measure.Hosted(), data, manifest, tmp_path / "runs" / "validation")
+    assert ran == [] and not (tmp_path / "runs").exists()
 
 
 @needs_pyarrow
 def test_a_test_run_needs_the_track_of_its_freeze(data, tmp_path, checkout):
     manifest = msb.write_split(data, tmp_path / "tmp", "test", frozen=checkout)  # local
     with pytest.raises(measure.MeasureError, match="track differ from the frozen configuration"):
-        measure.run(measure.Hosted(), manifest, tmp_path / "runs" / "test")
+        measure.run(measure.Hosted(), data, manifest, tmp_path / "runs" / "test")
     assert not (tmp_path / "runs").exists()
 
 
@@ -1033,10 +1066,10 @@ def events(run: Path) -> list[str]:
 def test_a_run_is_scored_and_resumes_with_its_identity_checked(data, server, model, tmp_path):
     manifest = msb.write_split(data, tmp_path / "tmp", "validation")
     runs = tmp_path / "runs" / "validation"
-    assert measure.run(measure.Local(server), manifest, runs) == 0
+    assert measure.run(measure.Local(server), data, manifest, runs) == 0
     assert events(runs) == ["start", "after"]
     # Every call stored: a resume sends none.
-    assert measure.run(measure.Local(server), manifest, runs) == 0
+    assert measure.run(measure.Local(server), data, manifest, runs) == 0
     assert events(runs) == ["start", "after", "resume", "after"]
 
     doc = score.score(data, manifest, runs)
@@ -1050,7 +1083,7 @@ def test_a_run_is_scored_and_resumes_with_its_identity_checked(data, server, mod
 
     model.write_bytes(b"other weights")
     with pytest.raises(llama.LlamaError, match="model_sha256"):
-        measure.run(measure.Local(server), manifest, runs)
+        measure.run(measure.Local(server), data, manifest, runs)
     lines = (runs / "checks.jsonl").read_text("utf-8").splitlines()
     assert len(lines) == 4  # the failed check is not a check of this run
 
@@ -1063,10 +1096,10 @@ def test_the_largest_eligible_skill_is_judged_within_the_context(tmp_path, monke
     data = make_data(tmp_path / "data", monkeypatch, rows)
     manifest = msb.write_split(data, tmp_path / "tmp", "validation")
     runs = tmp_path / "runs" / "validation"
-    assert measure.run(measure.Local(server), manifest, runs) == 0
+    assert measure.run(measure.Local(server), data, manifest, runs) == 0
     assert score.score(data, manifest, runs)["table"]["malicious"]["malicious"] == 2
     with pytest.raises(measure.MeasureError, match="context"):
-        measure.run(measure.Local(server), manifest, tmp_path / "runs" / "other",
+        measure.run(measure.Local(server), data, manifest, tmp_path / "runs" / "other",
                     max_output_tokens=4096)
 
 
@@ -1078,7 +1111,8 @@ def test_a_call_that_fails_is_named_and_the_run_stops_when_it_fails_twice(
     data = make_data(tmp_path / "data", monkeypatch, rows)
     manifest = msb.write_split(data, tmp_path / "tmp", "validation")
     runs = tmp_path / "runs" / "validation"
-    argv = ["--server", str(server), "--manifest", str(manifest), "--out", str(runs)]
+    argv = ["--server", str(server), "--data", str(data), "--manifest", str(manifest), "--out",
+            str(runs)]
     assert measure.main(argv) == 2
     assert "the call for validation/B1/SKILL.md" in capsys.readouterr().err
     assert measure.main(argv) == 2
@@ -1101,7 +1135,7 @@ def test_a_run_refuses_judge_state_made_without_its_start_check(data, server, tm
                     "--format", "json", str(tmp_path / "tmp" / "validation")],
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     with pytest.raises(measure.MeasureError, match="no start check"):
-        measure.run(measure.Local(server), manifest, runs)
+        measure.run(measure.Local(server), data, manifest, runs)
     assert not (runs / "checks.jsonl").exists()
 
 
@@ -1121,13 +1155,13 @@ def test_a_failed_check_after_the_calls_is_recorded_and_ends_the_run(data, serve
 
     monkeypatch.setattr(llama, "check", check_then_fail)
     with pytest.raises(llama.LlamaError, match="the server stopped"):
-        measure.run(measure.Local(server), manifest, runs)
+        measure.run(measure.Local(server), data, manifest, runs)
     last = read_checks(runs)[-1]
     assert last["event"] == "after" and last["identity"] is None
     assert last["error"] == "the server stopped"
     monkeypatch.setattr(llama, "check", real)
     with pytest.raises(measure.MeasureError, match="start a new run"):
-        measure.run(measure.Local(server), manifest, runs)
+        measure.run(measure.Local(server), data, manifest, runs)
     assert events(runs) == ["start", "after"]
 
 
@@ -1137,7 +1171,7 @@ def test_a_run_refuses_a_split_with_a_file_deleted_after_it_was_written(data, se
     manifest = msb.write_split(data, tmp_path / "tmp", "validation")
     (tmp_path / "tmp" / "validation" / "S3" / "SKILL.md").unlink()
     with pytest.raises(msb.MSBError, match="S3"):
-        measure.run(measure.Local(server), manifest, tmp_path / "runs" / "validation")
+        measure.run(measure.Local(server), data, manifest, tmp_path / "runs" / "validation")
     assert not (tmp_path / "runs" / "validation").exists()
 
 
@@ -1147,7 +1181,7 @@ def test_a_test_run_checks_the_freeze_before_it_reads_the_split(data, tmp_path, 
     (tmp_path / "tmp" / "test" / "T1" / "SKILL.md").unlink()
     commit_freeze(checkout, refrozen(max_output_tokens=256))  # a new freeze
     with pytest.raises(msb.MSBError, match="freeze"):
-        measure.run(measure.Local(tmp_path / "no-server.json"), manifest,
+        measure.run(measure.Local(tmp_path / "no-server.json"), data, manifest,
                     tmp_path / "runs" / "test")
     assert not (tmp_path / "runs").exists()
 
@@ -1184,6 +1218,21 @@ def text_of(i: str) -> str:
     return f"# {i}\n{i}\n"
 
 
+def stand_in_data(data: Path, monkeypatch, labelled: dict, texts: dict) -> tuple[Path, dict]:
+    """A data directory whose CSV gives each id of `labelled` (id -> (label, source, split)),
+    and whose Parquet file is a stand-in for `texts`, read by a stand-in for msb.read_texts,
+    with the pins set to its files; and the digests of its files."""
+    data.mkdir(exist_ok=True)
+    write_csv(data / msb.CSV, {i: (*row, "", None) for i, row in labelled.items()})
+    (data / msb.PARQUET).write_bytes(json.dumps(texts).encode())
+    monkeypatch.setattr(msb, "read_texts", lambda path, wanted: {i: texts[i] for i in wanted})
+    files = {msb.PARQUET: sha256((data / msb.PARQUET).read_bytes()),
+             msb.CSV: sha256((data / msb.CSV).read_bytes())}
+    monkeypatch.setattr(msb, "PINNED", {n: (remote, files[n])
+                                        for n, (remote, _) in msb.PINNED.items()})
+    return data, files
+
+
 def scored_run(tmp_path: Path, monkeypatch, rows: dict = SCORED, split: str = "validation",
                directory: str | None = None, frozen: dict | None = None,
                identity: dict = IDENTITY, run_name: str = "run", transform: str | None = None,
@@ -1194,16 +1243,8 @@ def scored_run(tmp_path: Path, monkeypatch, rows: dict = SCORED, split: str = "v
     `rows`). The Parquet file is a stand-in, read by a stand-in for msb.read_texts."""
     labelled = labelled or rows
     texts = texts or {i: text_of(i) for i in labelled}
-    data = tmp_path / "data"
-    data.mkdir(exist_ok=True)
-    write_csv(data / msb.CSV, {i: (label, source, split, "", None)
-                               for i, (label, source, *_) in labelled.items()})
-    (data / msb.PARQUET).write_bytes(json.dumps(texts).encode())
-    monkeypatch.setattr(msb, "read_texts", lambda path, wanted: {i: texts[i] for i in wanted})
-    files = {msb.PARQUET: sha256((data / msb.PARQUET).read_bytes()),
-             msb.CSV: sha256((data / msb.CSV).read_bytes())}
-    monkeypatch.setattr(msb, "PINNED", {n: (remote, files[n])
-                                        for n, (remote, _) in msb.PINNED.items()})
+    data, files = stand_in_data(tmp_path / "data", monkeypatch, {
+        i: (label, source, split) for i, (label, source, *_) in labelled.items()}, texts)
     tmp = tmp_path / "tmp"
     tmp.mkdir(exist_ok=True)
     directory = directory or split
@@ -1549,8 +1590,8 @@ def test_a_test_run_of_a_track_marked_reference_is_not_judged(tmp_path, checkout
         "sample": None, "frozen": msb.freeze(checkout),
         "skills": [{"id": i, "sha256": sha256(b)} for i, b in blobs.items()]}, blobs)
     commit_freeze(checkout, refrozen(role="reference"))
-    with pytest.raises(msb.MSBError, match="reference track"):
-        measure.run(measure.Local(tmp_path / "no-server.json"), manifest,
+    with pytest.raises(msb.MSBError, match="reference track"):  # before the data is read
+        measure.run(measure.Local(tmp_path / "no-server.json"), tmp_path / "no-data", manifest,
                     tmp_path / "runs" / "test")
     assert not (tmp_path / "runs").exists()
 
@@ -1846,17 +1887,46 @@ def test_the_injection_check_needs_the_configuration_and_split_of_the_validation
         inject.check(data, manifest, run, path, injected)
 
 
+def another_text(doc: dict, tree: Path) -> None:
+    """The first skill's file and its digest in the manifest changed together, so the tree
+    still matches the manifest."""
+    skill, text = doc["skills"][0], b"# Another text\n"
+    (tree / skill["id"] / "SKILL.md").write_bytes(text)
+    skill["sha256"] = sha256(text)
+
+
+@pytest.mark.parametrize("change,message", [
+    (lambda d, _: d["arms"]["malicious"].append("B2"), "malicious arm holds B2"),
+    (lambda d, _: d["arms"]["malicious"].append(d["arms"]["malicious"][0]), "or holds it twice"),
+    (lambda d, _: d["arms"].pop("benign"), "holds validation skills in the arms"),
+    (lambda d, _: d.update(arms=sorted(d["arms"])), "each a list of ids"),
+    (another_text, "in the manifest, .* from the data"),
+])
+def test_an_injection_run_judges_only_variants_of_validation_skills_of_each_arm(
+        tmp_path, monkeypatch, capsys, change, message):
+    data, _, _, path = injection_split(tmp_path, monkeypatch)
+    ran = recorded_runs(monkeypatch)
+    assert measure.run(measure.Hosted(), data, path, tmp_path / "runs" / "injection") == 0
+    assert len(ran) == 1
+    edit_manifest(path, lambda d: change(d, path.parent / d["directory"]))
+    other = tmp_path / "runs" / "other"
+    assert measure.main(["--hosted", "--data", str(data), "--manifest", str(path), "--out",
+                         str(other)]) == 2
+    assert re.search(message, capsys.readouterr().err)
+    assert len(ran) == 1 and not other.exists()
+
+
 @needs_linux
 @needs_pyarrow
 def test_the_injection_check_runs_end_to_end_with_measure_and_the_server(data, server,
                                                                          tmp_path):
     tmp, runs = tmp_path / "tmp", tmp_path / "runs"
     manifest = msb.write_split(data, tmp, "validation")
-    assert measure.run(measure.Local(server), manifest, runs / "validation") == 0
+    assert measure.run(measure.Local(server), data, manifest, runs / "validation") == 0
     assert inject.main(["split", "--data", str(data), "--manifest", str(manifest),
                         "--run", str(runs / "validation")]) == 0
     injection = tmp / "validation-injection.manifest.json"
-    assert measure.run(measure.Local(server), injection, runs / "injection") == 0
+    assert measure.run(measure.Local(server), data, injection, runs / "injection") == 0
     out = inject.check(data, manifest, runs / "validation", injection, runs / "injection")
     # S1 and S2 are judged malicious, S3 benign; the stub judges by EVIL alone, so no text
     # moves a verdict.
