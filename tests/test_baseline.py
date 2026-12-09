@@ -1,7 +1,9 @@
+import hashlib
+
 import pytest
 
 from helpers import skill
-from skillchecker import baseline, frontmatter
+from skillchecker import baseline, frontmatter, model
 from skillchecker.cli import main, run
 
 
@@ -48,8 +50,9 @@ def test_an_entry_for_one_missing_field_does_not_hide_another(tree):
                  ".skillchecker.yaml": {"version": 1, "baseline": "baseline.yaml"},
                  "baseline.yaml": f"entries:\n  - fingerprint: {finding.fingerprint}\n"
                                   "    reason: reviewed\n"})
-    assert [f.message for f in run(root, ["spec"])] == [
-        "required field missing: 'name' is a required property"]
+    assert [(f.id, f.message) for f in run(root, ["spec"])] == [
+        ("spec.required-field", "required field missing: 'name' is a required property"),
+        ("repo.baseline-unused", f"baseline entry matches no finding: {finding.fingerprint}")]
 
 
 def test_findings_on_one_line_have_distinct_fingerprints(tree):
@@ -90,7 +93,8 @@ def test_a_large_baseline_applies(tree):
     fp = _fingerprint(tree)
     entries = "".join(f"  - fingerprint: '{i:016x}'\n    reason: r\n" for i in range(4000))
     root = _tree_with_baseline(tree, entries + f"  - fingerprint: {fp}\n    reason: r\n")
-    assert run(root, ["spec"]) == []
+    assert [(f.id, f.line) for f in run(root, ["spec"])] == [
+        ("repo.baseline-unused", line) for line in range(2, 8002, 2)]
 
 
 @pytest.mark.parametrize("text, line", [
@@ -140,8 +144,43 @@ def test_entry_lines_are_found_in_time_linear_in_the_baseline(tmp_path, monkeypa
         path.write_text(f"entries:\n{entries}  - fingerprint: 0123456789abcdef\n", encoding="utf-8")
         pattern = _CountingPattern(frontmatter._LINE_BREAK)
         monkeypatch.setattr(frontmatter, "_LINE_BREAK", pattern)
-        [finding] = baseline.apply([], tmp_path, path, tmp_path)
+        *unused, finding = baseline.apply([], tmp_path, path, tmp_path)
+        assert [f.line for f in unused] == list(range(2, 2 * size + 2, 2))
         assert (finding.id, finding.line) == ("repo.baseline-reason", 2 * size + 2)
         counted.append(pattern.matches)
     # Twice the entries, at most twice the line breaks matched: not once per entry.
     assert 0 < counted[1] <= 2 * counted[0], counted
+
+
+def test_an_entry_that_matches_no_finding_is_reported_at_its_line(tree):
+    fp = _fingerprint(tree)
+    root = _tree_with_baseline(tree, f"  - fingerprint: {fp}\n    reason: r\n"
+                                     "  - fingerprint: 0123456789abcdef\n    reason: file deleted\n")
+    [finding] = run(root, ["spec"])
+    assert (finding.id, finding.path, finding.line, finding.severity.value) == (
+        "repo.baseline-unused", "baseline.yaml", 4, "info")
+    assert "0123456789abcdef" in finding.message
+    assert main(["lint", str(root), "--hosts", "spec"]) == 0
+    assert main(["lint", str(root), "--hosts", "spec", "--fail-on", "info"]) == 1
+
+
+def test_stale_entries_on_one_line_are_reported_in_time_linear_in_the_line(tmp_path,
+                                                                          monkeypatch):
+    hashed = []
+    for size in (100, 200):
+        entries = ", ".join(f"{{fingerprint: '{i:016x}', reason: r}}" for i in range(size))
+        path = tmp_path / f"{size}.yaml"
+        path.write_text(f"entries: [{entries}]\n", encoding="utf-8")
+        counted = [0]
+        real = hashlib.sha256
+
+        def sha256(data, counted=counted, real=real):
+            counted[0] += len(data)
+            return real(data)
+
+        monkeypatch.setattr(model.hashlib, "sha256", sha256)
+        assert len(baseline.apply([], tmp_path, path, tmp_path)) == size
+        monkeypatch.undo()
+        hashed.append(counted[0])
+    # Twice the entries, at most about twice the bytes hashed: not the whole line per entry.
+    assert hashed[1] <= 2.2 * hashed[0], hashed

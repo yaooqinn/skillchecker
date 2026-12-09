@@ -14,7 +14,7 @@ from . import baseline
 from .config import CONFIG_NAME, ConfigError, load_config, load_profiles
 from .emit import EMITTERS, azure_error, github_error, plain
 from .engine import lint
-from .model import Finding, Severity
+from .model import Finding, RepoConfig, Severity
 
 # --fail-on LEVEL: the severities that make the exit code 1.
 FAIL_ON = {
@@ -40,6 +40,15 @@ class _Version(argparse.Action):
 def run(root: Path, hosts: list[str] | None = None, config: Path | None = None) -> list[Finding]:
     """Lint `root` for the selected hosts (default: the config's), after the baseline.
     Finding paths are relative to `root`."""
+    findings, cfg = _lint(root, hosts, config)
+    if cfg.baseline is None:
+        return findings
+    return baseline.apply(findings, root, cfg.baseline, cfg.data_root)
+
+
+def _lint(root: Path, hosts: list[str] | None,
+          config: Path | None) -> tuple[list[Finding], RepoConfig]:
+    """Lint `root` as run() does, before the baseline; and the config it applied."""
     if not root.is_dir():
         raise ConfigError(f"{root}: not a directory")
     cfg = load_config(root, config)
@@ -55,10 +64,7 @@ def run(root: Path, hosts: list[str] | None = None, config: Path | None = None) 
     if unknown:
         raise ConfigError(f"{config or root / CONFIG_NAME}: host-roots: unknown host "
                           f"{unknown[0]!r}; known: {sorted(profiles)}")
-    findings = lint(root, cfg, profiles)
-    if cfg.baseline is None:
-        return findings
-    return baseline.apply(findings, root, cfg.baseline, cfg.data_root)
+    return lint(root, cfg, profiles), cfg
 
 
 def _identities(path: Path) -> list[tuple[int, int]]:
@@ -113,26 +119,40 @@ def main(argv: list[str] | None = None) -> int:
                           "(default: error)")
     args = parser.parse_args(argv)
     hosts = [h.strip() for h in args.hosts.split(",") if h.strip()] if args.hosts else None
+    findings: list[Finding] = []
     try:
         # Each root applies its own config: a file under two roots would get two verdicts.
         for (a, ids_a), (b, ids_b) in itertools.combinations(
                 [(p, _identities(p)) for p in args.paths], 2):
             if ids_a and ids_b and (ids_a[0] in ids_b or ids_b[0] in ids_a):
                 raise ConfigError(f"{a} and {b} overlap; lint each directory once")
-        by_root: list[list[Finding]] = [[_under(root, f) for f in run(root, hosts, args.config)]
-                                        for root in args.paths]
+        # A shared config's baseline (--config) holds entries for the findings of every root.
+        # It is read once, and its entries are reported once, from the last root, as when each
+        # root reported them: an entry is unused only if no root has its finding. A root's own
+        # config names a baseline in that root (data_root), which no other root reads.
+        baselines: dict[tuple, tuple[Path, baseline.Baseline, set[str]]] = {}
+        for root in args.paths:
+            found, cfg = _lint(root, hosts, args.config)
+            # A host named twice gives each of its findings twice: report it once. Not baseline
+            # reports: two entries can be alike.
+            found = list(dict.fromkeys(found))
+            if cfg.baseline is not None:
+                key = (os.path.abspath(cfg.baseline), cfg.data_root)
+                if key not in baselines:
+                    baselines[key] = (root, baseline.read(root, cfg.baseline, cfg.data_root), set())
+                _, base, matched = baselines[key]
+                baselines[key] = (root, base, matched)
+                matched.update(f.fingerprint for f in found)
+                found = base.hide(found)
+            findings += [_under(root, f) for f in found]
+        for root, base, matched in baselines.values():
+            findings += [_under(root, f) for f in base.reports(root, matched)]
     except ConfigError as exc:
         # The message can quote file names and config text from the checkout.
         error = {"github": github_error, "azure": azure_error}.get(args.format)
         print(error(f"skillchecker: {exc}") if error else plain(f"skillchecker: {exc}"),
               file=sys.stderr)
         return 2
-    # A shared config's baseline is read once per root: each of its findings is printed once,
-    # from the last root, whose fingerprint reports have carried. A host selected twice gives
-    # each other finding twice, also printed once.
-    last = {f.sort_key(): i for i, found in enumerate(by_root) for f in found
-            if f.id == baseline.MISSING_REASON.id}
-    findings = sorted(dict.fromkeys(f for i, found in enumerate(by_root) for f in found
-                                    if last.get(f.sort_key(), i) == i), key=Finding.sort_key)
+    findings.sort(key=Finding.sort_key)
     sys.stdout.write(EMITTERS[args.format](findings))
     return 1 if any(f.severity in FAIL_ON[args.fail_on] for f in findings) else 0
