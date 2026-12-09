@@ -8,6 +8,13 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- `eval trigger` reports a per-pair confusion table for each router and arm, in `trigger.json`
+  (`confusion` in each router's result) and in the text report: for each expected skill, the
+  answered calls, the hits, the calls that returned no skill but always-on ones, and, for each
+  other name returned, the calls that returned it without the expected skill (substitute) and
+  with it (co-load); for no-skill requests, the calls that returned each name. Always-on skills
+  have no row; names the index does not list count in one bucket, `null` in JSON. The report
+  stays format 1: no existing field changes, and the verdict does not use the table (#119).
 - A top-level `exclude` config key leaves paths out of every kind, the default kinds included,
   so a repository no longer copies the whole `kinds` map to leave out files such as those
   under `.venv/`. Its globs are written and matched as a kind's `exclude`; a glob that is

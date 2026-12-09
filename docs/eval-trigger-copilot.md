@@ -1,9 +1,10 @@
 # `eval trigger` for GitHub Copilot CLI: design
 
 Status: design (issue #119). The [renderer](#renderer) and its golden test are implemented
-(`src/skillchecker/llm/copilot_index.py`, `tests/test_copilot_index.py`); the check of the
-`render` cases' `section_digest` with the real texts waits for the `copilot-capture` job, and
-`--host copilot` is not implemented yet. It extends [llm-layer.md](llm-layer.md), which stays
+(`src/skillchecker/llm/copilot_index.py`, `tests/test_copilot_index.py`), and so is the
+[per-pair confusion table](#report-the-per-pair-confusion-table) for the hermes host; the check
+of the `render` cases' `section_digest` with the real texts waits for the `copilot-capture` job,
+and `--host copilot` is not implemented yet. It extends [llm-layer.md](llm-layer.md), which stays
 the contract for the call layer, the trust rules, the request file, the run directory and the
 gate. The captures below were recorded on 2026-12-09 with GitHub Copilot CLI 1.0.123. The CLI is
 under its own license, and skillchecker does not redistribute its text: this document describes
@@ -36,8 +37,8 @@ golden output of the real host.
 - The router call is the existing one: one tool-free call, a JSON answer. The system text holds
   the rendered skill section and the CLI's skill instructions, as read at run time.
 - `eval trigger` gains a per-pair confusion table, for both hosts: for each expected skill and
-  each other skill a router loaded, how often the other skill replaced it and how often it was
-  loaded next to it, and how often the router loaded nothing.
+  each other skill a router returned, how often it was returned without the expected skill and
+  how often next to it, and how often the router returned no skill but always-on ones.
 
 ## What Copilot CLI shows its model
 
@@ -444,37 +445,19 @@ without running anything, is [later](#later).
 
 ## Report: the per-pair confusion table
 
-A hit rate says that a skill lost requests, not to whom. Confusion counts alone mix two cases: a
-companion, another skill loaded next to the right one, and a substitute, another skill loaded in
-its place. The table separates them, for both hosts.
+A hit rate says that a skill lost requests, not what the router returned instead. Counts of the
+other skills returned mix a skill returned next to the expected one with a skill returned
+without it; the table counts the two apart. It is implemented for the hermes host, and defined in
+[Confusion table](llm-layer.md#confusion-table): per router and arm, over answered calls, for
+each expected skill `E`, `calls`, `hits`, `zero_load`, and, for each other name `S`, `substitute`
+(returned without `E`) and `co_load` (returned with `E`); for no-skill requests, the calls that
+returned each name; always-on skills have no row. Names the arm does not list count in one
+bucket, `null` in JSON and a `names not in the list` row in text; each name, and the bucket,
+counts once per call.
 
-Per router and arm, over the answered calls of should-load requests (each repeat is one call;
-no-answer calls are counted in the no-answer rate, as now, so the two arms' counts can differ),
-for each expected skill `E`:
-
-- `calls`, `hits`: answered calls, and calls that loaded `E`;
-- `zero-load`: calls that loaded no skill other than always-on ones, so the router saw nothing
-  that fits, rather than something better;
-- for each other name `S` in a call's reply: `substitute`, the calls that loaded `S` and not `E`,
-  and `co-load`, the calls that loaded both.
-
-The other names of a call are its reply's names minus `E` and the always-on skills. A name the
-arm lists, in an entry or on the names line, built-in skills included, counts under its name;
-all other names (unknown ones, and hidden or not-loaded skills) count together as one bucket,
-`null` in JSON and "names not in the list" in text, so no skill name can collide with it. Each
-name, and the bucket, counts once per call: a reply with two unknown names is one call in the
-bucket. The same rules give, for each name, the calls of
-no-skill requests that loaded it.
-
-JSON holds every row. Text shows the rows with a non-zero count, by candidate `substitute` count,
-then by name, with each arm's calls:
-
-```text
-  expected release-notes: calls 30 -> 29, hits 27 -> 21, zero-load 2 -> 3
-    -> changelog: substitute 1 -> 4, co-load 4 -> 0
-```
-
-(The numbers are a layout example, not a measurement.)
+The copilot host keeps the same table and fields. Only what the arm lists changes: a name in an
+entry or on the names line, built-in skills included, counts under its name; a hidden or
+not-loaded skill, like an unknown name, counts in the bucket.
 
 The table is a report, not a gate: the verdict and the exit code do not change.
 

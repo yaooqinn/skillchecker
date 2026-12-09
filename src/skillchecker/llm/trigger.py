@@ -448,6 +448,51 @@ def _score(router: Model, requests: list[Request], repeats: int, records: dict[s
     }
 
 
+def _confusion(router: Model, requests: list[Request], repeats: int, records: dict[str, dict],
+               always_on: set[str], listed: dict[str, set[str]]) -> dict:
+    """The per-pair confusion table, over answered calls: for each expected skill, each other
+    name a call returned, as a substitute (the expected skill missed) or a co-load (hit). A name
+    the arm does not list counts under None, which no skill name can equal, once per call."""
+    def others(arm: str, loaded: set[str], expected: str | None) -> set[str | None]:
+        return {s if s in listed[arm] else None for s in loaded - {expected} - always_on}
+
+    def order(rows: dict[str | None, dict], count: str) -> list[dict]:
+        # By candidate count, then by name; the bucket after the names of its count.
+        return [{"skill": s, **counts} for s, counts in sorted(
+            rows.items(), key=lambda item: (-item[1][count]["candidate"], item[0] is None,
+                                            item[0] or ""))]
+
+    def zero() -> dict[str, int]:
+        return dict.fromkeys(ARMS, 0)
+
+    expected = {r.expected: {"calls": zero(), "hits": zero(), "zero_load": zero(), "others": {}}
+                for r in requests if r.expected is not None}
+    no_skill: dict = {"calls": zero(), "loaded": {}}
+    for arm in ARMS:
+        for r in requests:
+            for k in range(repeats):
+                record = records[Call(router, arm, r, k).name]
+                if record["outcome"] != Kind.ANSWER.value:
+                    continue  # counted in the no-answer rate
+                loaded = set(record["skills"])
+                if r.expected is None:
+                    no_skill["calls"][arm] += 1
+                    for s in others(arm, loaded, None):
+                        no_skill["loaded"].setdefault(s, {"loads": zero()})["loads"][arm] += 1
+                    continue
+                row, hit = expected[r.expected], r.expected in loaded
+                row["calls"][arm] += 1
+                row["hits"][arm] += hit
+                row["zero_load"][arm] += not loaded - always_on
+                for s in others(arm, loaded, r.expected):
+                    pair = row["others"].setdefault(s, {"substitute": zero(), "co_load": zero()})
+                    pair["co_load" if hit else "substitute"][arm] += 1
+    return {"expected": [{"skill": e, **row, "others": order(row["others"], "substitute")}
+                         for e, row in sorted(expected.items())],
+            "no_skill": {"calls": no_skill["calls"],
+                         "loaded": order(no_skill["loaded"], "loads")}}
+
+
 # -- output ----------------------------------------------------------------------------------
 
 
@@ -481,8 +526,33 @@ def _text_report(doc: dict) -> list[str]:
                          f"{row['should_load']} should-load requests, hits "
                          f"{hits['baseline']} -> {hits['candidate']}, {row['wins']} wins, "
                          f"{row['losses']} losses")
+        lines += _confusion_lines(r["confusion"])
         lines += [f"  lost: {request_id}" for request_id in r["lost"]]
     lines.append(f"verdict: {doc['verdict']}")
+    return lines
+
+
+def _confusion_lines(table: dict) -> list[str]:
+    """The rows with a count other than calls and hits, each arm's count as `baseline ->
+    candidate`. A listed name is shown after `skill `, so none reads as the bucket."""
+    def pair(counts: dict) -> str:
+        return f"{counts['baseline']} -> {counts['candidate']}"
+
+    def other(skill: str | None) -> str:
+        return "names not in the list" if skill is None else f"skill {skill}"
+
+    lines = []
+    for row in table["expected"]:
+        if row["others"] or any(row["zero_load"].values()):
+            lines.append(f"  expected {row['skill']}: calls {pair(row['calls'])}, hits "
+                         f"{pair(row['hits'])}, zero-load {pair(row['zero_load'])}")
+            lines += [f"    -> {other(o['skill'])}: substitute {pair(o['substitute'])}, co-load "
+                      f"{pair(o['co_load'])}" for o in row["others"]]
+    no_skill = table["no_skill"]
+    if no_skill["loaded"]:
+        lines.append(f"  no-skill requests: calls {pair(no_skill['calls'])}")
+        lines += [f"    -> {other(o['skill'])}: loaded {pair(o['loads'])}"
+                  for o in no_skill["loaded"]]
     return lines
 
 
@@ -644,7 +714,10 @@ def _trigger(args, keyring: Keyring, started: float) -> int:
             raise TriggerError(f"router {routers.index(call.router) + 1}: {exc}; {len(records)} "
                                f"of {len(plan)} calls stored; continue with --resume")
         always_on = set(args.always_on)
-        results = [_score(r, requests, args.repeats, records, always_on, changed, gate)
+        listed = {arm: {key for key, row in arms[arm].rows.items() if isinstance(row, Listed)}
+                  for arm in ARMS}
+        results = [{**_score(r, requests, args.repeats, records, always_on, changed, gate),
+                    "confusion": _confusion(r, requests, args.repeats, records, always_on, listed)}
                    for r in routers]
         verdict = min((r["verdict"] for r in results), key=VERDICTS.index)
         doc = {**head, "complete": True, "verdict": verdict, "manifest": manifest,
