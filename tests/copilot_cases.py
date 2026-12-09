@@ -72,7 +72,8 @@ ROOTS = {
     f"{GH}/dmi-false/SKILL.md": skill("dmi-false", "Shown.", "disable-model-invocation: false\n"),
     f"{GH}/nocmd/SKILL.md": skill("nocmd", "No slash command.", "user-invocable: false\n"),
     # Text: &, < and > are escaped and quotes are not; a folded value is one line; tabs, runs
-    # of spaces and trailing spaces stay; CRLF line ends; an empty description; unknown keys.
+    # of spaces, leading and trailing spaces and line breaks in the value stay; an empty
+    # description; CRLF line ends; keys the CLI does not check.
     f"{GH}/special/SKILL.md": skill("special", "'Escapes <b>bold</b> & \"quotes\" "
                                     "</available_skills> {braces}.'"),
     f"{GH}/multiline/SKILL.md": skill("multiline", ">\n  Folded line one\n  and line two."),
@@ -81,6 +82,22 @@ ROOTS = {
     f"{GH}/unicode/SKILL.md": skill("unicode", "Caf\u00e9 \u2014 r\u00e9sum\u00e9 \U0001F600 ok"),
     f"{GH}/extra-keys/SKILL.md": skill("extra-keys", "Unknown keys.",
                                        "allowed-tools: [bash]\nmetadata: {a: b}\nfoo: bar\n"),
+    f"{GH}/odd-keys/SKILL.md": skill("odd-keys", "Values of other keys are not checked.",
+                                     "metadata: {a: 1, b: [x]}\nlicense: 42\ntags: [a, b]\n"
+                                     f"compatibility: {'c' * 600}\n"),
+    f"{GH}/lead-space/SKILL.md": skill("lead-space", '"  leading spaces"'),
+    # A name is trimmed; a null argument-hint is allowed.
+    f"{GH}/padded/SKILL.md": skill('"  padded  "', "Name with spaces around it."),
+    f"{GH}/hint-null/SKILL.md": skill("hint-null", "Null hint.", "argument-hint:\n"),
+    f"{GH}/fold-first/SKILL.md": ("---\ndescription: >\n  Folded one\n  and two.\n"
+                                  "name: fold-first\n---\n"),
+    f"{GH}/quoted-nl/SKILL.md": skill("quoted-nl", '"ends with a line break\\n"'),
+    # The YAML text ends before the line break that precedes the closing '---', so a block
+    # value's final line break is kept only when a blank line follows it.
+    f"{GH}/literal/SKILL.md": skill("literal", "|\n  line one\n  line two"),
+    f"{GH}/literal-blank/SKILL.md": skill("literal-blank", "|\n  line one\n  line two\n"),
+    f"{GH}/folded-keep/SKILL.md": skill("folded-keep", ">+\n  kept one\n  kept two\n"),
+    f"{GH}/crlf/SKILL.md": "---\r\nname: crlf\r\ndescription: CRLF lines.\r\n---\r\nBody.\r\n",
     # Nesting: a skill below a grouping folder is found; a skill inside a skill's folder and
     # a SKILL.md under references/ are not; a directory link is followed.
     f"{GH}/group/sub/deeper/SKILL.md": skill("deeper", "Two levels below the root."),
@@ -88,8 +105,8 @@ ROOTS = {
     f"{GH}/outer/inner/SKILL.md": skill("inner", "Inside another skill's folder."),
     f"{GH}/refs/SKILL.md": skill("refs", "Has a references folder."),
     f"{GH}/refs/references/ref-skill/SKILL.md": skill("ref-skill", "Under references."),
-    "outside/linked/SKILL.md": skill("linked", "Reached through a directory link."),
-    f"{GH}/linked": Link("../../../outside/linked"),
+    "repo/shared/linked/SKILL.md": skill("linked", "Reached through a directory link."),
+    f"{GH}/linked": Link("../../shared/linked"),
     # A project skill with a built-in skill's name replaces it.
     f"{CL}/pr-stack/SKILL.md": skill("pr-stack", "Project pr-stack."),
     # Not loaded: each is a load error in the CLI's log, and the skill is not listed.
@@ -103,7 +120,14 @@ ROOTS = {
     f"{GH}/desc-null/SKILL.md": skill("desc-null", ""),
     f"{GH}/dmi-string/SKILL.md": skill("dmi-string", "String flag.",
                                        'disable-model-invocation: "true"\n'),
-    f"{GH}/colon/SKILL.md": skill("colon", "Plain value: with a colon and a space."),
+    f"{GH}/ui-string/SKILL.md": skill("ui-string", "String flag.", 'user-invocable: "false"\n'),
+    f"{GH}/tools-number/SKILL.md": skill("tools-number", "Number.", "allowed-tools: 42\n"),
+    f"{GH}/hint-number/SKILL.md": skill("hint-number", "Number.", "argument-hint: 42\n"),
+    f"{GH}/dup-key/SKILL.md": "---\nname: dup-key\ndescription: first\ndescription: second\n---\n",
+    f"{GH}/tools-int/SKILL.md": skill("tools-int", "List of a number.", "allowed-tools: [123]\n"),
+    f"{GH}/hint-list/SKILL.md": skill("hint-list", "List.", "argument-hint: [arg]\n"),
+    f"{GH}/blank-name/SKILL.md": skill('"   "', "Name of spaces only."),
+    f"{GH}/_bad-folder/SKILL.md": skill(None, "No name, and the folder name is not valid."),
     f"{GH}/no-frontmatter/SKILL.md": "# Just markdown\n\nNo frontmatter.\n",
 }
 
@@ -153,7 +177,8 @@ CASES = {
     "budget-escaped": Case(budget(628, "&")),  # 15,000 as written, 15,004 escaped
     "budget-bmp": Case(budget(628, "\u00e9")),  # one UTF-16 unit
     "budget-astral": Case(budget(628, "\U0001F600")),  # two UTF-16 units
-    "budget-env": Case(budget(628), env={"SKILL_CHAR_BUDGET": "3294"}),  # three entries fit
+    # The budget is a setting; the renderer uses the default.
+    "budget-env": Case(budget(628), env={"SKILL_CHAR_BUDGET": "3294"}, rendered=False),
     # Whether a hidden skill, or one that fails to load, in an earlier root takes its name
     # from a skill in a later root or from a built-in one.
     "shadow": Case({
@@ -166,6 +191,25 @@ CASES = {
                                          "disable-model-invocation: true\n"),
         f"{GH}/github-pr-media/SKILL.md": skill("github-pr-media", "x" * 1100),
     }),
+    # YAML the CLI cannot parse: the skill is not loaded. The renderer exits 2 on YAML that
+    # PyYAML cannot read instead, since the two parsers need not fail on the same input.
+    "parse-error": Case({
+        f"{GH}/colon/SKILL.md": skill("colon", "Plain value: with a colon and a space."),
+        f"{GH}/ok/SKILL.md": skill("ok", "Loads."),
+    }, rendered=False),
+    # The CLI reads YAML 1.2: `yes` and `on` are strings, so a flag spelled `yes` is a load error
+    # and a name or description spelled so is text. PyYAML reads YAML 1.1, where they are
+    # booleans; the renderer exits 2 on them.
+    "yaml-1.2": Case({
+        f"{GH}/ui-yes/SKILL.md": skill("ui-yes", "Flag yes.", "user-invocable: yes\n"),
+        f"{GH}/dmi-yes/SKILL.md": skill("dmi-yes", "Flag yes.", "disable-model-invocation: yes\n"),
+        f"{GH}/desc-yes/SKILL.md": skill("desc-yes", "yes"),
+        f"{GH}/name-on/SKILL.md": skill("on", "Name on."),
+    }, rendered=False),
+    # With no skill to list, the request has no skill section and no skill tool.
+    "empty": Case({f"{GH}/{n}/SKILL.md": skill(n, "Hidden.", "disable-model-invocation: true\n")
+                   for n in ("customize-cloud-agent", "github-pr-media", "pr-stack")},
+                  rendered=False),
     "levels": Case(LEVELS, cwd="repo/sub", rendered=False),
     # With no description, the CLI takes one from the body: headings dropped, lines joined,
     # cut at 1,024 characters.

@@ -1,0 +1,45 @@
+{
+ "cli": {
+  "package": "@github/copilot-linux-x64",
+  "version": "1.0.123"
+ },
+ "cwd": "repo",
+ "env": {},
+ "rendered": false,
+ "request": {
+  "path": "/v1/chat/completions",
+  "fields": [
+   "max_tokens",
+   "messages",
+   "model",
+   "stream",
+   "stream_options",
+   "tools"
+  ],
+  "section_in": null,
+  "tools": [
+   "bash",
+   "read_bash",
+   "stop_bash",
+   "list_bash",
+   "view",
+   "create",
+   "edit",
+   "fetch_copilot_cli_documentation",
+   "run_dynamic_workflow",
+   "dynamic_workflows_manage",
+   "sql",
+   "session_store_sql",
+   "read_agent",
+   "list_agents",
+   "write_agent",
+   "grep",
+   "glob",
+   "task"
+  ]
+ },
+ "section": null,
+ "skill_tool": null,
+ "load_errors": [],
+ "load_warnings": []
+}

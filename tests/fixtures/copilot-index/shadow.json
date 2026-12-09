@@ -60,7 +60,8 @@
   }
  },
  "load_errors": [
-  "Skill load error: .github/skills/broken/SKILL.md: Skill description must be at most 1024 characters",
-  "Skill load error: .github/skills/github-pr-media/SKILL.md: Skill description must be at most 1024 characters"
- ]
+  ".github/skills/broken/SKILL.md: Skill description must be at most 1024 characters",
+  ".github/skills/github-pr-media/SKILL.md: Skill description must be at most 1024 characters"
+ ],
+ "load_warnings": []
 }

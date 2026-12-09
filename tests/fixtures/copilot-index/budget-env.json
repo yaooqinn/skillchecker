@@ -7,7 +7,7 @@
  "env": {
   "SKILL_CHAR_BUDGET": "3294"
  },
- "rendered": true,
+ "rendered": false,
  "request": {
   "path": "/v1/chat/completions",
   "fields": [
@@ -61,5 +61,6 @@
    ]
   }
  },
- "load_errors": []
+ "load_errors": [],
+ "load_warnings": []
 }

@@ -59,5 +59,6 @@
    ]
   }
  },
- "load_errors": []
+ "load_errors": [],
+ "load_warnings": []
 }

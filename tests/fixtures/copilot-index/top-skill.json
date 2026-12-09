@@ -59,7 +59,8 @@
    ]
   }
  },
- "load_errors": [
-  "Skill load warning: Top-level '.github/skills/SKILL.md' makes '.github/skills' a single skill; subdirectories are resources, not separate skills. To load skills from subdirectories, move that SKILL.md into a subdirectory of its own"
+ "load_errors": [],
+ "load_warnings": [
+  "Top-level '.github/skills/SKILL.md' makes '.github/skills' a single skill; subdirectories are resources, not separate skills. To load skills from subdirectories, move that SKILL.md into a subdirectory of its own"
  ]
 }
