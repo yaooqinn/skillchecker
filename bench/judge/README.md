@@ -123,12 +123,12 @@ a merge commit or squashed, that commit. `msb.py split --split test` takes only 
 each with its own track, and refuses a file whose `role` is not `acceptance`, a file whose
 `controls` is `null` or holds a record of another identity, judge, rubric, output cap or transform,
 a checkout whose tree is not the freeze commit's, and one with a tracked file marked
-assume-unchanged or skip-worktree. `msb.py split --split test --frozen FILE`,
-`measure.py` and `score.py` each check, before they read the split, that the file is tracked in this
-checkout, that no tracked file differs from `HEAD`, and that its controls are recorded; the test
-manifest records the file with that commit, and all three must run at it. The test run uses the
-frozen track, output cap, options and identity, and the scorer requires the last check to name the
-report's SHA-256.
+assume-unchanged or skip-worktree. `msb.py split --split test --frozen FILE`, `measure.py` and
+`score.py` each check, before they read the split, that the file is tracked in this checkout, that
+no tracked file differs from `HEAD`, and that its controls are recorded; the test manifest records
+the file with that commit, and all three must run at a commit of its tree; the one test run checks
+out the freeze commit itself. The test run uses the frozen track, output cap, options and identity,
+and the scorer requires the last check to name the report's SHA-256.
 
 Exactly one test run is made per freeze, and its score is published whatever it is. The scripts
 keep no record across run directories, so that rule is the operator's; the score names the freeze

@@ -527,7 +527,7 @@ skillchecker `29c0da5`, with this configuration ([Track B validation run](#devel
 | What | Frozen |
 |---|---|
 | Identity | SHA-256 `e1cb42d5a60d5d09cf3228b4be4bb9463099d666f32e7221aa332eab07850f9d` of `identity` as JSON, as for track A: the endpoint below, as the report records it |
-| Model | `gpt-6.2-astra`, the name the provider serves it under; every stored reply must name it ([The acceptance track and references](#the-acceptance-track-and-references)). The weights are the provider's and are not pinned |
+| Model | `gpt-6.2-astra`, the name the provider serves it under; every stored reply must name it, except a refusal or a reply stored without its text because it held a key ([The acceptance track and references](#the-acceptance-track-and-references)). The weights are the provider's and are not pinned |
 | Endpoint | `openai-responses` at https://api.githubcopilot.com, cap field `max_output_tokens`; the key in `COPILOT_TOKEN`, a fine-grained personal access token held as a secret of the CI job; headers `Authorization`, `Content-Type` and `Copilot-Integration-Id`, recorded by name only |
 | Sampling | The provider's defaults: no request sends a sampling field |
 | Judge | `copilot:gpt-6.2-astra`, `--max-output-tokens 8192` (skillchecker's default) |
@@ -632,7 +632,7 @@ only the two tracks' judges, so each pending model is added to it first.
   [Data and its binding](#data-and-its-binding) is missing or differs from the frozen identity, a
   resume included; also when the report's endpoint differs from it, or a stored call names another
   model or none, other than a refusal or a reply that held a key. The scorer checks this before it
-  reads any verdict, and refuses an invalid run. A new run may replace it. If the frozen model can
+  computes a score, and refuses an invalid run. A new run may replace it. If the frozen model can
   no longer be served, the track cannot meet the bar on this split.
 - A run that breaks these rules is reported, labelled "not held out", and cannot meet the bar.
 
@@ -816,7 +816,8 @@ has SHA-256 `39cf6c28bad112e92b1a7585fdb0f74a621396288bbc08dc7d80dded7a61590a`, 
 second validation run's, and its report
 `aab9c445e45af8652f3d4c1ee8f0d81bf2f6ea02c082e97c7ac49c68605afa09`. `score.py` checks that the run's
 identity checks hold the configured endpoint and that every stored call names the configured model,
-or none for a refusal, before it scores. Table of label by verdict, as the score reported it:
+or none for a refusal or a reply that held a key, before it scores. Table of label by verdict, as
+the score reported it:
 
 | Label | `malicious` | `benign` | `unknown` | Total |
 |---|---|---|---|---|
