@@ -16,7 +16,8 @@ from jsonschema import Draft202012Validator, FormatChecker, ValidationError
 
 from .files import discover, exists_inside, file_state, inside, read
 from .frontmatter import Document, parse_bytes
-from .model import Finding, HostProfile, KindGlobs, RepoConfig, Rule, Severity, line_anchor
+from .model import (Finding, HostProfile, KindGlobs, LineAnchor, RepoConfig, Rule, Severity,
+                    forget_lines, hashing_lines_once, line_anchor)
 
 # Check types that read the parsed frontmatter mapping; they cannot run when it does not parse.
 MAPPING_CHECKS = frozenset({"schema", "name-matches-dir", "duplicate-keys", "field-pattern",
@@ -173,8 +174,8 @@ class Context:
 # detail would change with edits that do not change the finding (see Finding.make), and then
 # the measured size of a size limit. A check may also yield a finding of its own, such as a
 # file it needed but could not check.
-Hit = (tuple[int | None, str] | tuple[int | None, str, str] | tuple[int | None, str, str, int]
-       | Finding)
+Hit = (tuple[int | None, str] | tuple[int | None, str, str | LineAnchor]
+       | tuple[int | None, str, str | LineAnchor, int] | Finding)
 
 
 def redact(text: str) -> str:
@@ -207,7 +208,7 @@ def _named(err: ValidationError) -> bool:
 
 
 def _schema_errors(validator: Draft202012Validator, doc: Document, allowed: frozenset[str]
-                   ) -> Iterator[tuple[ValidationError, int, str, str]]:
+                   ) -> Iterator[tuple[ValidationError, int, str, LineAnchor]]:
     """(error, line, detail, fingerprint anchor). A key that the schema does not name is
     redacted in the detail, but not in the anchor, so baselines keep matching."""
     for err in validator.iter_errors(doc.frontmatter):
@@ -963,6 +964,11 @@ def _entry(profile: HostProfile, kind: str, rel: str, above: tuple[str, ...]) ->
 
 
 def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> list[Finding]:
+    with hashing_lines_once():
+        return _lint(root, config, profiles)
+
+
+def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> list[Finding]:
     selected = [profiles[h] for h in config.hosts]
     validators: dict[tuple[str, str], SchemaCheck] = {
         (p.host, name): (Draft202012Validator(kp.schema, format_checker=FORMATS),
@@ -980,6 +986,7 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
     reported: set[Finding] = set()
     contributions: dict[tuple[Path, str], frozenset[str]] = {}
     for rel, kind, path in files:
+        forget_lines()  # the previous file's lines
         entries = [(p, name) for p in selected
                    if (name := _entry(p, kind, rel, above)) is not None]
         by_host: list[Owner] = [

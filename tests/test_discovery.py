@@ -1,12 +1,15 @@
 """Which files are read: confinement to the lint root, special and large files, binaries."""
+import itertools
 import json
 import os
+import re
 import subprocess
 import sys
 
 import pytest
 
 from helpers import needs_fifo, needs_symlinks, skill
+from skillchecker import engine
 from skillchecker.cli import main, run
 
 HOME_RULE = [{"id": "repo.no-home-path", "kinds": ["skill", "skill-file"], "severity": "warning",
@@ -68,6 +71,69 @@ def test_matching_a_glob_does_not_backtrack_on_a_crafted_file_name(tree):
     assert proc.returncode == 0, proc.stderr  # the finding is a warning
     assert [os.path.basename(f["path"]) for f in json.loads(proc.stdout)["findings"]] == [
         "a" * 10 + "b.md"]
+
+
+def _glob_regex(pattern: str) -> re.Pattern:
+    """The regex a glob was translated to before glob_match: `**/` = any directories (or none),
+    `**` = anything but a newline, `*` = within one path segment."""
+    parts = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*"}
+    return re.compile("".join(parts.get(part) or re.escape(part)
+                              for part in re.split(r"(\*\*/|\*\*|\*)", pattern)) + r"\Z")
+
+
+def test_a_glob_matches_the_paths_its_regex_matched():
+    # '.' and '[' are literals here, as the regex escaped them.
+    tokens = ["a", ".", "[", "/", "*", "**", "**/"]
+    globs = {"".join(p) for n in range(1, 4) for p in itertools.product(tokens, repeat=n)}
+    paths = ["".join(p) for n in range(6) for p in itertools.product("a.[/", repeat=n)]
+    differ = [(g, p) for g, regex in ((g, _glob_regex(g)) for g in sorted(globs)) for p in paths
+              if engine.glob_match(g, p) != bool(regex.match(p))]
+    assert differ == []
+
+
+TIMED_GLOB = """
+import json, sys, time
+from skillchecker.engine import glob_match
+# The step time.process_time() moves in: on Windows it is 15.6 ms.
+steps = []
+for _ in range(5):
+    start = time.process_time()
+    while (now := time.process_time()) == start:
+        pass
+    steps.append(now - start)
+tick = max(steps)
+glob = "**a" * 6 + "**b**c"  # a backtracking regex tries every split of the 'a's among the '**'s
+
+
+made = 0
+
+
+def cpu_seconds(size, calls):
+    global made
+    best = float("inf")
+    for _ in range(3):
+        runs, start = 0, time.process_time()
+        while (seconds := time.process_time() - start) < 50 * tick or not runs:
+            for _ in range(calls):
+                made += 1  # a path never matched before, so no cache answers
+                if glob_match(glob, f"{made}{'a' * size}c"):  # not an assert: python -O drops it
+                    sys.exit("the glob matched")
+            runs += 1
+        best = min(best, seconds / runs)
+    return best
+print(json.dumps([cpu_seconds(8000, 1) / cpu_seconds(1000, 8), tick]))
+"""
+
+
+def test_matching_a_glob_takes_time_linear_in_the_path():
+    # In CPU seconds in one process: the same work when the time grows with the length of the
+    # path. A subprocess with a timeout turns a backtracking matcher, which would not finish,
+    # into a failure.
+    proc = subprocess.run([sys.executable, "-c", TIMED_GLOB], capture_output=True, text=True,
+                          timeout=600)
+    assert proc.returncode == 0, proc.stderr
+    ratio, tick = json.loads(proc.stdout)
+    assert ratio < 2, (ratio, tick)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="a file name cannot hold a newline on Windows")

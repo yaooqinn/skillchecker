@@ -1,8 +1,12 @@
 """Domain types: rules, host profiles, the repository config and findings."""
 import hashlib
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from typing import Any, NamedTuple
 
 
 class Severity(str, Enum):
@@ -59,10 +63,68 @@ class RepoConfig:
     data_root: Path | None = None
 
 
-def line_anchor(lines: list[str], line: int | None, detail: str) -> str:
-    """The fingerprint anchor of a finding by default: the text of its line and its detail."""
-    text = lines[line - 1].strip() if line is not None and line <= len(lines) else ""
-    return f"{text}\0{detail}"
+class LineAnchor(NamedTuple):
+    """The fingerprint anchor of a finding by default: its line, which the fingerprint hashes
+    stripped, and its detail. They are not joined, so that the findings of one rule on one line
+    hash the line once (see Finding.make)."""
+    line: str
+    detail: str
+
+
+def line_anchor(lines: list[str], line: int | None, detail: str) -> LineAnchor:
+    return LineAnchor(lines[line - 1] if line is not None and line <= len(lines) else "", detail)
+
+
+class _Same:
+    """A key equal only to a key for the same object, so a line of up to 1 MiB is found without
+    reading it, and two equal lines are not compared."""
+    __slots__ = ("value",)
+
+    def __init__(self, value: str) -> None:
+        self.value = value
+
+    def __hash__(self) -> int:
+        return id(self.value)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _Same) and other.value is self.value
+
+
+# [(rule id, path, host, line) -> the hash of the fingerprint key up to the detail, copied for
+# each finding and never updated] inside hashing_lines_once; [None] after it, as a context
+# copied inside it sees; None outside it.
+_LINE_DIGESTS: ContextVar[list | None] = ContextVar("line_digests", default=None)
+
+
+@contextmanager
+def hashing_lines_once() -> Iterator[None]:
+    """Inside, a rule's findings on one line hash the line once, as a line may hold thousands of
+    findings. The lines stay referenced until forget_lines or the end of the block."""
+    box: list = [{}]
+    token = _LINE_DIGESTS.set(box)
+    try:
+        yield
+    finally:
+        box[0] = None  # closed for a context copied inside the block too
+        _LINE_DIGESTS.reset(token)
+
+
+def forget_lines() -> None:
+    """Drop the hashes and the lines they hold, as when the next file starts."""
+    if (box := _LINE_DIGESTS.get()) is not None and box[0] is not None:
+        box[0].clear()
+
+
+def _line_digest(rule_id: str, path: str, host: str, line: str) -> Any:  # a hashlib state
+    box = _LINE_DIGESTS.get()
+    digests = None if box is None else box[0]
+    key = (str(rule_id), str(path), str(host), _Same(line))  # by text, as joined
+    if digests is None or (state := digests.get(key)) is None:
+        state = hashlib.sha256("\0".join((rule_id, path, host, f"{line.strip()}", ""))
+                               .encode("utf-8", "surrogateescape"))
+        if digests is not None:
+            digests[key] = state
+    return state.copy()
 
 
 @dataclass(frozen=True)
@@ -81,15 +143,20 @@ class Finding:
 
     @staticmethod
     def make(rule: Rule, path: str, line: int | None, lines: list[str], detail: str = "",
-             anchor: str | None = None, size: int | None = None) -> "Finding":
+             anchor: str | LineAnchor | None = None, size: int | None = None) -> "Finding":
         """`anchor` is what the fingerprint hashes besides the rule, path and host; by default
         the text of the line and the detail. Not the line number, so a baseline entry survives
         edits above the finding; the detail, so two findings on one line stay apart."""
         if anchor is None:
             anchor = line_anchor(lines, line, detail)
         # surrogateescape: a POSIX file name may hold bytes that are not UTF-8.
-        key = "\0".join((rule.id, path, rule.host, anchor)).encode("utf-8", "surrogateescape")
-        digest = hashlib.sha256(key).hexdigest()
+        if isinstance(anchor, LineAnchor):  # the same key as the text and detail joined by \0
+            state = _line_digest(rule.id, path, rule.host, anchor.line)
+            state.update(f"{anchor.detail}".encode("utf-8", "surrogateescape"))  # as joined
+        else:
+            state = hashlib.sha256("\0".join((rule.id, path, rule.host, anchor))
+                                   .encode("utf-8", "surrogateescape"))
+        digest = state.hexdigest()
         message = f"{rule.message}: {detail}" if detail else rule.message
         return Finding(rule.id, path, line, rule.host, rule.severity, rule.source, message,
                        digest[:16], size)

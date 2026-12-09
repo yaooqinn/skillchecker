@@ -7,7 +7,7 @@ import yaml
 
 from .config import parse_yaml, read_text, validate
 from .frontmatter import PARSERS, line_numbers, split_lines
-from .model import Finding, Rule, Severity
+from .model import Finding, Rule, Severity, hashing_lines_once
 
 MISSING_REASON = Rule(
     id="repo.baseline-reason", host="repo", severity=Severity.ERROR,
@@ -123,4 +123,6 @@ def apply(findings: list[Finding], root: Path, path: Path, within: Path | None) 
     base = read(root, path, within)
     found: dict[str, int | None] = {}
     measure(findings, found)
-    return sorted(base.hide(findings) + base.reports(root, found), key=Finding.sort_key)
+    with hashing_lines_once():  # entries on one line hash it once
+        reports = base.reports(root, found)
+    return sorted(base.hide(findings) + reports, key=Finding.sort_key)
