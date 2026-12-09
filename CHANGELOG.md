@@ -8,6 +8,13 @@ All notable changes to this project are listed here. The format follows
 
 ### Changed
 
+- On the `openai-chat` wire, a reply whose `choices` is an empty list, that names its model and
+  whose `object`, if any, is `chat.completion`, is `no answer: refusal`, kept with the reply's
+  model and usage, and the run goes on; it was a protocol error that stopped `eval trigger` and
+  `security --judge`. A hosted provider was seen to answer some calls that way, with no field
+  that says why. An empty list in any other reply, two or more choices, or a `choices` that is
+  not a list stays a protocol error (#121).
+
 - `security --judge` stays a preview: the one test run of its acceptance configuration
   (`gpt-6.2-astra` through the GitHub Copilot API) on MaliciousSkillBench's held-out
   source-disjoint test split does not meet the bar. Recall is 692/839 = 82.5%, above 66.7%; the

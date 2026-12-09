@@ -250,6 +250,18 @@ def test_an_empty_chat_refusal_is_still_a_refusal(monkeypatch):
     assert (outcome.kind, outcome.text, outcome.value) == (Kind.REFUSAL, "", None)
 
 
+def test_a_chat_reply_with_zero_choices_is_a_refusal_with_its_model_and_usage(monkeypatch):
+    # The shape a hosted provider sent for some calls: HTTP 200, an empty choices list, and no
+    # field that says why.
+    # The reply names another model than the one asked for, which is kept as named.
+    envelope = {"choices": [], "copilot_usage": {"total_nano_aiu": 0}, "created": 1765000000,
+                "id": "chatcmpl-0", "model": "provider-model-7",
+                "usage": {"prompt_tokens": 812, "completion_tokens": 0, "total_tokens": 812}}
+    outcome, _ = call_with(Wire.OPENAI_CHAT, Reply(body=envelope), monkeypatch)
+    assert (outcome.kind, outcome.text, outcome.value) == (Kind.REFUSAL, "", None)
+    assert (outcome.model, outcome.usage) == ("provider-model-7", Usage(812, 0))
+
+
 @pytest.mark.parametrize("field", [None, []], ids=["null", "empty-list"])
 def test_a_chat_reply_with_no_tool_calls_listed_is_an_answer(monkeypatch, field):
     # vLLM sends "tool_calls": [] on every reply; OpenAI omits the field or sends null.
@@ -419,8 +431,14 @@ def _set(target: dict, fields: dict) -> None:
     (Wire.OPENAI_RESPONSES, {"status": "completed", "output": [MESSAGE]}),
     (Wire.OPENAI_RESPONSES, {"status": "completed", "output": [
         {**MESSAGE, "content": [{"type": "output_text", "text": 7}]}]}),
-    (Wire.OPENAI_CHAT, {"choices": []}),
     (Wire.OPENAI_CHAT, {"choices": [{"finish_reason": "stop"}]}),
+    (Wire.OPENAI_CHAT, {"choices": [7]}),
+    (Wire.OPENAI_CHAT, {"choices": {}}),
+    # Chat: no choice is a refusal only in a completion that names its model.
+    (Wire.OPENAI_CHAT, {"choices": [], "usage": {"prompt_tokens": 9, "completion_tokens": 0}}),
+    (Wire.OPENAI_CHAT, {"choices": [], "model": 7}),
+    (Wire.OPENAI_CHAT, {"choices": [], "model": "test-model", "object": "chat.completion.chunk"}),
+    (Wire.OPENAI_CHAT, {"choices": [], "model": "test-model", "usage": {"prompt_tokens": -1}}),
     (Wire.OPENAI_CHAT, {"choices": [{"finish_reason": "stop",
                                      "message": {"role": "assistant", "content": 7}}]}),
     (Wire.ANTHROPIC, {"type": "message", "role": "assistant", "stop_reason": "end_turn"}),
