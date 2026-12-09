@@ -54,6 +54,10 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- The README's Advanced Security steps publish the SARIF only after the report step finishes:
+  a run that stopped early (for example on a config error) left an empty SARIF that the publish
+  step then failed on, hiding the first error.
+
 - The judge measurement's test-split gate (`bench/judge/msb.py`, not part of the package)
   refuses a tracked file whose executable bit differs from the commit, or a tracked link
   replaced by a file of its text, though the repository's `core.fileMode=false` or
