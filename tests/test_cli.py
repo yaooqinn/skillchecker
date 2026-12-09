@@ -439,7 +439,7 @@ def test_a_host_selected_twice_reports_each_finding_once(tree, capsys):
     assert [f["id"] for f in found] == ["spec.name-matches-dir"]
 
 
-@needs_symlinks
+@pytest.mark.skipif(os.name == "nt", reason="Windows reads '..' before a link: one directory")
 def test_two_roots_shown_at_one_path_keep_their_own_findings(tree, capsys, monkeypatch):
     # 'jump/../actual' is alt/actual, but shows as 'actual': an error of one root must not be
     # dropped for an info finding of the other that shows the same message.

@@ -342,10 +342,11 @@ A schema finding does not quote the value it rejects: it names the field and the
 as `license (enum)`, or a key masked as above. A link finding (`links-exist`,
 `repo.link-outside-root`) quotes the link's target up to its query or fragment only when that
 text, as written and as the lookup reads it, is a plain path: printable, without `@ : = ; &`
-or a `%` outside `%XX` (a drive such as `c:` may start it), and not starting with two slashes
-or backslashes, as an address on another machine does. Any other link, such as
-`//user:password@host/hook/secret`, shows only its place, `link 2 on its line (target not
-shown)`, since its user part, host, URL path or a character reference may spell a credential.
+or a `%` outside `%XX` (a drive such as `c:` may start it), and with no two slashes or
+backslashes at the start or after the drive, as in an address on another machine (also
+`C://x` or `C:\\x` is hidden). Any other link, such as `//user:password@host/hook/secret`,
+shows only its place, `link 2 on its line (target not shown)`, since its user part, host, URL
+path or a character reference may spell a credential.
 Names are shown as they are, since they say what to fix: each finding's path, a plain link path
 and the directory name `name-matches-dir` compares with. A `text-absent` rule without `redact`
 quotes its match on any line, frontmatter included; its author chose the pattern, so set

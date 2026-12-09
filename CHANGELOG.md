@@ -66,8 +66,9 @@ All notable changes to this project are listed here. The format follows
   `'***' (8 characters)`; it shows the field's name again (#133).
 - `lint` printed one finding for two on one line that showed the same message, such as two
   masked keys that share a length and a prefix or, now, two links to one path with different
-  queries. Each is printed now; only a finding that two roots report from a shared config's
-  baseline is printed once (#133).
+  queries. Each is printed now. A finding that two roots report from a shared config's
+  baseline, and a finding equal in every field, such as one a host selected twice gives, are
+  still printed once (#133).
 - The judge measurement's test-split gate (`bench/judge/msb.py`, not part of the package)
   refuses a tracked file whose executable bit differs from the commit, or a tracked link
   replaced by a file of its text, though the repository's `core.fileMode=false` or
