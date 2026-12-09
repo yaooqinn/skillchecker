@@ -96,8 +96,8 @@ All notable changes to this project are listed here. The format follows
   one, a baseline entry without a reason was reported once per root; a shared baseline's
   entries are now reported once, with the path and fingerprint from the last root, as before.
 - A rule's findings on one long line hash the line once while lint checks that file, not once
-  per finding: a flow sequence of 8,000 bad items on a 0.8 MB line took 6.8 s. Fingerprints do
-  not change (#94).
+  per finding. A flow sequence of 8,000 bad items on a 0.8 MB line took 6.8 s before this
+  change. Fingerprints do not change (#94).
 
 ## [0.7.0] - 2026-12-08
 

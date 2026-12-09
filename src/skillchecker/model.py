@@ -6,7 +6,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 
 class Severity(str, Enum):
@@ -99,10 +99,12 @@ _LINE_DIGESTS: ContextVar[dict | None] = ContextVar("line_digests", default=None
 def hashing_lines_once() -> Iterator[None]:
     """Inside, a rule's findings on one line hash the line once, as a line may hold thousands of
     findings. The lines stay referenced until forget_lines or the end of the block."""
-    token = _LINE_DIGESTS.set({})
+    digests: dict = {}
+    token = _LINE_DIGESTS.set(digests)
     try:
         yield
     finally:
+        digests.clear()  # also for a context copied inside the block
         _LINE_DIGESTS.reset(token)
 
 
@@ -112,7 +114,7 @@ def forget_lines() -> None:
         digests.clear()
 
 
-def _line_digest(rule_id: str, path: str, host: str, line: str) -> "hashlib._Hash":
+def _line_digest(rule_id: str, path: str, host: str, line: str) -> Any:  # a hashlib state
     digests = _LINE_DIGESTS.get()
     key = (rule_id, path, host, _Same(line))
     if digests is None or (state := digests.get(key)) is None:

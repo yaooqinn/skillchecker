@@ -1,3 +1,4 @@
+import contextvars
 import gc
 import hashlib
 import json
@@ -9,6 +10,7 @@ import pytest
 from helpers import skill
 from skillchecker import baseline, engine, frontmatter, model
 from skillchecker.cli import main, run
+from skillchecker.model import Finding, Rule, Severity
 
 
 def _tree_with_baseline(tree, entries_yaml: str):
@@ -102,10 +104,9 @@ class _CountingSha256:
         return self.state.hexdigest()
 
 
-def _long_tools_line(tree, items: int, padding: int):
-    # Each integer is a finding on the tools line, which ends with a long string, then spaces
-    # that the fingerprint strips.
-    return tree({".github/agents/a.agent.md": "---\ndescription: d\ntools: ["
+def _long_tools_line(tree, items: int, padding: int, name: str = "a"):
+    # The spaces at the end make each strip of the line a copy.
+    return tree({f".github/agents/{name}.agent.md": "---\ndescription: d\ntools: ["
                  + "1, " * items + "x" * padding + "]  \n---\nx\n"})
 
 
@@ -126,6 +127,57 @@ def test_findings_on_one_long_line_hash_the_line_once(tree, monkeypatch):
         "94a5b3593ed4404f", "d1c7f882149d9dfa", "aad8ee05a2dc3bfe"]
 
 
+def test_reasonless_entries_on_one_long_baseline_line_hash_it_once(tree, monkeypatch):
+    counted = [0]
+    monkeypatch.setattr(model, "hashlib", SimpleNamespace(
+        sha256=lambda data=b"": _CountingSha256(counted, data)))
+    padding = 100_000
+    entries = ", ".join(f"{{fingerprint: '{i:016x}'}}" for i in range(100))
+    root = tree({".agents/skills/a/SKILL.md": skill("a"),
+                 ".skillchecker.yaml": {"version": 1, "baseline": "baseline.yaml"},
+                 "baseline.yaml": f"entries: [{entries}] # {'x' * padding}\n"})
+    assert [f.line for f in run(root, ["spec"])] == [1] * 100
+    assert padding < counted[0] < 2 * padding, counted[0]
+
+
+class _CountingLine(str):
+    """A line that counts the times it is stripped or compared."""
+    strips = compares = 0
+
+    def strip(self, *args):
+        _CountingLine.strips += 1
+        return super().strip(*args)
+
+    def __eq__(self, other):
+        _CountingLine.compares += 1
+        return super().__eq__(other)
+
+    __hash__ = str.__hash__
+
+
+def test_a_line_is_stripped_once_and_never_compared(monkeypatch):
+    monkeypatch.setattr(_CountingLine, "strips", 0)
+    monkeypatch.setattr(_CountingLine, "compares", 0)
+    rule = Rule("repo.x", "repo", Severity.ERROR, "https://example.test", "x", None)
+    lines = [_CountingLine("x" * 1000 + "  "), _CountingLine("x" * 1000 + "  ")]  # equal
+    with model.hashing_lines_once():
+        for i in range(100):
+            for number in (1, 2):
+                Finding.make(rule, "a.md", number, lines, f"d{i}")
+    assert (_CountingLine.strips, _CountingLine.compares) == (2, 0)
+
+
+def test_lint_holds_the_lines_of_one_file_at_a_time(tree, monkeypatch):
+    held = []
+    real = engine.read
+    monkeypatch.setattr(engine, "read", lambda path, root: held.append(
+        len(model._LINE_DIGESTS.get())) or real(path, root))
+    _long_tools_line(tree, 1, 100_000, "a")
+    root = _long_tools_line(tree, 1, 100_000, "b")
+    assert len(run(root, ["vscode"])) == 2
+    assert held == [0, 0]
+
+
 def _long_baseline_line(tree, padding: int):
     return tree({".agents/skills/a/SKILL.md": skill("a"),
                  ".skillchecker.yaml": {"version": 1, "baseline": "baseline.yaml"},
@@ -137,24 +189,31 @@ def _stop_after_the_schema(rules, ctx, reported):
     raise RuntimeError("stopped")
 
 
-@pytest.mark.parametrize("make, hosts, stop", [
-    (lambda tree, padding: _long_tools_line(tree, 1, padding), ["vscode"], False),
-    (_long_baseline_line, ["spec"], False),
+@pytest.mark.parametrize("make, hosts, mode", [
+    (lambda tree, padding: _long_tools_line(tree, 1, padding), ["vscode"], "returns"),
+    (_long_baseline_line, ["spec"], "returns"),
     # The vscode schema finding is made before the checks, which raise.
-    (lambda tree, padding: _long_tools_line(tree, 1, padding), ["vscode"], True),
-], ids=["lint", "baseline", "lint-raises"])
-def test_a_run_keeps_no_line_after_it_returns(tree, monkeypatch, make, hosts, stop):
+    (lambda tree, padding: _long_tools_line(tree, 1, padding), ["vscode"], "raises"),
+    # A context copied during the run outlives it.
+    (lambda tree, padding: _long_tools_line(tree, 1, padding), ["vscode"], "copied"),
+], ids=["lint", "baseline", "lint-raises", "lint-copied"])
+def test_a_run_keeps_no_line_after_it_returns(tree, monkeypatch, make, hosts, mode):
     run(make(tree, 10), hosts)  # what a first run loads and keeps
     root = make(tree, 500_000)
-    if stop:
+    copied = []
+    if mode == "raises":
         monkeypatch.setattr(engine, "_run_checks", _stop_after_the_schema)
+    elif mode == "copied":
+        real = engine._run_checks
+        monkeypatch.setattr(engine, "_run_checks", lambda *args: copied.append(
+            contextvars.copy_context()) or real(*args))
     tracing = tracemalloc.is_tracing()  # as PYTHONTRACEMALLOC starts it
     if not tracing:
         tracemalloc.start()
     try:
         gc.collect()
         before, _ = tracemalloc.get_traced_memory()
-        if stop:
+        if mode == "raises":
             with pytest.raises(RuntimeError, match="stopped"):
                 run(root, hosts)
         else:
@@ -165,6 +224,7 @@ def test_a_run_keeps_no_line_after_it_returns(tree, monkeypatch, make, hosts, st
         if not tracing:
             tracemalloc.stop()
     assert kept < 250_000, kept
+    assert model._LINE_DIGESTS.get() is None  # the caller's own binding is back
 
 
 def test_a_line_limit_fingerprint_survives_edits_to_the_text(tree):
