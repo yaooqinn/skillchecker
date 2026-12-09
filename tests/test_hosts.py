@@ -154,7 +154,6 @@ def test_a_host_reports_only_its_location_for_a_file_it_does_not_load(tree):
         ("host.hermes.not-in-root", long_desc, None),
         ("host.hermes.not-in-root", mismatch, None),
         ("spec.name-matches-dir", mismatch, 2)]
-    # Declared as a Hermes root, the folder gets the Hermes rules.
     tree({".skillchecker.yaml": {"version": 1,
                                   "host-roots": {"hermes": [".github/skills/*/SKILL.md"]}}})
     assert found(run(root, ["spec", "copilot", "hermes"])) == [
@@ -171,6 +170,20 @@ def test_a_host_that_does_not_load_a_file_is_not_named_for_its_parse_error(tree)
     assert found(run(root, ["codex"])) == [
         ("host.codex.not-in-root", "elsewhere/a/SKILL.md", None),
         ("repo.frontmatter-unchecked", SKILL_A, 1)]
+    # The hosts that load the file are named in the order of the hosts, which the fingerprint
+    # hashes; one that does not load it is left out, though it has a rule for the error.
+    agent = ".github/agents/a.agent.md"
+    tree({agent: "---\nname: a\n"})
+    unchecked = "frontmatter does not parse, so these checks did not run: frontmatter has no " \
+                "closing '---'"
+    findings = [f for f in run(root, ["vscode", "claude-code", "codex"])
+                if f.path in (SKILL_A, agent)]
+    assert found(findings) == [("host.claude-code.agent-not-in-root", agent, None),
+                               ("host.claude-code.not-in-root", SKILL_A, None),
+                               ("repo.frontmatter-unchecked", SKILL_A, 1),
+                               ("repo.frontmatter-unchecked", agent, 1)]
+    assert sorted(f.message for f in findings if f.id == "repo.frontmatter-unchecked") == [
+        f"{unchecked} (vscode)", f"{unchecked} (vscode, codex)"]
 
 
 def test_host_roots_for_a_profile_named_repo_leave_repository_rules_alone(tree):

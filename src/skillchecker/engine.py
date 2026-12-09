@@ -979,11 +979,12 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
         for owner in by_host:
             # A host that does not load the file gets its location finding and no other: its
             # other rules describe how it reads a file it never reads.
-            located = tuple(r for r in owner[1] if r.check and r.check["type"] == "in-root")
+            host, rules, *rest = owner
+            located = tuple(r for r in rules if r.check and r.check["type"] == "in-root")
             elsewhere = list(_run_checks(located, context(owner), reported))
             findings.extend(elsewhere)
             if not elsewhere:
-                owners.append(owner)
+                owners.append((host, tuple(r for r in rules if r not in located), *rest))
         owners += repo
         for doc, lost in _unchecked(docs, owners):
             (message, line), hosts = doc.error, ", ".join(lost)

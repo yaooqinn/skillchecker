@@ -15,15 +15,17 @@ All notable changes to this project are listed here. The format follows
   that says why. An empty list in any other reply, two or more choices, or a `choices` that is
   not a list stays a protocol error (#121).
 
-- A host checks only the files it loads. A file outside a host's roots gets that host's
-  location warning, such as `host.hermes.not-in-root`, and no other finding from that host, and
-  `repo.frontmatter-unchecked` no longer names that host. A Copilot-only skill under
-  `.github/skills`, linted for `spec, copilot, hermes`, used to get Hermes rules such as
-  `host.hermes.description-over-60` as well. A folder declared under `host-roots` counts as
-  loaded, so the host's rules check it. Those findings leave reports and baselines no longer
-  need them. A `repo.frontmatter-unchecked` finding that named such a host with others now
-  names only the others, so its fingerprint changes; other findings keep their fingerprints
-  (#117).
+- A file that fails a host's `in-root` rule (its location warning, such as
+  `host.hermes.not-in-root`) gets that finding and no other from that host. A Copilot-only
+  skill under `.github/skills`, linted for `spec, copilot, hermes`, used to get Hermes rules
+  such as `host.hermes.description-over-60` as well. A folder declared under `host-roots`
+  passes the rule, so the host's rules check it. Those findings leave reports, and baselines no
+  longer need them. Other findings keep their fingerprints, except
+  `repo.frontmatter-unchecked`, which now counts only the hosts whose `in-root` rules accept
+  the file: where it named another host with others, its text and fingerprint change. And as
+  a host that does not load the file no longer reports its parse error, a file whose only such
+  report came from that host now gets a `repo.frontmatter-unchecked` error, which can fail a
+  run that passed (#117).
 
 - `security --judge` stays a preview: the one test run of its acceptance configuration
   (`gpt-6.2-astra` through the GitHub Copilot API) on MaliciousSkillBench's held-out

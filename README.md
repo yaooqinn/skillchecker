@@ -257,9 +257,9 @@ each finding as a code scanning alert on its line, with the file path resolved f
 Read the `source` of a finding to see where its rule comes from. The rule files are in
 [`src/skillchecker/data/hosts`](src/skillchecker/data/hosts).
 
-A host checks only the files it loads. A file outside a host's roots gets that host's location
-warning, such as `host.hermes.not-in-root`, and no other finding from that host: its other
-rules describe how the host reads a file it does not read. To have a host's rules check such a
+A file that fails a host's `in-root` rule (its location warning, such as
+`host.hermes.not-in-root`) gets that finding and no other from that host: the host's other
+rules describe how it reads a file it does not load. To have a host's rules check such a
 folder, declare it under `host-roots`.
 
 ## Files it checks
@@ -310,8 +310,9 @@ When a file's frontmatter is not closed or is not a YAML mapping, the schema che
 host cannot run. A host rule reports this where the host has one, such as
 `spec.frontmatter-yaml` or `host.hermes.unclosed-frontmatter`. If none of the selected hosts
 has such a rule, `repo.frontmatter-unchecked` (an error) reports it once for the file and names
-the hosts whose checks did not run, so the file cannot pass unchecked. A host that does not load
-the file is not named: it gets its location warning instead.
+the hosts whose checks did not run, so the file cannot pass unchecked. Only the hosts whose
+`in-root` rules accept the file count here: one whose location warning the file gets is not
+named, and its rule for the error does not report it.
 
 Like the reference parser, the frontmatter ends at the first later line that is `---`, even
 when that line was meant as a thematic break in the body.
