@@ -17,7 +17,7 @@ from jsonschema import Draft202012Validator, FormatChecker, ValidationError
 from .files import discover, exists_inside, file_state, inside, read
 from .frontmatter import Document, parse_bytes
 from .model import (Finding, HostProfile, KindGlobs, LineAnchor, RepoConfig, Rule, Severity,
-                    line_anchor)
+                    forget_lines, line_anchor)
 
 # Check types that read the parsed frontmatter mapping; they cannot run when it does not parse.
 MAPPING_CHECKS = frozenset({"schema", "name-matches-dir", "duplicate-keys", "field-pattern",
@@ -964,6 +964,13 @@ def _entry(profile: HostProfile, kind: str, rel: str, above: tuple[str, ...]) ->
 
 
 def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> list[Finding]:
+    try:
+        return _lint(root, config, profiles)
+    finally:
+        forget_lines()
+
+
+def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> list[Finding]:
     selected = [profiles[h] for h in config.hosts]
     validators: dict[tuple[str, str], SchemaCheck] = {
         (p.host, name): (Draft202012Validator(kp.schema, format_checker=FORMATS),

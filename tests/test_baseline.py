@@ -1,5 +1,7 @@
+import gc
 import hashlib
 import json
+import tracemalloc
 from types import SimpleNamespace
 
 import pytest
@@ -100,25 +102,39 @@ class _CountingSha256:
         return self.state.hexdigest()
 
 
+def _long_tools_line(tree, items: int, padding: int):
+    # Each integer is a finding on the tools line, which ends with a long string.
+    return tree({".github/agents/a.agent.md": "---\ndescription: d\ntools: ["
+                 + "1, " * items + "x" * padding + "]\n---\nx\n"})
+
+
 def test_findings_on_one_long_line_hash_the_line_once(tree, monkeypatch):
     counted = [0]
     monkeypatch.setattr(model, "hashlib", SimpleNamespace(
         sha256=lambda data=b"": _CountingSha256(counted, data)))
-    padding = "x" * 100_000
-    hashed, prints = [], []
+    padding = 100_000
     for items in (100, 200):
-        # Each integer is a finding on the tools line, which ends with a long string.
-        root = tree({".github/agents/a.agent.md": "---\ndescription: d\ntools: ["
-                     + "1, " * items + padding + "]\n---\nx\n"})
+        root = _long_tools_line(tree, items, padding)
         counted[0] = 0
         findings = run(root, ["vscode"])
         assert len(findings) == items
-        hashed.append(counted[0])
-        prints.append(findings[0].fingerprint)
-    # The other 100 findings on the line hash their details, not the line again.
-    assert 0 < hashed[1] - hashed[0] < len(padding), hashed
+        # The line once, then each finding's detail.
+        assert padding < counted[0] < 2 * padding, (items, counted[0])
     # The fingerprint the finding had when its whole key was hashed at once, so baselines match.
-    assert prints[1] == "94a5b3593ed4404f"
+    assert findings[0].fingerprint == "94a5b3593ed4404f"
+
+
+def test_a_lint_run_keeps_no_line_after_it_returns(tree):
+    run(_long_tools_line(tree, 1, 10), ["vscode"])  # what a first run loads and keeps
+    root = _long_tools_line(tree, 1, 500_000)
+    tracemalloc.start()
+    try:
+        assert len(run(root, ["vscode"])) == 1
+        gc.collect()
+        kept, _ = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert kept < 250_000, kept
 
 
 def test_a_line_limit_fingerprint_survives_edits_to_the_text(tree):

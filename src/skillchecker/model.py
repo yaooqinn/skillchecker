@@ -62,9 +62,9 @@ class RepoConfig:
 
 
 class LineAnchor(NamedTuple):
-    """The fingerprint anchor of a finding by default: the text of its line, stripped, and its
-    detail. The line is kept whole, not joined to the detail, so that the findings on one line
-    hash it once (see Finding.make)."""
+    """The fingerprint anchor of a finding by default: its line, which the fingerprint hashes
+    stripped, and its detail. They are not joined, so that the findings of one rule on one line
+    hash the line once (see Finding.make)."""
     line: str
     detail: str
 
@@ -80,6 +80,11 @@ def _line_digest(rule_id: str, path: str, host: str, line: str) -> "hashlib._Has
     reading the line again, as a str keeps its hash."""
     key = "\0".join((rule_id, path, host, line.strip(), ""))
     return hashlib.sha256(key.encode("utf-8", "surrogateescape"))
+
+
+def forget_lines() -> None:
+    """Drop the cached hashes and the lines they hold, when a lint run ends."""
+    _line_digest.cache_clear()
 
 
 @dataclass(frozen=True)

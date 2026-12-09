@@ -82,9 +82,10 @@ def _glob_regex(pattern: str) -> re.Pattern:
 
 
 def test_a_glob_matches_the_paths_its_regex_matched():
-    tokens = ["a", "b", "/", "*", "**", "**/"]
+    # '.' and '[' are literals here, as the regex escaped them.
+    tokens = ["a", ".", "[", "/", "*", "**", "**/"]
     globs = {"".join(p) for n in range(1, 4) for p in itertools.product(tokens, repeat=n)}
-    paths = ["".join(p) for n in range(6) for p in itertools.product("ab/", repeat=n)]
+    paths = ["".join(p) for n in range(6) for p in itertools.product("a.[/", repeat=n)]
     differ = [(g, p) for g in sorted(globs) for p in paths
               if engine.glob_match(g, p) != bool(_glob_regex(g).match(p))]
     assert differ == []
@@ -110,7 +111,8 @@ def cpu_seconds(size, calls):
         runs, start = 0, time.process_time()
         while (seconds := time.process_time() - start) < 50 * tick or not runs:
             for _ in range(calls):
-                assert not glob_match(glob, path)
+                if glob_match(glob, path):  # not an assert, which python -O drops
+                    sys.exit("the glob matched")
             runs += 1
         best = min(best, seconds / runs)
     return best
@@ -119,9 +121,9 @@ print(json.dumps([cpu_seconds(8000, 1) / cpu_seconds(1000, 8), tick]))
 
 
 def test_matching_a_glob_takes_time_linear_in_the_path():
-    # A path of 8,000 'a's matched once against 1,000 'a's matched eight times, in CPU seconds in
-    # one process: the same work when the time grows with the length of the path. A subprocess
-    # with a timeout turns a backtracking matcher, which would not finish, into a failure.
+    # In CPU seconds in one process: the same work when the time grows with the length of the
+    # path. A subprocess with a timeout turns a backtracking matcher, which would not finish,
+    # into a failure.
     proc = subprocess.run([sys.executable, "-c", TIMED_GLOB], capture_output=True, text=True,
                           timeout=600)
     assert proc.returncode == 0, proc.stderr
