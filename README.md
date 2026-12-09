@@ -286,6 +286,13 @@ file has the kind when its path, from the root or from a directory above it, mat
 the kind `docs`. Other glob lists, such as the `roots` of an `in-root` check, have no
 `exclude`.
 
+A top-level `exclude` in the config leaves paths out of every kind, the default kinds
+included, so a repository need not copy the `kinds` map to add one: `exclude:
+["features/*/spike/**", ".venv/**"]`. Its globs are written and matched as a kind's `exclude`.
+A glob that is absolute, names a drive or has a `..` name is a config error, as in `host-roots`.
+The walk still enters an excluded folder, so a link there to a directory outside the root is
+still reported as `repo.not-checked`.
+
 `{claude-plugin: agents}` in a kind's list is not a glob. It stands for the files that a Claude
 Code plugin inside the lint root loads as subagents. A plugin is a directory of the lint root that
 holds `.claude-plugin/plugin.json` as a regular file inside the root. Its manifest is read, up to
@@ -342,6 +349,7 @@ Put `.skillchecker.yaml` at the root you lint. Every key except `version` is opt
 ```yaml
 version: 1
 hosts: [spec, claude-code, copilot]
+exclude: [".venv/**"]    # paths no kind includes, see "Files it checks"
 allowed-keys:            # extra keys the hosts' unknown-key rules accept
   skill: [owner]
 host-roots:              # more roots the hosts' in-root rules accept, see below
