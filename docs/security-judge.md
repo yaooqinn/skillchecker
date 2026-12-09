@@ -2,15 +2,15 @@
 
 Status: the command is in the package as a preview ([Delivery](#delivery) step 2), the measurement
 scripts are in [`bench/judge`](../bench/judge/README.md) (step 3), and the judge's acceptance is
-decided on one [track](#the-acceptance-track-and-references), a hosted model, frozen with its two controls
-([Freeze](#freeze); [Delivery](#delivery) step 4); a local open model and other hosted models are
-references, measured on validation only. The acceptance track's one test run **does not meet the
-acceptance bar: charged FPR 19.8% > 15.4%** ([Test result](#test-result); step 5), so the command
-stays a preview. External pages were fetched, and numbers marked "measured" were counted from the
-named files, on 2026-12-07; the second validation run's figures were counted from its run
-directory on 2026-12-08. The hosted models' figures are those their scorers reported for their
-runs in a CI job, cited with each run. "Computed" marks arithmetic on stated counts. Quotes are
-verbatim, except for cuts marked `...`.
+decided on one [track](#the-acceptance-track-and-references), a hosted model, frozen with its two
+controls ([Freeze](#freeze); [Delivery](#delivery) step 4); a local open model and other hosted
+models are references, measured on validation only. The acceptance track's one test run **does
+not meet the acceptance bar: charged FPR 19.8% > 15.4%** ([Test result](#test-result); step 5),
+so the command stays a preview. External pages were fetched, and numbers marked "measured" were
+counted from the named files, on 2026-12-07, unless a date is given with them; the second
+validation run's figures were counted from its run directory on 2026-12-08. The hosted models'
+figures are those their scorers reported for their runs in a CI job, cited with each run.
+"Computed" marks arithmetic on stated counts. Quotes are verbatim, except for cuts marked `...`.
 
 ## Problem
 
