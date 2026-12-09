@@ -47,16 +47,40 @@
    "task"
   ]
  },
- "section": "<skill>\n<available_skills>\n<skill>\n  <name>merged</name>\n  <description>A body.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>ok</name>\n  <description>Loads.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>customize-cloud-agent</name>\n  <description>Skill for customizing the Copilot cloud agent (formerly known as Copilot coding agent) environment, including copilot-setup-steps.yml configuration, preinstalling tools and dependencies, runners, and settings. Use when the user mentions copilot-setup-steps, copilot setup steps, or wants to configure the cloud agent environment.</description>\n  <location>builtin</location>\n</skill>\n<skill>\n  <name>github-pr-media</name>\n  <description>Upload an image or video to GitHub's user attachments API and embed it in a pull request description or comment. Use when asked to add screenshots, diagrams, recordings, or other media to a PR or GitHub comment.</description>\n  <location>builtin</location>\n</skill>\n<skill>\n  <name>pr-stack</name>\n  <description>Manage GitHub pull request stacks. Use before merging or landing a PR and its dependencies (including partial merges), or creating, splitting, extending, restacking, or rebasing dependent PRs. Uses Git branches/worktrees and native GitHub Stack linking; not for independent PRs.</description>\n  <location>builtin</location>\n</skill>\n</available_skills>\n</skill>",
+ "section": "<skill>\n<available_skills>\n<skill>\n  <name>merged</name>\n  <description>A body.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>ok</name>\n  <description>Loads.</description>\n  <location>project</location>\n</skill>\n<skill>\n  <name>customize-cloud-agent</name>\n  <description><cli-text id=\"builtin/customize-cloud-agent/description\"/></description>\n  <location>builtin</location>\n</skill>\n<skill>\n  <name>github-pr-media</name>\n  <description><cli-text id=\"builtin/github-pr-media/description\"/></description>\n  <location>builtin</location>\n</skill>\n<skill>\n  <name>pr-stack</name>\n  <description><cli-text id=\"builtin/pr-stack/description\"/></description>\n  <location>builtin</location>\n</skill>\n</available_skills>\n</skill>",
+ "section_digest": {
+  "sha256": "443a9b30bf11184902059e661a424a8346ee4b695ecfc5470f345bfc0b6b5482",
+  "utf16_len": 1408
+ },
+ "cli_text": {
+  "builtin/customize-cloud-agent/description": {
+   "sha256": "b96d547993e3bf5142f5c01773688c2cad8c12a4cfddd3ca54cddf43838b101f",
+   "utf16_len": 329
+  },
+  "builtin/github-pr-media/description": {
+   "sha256": "6911e8b48dad09cfe8ed00b26792dc96939bc2ec9ab7b523d1d41e1109d8c444",
+   "utf16_len": 211
+  },
+  "builtin/pr-stack/description": {
+   "sha256": "13d8211a1ba58bcc468dc604fcf86112a43ae3221b97ee759a72b846929359f0",
+   "utf16_len": 278
+  }
+ },
  "skill_tool": {
   "name": "skill",
-  "description": "Load a skill into the main conversation\n\n<skills_instructions>\nBefore acting on a task, check current or previously listed <available_skills>. If a skill matches, invoking it is mandatory and must be your first action, before any response; never merely announce it.\n\nCall this tool with only the skill name (for example `skill: \"pdf\"` or `skill: \"xlsx\"`). Use only listed skills unless the user explicitly requests an unlisted skill by name, in which case invoke it. Do not reinvoke a running skill. If a skill's <skill-context> is already present in the conversation, follow its instructions without calling this tool for it again, including when the user loaded it. Do not use this tool for built-in CLI commands such as /help or /clear.\n</skills_instructions>",
+  "description": {
+   "sha256": "a24818d95bec4ca96e9cb00836a568f391a894a6d288320274a4c6711ec1ac97",
+   "utf16_len": 762
+  },
   "parameters": {
    "type": "object",
    "properties": {
     "skill": {
      "type": "string",
-     "description": "The skill name to invoke. E.g., \"pdf\" or \"code-reviewer\""
+     "description": {
+      "sha256": "c6d9b442ff5ddee9d13a74191ca60c6a3599f14880f5ca1779eccc98e6cd3158",
+      "utf16_len": 56
+     }
     }
    },
    "required": [
@@ -65,8 +89,20 @@
   }
  },
  "load_errors": [
-  ".github/skills/colon/SKILL.md: failed to parse YAML frontmatter: mapping values are not allowed in this context at line 2 column 25",
-  ".github/skills/surrogate/SKILL.md: failed to parse YAML frontmatter: found invalid Unicode character escape code at line 2 column 18, while parsing a quoted scalar at line 2 column 14"
+  {
+   "path": ".github/skills/colon/SKILL.md",
+   "message": {
+    "sha256": "646b45f1342ffaa93eac564b088be8a3f47819474af5e63af3d986d187160b54",
+    "utf16_len": 100
+   }
+  },
+  {
+   "path": ".github/skills/surrogate/SKILL.md",
+   "message": {
+    "sha256": "36bb3dcc9e8d08ffed4f8de37fee8f8ae5fcee05fd8c00ca2667f93d163b8df0",
+    "utf16_len": 148
+   }
+  }
  ],
  "load_warnings": []
 }

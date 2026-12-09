@@ -1,6 +1,6 @@
 # GitHub Copilot CLI 1.0.121 ('copilot help skills', 'copilot help agents') and the Copilot docs.
 # Neither says what happens to an unknown SKILL.md field, so the skill kind has no key schema;
-# the agents help says any other agent field is ignored with a warning.
+# per the agents help, the CLI warns about any other agent field and does not use it.
 host: copilot
 title: GitHub Copilot CLI 1.0.121
 kinds:
@@ -9,7 +9,7 @@ kinds:
       - id: host.copilot.not-in-root
         severity: warning
         message: Copilot CLI does not load a skill outside .github/skills, .agents/skills or .claude/skills
-        source: "https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills (project skills: .github/skills, .claude/skills or .agents/skills); https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#skill-locations (parent .github/skills: monorepo parent directory support); Copilot CLI 1.0.121 'copilot help skills' (in the current folder and each parent up to the repository root); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/copilot-cli.yaml#L9 (CP-ROOT)"
+        source: "https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills (project skills: .github/skills, .claude/skills or .agents/skills); https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#skill-locations (parent .github/skills: monorepo parent directory support); Copilot CLI 1.0.121 'copilot help skills' (project roots are read from the current folder up to the repository root); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/copilot-cli.yaml#L9 (CP-ROOT)"
         check: {type: in-root, roots: ["**/.github/skills/*/SKILL.md", "**/.agents/skills/*/SKILL.md", "**/.claude/skills/*/SKILL.md"]}
   agent:
     schema: agent.schema.json
@@ -29,5 +29,5 @@ kinds:
         source: "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#custom-agent-frontmatter-fields (description: string, required)"
       - id: host.copilot.agent-unknown-key
         severity: warning
-        message: key not in the Copilot CLI agent fields; ignored with a warning
-        source: "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#custom-agent-frontmatter-fields (field table); https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#sidekick-agents (sidekick, on any agent); Copilot CLI 1.0.121 'copilot help agents' (the kebab-case spellings, and any other field is ignored with a warning)"
+        message: key not in the Copilot CLI agent fields; the CLI warns and does not use it
+        source: "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#custom-agent-frontmatter-fields (field table); https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#sidekick-agents (sidekick, on any agent); Copilot CLI 1.0.121 'copilot help agents' (the kebab-case spellings; the CLI warns about any other field and does not use it)"
