@@ -362,7 +362,10 @@ def freeze(frozen: Path | None) -> dict:
     tracks = {path: track for track, path in TRACK_FILES.items()}
     if rel not in tracks:
         raise MSBError(f"--frozen {frozen} is not one of {', '.join(TRACK_FILES.values())}")
-    if _git_out("status", "--porcelain", "--untracked-files=no",
+    # A repository's core.fileMode=false hides a changed executable bit from git status; only
+    # Windows, whose file systems record no such bit, leaves the setting to the repository.
+    modes = [] if os.name == "nt" else ["-c", "core.fileMode=true"]
+    if _git_out(*modes, "status", "--porcelain", "--untracked-files=no",
                 failure=f"git status failed in {CHECKOUT}"):
         raise MSBError(f"tracked files in {CHECKOUT} differ from the commit; a test run runs a "
                        "commit as it is")

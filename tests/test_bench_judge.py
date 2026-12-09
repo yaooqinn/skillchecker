@@ -392,6 +392,16 @@ def test_the_test_split_needs_a_freeze_committed_in_this_checkout(data, tmp_path
     assert not tmp.exists()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows file systems record no executable bit")
+def test_a_file_mode_change_is_refused_whatever_core_filemode_says(data, tmp_path, checkout):
+    # The repository's own config tells git status to ignore modes; the gate checks them still.
+    git(msb.CHECKOUT, "config", "core.fileMode", "false")
+    (msb.CHECKOUT / "README.md").chmod(0o744)
+    with pytest.raises(msb.MSBError, match="differ from the commit"):
+        msb.write_split(data, tmp_path / "tmp", "test", frozen=checkout)
+    assert not (tmp_path / "tmp").exists()
+
+
 @needs_pyarrow
 def test_the_test_split_records_its_freeze(data, tmp_path, checkout):
     doc = json.loads(msb.write_split(data, tmp_path / "tmp", "test", frozen=checkout)

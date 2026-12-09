@@ -28,6 +28,13 @@ All notable changes to this project are listed here. The format follows
   iteration is planned. It also fills the cross-model references on validation for Claude Opus
   5.5 and Gemini 4, with their caveats (#121).
 
+### Fixed
+
+- The judge measurement's test-split gate (`bench/judge/msb.py`, not part of the package)
+  refuses a tracked file whose executable bit differs from the commit when the repository sets
+  `core.fileMode=false`, which hid the change from `git status`; on Windows, whose file systems
+  record no such bit, it checks contents only (#120).
+
 ## [0.7.0] - 2026-12-08
 
 ### Added
