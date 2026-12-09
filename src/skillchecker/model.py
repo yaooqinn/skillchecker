@@ -152,12 +152,23 @@ class Finding:
         if anchor is None:
             anchor = line_anchor(lines, line, detail)
         # surrogateescape: a POSIX file name may hold bytes that are not UTF-8.
-        if isinstance(anchor, LineAnchor):  # the same key as the text and detail joined by \0
-            state = _line_digest(rule.id, path, rule.host, anchor.line)
-            state.update(f"{anchor.detail}".encode("utf-8", "surrogateescape"))  # as joined
-        else:
-            state = hashlib.sha256("\0".join((rule.id, path, rule.host, anchor))
-                                   .encode("utf-8", "surrogateescape"))
+        try:
+            if isinstance(anchor, LineAnchor):  # the same key as the text and detail joined by \0
+                state = _line_digest(rule.id, path, rule.host, anchor.line)
+                state.update(f"{anchor.detail}".encode("utf-8", "surrogateescape"))  # as joined
+            else:
+                state = hashlib.sha256("\0".join((rule.id, path, rule.host, anchor))
+                                       .encode("utf-8", "surrogateescape"))
+        except UnicodeEncodeError:
+            # A YAML escape can give a lone surrogate surrogateescape does not cover, such as
+            # "\uD800"; only then, surrogatepass encodes the key, so no fingerprint that could
+            # be computed before changes. Its bytes can equal another key's (ED A0 80 is also
+            # "\uDCED\uDCA0\uDC80" escaped), so they follow 0xFF, which never starts the other
+            # branch's: a rule id is ASCII.
+            parts = ((anchor.line.strip(), anchor.detail) if isinstance(anchor, LineAnchor)
+                     else (anchor,))
+            state = hashlib.sha256(b"\xff" + "\0".join((rule.id, path, rule.host, *parts))
+                                   .encode("utf-8", "surrogatepass"))
         digest = state.hexdigest()
         message = f"{rule.message}: {detail}" if detail else rule.message
         return Finding(rule.id, path, line, rule.host, rule.severity, rule.source, message,

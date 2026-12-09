@@ -65,6 +65,12 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- A frontmatter key or value that PyYAML builds but Python cannot encode or print stopped lint
+  with a traceback: a lone surrogate escape such as `"\uD800"` cannot be encoded as UTF-8 for
+  a fingerprint, and an integer with over 4,300 decimal digits, such as a long `0x...`, cannot
+  be printed. Such a key is now reported, masked, like any other (for example as an unknown
+  key), and such an integer prints as written. Fingerprints that could be computed before do
+  not change (#148).
 - A `links-exist` finding quoted a missing link's whole target, its query and fragment
   included, and a `repo.link-outside-root` finding the user part and the path of an address on
   another machine, such as `//user:password@host/hook/secret`. Either can hold a credential. A

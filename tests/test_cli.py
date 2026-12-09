@@ -500,6 +500,29 @@ def test_a_schema_finding_shows_only_the_keys_the_schema_names(tree, hosts, path
     assert [f.message for f in run(tree({path: text}), [hosts])] == [message]
 
 
+_LONG_HEX = "0x" + "f" * 3650  # PyYAML builds an int with more digits than Python prints
+
+
+@pytest.mark.parametrize("hosts, extra, found", [
+    ("claude-code", ['"\\uD800": {x: 1}'],
+     ("host.claude-code.unknown-key", "'***' (1 characters)")),
+    ("claude-code", [f"? {_LONG_HEX}", ": x"],
+     ("host.claude-code.unknown-key", "'0xff***' (3652 characters)")),
+    ("vscode", [f"name: {_LONG_HEX}"], ("host.vscode.required-field", "name (type)")),
+    ("spec", ['"\\uD800": 1', '"\\uD800": 2'],
+     ("spec.duplicate-key", "'***' (1 characters) repeated")),
+], ids=["lone-surrogate-key", "long-int-key", "long-int-value", "repeated-lone-surrogate-key"])
+def test_a_key_or_value_python_cannot_encode_or_print_is_reported_not_a_crash(tree, capsys, hosts,
+                                                                             extra, found):
+    # A lone surrogate cannot be encoded as UTF-8, and str() of an int over 4,300 digits raises.
+    root = tree({".claude/skills/a/SKILL.md": skill("a", *extra)})
+    main(["lint", str(root), "--hosts", hosts, "--format", "json"])
+    rule, detail = found
+    assert [(f["id"], f["message"].rsplit(": ", 1)[-1])
+            for f in json.loads(capsys.readouterr().out)["findings"] if f["id"] == rule] == [
+        (rule, detail)]
+
+
 @pytest.mark.parametrize("value, message", [
     ("license: x", "value: license (enum)"),
     ("metadata: {k: 1}", "value: '***' (10 characters) (type)")], ids=["named", "map-key"])
