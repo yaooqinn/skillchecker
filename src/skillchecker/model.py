@@ -61,6 +61,8 @@ class RepoConfig:
     # Where the config's own files (host-dirs, baseline) must be: the lint root when the
     # checkout supplies the config, None when the user names it with --config.
     data_root: Path | None = None
+    # The top-level exclude, already in each kind's `exclude`; kept apart to prune the walk.
+    exclude: tuple[str, ...] = ()
 
 
 class LineAnchor(NamedTuple):

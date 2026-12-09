@@ -207,6 +207,34 @@ def test_a_directory_symlink_outside_the_root_is_reported(tree):
          "not checked: symlink to a directory outside the lint root")]
 
 
+@needs_symlinks
+def test_the_walk_skips_a_folder_the_top_level_exclude_leaves_out_whole(tree):
+    # A glob that ends in /** and matches the folder's path, from the root or above it, leaves
+    # out every path below it. "docs/*" leaves out only the files right in docs.
+    base = tree({"outside/a/SKILL.md": skill("a"), "repo/.git/HEAD": "ref: refs/heads/main\n",
+                 "repo/pkg/.skillchecker.yaml": {"version": 1, "rules": [TODO_RULE],
+                                                 "kinds": {"note": ["**/*.md"]},
+                                                 "exclude": ["pkg/.venv/**", "**/node_modules/**",
+                                                             "docs/*"]},
+                 "repo/pkg/docs/sub/a.md": "TODO\n", "repo/pkg/docs/b.md": "TODO\n"})
+    pkg = base / "repo/pkg"
+    for link in (".venv/lib/link", "node_modules", "x/node_modules/link", "docs/sub/link"):
+        (pkg / link).parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(base / "outside", pkg / link, target_is_directory=True)
+    assert found(run(pkg, ["spec"])) == [
+        ("repo.not-checked", "docs/sub/link", None,
+         "not checked: symlink to a directory outside the lint root"),
+        ("repo.todo", "docs/sub/a.md", 1, "todo: 'TODO'")]
+    # A lint root inside such a folder, seen from above it, is not walked either; seen from
+    # itself, the root's files are not below it: "*/**" leaves out none of them.
+    assert run(pkg / ".venv", ["spec"], config=pkg / ".skillchecker.yaml") == []
+    repo = base / "repo"
+    (repo / "b.md").write_text("TODO\n")
+    (repo / ".skillchecker.yaml").write_text(json.dumps({
+        "version": 1, "rules": [TODO_RULE], "kinds": {"note": ["**/*.md"]}, "exclude": ["*/**"]}))
+    assert found(run(repo, ["spec"])) == [("repo.todo", "b.md", 1, "todo: 'TODO'")]
+
+
 def test_an_unreadable_directory_is_reported(tree, monkeypatch):
     root = tree({".agents/skills/a/SKILL.md": skill("a"), ".agents/skills/b/SKILL.md": skill("b")})
     blocked = str(root / ".agents/skills/b")

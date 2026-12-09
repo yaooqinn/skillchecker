@@ -295,8 +295,12 @@ A top-level `exclude` in the config leaves paths out of every kind, the default 
 included, so a repository need not copy the `kinds` map to add one: `exclude:
 ["features/*/spike/**", ".venv/**"]`. Its globs are written and matched as a kind's `exclude`.
 A glob that is absolute, names a drive or has a `..` name is a config error, as in `host-roots`.
-The walk still enters an excluded folder, so a link there to a directory outside the root is
-still reported as `repo.not-checked`.
+The walk does not enter a folder that a glob ending in `/**` leaves out whole, such as `.venv`
+for `.venv/**` or `a/node_modules` for `**/node_modules/**`, so a link there to a directory
+outside the root is not reported, nor one it cannot read; a lint root inside such a folder is
+not walked either. It still enters a folder that other globs leave out only in part, such as
+`docs` for `docs/*`. A kind's own `exclude` never stops the walk, since a file
+it leaves out can still get a later kind.
 
 `{claude-plugin: agents}` in a kind's list is not a glob. It stands for the files that a Claude
 Code plugin inside the lint root loads as subagents. A plugin is a directory of the lint root that
