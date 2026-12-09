@@ -23,7 +23,7 @@ import pytest
 import yaml
 
 import hermes_golden
-from conftest import FIXTURES
+from conftest import FIXTURES, HAS_DIGIT_LIMIT
 from hermes_cases import CASES, EXFIL, HERMES_COMMIT, ROOT_NAME, Link, build, skill
 from skillchecker.llm import hermes_index, hermes_source
 from skillchecker.llm.hermes_index import HermesIndexError, HermesSource, Scan
@@ -186,6 +186,9 @@ def test_no_skills_render_no_index(tmp_path):
     *((f"---\nname: x\ndescription: >\n  Folded\nmetadata: {flow}\n---\n", "flow") for flow in _FLOW_COLONS),
     *((_literal_after_flow(line_break), "line break") for line_break in _LINE_BREAKS),
     ("---\nname: x\ndescription: first\u2028second\n---\n", "line break"),
+    # Hermes's str() raises on an int with more digits than Python prints.
+    pytest.param("---\nname: x\ndescription: 0x" + "f" * 3650 + "\n---\n", "digits",
+                 marks=pytest.mark.skipif(not HAS_DIGIT_LIMIT, reason="no digit limit")),
     ("---\nname: x\ndescription: [a, b]\n---\n", "description"),
     ("---\nname: {a: 1}\ndescription: x\n---\n", "name"),
     ("---\nname: x\nplatforms: [linux]\n---\n", "platforms"),
@@ -194,7 +197,8 @@ def test_no_skills_render_no_index(tmp_path):
     ("---\nname: x\nmetadata:\n  hermes:\n    requires_tools: [web_search]\n---\n", "requires_tools"),
     ("---\nname: x\nmetadata:\n  hermes:\n    session_platforms: [cli]\n---\n", "session_platforms"),
 ])
-def test_input_hermes_would_not_render_the_same_way_is_refused(tmp_path, text, problem):
+def test_input_hermes_would_not_render_the_same_way_is_refused(tmp_path, default_int_digit_limit,
+                                                               text, problem):
     root = make(tmp_path, {"a/SKILL.md": text})
     with pytest.raises(HermesIndexError, match=problem) as error:
         listed(root)

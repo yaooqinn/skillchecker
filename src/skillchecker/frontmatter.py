@@ -165,10 +165,34 @@ class _Bounded:
             raise yaml.constructor.ConstructorError(None, None, str(exc), node.start_mark) from exc
 
 
+class _WrittenInt(int):
+    """An int with more decimal digits than Python prints (sys.get_int_max_str_digits), such as
+    a long 0x... scalar: it prints as written, so a finding or a schema message can name it."""
+
+    text: str
+
+    def __repr__(self) -> str:
+        return self.text
+
+    __str__ = __repr__
+
+
 class _PyYAMLLoader(_Bounded, yaml.SafeLoader):
     """YAML 1.1 types, as PyYAML's safe_load builds them."""
 
     empty_value = None  # of a document without a node, as safe_load returns it
+
+    def construct_yaml_int(self, node):
+        value = super().construct_yaml_int(node)
+        try:
+            str(value)
+        except ValueError:
+            value = _WrittenInt(value)
+            value.text = self.construct_scalar(node)  # node may be a mapping with a "=" entry
+        return value
+
+
+_PyYAMLLoader.add_constructor("tag:yaml.org,2002:int", _PyYAMLLoader.construct_yaml_int)
 
 
 class _StrictYAMLLoader(_Bounded, yaml.BaseLoader):

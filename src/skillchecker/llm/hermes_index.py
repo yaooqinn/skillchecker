@@ -40,7 +40,7 @@ from pathlib import Path
 
 import yaml
 
-from ..frontmatter import _load
+from ..frontmatter import _load, _WrittenInt
 from .hermes_source import HERMES_COMMIT, HermesIndexError, HermesSource  # noqa: F401 (re-exported)
 
 
@@ -445,6 +445,8 @@ _SCALARS = (str, int, float, bool, type(None), datetime.date)
 def _shown(field: str, value: object) -> str:
     if not isinstance(value, _SCALARS):
         raise HermesIndexError(f"{field} is a {type(value).__name__}, not a scalar")
+    if isinstance(value, _WrittenInt):  # it prints here, but Hermes's own str() raises
+        raise HermesIndexError(f"{field} is an integer with more digits than Python prints")
     return str(value)
 
 

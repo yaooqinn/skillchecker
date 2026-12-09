@@ -17,6 +17,7 @@ import urllib.parse
 
 import pytest
 
+from conftest import HAS_DIGIT_LIMIT
 from helpers import needs_openssl
 from llm_server import (Certs, RawServer, RefusingProxy, Reply, Server, TunnelProxy, drip,
                         make_certs, recorded)
@@ -810,23 +811,6 @@ def _head_then_wait(head: bytes):
         connection.sendall(head)
         connection.recv(1)
     return serve
-
-
-# Python 3.10 before 3.10.7 has no digit limit for int().
-HAS_DIGIT_LIMIT = hasattr(sys, "set_int_max_str_digits")
-
-
-@pytest.fixture
-def default_int_digit_limit():
-    """int()'s digit limit is a process-wide setting (PYTHONINTMAXSTRDIGITS); a case above
-    assumes the default."""
-    if not HAS_DIGIT_LIMIT:
-        yield
-        return
-    before = sys.get_int_max_str_digits()
-    sys.set_int_max_str_digits(sys.int_info.default_max_str_digits)
-    yield
-    sys.set_int_max_str_digits(before)
 
 
 @pytest.mark.parametrize("wire", list(Wire))
