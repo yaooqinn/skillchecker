@@ -126,7 +126,9 @@ each with its own track, and refuses a file whose `role` is not `acceptance`, a 
 a checkout whose tree is not the freeze commit's, and one with a tracked file marked
 assume-unchanged or skip-worktree. `msb.py split --split test --frozen FILE`, `measure.py` and
 `score.py` each check, before they read the split, that the file is tracked in this checkout, that
-no tracked file differs from `HEAD`, and that its controls are recorded; the test manifest records
+no tracked file differs from `HEAD` (outside Windows, also in its executable bit or in being a
+link, whatever the repository's `core.fileMode` and `core.symlinks` say), and that its controls
+are recorded; the test manifest records
 the file with that commit, and all three must run at a commit of its tree; the one test run checks
 out the freeze commit itself. The test run uses the frozen track, output cap, options and identity,
 and the scorer requires the last check to name the report's SHA-256.

@@ -521,7 +521,8 @@ configuration and the role `reference`, which no test run reads.
    it.
 
 The scripts read the frozen file, check that it is tracked and that no tracked file differs
-from the commit, and the test manifest records the commit
+from the commit (outside Windows, also in its executable bit or in being a link, whatever the
+repository's `core.fileMode` and `core.symlinks` say), and the test manifest records the commit
 ([bench/judge](../bench/judge/README.md#the-test-run)). The frozen file holds the track, its
 role, the judge, the identity, the rubric's SHA-256, the output cap, the options `measure.py`
 passes, one call per skill with no aggregation, and the control results.
@@ -1010,7 +1011,9 @@ The CI tests use the layer's local server and fake adapter, and never reach a pr
 - A test split is written, judged and scored only under one of the two frozen files, holding its
   track and the role `acceptance`, whose `controls` records results of its own identity, judge,
   rubric, output cap and transforms, from one validation run and distinct control runs.
-- A changed tracked file is refused, and so is one marked assume-unchanged or skip-worktree.
+- A changed tracked file is refused, and so is one marked assume-unchanged or skip-worktree;
+  outside Windows, so is a changed executable bit, or a link replaced by a file of its text,
+  where the repository sets `core.fileMode` or `core.symlinks` to false.
 - A reference's file is refused, with controls or without; a test run whose file was marked
   `reference` after its split was written is neither judged nor scored.
 - The gate reads no other track's file. The freeze commit is the merge commit of a branch that

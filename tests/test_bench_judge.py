@@ -392,6 +392,27 @@ def test_the_test_split_needs_a_freeze_committed_in_this_checkout(data, tmp_path
     assert not tmp.exists()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows records no executable bit, often no link")
+@pytest.mark.parametrize("setting", ["core.fileMode", "core.symlinks"])
+def test_a_change_git_status_is_told_to_ignore_is_refused(data, tmp_path, checkout, setting):
+    repo = msb.CHECKOUT
+    if setting == "core.fileMode":
+        (repo / "README.md").chmod(0o744)
+        if not os.stat(repo / "README.md").st_mode & 0o100:
+            pytest.skip("this file system records no executable bit")
+    else:
+        os.symlink("README.md", repo / "link")
+        git(repo, "add", "link")
+        commit_freeze(checkout, refrozen(max_output_tokens=256))  # the link is in the freeze
+        (repo / "link").unlink()
+        (repo / "link").write_bytes(b"README.md")  # the link's text, as a file
+    git(repo, "config", setting, "false")
+    assert git(repo, "status", "--porcelain", "--untracked-files=no") == ""
+    with pytest.raises(msb.MSBError, match="differ from the commit"):
+        msb.write_split(data, tmp_path / "tmp", "test", frozen=checkout)
+    assert not (tmp_path / "tmp").exists()
+
+
 @needs_pyarrow
 def test_the_test_split_records_its_freeze(data, tmp_path, checkout):
     doc = json.loads(msb.write_split(data, tmp_path / "tmp", "test", frozen=checkout)
