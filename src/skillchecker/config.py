@@ -398,6 +398,13 @@ def _host_roots(raw: dict, where: Path) -> dict[str, tuple[str, ...]]:
             for host, globs in raw.get("host-roots", {}).items()}
 
 
+def _built_in_ids() -> frozenset[str]:
+    """The ids of the findings that skillchecker raises in code, not from a rule in a file."""
+    from . import baseline, engine  # baseline imports this module
+    return frozenset(v.id for m in (baseline, engine) for v in vars(m).values()
+                     if isinstance(v, Rule))
+
+
 def load_config(root: Path, path: Path | None = None) -> RepoConfig:
     """Read <root>/.skillchecker.yaml, or `path` for every root; a missing default file means
     the defaults. The config's paths are relative to its own directory."""
@@ -416,8 +423,13 @@ def load_config(root: Path, path: Path | None = None) -> RepoConfig:
     in_root = within or (root if files.inside(os.path.realpath(path), os.path.realpath(root))
                          else None)
     check_sources(raw.get("rules", []), path.parent, in_root, str(path))
+    # One id has one SARIF rule descriptor, so a rule must not share a built-in finding's id.
+    reserved = _built_in_ids() if raw.get("rules") or packs else frozenset()
     for item in raw.get("rules", []) + packs:
         rule = _rule(item, "repo", "")
+        if rule.id in reserved:
+            raise ConfigError(f"{path}: rule {rule.id}: the id of a built-in rule; built-in ids: "
+                              f"{sorted(reserved)}")
         for kind in item["kinds"]:
             if kind not in rules:
                 raise ConfigError(f"rule {rule.id}: unknown kind '{kind}' (known: {list(kinds)})")

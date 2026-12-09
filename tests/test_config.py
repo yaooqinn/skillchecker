@@ -518,3 +518,17 @@ def test_a_host_rule_source_is_a_url_or_a_path_from_its_profile(tree, source, er
     else:
         with pytest.raises(ConfigError, match=f"rule host.acme.name-type: source {error}"):
             run(root, ["acme"])
+
+
+@pytest.mark.parametrize("rule_id", [
+    "repo.not-checked", "repo.frontmatter-unchecked", "repo.link-outside-root",
+    "repo.baseline-reason", "repo.baseline-unused", "repo.baseline-size", "repo.schema-unchecked"])
+def test_a_repository_rule_cannot_take_the_id_of_a_built_in_rule(tree, capsys, rule_id):
+    # Findings of one id share one SARIF rule descriptor, so the built-in's would be lost.
+    rule = {"id": rule_id, "kinds": ["skill"], "severity": "warning", "message": "m",
+            "source": "https://example.test", "check": {"type": "text-absent", "pattern": "x"}}
+    root = tree({".skillchecker.yaml": {"version": 1, "rules": [rule]}})
+    assert main(["lint", str(root), "--hosts", "spec"]) == 2
+    err = capsys.readouterr().err
+    assert f"rule {rule_id}: the id of a built-in rule; built-in ids: [" in err
+    assert "'repo.baseline-size'" in err and "'repo.not-checked'" in err

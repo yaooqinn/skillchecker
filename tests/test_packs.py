@@ -356,6 +356,19 @@ def test_a_pack_rule_must_take_the_pack_prefix(tree, monkeypatch, tmp_path):
         run(root, ["spec"])
 
 
+def test_a_pack_rule_cannot_take_the_id_of_a_built_in_rule(tree, monkeypatch, tmp_path):
+    packs = tmp_path / "packs"
+    packs.mkdir()
+    (packs / "repo.yaml").write_text(
+        "rules:\n  - {id: repo.not-checked, kinds: [skill], severity: error, message: m, "
+        "source: https://example.test, check: {type: text-absent, pattern: x}}\n",
+        encoding="utf-8")
+    monkeypatch.setattr(config, "PACKS", packs)
+    root = _one_skill(tree, "# A\n", {"version": 1, "rule-packs": ["repo"]})
+    with pytest.raises(ConfigError, match=r"rule repo\.not-checked: the id of a built-in rule"):
+        run(root, ["spec"])
+
+
 def test_a_pack_rule_source_must_cite_a_url_or_a_file(tree, monkeypatch, tmp_path):
     _acme_pack(tmp_path, monkeypatch, "{id: acme.x, kinds: [skill], severity: error, message: m, "
                "source: TODO, check: {type: text-absent, pattern: x}}")

@@ -5,6 +5,7 @@ import os
 import posixpath
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import lru_cache
@@ -259,6 +260,32 @@ def _searched_a_key(exc: TypeError, frontmatter: object) -> bool:
             and _holds(frontmatter, mapping))
 
 
+def _typed_path(frontmatter: object, path: tuple, mappings: dict[int, tuple[dict, Counter]]
+                ) -> str | None:
+    """`path` as JSON pairs of each key's type and text, for the anchor of a finding whose path
+    holds a key that is not a string and shares its text with another key of its mapping, as
+    YAML's 1 does with '1'. None for any other path, whose anchor keeps the plain text that
+    baselines pin, and for a path through a mapping with a null key, which the validator leaves
+    out of paths. `mappings` holds each mapping's keys and key texts, by id."""
+    steps, node, typed = [], frontmatter, False
+    for key in path:
+        if isinstance(node, dict):
+            if id(node) not in mappings:
+                mappings[id(node)] = ({k: k for k in node}, Counter(map(str, node)))
+            keys, texts = mappings[id(node)]
+            if None in keys or key not in keys:
+                return None
+            key = keys[key]  # the document's key; the path may hold an equal key of the schema
+            typed = typed or (not isinstance(key, str) and texts[str(key)] > 1)
+            node = node[key]
+        elif isinstance(node, list) and isinstance(key, int) and 0 <= key < len(node):
+            node = node[key]
+        else:
+            return None
+        steps.append((type(key).__name__, str(key)))
+    return json.dumps(steps) if typed else None
+
+
 def _schema_errors(validator: Draft202012Validator, doc: Document, allowed: frozenset[str],
                    rel: str) -> Iterator[tuple[ValidationError, int, str, LineAnchor] | Finding]:
     """(error, line, detail, fingerprint anchor). A key that the schema does not name is
@@ -267,7 +294,9 @@ def _schema_errors(validator: Draft202012Validator, doc: Document, allowed: froz
     jsonschema matches the patterns of patternProperties with `re`, which raises a TypeError on
     a key that is not a string, such as YAML's 1 or true. Then the check reports only a
     SCHEMA_UNCHECKED finding for the file. It names no key or line, and keeps no error found
-    before: which key jsonschema meets first, and what it finds before, can follow set order."""
+    before: which key jsonschema meets first, and what it finds before, can follow set order.
+
+    An anchor with a typed path (see _typed_path) ends with a NUL, which no other anchor does."""
     try:
         errors = list(validator.iter_errors(doc.frontmatter))
     except TypeError as exc:
@@ -275,6 +304,7 @@ def _schema_errors(validator: Draft202012Validator, doc: Document, allowed: froz
             raise
         yield Finding.make(SCHEMA_UNCHECKED, rel, None, doc.lines)
         return
+    mappings: dict[int, tuple[dict, Counter]] = {}
     for err in errors:
         path = tuple(err.absolute_path)
         if "propertyNames" in err.absolute_schema_path:
@@ -282,12 +312,17 @@ def _schema_errors(validator: Draft202012Validator, doc: Document, allowed: froz
             if not path and err.instance in allowed:
                 continue
             path += (err.instance,)
-            detail, shown = f"'{err.instance}'", redact(str(err.instance))
+            typed = _typed_path(doc.frontmatter, path, mappings)
+            detail = f"'{err.instance}'" if typed is None else f"{typed}\0"
+            shown = redact(str(err.instance))
+        elif err.validator == "required":
+            detail = shown = err.message
         else:
             field = ".".join(map(str, path)) or "frontmatter"
-            detail = err.message if err.validator == "required" else f"{field} ({err.validator})"
-            shown = detail if err.validator == "required" or _named(err) \
-                else f"{redact(field)} ({err.validator})"
+            typed = _typed_path(doc.frontmatter, path, mappings)
+            detail = f"{field} ({err.validator})" if typed is None \
+                else f"{typed} ({err.validator})\0"
+            shown = f"{field if _named(err) else redact(field)} ({err.validator})"
         line = doc.line_of(path)
         yield err, line, shown, line_anchor(doc.lines, line, detail)
 

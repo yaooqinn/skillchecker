@@ -415,7 +415,9 @@ drive or has a `..` name, is a config error.
 
 ## Add a repository rule
 
-Add an entry to `rules`. The id starts with `repo.`. Each rule names the kinds it applies
+Add an entry to `rules`. The id starts with `repo.` and is not the id of a finding
+skillchecker reports itself, such as `repo.not-checked`: such an id is a config error that
+lists those ids. Each rule names the kinds it applies
 to, a severity (`error`, `warning` or `info`), a message, a source and a check. The source
 starts with what it cites: an `http://` or `https://` URL, or the relative path, from the
 config's directory, of a file in the repository, such as `docs/skills.md#L12`. Any text may
@@ -648,7 +650,10 @@ Take the fingerprint from the JSON or SARIF output. It hashes the rule id, the p
 the text of the line and the finding's detail, such as the missing key, but not the line
 number. So an entry still matches after edits above it, and does not hide a different finding
 on the same line. A masked detail is hashed as it was before masking, so masking keeps
-entries. A line-limit finding hashes neither, so it survives edits to the file. An entry
+entries. A line-limit finding hashes neither, so it survives edits to the file. A key that is
+not a string and shares its text with another key of its mapping, such as YAML's `1` next to
+`'1'`, is hashed with its type, so two schema findings that name the two keys get two
+fingerprints. An entry
 without a reason is an error (`repo.baseline-reason`) and hides nothing.
 
 The findings about the baseline itself (`repo.baseline-reason` and the two below) hash its
