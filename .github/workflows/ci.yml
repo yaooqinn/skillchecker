@@ -18,6 +18,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python-version: ["3.10", "3.13"]
+        # Hosted macOS runners are scarce: a pull request runs one macOS job (3.13); a push
+        # to main runs the full matrix.
+        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","python-version":"3.10"}]' || '[]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -175,6 +178,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        # macOS runs on pushes to main only (see the test job).
+        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest"}]' || '[]') }}
     steps:
       - uses: actions/checkout@v7
 
@@ -220,6 +225,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        # macOS runs on pushes to main only (see the test job).
+        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest"}]' || '[]') }}
     steps:
       - uses: actions/checkout@v7
 
