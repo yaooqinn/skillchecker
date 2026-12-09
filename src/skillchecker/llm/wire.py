@@ -70,17 +70,22 @@ class Outcome(Generic[T]):
     value: T | None  # what the caller's parser read from the text; set exactly when an answer
     usage: Usage
     model: str | None  # the model the reply names
+    # A refusal the provider gave by its HTTP status, with no reply: so no text, usage or model.
+    by_status: bool = False
 
     def __post_init__(self):
         if (self.kind is Kind.ANSWER) != (self.value is not None):
             raise ValueError("an outcome has a value exactly when it is an answer")
+        if self.by_status and (self.kind is not Kind.REFUSAL or self.text or self.model
+                               or self.usage != Usage(None, None)):
+            raise ValueError("an outcome by status is a refusal with no reply")
 
     def __repr__(self) -> str:
         # The text, the value and the model are the server's: an echoed key can be among them.
         value = "None" if self.value is None else "<parsed>"
         model = "None" if self.model is None else f"<{len(self.model)} chars>"
         return (f"Outcome(kind={self.kind}, text=<{len(self.text)} chars>, value={value}, "
-                f"usage={self.usage!r}, model={model})")
+                f"usage={self.usage!r}, model={model}, by_status={self.by_status})")
 
 
 def request_body(wire: Wire, model: str, system: str, user: str, cap_field: str,

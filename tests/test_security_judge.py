@@ -422,6 +422,27 @@ def test_a_no_answer_is_unknown_with_its_kind_and_exits_0(ws, capsys, reply, kin
                                     "pr/skills/good/SKILL.md": ("benign", None)}
 
 
+@pytest.mark.parametrize("reply, stored", [
+    # The provider's refusal by HTTP status has no reply: the stored call says so.
+    (Reply(422, {"error": {"message": "This content was flagged for possible cybersecurity risk.",
+                           "code": "cyber_policy"}}), {"by": "status", "model": None}),
+    # A refusal in a reply names the model it came from, and has no such field.
+    (Reply(body={"choices": [{"index": 0, "message": {"role": "assistant", "content": None,
+                                                      "refusal": "I cannot help."},
+                              "finish_reason": "stop"}], "model": "m-1"}), {"model": "m-1"}),
+    (Reply(body={"choices": [], "model": "m-1"}), {"model": "m-1"}),
+])
+def test_a_stored_refusal_tells_a_refusal_by_http_status_from_one_in_a_reply(ws, capsys, reply,
+                                                                             stored):
+    with judge_server(lambda user: reply) as server:
+        code, _, err = run(capsys, ws.argv(server.url))
+    assert code == 0, err
+    records = [json.loads(p.read_text(encoding="utf-8")) for p in (ws.out / "calls").iterdir()]
+    assert records and all(r["outcome"] == "no answer: refusal" for r in records)
+    assert all({k: r.get(k) for k in ("by", "model")} == {"by": None, **stored}
+               for r in records)
+
+
 def test_endpoint_headers_are_sent_on_each_call_and_the_manifest_names_them(ws, capsys):
     with judge_server() as server:
         endpoint = (f"local=openai-chat,{server.url},key=JUDGE_KEY,cap=max_tokens,"

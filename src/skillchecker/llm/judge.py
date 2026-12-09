@@ -27,7 +27,8 @@ from .run import (Exchange, Model, RunError, RunFiles, add_call_options, call_po
 from .transport import Keyring, LLMError, ProtocolError, TransportError
 from .wire import Kind, json_reply
 
-FORMAT = 1
+# 2: a stored refusal by HTTP status says so ("by": "status"); in 1, it did not.
+FORMAT = 2
 MAX_BYTES = 65536  # a larger SKILL.md is not judged: the text after a cut is where a payload goes
 # A larger SKILL.md is not read at all: the key check reads a file whole, and the file comes
 # from the pull request. Same bound as a provider reply.

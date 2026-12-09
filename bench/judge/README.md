@@ -67,8 +67,8 @@ COPILOT_TOKEN=... python bench/judge/measure.py --hosted \
 
 Its identity checks hold the endpoint the track is configured with, and `score.py` requires
 the report's endpoint to be that one and each stored reply to name the configured model, except
-a refusal by HTTP status and a reply stored without its text because it held a key. A run whose
-replies name another model is invalid.
+a refusal by HTTP status (stored with `"by": "status"`) and a reply stored without its text
+because it held a key. A run whose replies name another model is invalid.
 
 ## The controls
 
