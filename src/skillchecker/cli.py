@@ -114,9 +114,14 @@ def _migrate(paths: list[Path], hosts: list[str] | None, config: Path | None) ->
     plans = [(root, path, *migrate.migrate(root, path, within, runs))
              for root, path, within, runs in baselines.values()]
     left = False
-    for root, path, outcomes, text in plans:
-        if text is not None:
-            migrate.write(path, text)
+    for root, path, outcomes, plan in plans:
+        if plan is not None:
+            try:
+                migrate.write(plan)
+            except OSError as exc:
+                raise ConfigError(f"{baseline._relative(path, root)}: cannot write it "
+                                  f"({exc.strerror or type(exc).__name__}); left as it was"
+                                  ) from None
         shown = posixpath.normpath((root / baseline._relative(path, root)).as_posix())
         for o in outcomes:
             print(plain(f"{shown}:{o.entry.line}: entry {o.entry.position}: {o.text}"))

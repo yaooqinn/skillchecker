@@ -43,7 +43,7 @@ def test_migrate_rewrites_what_it_can_and_lists_the_rest(tree, capsys):
     todo1, todo2 = found["repo.todo", 10], found["repo.todo", 11]
     assert todo1.v1 == todo2.v1 and todo1.fingerprint != todo2.fingerprint
     entries = [
-        "# reviewed in 2026\n",                                                 # line 2
+        "# reviewed in 2026\n",
         f"- fingerprint: {alpha.v1}  # the old key\n  reason: legacy\n",       # 1: rewritten
         f"- fingerprint: '{size.v1}'\n  reason: split later\n  size: 600\n",  # 2: rewritten
         f"- &e\n  fingerprint: {charlie.v1}\n  reason: anchored\n",           # 3: anchor
@@ -69,6 +69,7 @@ def test_migrate_rewrites_what_it_can_and_lists_the_rest(tree, capsys):
                                                               todo2.fingerprint))
     assert (root / "baseline.yaml").read_text(encoding="utf-8") == expected
     path = str(root / "baseline.yaml")
+    # Lines and positions in the file as the command leaves it: entry 8 became two.
     assert out == [
         f"{path}:3: entry 1: rewritten as {alpha.fingerprint}",
         f"{path}:5: entry 2: rewritten as {size.fingerprint}",
@@ -81,22 +82,18 @@ def test_migrate_rewrites_what_it_can_and_lists_the_rest(tree, capsys):
         f"{path}:16: entry 7: not rewritten: it has a merge key; write {echo.fingerprint} by hand",
         f"{path}:18: entry 8: rewritten as {todo1.fingerprint}, {todo2.fingerprint}, one entry "
         "each",
-        f"{path}:21: entry 9: not rewritten: it matches no finding; delete it",
-        f"{path}:25: entry 11: not rewritten: its fingerprint has a tag; write "
+        f"{path}:24: entry 10: not rewritten: it matches no finding; delete it",
+        f"{path}:28: entry 12: not rewritten: its fingerprint has a tag; write "
         f"{bravo.fingerprint} by hand",
-        f"{path}:27: entry 12: not rewritten: a flow mapping; write {bravo.fingerprint} by hand"]
+        f"{path}:30: entry 13: not rewritten: a flow mapping; write {bravo.fingerprint} by hand"]
     # No output names an old value: a listed entry is named by its position and line.
     assert not any(f.v1 in line for f in found.values() for line in out)
     assert _shown(root) == before
-    # A second run changes nothing and lists the same entries.
+    # A second run changes nothing and lists the same entries at the same places.
     again = (root / "baseline.yaml").read_bytes()
     code, out_again = _migrate(root, capsys)
     assert code == 1 and (root / "baseline.yaml").read_bytes() == again
-    assert [line for line in out_again] == [
-        line.replace(f":{n}: entry {e}:", f":{n + d}: entry {e + p}:") for line, (n, e, d, p) in
-        zip([line for line in out if "rewritten as" not in line],
-            [(8, 3, 0, 0), (11, 4, 0, 0), (12, 5, 0, 0), (14, 6, 0, 0), (16, 7, 0, 0),
-             (21, 9, 3, 1), (25, 11, 3, 1), (27, 12, 3, 1)])]
+    assert out_again == [line for line in out if "rewritten as" not in line]
 
 
 def test_migrate_leaves_a_flow_sequence_and_exits_1(tree, capsys):
@@ -122,7 +119,6 @@ def test_migrate_keeps_line_ends_and_mode_and_exits_0_when_no_v1_entry_is_left(t
                                                                  alpha.fingerprint).encode()
     if os.name != "nt":
         assert os.stat(root / "baseline.yaml").st_mode & 0o777 == 0o640
-    # Idempotent: nothing left to do.
     assert _migrate(root, capsys) == (0, [])
 
 
@@ -152,7 +148,7 @@ def test_migrate_lists_an_entry_whose_new_value_would_hide_a_lookalike_in_anothe
         one[5].v1, one[5].fingerprint)
 
 
-def test_a_rewrite_over_1_mib_leaves_the_baseline_as_it_was(tree, capsys):
+def test_a_rewrite_over_1_mib_leaves_the_baseline_as_it_was(tree, capsys, monkeypatch):
     found = _findings(tree, {".agents/skills/a/SKILL.md": _SKILL, ".skillchecker.yaml": _CONFIG})
     todo = found["repo.todo", 10]
     entry = f"- fingerprint: {todo.v1}\n  reason: r\n"
@@ -160,6 +156,10 @@ def test_a_rewrite_over_1_mib_leaves_the_baseline_as_it_was(tree, capsys):
     text = "entries:\n" + entry + padding
     assert len(text.encode()) == 1024 * 1024
     root = tree({".skillchecker.yaml": _CONFIG, "baseline.yaml": text})
+
+    def built(*_):  # the copies of a rewrite plainly over the limit are never made
+        raise AssertionError("rewrite built")
+    monkeypatch.setattr(migrate, "_rewrite", built)
     code = main(["baseline", "migrate", str(root), "--hosts", "spec"])
     err = capsys.readouterr().err
     assert code == 2 and "over 1 MiB" in err
@@ -196,7 +196,6 @@ def test_migrate_copies_an_entry_on_the_last_line_without_a_line_break(tree, cap
 ], ids=["hides-other-findings", "not-a-baseline"])
 def test_migrate_writes_nothing_unless_the_new_text_reads_and_hides_the_same(
         tree, capsys, monkeypatch, broken, error):
-    # A rewrite that went wrong, which the checks before writing must catch.
     found = _findings(tree, {".agents/skills/a/SKILL.md": _SKILL, ".skillchecker.yaml": _CONFIG})
     alpha = found["spec.unknown-key", 4]
     text = f"entries:\n- fingerprint: {alpha.v1}\n  reason: r\n"
@@ -222,3 +221,71 @@ def test_the_migrated_baseline_hides_the_same_findings(tree, capsys, monkeypatch
     capsys.readouterr()
     assert main(["lint", ".", "--hosts", "spec", "--format", "json"]) == 0
     assert json.loads(capsys.readouterr().out)["findings"] == []
+
+
+def _todo_tree(tree, text: str):
+    found = _findings(tree, {".agents/skills/a/SKILL.md": _SKILL, ".skillchecker.yaml": _CONFIG})
+    return found["repo.todo", 10], tree({".skillchecker.yaml": _CONFIG, "baseline.yaml": text})
+
+
+def test_migrate_lists_every_entry_of_a_file_with_a_lone_cr(tree, capsys):
+    todo, _ = _todo_tree(tree, "entries: []\n")
+    text = f"entries:\n- fingerprint: {todo.v1}\r  reason: r\r- fingerprint: 0123456789abcdef\n"
+    _, root = _todo_tree(tree, text)
+    code, out = _migrate(root, capsys)
+    assert code == 1 and (root / "baseline.yaml").read_bytes() == text.encode()
+    assert [line.split(": ", 1)[1] for line in out] == [
+        "entry 1: not rewritten: the file has a line break that is a lone CR; write "
+        f"{todo.fingerprint[:-2]}-1, {todo.fingerprint[:-2]}-2 by hand",
+        "entry 2: not rewritten: it matches no finding; delete it"]
+
+
+def test_migrate_lists_an_entry_to_copy_that_holds_an_anchor(tree, capsys):
+    todo, _ = _todo_tree(tree, "entries: []\n")
+    text = (f"entries:\n- fingerprint: {todo.v1}\n  reason: &r reviewed\n"
+            "- fingerprint: 0123456789abcdef\n  reason: *r\n")
+    _, root = _todo_tree(tree, text)
+    code, out = _migrate(root, capsys)
+    assert code == 1 and (root / "baseline.yaml").read_text(encoding="utf-8") == text
+    assert "entry 1: not rewritten: it holds an anchor, an alias or a tag; write" in out[0]
+
+
+def test_an_entry_without_a_reason_is_rewritten_though_its_value_matches_a_lookalike(
+        tree, capsys, monkeypatch):
+    # It hides nothing before or after, so a lookalike in another root does not stop it.
+    base = tree({"one/.agents/skills/a/SKILL.md": skill("a", "alpha: 1"),
+                 "two/.agents/skills/a/SKILL.md": skill("a", "bravo: 1"),
+                 "ci/cfg.yaml": "version: 1\nbaseline: b.yaml\n", "ci/b.yaml": "entries: []\n"})
+    alpha = next(f for f in run(base / "one", ["spec"]) if f.line == 4)
+    (base / "ci/b.yaml").write_text(f"entries:\n- fingerprint: {alpha.v1}\n", encoding="utf-8")
+    monkeypatch.chdir(base)
+    assert main(["baseline", "migrate", "one", "two", "--config", "ci/cfg.yaml",
+                 "--hosts", "spec"]) == 0
+    assert capsys.readouterr().out == f"ci/b.yaml:2: entry 1: rewritten as {alpha.fingerprint}\n"
+
+
+@pytest.mark.parametrize("fail", ["unwritable", "changed"])
+def test_migrate_leaves_the_file_when_it_cannot_write_it_or_it_changed(tree, capsys,
+                                                                       monkeypatch, fail):
+    todo, root = _todo_tree(tree, "entries: []\n")
+    path = root / "baseline.yaml"
+    text = f"entries:\n- fingerprint: {todo.v1}\n  reason: r\n"
+    path.write_text(text, encoding="utf-8")
+    if fail == "unwritable":
+        def refuse(*_):
+            raise PermissionError(13, "Permission denied")
+        monkeypatch.setattr(migrate.os, "replace", refuse)
+    else:
+        planned = migrate.migrate
+
+        def edited(*args):
+            result = planned(*args)
+            path.write_text(text + "# edited\n", encoding="utf-8")
+            return result
+        monkeypatch.setattr(migrate, "migrate", edited)
+    assert main(["baseline", "migrate", str(root), "--hosts", "spec"]) == 2
+    err = capsys.readouterr().err
+    assert ("cannot write it (Permission denied)" if fail == "unwritable"
+            else "changed while migrate ran") in err
+    assert path.read_text(encoding="utf-8") == text + ("# edited\n" if fail == "changed" else "")
+    assert sorted(os.listdir(root)) == [".agents", ".skillchecker.yaml", "baseline.yaml"]

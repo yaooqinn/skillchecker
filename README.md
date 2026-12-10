@@ -780,17 +780,20 @@ For each baseline, over every root that reads it, it rewrites an old entry only 
 fingerprints hide exactly the findings the old one hides. It replaces the value's text and
 nothing else, so comments, quotes, line ends and the other keys stay. An entry that hides two
 copies of a line becomes one entry per copy: its lines are copied after it with only the value
-changed. It prints one line per old entry, with its line and position, and lists, without
-changing them:
+changed. It prints one line per old entry, with its line and position in the file as it leaves
+it, and lists, without changing them:
 
 - an entry that matches no finding: delete it (`lint` reports it as `repo.baseline-unused`);
 - an entry whose new fingerprints would also hide another finding, such as one that shows the
   same at the same path in another root: review it;
-- an entry it cannot rewrite safely, with an alias, an anchor, a tag or a merge key, or
-  written as a flow mapping or in a flow sequence: write the printed fingerprints by hand.
+- an entry it cannot rewrite safely, with an alias, an anchor, a tag or a merge key, written
+  as a flow mapping or in a flow sequence, or, when it must be copied, holding an anchor, an
+  alias or a tag in another field; and every entry of a file with a lone CR line break: write
+  the printed fingerprints by hand.
 
-Before it writes, it reads the new text as a baseline (its schema, and the 1 MiB limit for a
-baseline in a lint root) and checks that it hides the same findings; on any failure it leaves
+Before it writes, it reads the new text as a baseline (its schema, and the 1 MiB limit wherever
+the baseline is) and checks that it hides the same findings; on any failure, a file that
+changed while it ran, a file it cannot write, or a baseline that is itself linted, it leaves
 the file as it was and exits `2`. It exits `0` when no old entry is left and `1` when some are.
 A second run changes nothing. To upgrade past this release, install it first and migrate with
 it.
