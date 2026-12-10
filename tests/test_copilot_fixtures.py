@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 
 import copilot_golden
+from skillchecker.llm import copilot_cli
+from skillchecker.llm.copilot_cli import CopilotCliError
 from copilot_cases import CASES, CLI_TEXT
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "copilot-index"
@@ -93,7 +95,7 @@ def test_capture_keeps_probe_text_and_replaces_cli_text():
     section = (HEAD + entry("mine", "Probe &amp; text.", "project")
                + entry("pr-stack", "Text the CLI wrote.", "builtin")
                + "Prefix the CLI wrote: mine, pr-stack\n" + TAIL)
-    template, texts = copilot_golden.redact_section("case", section)
+    template, texts = copilot_cli.redact_section(section)
     assert template == (HEAD + entry("mine", "Probe &amp; text.", "project")
                         + entry("pr-stack", '<cli-text id="builtin/pr-stack/description"/>',
                                 "builtin")
@@ -105,21 +107,21 @@ def test_capture_keeps_probe_text_and_replaces_cli_text():
 
 def test_capture_stops_on_section_text_it_cannot_place():
     section = HEAD + entry("mine", "d", "project") + "A second line.\nAnd a third.\n" + TAIL
-    with pytest.raises(SystemExit):
-        copilot_golden.redact_section("case", section)
+    with pytest.raises(CopilotCliError):
+        copilot_cli.redact_section(section)
 
 
 def test_capture_stops_on_cli_text_that_is_not_pinned_and_does_not_print_it():
-    with pytest.raises(SystemExit) as stop:
-        copilot_golden.check_pinned("case", {"names-line/prefix": "Some new wording: "})
+    with pytest.raises(CopilotCliError) as stop:
+        copilot_cli.check_pinned({"names-line/prefix": "Some new wording: "})
     assert "names-line/prefix" in str(stop.value) and "new wording" not in str(stop.value)
 
 
 def test_capture_stops_on_prose_after_the_names():
     section = (HEAD + entry("mine", "d", "project")
                + "Prefix the CLI wrote: mine, pr-stack. And a note.\n" + TAIL)
-    with pytest.raises(SystemExit):
-        copilot_golden.redact_section("case", section)
+    with pytest.raises(CopilotCliError):
+        copilot_cli.redact_section(section)
 
 
 def test_capture_stops_on_a_tool_of_another_shape():
@@ -127,10 +129,10 @@ def test_capture_stops_on_a_tool_of_another_shape():
         "type": "object", "properties": {"skill": {"type": "string", "description": "p",
                                                    "title": "A field the CLI added."}},
         "required": ["skill"]}}
-    with pytest.raises(SystemExit):
-        copilot_golden.redact_tool("case", tool)
+    with pytest.raises(CopilotCliError):
+        copilot_cli.redact_tool(tool)
     del tool["parameters"]["properties"]["skill"]["title"]
-    redacted, texts = copilot_golden.redact_tool("case", tool)
+    redacted, texts = copilot_cli.redact_tool(tool)
     assert redacted["parameters"]["properties"]["skill"]["description"] == \
         copilot_golden.digest("p")
     assert texts == {"skill/description": "d", "skill/parameters/properties/skill/description": "p"}

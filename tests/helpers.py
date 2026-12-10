@@ -1,5 +1,7 @@
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -49,3 +51,25 @@ def skill(name: str, *extra: str, body: str = "# Skill\n") -> str:
     """SKILL.md text with a name, a short description, `extra` frontmatter lines and `body`."""
     head = [f"name: {name}", "description: Use when testing. Short."] + list(extra)
     return "---\n" + "\n".join(head) + "\n---\n" + body
+
+
+def userns() -> bool:
+    """Whether the namespaces the run-time capture runs the CLI in can be made here, with the
+    same `unshare` arguments, and the capture's other tools are on PATH."""
+    from skillchecker.llm.copilot_cli import UNSHARE
+    if not (sys.platform.startswith("linux")
+            and all(shutil.which(tool) for tool in ("unshare", "ip", "git"))):
+        return False
+    try:
+        return subprocess.run(["unshare", *UNSHARE, "true"], capture_output=True,
+                              timeout=30).returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
+
+
+# CI's copilot-capture job makes the namespaces possible and tells the tests so: there a
+# blocked namespace fails them instead of skipping them.
+REQUIRE_USERNS = "SKILLCHECKER_REQUIRE_USERNS"
+needs_userns = pytest.mark.skipif(not userns() and os.environ.get(REQUIRE_USERNS) != "1",
+                                  reason="needs unprivileged namespaces (`unshare`), `ip` and "
+                                         "`git` (Linux)")

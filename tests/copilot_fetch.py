@@ -20,7 +20,7 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+sys.path[:0] = [str(HERE), str(HERE.parent / "src")]  # the pins are the checkout's package's
 from copilot_cases import (CLI_INTEGRITY, CLI_PACKAGE, CLI_SHA256, CLI_TARBALL,  # noqa: E402
                            CLI_VERSION)
 

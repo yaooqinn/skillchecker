@@ -1,8 +1,8 @@
 """Skill trees for the GitHub Copilot CLI skill-list captures.
 
-Plain data, standard library only: tests/copilot_golden.py runs the pinned Copilot CLI on each
-tree and records the skill list it sends its model. Each case maps a path below a fresh base
-directory to a file's text (written as UTF-8) or a Link. `repo/` becomes a git repository; `home/`
+Plain data: tests/copilot_golden.py runs the pinned Copilot CLI on each tree and records the
+skill list it sends its model. Each case maps a path below a fresh base directory to a file's
+text (written as UTF-8) or a Link. `repo/` becomes a git repository; `home/`
 is the session's HOME. The session starts in `cwd`, below the base.
 
 `renderer` says what the eval trigger renderer does with the case's arm: "render" it byte for
@@ -15,37 +15,11 @@ other files. `section` says whether the request has a skill section.
 """
 from dataclasses import dataclass, field
 
-# The pinned Copilot CLI: the npm package of the Linux x64 build, and the sha256 of the
-# `package/copilot` executable inside it.
-CLI_VERSION = "1.0.123"
-CLI_PACKAGE = "@github/copilot-linux-x64"
-CLI_TARBALL = "https://registry.npmjs.org/@github/copilot-linux-x64/-/copilot-linux-x64-1.0.123.tgz"
-CLI_INTEGRITY = (
-    "sha512-kbSksDyFLEId44E/rfwhpTQpzLyDmEKlUxf4l04UO0sd1f3WJs+GKqaJzmylG55WBNLQ4o6HS2YAgAVFzU4Ghw==")
-CLI_SHA256 = "5b37a27c8437e7ccde6a8c2d6b570a4fe1d5f235aa234faec509bff7f37783ce"
-# The text the pinned CLI writes into the skill part of its request, by id: the SHA-256 of its
-# UTF-8 bytes and its length in UTF-16 code units. The text itself is not kept here: the CLI is
-# under its own license. The ids are those of tests/copilot_golden.py.
-CLI_TEXT = {
-    "skill/description": {
-        "sha256": "a24818d95bec4ca96e9cb00836a568f391a894a6d288320274a4c6711ec1ac97",
-        "utf16_len": 762},
-    "skill/parameters/properties/skill/description": {
-        "sha256": "c6d9b442ff5ddee9d13a74191ca60c6a3599f14880f5ca1779eccc98e6cd3158",
-        "utf16_len": 56},
-    "builtin/customize-cloud-agent/description": {
-        "sha256": "b96d547993e3bf5142f5c01773688c2cad8c12a4cfddd3ca54cddf43838b101f",
-        "utf16_len": 329},
-    "builtin/github-pr-media/description": {
-        "sha256": "6911e8b48dad09cfe8ed00b26792dc96939bc2ec9ab7b523d1d41e1109d8c444",
-        "utf16_len": 211},
-    "builtin/pr-stack/description": {
-        "sha256": "13d8211a1ba58bcc468dc604fcf86112a43ae3221b97ee759a72b846929359f0",
-        "utf16_len": 278},
-    "names-line/prefix": {
-        "sha256": "5c7fe5372b7f10e989048d283816ce42b1cbfa79cad93b6baaa3b544085ab0cf",
-        "utf16_len": 46},
-}
+# The pins of the CLI and of its texts, and the probe trees of the run-time capture, are the
+# package's: the capture cases include the probes, so CI regenerates them with the real CLI.
+from skillchecker.llm.copilot_cli import (CLI_INTEGRITY, CLI_PACKAGE, CLI_SHA256,  # noqa: F401
+                                          CLI_TARBALL, CLI_TEXT, CLI_VERSION, GH, PROBES, budget,
+                                          skill)
 
 
 @dataclass(frozen=True)
@@ -64,13 +38,7 @@ class Case:
     env: dict = field(default_factory=dict)
 
 
-def skill(name: str | None, description: str | None, extra: str = "", body: str = "Body.\n") -> str:
-    front = (f"name: {name}\n" if name is not None else "") + (
-        f"description: {description}\n" if description is not None else "") + extra
-    return f"---\n{front}---\n{body}"
-
-
-GH, AG, CL = "repo/.github/skills", "repo/.agents/skills", "repo/.claude/skills"
+AG, CL = "repo/.agents/skills", "repo/.claude/skills"
 
 ROOTS = {
     # The same name in two or three project roots: .github wins, then .agents, then .claude.
@@ -180,19 +148,6 @@ ROOTS = {
 }
 
 
-def budget(last: int, last_text: str = "") -> dict:
-    """13 skills whose list entries are 1,098 characters each (14,274 in all), a 14th whose
-    entry is 98 + `last` characters, and a short 15th. `last_text` replaces the end of the
-    14th description, so that its escaped or UTF-16 length differs from its length."""
-    files = {}
-    for i in range(1, 14):
-        files[f"{GH}/s{i:03d}/SKILL.md"] = skill(f"s{i:03d}", (f"s{i:03d} " + "x" * 1100)[:1000])
-    text = ("s014 " + "x" * 1100)[:last - len(last_text)] + last_text
-    files[f"{GH}/s014/SKILL.md"] = skill("s014", text)
-    files[f"{GH}/s015/SKILL.md"] = skill("s015", "tail")
-    return files
-
-
 LEVELS = {
     # Started in repo/sub: the nearest folder wins only within one kind of root, and a kind
     # wins over a nearer folder of a later kind; personal roots come after the project ones.
@@ -223,7 +178,7 @@ CASES = {
                         f"{CL}/SKILL.md": skill(None, "Root skill with no name.")}),
     # The list holds entries while their total length stays within 15,000 characters.
     "budget-fit": Case(budget(628)),  # 14,274 + 726 = 15,000
-    "budget-over": Case(budget(629)),  # 15,001
+    "budget-over": Case(PROBES["budget-over"]),  # 15,001: a run-time probe
     "budget-escaped": Case(budget(628, "&")),  # 15,000 as written, 15,004 escaped
     "budget-bmp": Case(budget(628, "\u00e9")),  # one UTF-16 unit
     "budget-astral": Case(budget(628, "\U0001F600")),  # two UTF-16 units
@@ -275,6 +230,8 @@ CASES = {
                    for n in ("customize-cloud-agent", "github-pr-media", "pr-stack")},
                   renderer="refuse", refusals={".": "no skill to list"}, section=False),
     "levels": Case(LEVELS, cwd="repo/sub", renderer="outside"),
+    # The other run-time probe: one skill, so the list holds the built-in skills' entries.
+    "one-skill": Case(PROBES["one-skill"]),
     # With no description, the CLI takes one from the body: headings dropped, lines joined,
     # cut at 1,024 characters. Frontmatter that is a list or a scalar counts as no fields.
     "body-description": Case({

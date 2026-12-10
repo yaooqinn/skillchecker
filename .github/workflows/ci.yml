@@ -118,10 +118,14 @@ jobs:
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
           unshare -rn ip -brief link show
-      # The capture's tests that need the namespace skip where it is blocked; here none may.
-      - run: python -m pytest -q -rs tests/test_copilot_capture.py
+      # The capture's tests that need the namespace skip where it is blocked; here none may. The
+      # run-time capture's test with the real CLI runs here only: it reads the CLI's texts as
+      # `eval trigger` will, renders each `render` case with them, and checks that no output and
+      # no file of the repository holds them.
+      - run: python -m pytest -q -rs tests/test_copilot_capture.py tests/test_copilot_cli.py
         env:
           SKILLCHECKER_REQUIRE_USERNS: "1"
+          SKILLCHECKER_COPILOT: ${{ runner.temp }}/copilot
       - name: Regenerate the captures and check the rendered sections
         run: python tests/copilot_golden.py --copilot "$RUNNER_TEMP/copilot" --out "$RUNNER_TEMP/captures" --check-render
         env:
