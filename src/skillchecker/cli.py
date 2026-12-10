@@ -1,4 +1,5 @@
 """Command line: skillchecker lint PATH... [--hosts h1,h2] [--format FORMAT] [--fail-on LEVEL],
+skillchecker baseline migrate PATH... [--hosts h1,h2] [--config FILE],
 skillchecker eval trigger ... (see skillchecker eval trigger --help), and
 skillchecker security --judge ... (see skillchecker security --help)."""
 import argparse
@@ -87,6 +88,42 @@ def _under(root: Path, finding: Finding) -> Finding:
     return replace(finding, path=posixpath.normpath((root / finding.path).as_posix()))
 
 
+def _no_overlap(paths: list[Path]) -> None:
+    """Each root applies its own config: a file under two roots would get two verdicts."""
+    for (a, ids_a), (b, ids_b) in itertools.combinations([(p, _identities(p)) for p in paths], 2):
+        if ids_a and ids_b and (ids_a[0] in ids_b or ids_b[0] in ids_a):
+            raise ConfigError(f"{a} and {b} overlap; lint each directory once")
+
+
+def _migrate(paths: list[Path], hosts: list[str] | None, config: Path | None) -> int:
+    """skillchecker baseline migrate: each baseline is rewritten once, from the findings of
+    every root that reads it, after every baseline is checked. Exit 1 while a v1 entry is
+    left."""
+    from . import migrate  # only this command needs it
+
+    _no_overlap(paths)
+    # As lint keys them: a shared config's baseline once for all roots, a root's own apart.
+    baselines: dict[tuple, tuple[Path, Path, Path | None, list[list[Finding]]]] = {}
+    for root in paths:
+        found, cfg = _lint(root, hosts, config)
+        if cfg.baseline is not None:
+            key = (os.path.abspath(cfg.baseline), cfg.data_root)
+            runs = baselines[key][3] if key in baselines else []
+            baselines[key] = (root, cfg.baseline, cfg.data_root, runs)
+            runs.append([_under(root, f) for f in found])
+    plans = [(root, path, *migrate.migrate(root, path, within, runs))
+             for root, path, within, runs in baselines.values()]
+    left = False
+    for root, path, outcomes, text in plans:
+        if text is not None:
+            migrate.write(path, text)
+        shown = posixpath.normpath((root / baseline._relative(path, root)).as_posix())
+        for o in outcomes:
+            print(plain(f"{shown}:{o.entry.line}: entry {o.entry.position}: {o.text}"))
+            left = left or o.left
+    return 1 if left else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     for stream in (sys.stdout, sys.stderr):
@@ -118,15 +155,26 @@ def main(argv: list[str] | None = None) -> int:
     cmd.add_argument("--fail-on", choices=list(FAIL_ON), default="error",
                      help="exit 1 when a finding has this severity or a higher one "
                           "(default: error)")
+    base_cmd = commands.add_parser("baseline", help="work on the baseline the config names")
+    base_cmds = base_cmd.add_subparsers(dest="action", required=True)
+    migrate_cmd = base_cmds.add_parser(
+        "migrate", help="rewrite entries with a fingerprint of 0.8.0 or before to the new "
+                        "fingerprints, when those hide the same findings; list the rest")
+    migrate_cmd.add_argument("paths", nargs="+", type=Path, metavar="PATH",
+                             help="each root that lint reads, as for lint")
+    migrate_cmd.add_argument("--hosts", help="as for lint")
+    migrate_cmd.add_argument("--config", type=Path, help="as for lint")
     args = parser.parse_args(argv)
     hosts = [h.strip() for h in args.hosts.split(",") if h.strip()] if args.hosts else None
+    if args.command == "baseline":
+        try:
+            return _migrate(args.paths, hosts, args.config)
+        except ConfigError as exc:
+            print(plain(f"skillchecker: {exc}"), file=sys.stderr)
+            return 2
     findings: list[Finding] = []
     try:
-        # Each root applies its own config: a file under two roots would get two verdicts.
-        for (a, ids_a), (b, ids_b) in itertools.combinations(
-                [(p, _identities(p)) for p in args.paths], 2):
-            if ids_a and ids_b and (ids_a[0] in ids_b or ids_b[0] in ids_a):
-                raise ConfigError(f"{a} and {b} overlap; lint each directory once")
+        _no_overlap(args.paths)
         # A shared config's baseline (--config) holds entries for the findings of every root.
         # It is read once, and its entries are reported once, with a path from the last root:
         # an entry is unused only if no root has its finding. A root's own

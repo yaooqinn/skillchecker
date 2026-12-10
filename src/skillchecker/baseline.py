@@ -135,10 +135,15 @@ def _relative(path: Path, root: Path) -> str:
 
 def read(root: Path, path: Path, within: Path | None) -> Baseline:
     """The baseline at `path`; errors name it relative to `root`. `within` as for
-    config.read_text. An error never quotes the file: a v1 value tests guesses of the text it
-    hashes, and the error goes where reports go."""
-    rel = _relative(path, root)
-    text = read_text(path, within)  # one read: the values and their lines come from the same text
+    config.read_text."""
+    # One read: the values and their lines come from the same text.
+    return parse(path, _relative(path, root), read_text(path, within))
+
+
+def parse(path: Path, rel: str, text: str) -> Baseline:
+    """The baseline at `path` with the text `text`; errors name it `rel`. An error never
+    quotes the text: a v1 value tests guesses of the text it hashes, and the error goes where
+    reports go."""
     line_of = line_numbers(text)
     try:
         raw = yaml.load(text, Loader=PARSERS["pyyaml"])

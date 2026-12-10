@@ -21,7 +21,10 @@ by trying values.
 - A baseline entry with a 0.8.0 value still hides the finding it hid, for this release only.
   Each such entry gets `repo.baseline-old-fingerprint` (warning), which a default run does not
   fail on; `--fail-on warning` does. The findings about such an entry name it by its position,
-  such as `entry 3`, not by its value. The next minor release no longer reads old values.
+  such as `entry 3`, not by its value. Run `skillchecker baseline migrate` with the roots,
+  config and hosts that CI uses, and commit the baseline: it rewrites each old entry whose new
+  fingerprints hide exactly the same findings, and lists the rest with what to do. The next
+  minor release no longer reads old values, so migrate with this one.
 - `repo.baseline-old-fingerprint` is a built-in id, so a repository rule with that id is now
   a config error (exit 2); rename the rule.
 - An entry binds to what the report shows: it still hides its finding when only hidden text
@@ -31,6 +34,14 @@ by trying values.
   projects share once all of them run this release.
 - Git history keeps old baselines and old reports. Rotate any secret that a baselined or
   reported line ever held.
+
+### Added
+
+- `skillchecker baseline migrate PATH... [--hosts H] [--config FILE]` rewrites baseline entries
+  with a 0.8.0 fingerprint to the new ones. It changes only the value's text, gives an entry
+  that hid two copies of a line one entry per copy, lists aliases, anchors, tags, merge keys,
+  flow style, unused entries and entries whose new value would hide more, and writes nothing
+  unless the new baseline hides the same findings (#132).
 
 ### Changed
 
