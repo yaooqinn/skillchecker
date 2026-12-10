@@ -545,6 +545,8 @@ def test_a_name_on_the_names_line_is_listed_and_its_row_says_so(world, capsys):
     long = {f"{GH}/l{i:02d}/SKILL.md": skill(f"l{i:02d}", "y" * 1000) for i in range(14)}
     for arm in (world.base, world.cand):
         write_tree(arm, long)
+    # sql-lint changes on the names line, which shows its name only: no visible change.
+    write_tree(world.cand, {f"{AG}/sql/SKILL.md": skill("sql-lint", "Lint SQL files, strictly")})
     with router(lambda arm, user: ["pr-stack", "zz-unknown"] if user.startswith("What")
                 else wins(arm, user)) as server:
         code, out, err = run(capsys, world.argv(server.url, "--format", "json"))
@@ -554,6 +556,7 @@ def test_a_name_on_the_names_line_is_listed_and_its_row_says_so(world, capsys):
     assert by_name["pr-stack"]["baseline"] == {"state": "names line", "location": "builtin"}
     assert by_name["sql-lint"]["candidate"] == {"state": "names line", "location": "project",
                                                 "folder": f"{AG}/sql"}
+    assert by_name["sql-lint"]["changed"] is False and by_name["deploy"]["changed"] is True
     # A name on the names line counts under its name; an unknown one in the bucket.
     loaded = doc["routers"][0]["confusion"]["no_skill"]["loaded"]
     assert [row["skill"] for row in loaded] == ["pr-stack", None]
@@ -651,20 +654,22 @@ def test_the_log_is_the_request_sent_with_placeholders_where_the_budget_ends(wor
     with router(wins) as server:
         code, out, err = run(capsys, world.argv(server.url, "--format", "json", "--log",
                                                 str(log)))
-        sent = {r.json()["messages"][0]["content"] for r in server.requests}
+        bodies = [r.json() for r in server.requests]
     assert code == 0, err
-    logged = {json.loads(line)["body"]["messages"][0]["content"]
-              for line in log.read_text(encoding="utf-8").splitlines()}
+    logged = [json.loads(line)["body"] for line in log.read_text(encoding="utf-8").splitlines()]
 
-    def redacted(system: str) -> str:
-        system = system.replace(INSTRUCTIONS, INSTRUCTIONS_PLACEHOLDER)
+    def redacted(body: dict) -> dict:
+        system = body["messages"][0]["content"].replace(INSTRUCTIONS, INSTRUCTIONS_PLACEHOLDER)
         for cli_id in ("names-line/prefix", *(f"builtin/{n}/description" for n in BUILTINS)):
             system = system.replace(TEXTS[cli_id], PLACEHOLDERS[cli_id])
-        return system
+        return {**body, "messages": [{**body["messages"][0], "content": system},
+                                     *body["messages"][1:]]}
 
-    # Each line shows the request as sent, its list cut where the CLI's texts cut it.
-    assert len(sent) == 2 and logged == {redacted(s) for s in sent}
-    no_cli_text(*logged)
+    # With one job, the log's lines are the requests sent, in order, each with its list cut
+    # where the CLI's texts cut it and its texts replaced by placeholders.
+    assert len({b["messages"][0]["content"] for b in bodies}) == 2
+    assert logged == [redacted(b) for b in bodies]
+    no_cli_text(log.read_text(encoding="utf-8"))
     first = {s["skill"]: s for s in json.loads(out)["manifest"]["skills"]}["customize-cloud-agent"]
     assert first["baseline"]["state"] == "entry" and first["candidate"]["state"] == "names line"
     assert first["changed"] is True
@@ -784,7 +789,7 @@ def pinned_cli_run(world: World, log: Path, capfd) -> tuple:
         leaked = sorted(cli_id for cli_id, text in texts.items()
                         if any(window in shown for window in test_copilot_cli.windows(text, 24)))
         return code, routed, leaked, None
-    except Exception as exc:  # noqa: BLE001 - reported by type only
+    except Exception as exc:  # reported by its type only: its message may quote a text
         return None, False, [], type(exc).__name__
 
 

@@ -123,13 +123,14 @@ the built-in skills' descriptions and the line that names skills past the list's
 GitHub Copilot CLI is under its own license, and skillchecker ships none of that text. Each run
 reads it from your own copy of the CLI: `--copilot` names the `package/copilot` executable of
 the npm package `@github/copilot-linux-x64@1.0.123` (there is no default and no search of
-`PATH`), and the run exits `2` for any other file. It runs that executable on two small trees
-of its own, offline, in a network namespace that holds only loopback (Linux, with `unshare`,
-`ip` and `git`), with a stand-in model server that keeps the request in memory, and checks each
-text against a pinned SHA-256. The checked texts are cached, readable by you alone, at
-`$XDG_CACHE_HOME/skillchecker/copilot/` (or `~/.cache/skillchecker/copilot/`), outside
-`--trusted-root` and `--out`. Only the requests sent to the routers hold them: the report, the
-run directory, `--log`, `--dry-run` and error messages show `<cli-text id="..."/>` in their
+`PATH`), and the run exits `2` for any other file. When no valid cache holds the texts, it runs
+that executable on two small trees of its own, offline, in a network namespace that holds only
+loopback (Linux, with `unshare`, `ip` and `git`), with a stand-in model server that keeps the
+request in memory, and checks each text against a pinned SHA-256. The checked texts are cached,
+readable by you alone, at `$XDG_CACHE_HOME/skillchecker/copilot/` (or
+`~/.cache/skillchecker/copilot/`), outside `--trusted-root` and `--out`. Besides that cache,
+only the requests sent to the routers hold them: the report, the run directory, `--log`,
+`--dry-run` and error messages show `<cli-text id="..."/>` in their
 place, and the manifest and the report give their digests. A skill the baseline lists that
 fails to load in the candidate, which Copilot would stop listing, is a regression before
 any call; input the list cannot be rendered from exactly, such as a skill without a

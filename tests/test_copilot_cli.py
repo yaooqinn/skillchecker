@@ -871,10 +871,17 @@ def test_the_pinned_cli_gives_its_texts_at_run_time(tmp_path, monkeypatch, capfd
         texts = copilot_cli.read_texts(Path(REAL_CLI), protected=[ROOT])
         digests = pins(dict(texts))  # compared alone: pytest would show the call's argument
         assert digests == CLI_TEXT
-        # With them, the renderer gives each `render` case's section as the CLI sent it.
+        # With them, the renderer gives each `render` case's section as the CLI sent it. A
+        # mismatch is reported by its message, which names the case and digests: the frame
+        # that raised it holds the rendered section, and a failure report could show it.
         docs = {name: json.loads((FIXTURES / f"{name}.json").read_text("utf-8"))
                 for name in CASES}
-        copilot_golden.check_render(docs, texts, CASES)
+        try:
+            copilot_golden.check_render(docs, texts, CASES)
+            mismatch = None
+        except (SystemExit, Exception) as stop:  # whatever stops it, by its message alone
+            mismatch = f"{type(stop).__name__}: {stop}"
+        assert mismatch is None, mismatch
         path = cache_path(tmp_path / "xdg-cache")
         assert path.stat().st_mode & 0o777 == 0o600
         monkeypatch.setattr(copilot_cli, "capture",

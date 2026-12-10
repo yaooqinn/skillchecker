@@ -492,8 +492,9 @@ option, then the reason, then a path:
 | Cause | Message (start) |
 |---|---|
 | no `--copilot` with `--host copilot` | `--host copilot needs --copilot, ...` |
-| `--hermes-src` or `--hermes-python` with `--host copilot` | `--hermes-src is for --host hermes` |
-| `--copilot` is missing, a folder, unreadable, or not the pinned executable | `--copilot: the Copilot CLI is ... of @github/copilot-linux-x64@1.0.123; ...`, with the SHA-256 found |
+| `--hermes-src` or `--hermes-python` with `--host copilot` | `--hermes-src is for --host hermes` (or `--hermes-python`) |
+| `--copilot` is missing, a folder or unreadable | `--copilot: the Copilot CLI is ... of @github/copilot-linux-x64@1.0.123; this ...`, with the reason |
+| `--copilot` is not the pinned executable | the same start, then the SHA-256 found |
 | no namespace, a missing tool, a failed probe, a text off its pin | `--copilot: ...`, by probe, stage, exit status, id and digest |
 | a cache path inside `--trusted-root` or `--out`, that is the `--log` file, or with a link on it | `--copilot: the cache path ...` |
 | input the renderer refuses ([Renderer](#renderer), step 3) | `--baseline: <reason>: <path below the arm>` |
