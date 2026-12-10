@@ -15,6 +15,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -139,11 +140,28 @@ def test_a_missing_executable_is_refused(tmp_path):
     with pytest.raises(CopilotCliError) as stop:
         copilot_cli.read_texts(tmp_path / "copilot")
     assert "cannot be read" in str(stop.value) and str(tmp_path / "copilot") in str(stop.value)
+    assert f"{copilot_cli.CLI_PACKAGE}@{copilot_cli.CLI_VERSION}" in str(stop.value)
+
+
+def test_a_relative_executable_path_is_named_as_the_absolute_file(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(CopilotCliError) as stop:
+        copilot_cli.read_texts(Path("copilot"))
+    assert f"executable {tmp_path / 'copilot'} cannot be read" in str(stop.value)
 
 
 def test_a_directory_is_not_the_executable(tmp_path):
     with pytest.raises(CopilotCliError) as stop:
         copilot_cli.read_texts(tmp_path)
+    assert "not a file" in str(stop.value)
+    assert f"{copilot_cli.CLI_PACKAGE}@{copilot_cli.CLI_VERSION}" in str(stop.value)
+
+
+@needs_fifo
+def test_a_fifo_is_not_the_executable_and_does_not_block(tmp_path):
+    os.mkfifo(tmp_path / "copilot")
+    with pytest.raises(CopilotCliError) as stop:
+        copilot_cli.read_texts(tmp_path / "copilot")
     assert "not a file" in str(stop.value)
 
 
@@ -207,6 +225,31 @@ def test_a_section_in_two_messages_is_refused():
     assert "the skill section is in 2 messages" in str(stop.value)
 
 
+def test_a_built_in_whose_name_is_not_a_name_is_refused_without_showing_it():
+    prose = f"Use this {SENTINEL} now"
+    doc = body(sections=[section().replace("<name>pr-stack</name>", f"<name>{prose}</name>")])
+    with pytest.raises(CopilotCliError) as stop:
+        copilot_cli.texts_of_requests([request(doc)])
+    assert "unexpected text after the entries" in str(stop.value)
+    no_text(str(stop.value))
+
+
+def test_a_built_in_listed_twice_is_refused():
+    twice = entry("pr-stack", f"{SENTINEL} other", "builtin")
+    prefix = STUB["names-line/prefix"]
+    doc = body(sections=[section().replace(prefix, twice + prefix)])
+    with pytest.raises(CopilotCliError) as stop:
+        copilot_cli.texts_of_requests([request(doc)])
+    assert "the built-in skill pr-stack is listed twice" in str(stop.value)
+    no_text(str(stop.value))
+
+
+def test_a_lone_surrogate_is_a_text_off_its_pin_not_a_crash():
+    with pytest.raises(CopilotCliError) as stop:
+        copilot_cli.check_texts({**STUB, "names-line/prefix": "\ud800: "})
+    assert "names-line/prefix is not the text" in str(stop.value)
+
+
 def test_a_text_off_its_pin_is_refused_by_id_and_digest():
     other = {**STUB, "builtin/pr-stack/description": f"{SENTINEL} another"}
     with pytest.raises(CopilotCliError) as stop:
@@ -264,6 +307,19 @@ def cache_path(base: Path) -> Path:
     return base / "skillchecker" / "copilot" / f"{copilot_cli.CLI_SHA256}.json"
 
 
+def write_cache(tmp_path: Path, content: str, mode: int = 0o600) -> Path:
+    """A cache file as a run leaves it (mode 0600), holding `content`."""
+    path = cache_path(tmp_path / "xdg-cache")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, "utf-8")
+    path.chmod(mode)
+    return path
+
+
+def good_cache() -> str:
+    return json.dumps({"cli_sha256": copilot_cli.CLI_SHA256, "texts": STUB})
+
+
 def test_the_texts_are_cached_privately_and_read_on_the_next_run(tmp_path, monkeypatch,
                                                                 captured, capfd):
     exe = stub_executable(tmp_path, monkeypatch)
@@ -299,16 +355,80 @@ def test_without_an_absolute_xdg_cache_home_the_cache_is_below_home(xdg, tmp_pat
     json.dumps({"cli_sha256": None, "texts": {**STUB, "names-line/prefix": "other: "}}),
     json.dumps({"cli_sha256": None, "texts": {k: v for k, v in STUB.items()
                                               if k != "names-line/prefix"}}),
+    json.dumps({"cli_sha256": None, "texts": {**STUB, "names-line/prefix": "\ud800: "}}),
 ])
 def test_a_cache_that_is_malformed_or_off_its_pins_is_captured_anew(content, tmp_path,
                                                                     monkeypatch, captured):
     exe = stub_executable(tmp_path, monkeypatch)
-    path = cache_path(tmp_path / "xdg-cache")
-    path.parent.mkdir(parents=True)
-    path.write_text(content.replace("null", json.dumps(copilot_cli.CLI_SHA256)), "utf-8")
+    path = write_cache(tmp_path, content.replace("null", json.dumps(copilot_cli.CLI_SHA256)))
     assert dict(copilot_cli.read_texts(exe)) == STUB
     assert len(captured) == 1
     assert json.loads(path.read_text("utf-8"))["texts"] == STUB
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX modes")
+def test_a_cache_others_can_read_is_captured_anew_and_made_private(tmp_path, monkeypatch,
+                                                                  captured):
+    exe = stub_executable(tmp_path, monkeypatch)
+    path = write_cache(tmp_path, good_cache(), mode=0o644)
+    assert dict(copilot_cli.read_texts(exe)) == STUB
+    assert len(captured) == 1 and path.stat().st_mode & 0o777 == 0o600
+
+
+def test_a_cache_that_cannot_be_read_is_captured_anew(tmp_path, monkeypatch, captured):
+    exe = stub_executable(tmp_path, monkeypatch)
+    path = write_cache(tmp_path, good_cache())
+    real_open = os.open
+
+    def refuse(file, *args, **kwargs):
+        if os.fspath(file) == str(path):
+            raise PermissionError(13, "Permission denied")
+        return real_open(file, *args, **kwargs)
+    monkeypatch.setattr(copilot_cli.os, "open", refuse)
+    assert dict(copilot_cli.read_texts(exe)) == STUB
+    assert len(captured) == 1
+
+
+def test_a_warm_cache_does_not_pass_another_executable(tmp_path, monkeypatch, captured):
+    exe = stub_executable(tmp_path, monkeypatch)
+    write_cache(tmp_path, good_cache())
+    exe.write_bytes(b"#!/bin/sh\necho another\n")
+    with pytest.raises(CopilotCliError) as stop:
+        copilot_cli.read_texts(exe)
+    assert "is not the pinned Copilot CLI" in str(stop.value) and captured == []
+
+
+def test_a_dry_run_reads_a_warm_cache(tmp_path, monkeypatch, captured):
+    exe = stub_executable(tmp_path, monkeypatch)
+    write_cache(tmp_path, good_cache())
+    assert dict(copilot_cli.read_texts(exe, write_cache=False)) == STUB
+    assert captured == []
+
+
+@needs_symlinks
+def test_the_cache_path_is_checked_again_before_the_write(tmp_path, monkeypatch):
+    # A link put on the path while the capture runs.
+    exe = stub_executable(tmp_path, monkeypatch)
+    (tmp_path / "elsewhere").mkdir()
+
+    def capture(copilot):
+        (tmp_path / "xdg-cache").symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+        return dict(STUB)
+    monkeypatch.setattr(copilot_cli, "capture", capture)
+    with pytest.raises(CopilotCliError) as stop:
+        copilot_cli.read_texts(exe)
+    assert "symbolic link" in str(stop.value)
+    assert not any(p.is_file() for p in (tmp_path / "elsewhere").rglob("*"))
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX HOME")
+def test_an_empty_home_without_xdg_cache_home_is_refused(tmp_path, monkeypatch, captured):
+    exe = stub_executable(tmp_path, monkeypatch)
+    monkeypatch.delenv("XDG_CACHE_HOME")
+    monkeypatch.setenv("HOME", "")
+    with pytest.raises(CopilotCliError) as stop:
+        copilot_cli.read_texts(exe)
+    assert "HOME is not set" in str(stop.value) and captured == []
 
 
 @needs_fifo
@@ -380,28 +500,31 @@ def test_a_failed_write_leaves_the_cache_as_it_was(tmp_path, monkeypatch, captur
 
 # --- The capture: the namespace and the CLI ---
 
-def fake_tools(tmp_path: Path, scripts: dict) -> Path:
-    """A directory of tools: each script by name, and the real unshare, ip and git unless
-    replaced or dropped (None)."""
+NO_NAMESPACE = '#!/bin/sh\nshift\nexec "$@"\n'  # an `unshare` that makes no namespace
+DOES_NOTHING = "#!/bin/sh\nexit 0\n"
+
+
+def fake_tools(tmp_path: Path, scripts: dict, real: tuple = ()) -> Path:
+    """A directory of stand-ins for unshare, ip and git: each script by name (None: absent),
+    the real tool for each name in `real`, and a script that does nothing for the rest."""
     tools = tmp_path / "bin"
     tools.mkdir()
     for name in ("unshare", "ip", "git"):
-        real = shutil.which(name)
-        if name not in scripts and real:
-            (tools / name).symlink_to(real)
-    for name, script in scripts.items():
-        if script is not None:
+        script = scripts.get(name, DOES_NOTHING)
+        if name in real:
+            (tools / name).symlink_to(str(shutil.which(name)))
+        elif script is not None:
             (tools / name).write_text(script)
             (tools / name).chmod(0o755)
     return tools
 
 
-def has_tools() -> bool:
-    return all(shutil.which(t) for t in ("unshare", "ip", "git"))
+def ran(tmp_path: Path) -> bytes:
+    """A pinned stub that records that it ran."""
+    return f"#!/bin/sh\necho run >> {tmp_path / 'runs'}\n".encode()
 
 
 @POSIX
-@pytest.mark.skipif(not has_tools(), reason="needs unshare, ip and git")
 @pytest.mark.parametrize("missing", ["unshare", "ip", "git"])
 def test_a_missing_tool_is_refused(missing, tmp_path, monkeypatch):
     exe = stub_executable(tmp_path, monkeypatch)
@@ -412,49 +535,82 @@ def test_a_missing_tool_is_refused(missing, tmp_path, monkeypatch):
 
 
 @POSIX
-@pytest.mark.skipif(not has_tools(), reason="needs unshare, ip and git")
 def test_no_capture_runs_when_the_namespace_cannot_be_made(tmp_path, monkeypatch):
-    runs = tmp_path / "runs"
-    exe = stub_executable(tmp_path, monkeypatch, f"#!/bin/sh\necho run >> {runs}\n".encode())
+    exe = stub_executable(tmp_path, monkeypatch, ran(tmp_path))
     blocked = ("#!/bin/sh\necho 'unshare: write failed /proc/self/uid_map: blocked here' >&2\n"
                "exit 1\n")
     monkeypatch.setenv("PATH", str(fake_tools(tmp_path, {"unshare": blocked})))
     with pytest.raises(CopilotCliError) as stop:
         copilot_cli.read_texts(exe)
     assert "unshare -rn" in str(stop.value) and "blocked here" in str(stop.value)
-    assert not runs.exists()
+    assert not (tmp_path / "runs").exists()
 
 
 @POSIX
-@pytest.mark.skipif(not has_tools(), reason="needs unshare, ip and git")
+@pytest.mark.parametrize("slow", ["unshare", "git"])
+def test_a_setup_step_that_hangs_is_stopped(slow, tmp_path, monkeypatch):
+    monkeypatch.setattr(copilot_cli, "SETUP_TIMEOUT", 1)
+    exe = stub_executable(tmp_path, monkeypatch, ran(tmp_path))
+    scripts = {"unshare": NO_NAMESPACE, slow: f"#!/bin/sh\nexec {shutil.which('sleep')} 30\n"}
+    monkeypatch.setenv("PATH", str(fake_tools(tmp_path, scripts)))
+    start = time.monotonic()
+    with pytest.raises(CopilotCliError) as stop:
+        copilot_cli.read_texts(exe)
+    assert "ran past 1 seconds" in str(stop.value) and time.monotonic() - start < 20
+    assert not (tmp_path / "runs").exists()
+
+
+@POSIX
+@pytest.mark.skipif(not shutil.which("git"), reason="needs git")
+def test_no_cli_runs_outside_a_new_network_namespace(tmp_path, monkeypatch):
+    exe = stub_executable(tmp_path, monkeypatch, ran(tmp_path))
+    monkeypatch.setenv("PATH", str(fake_tools(tmp_path, {"unshare": NO_NAMESPACE},
+                                              real=("git",))))
+    with pytest.raises(CopilotCliError) as stop:
+        copilot_cli.read_texts(exe)
+    assert "not in a new network namespace" in str(stop.value)
+    assert not (tmp_path / "runs").exists()
+
+
+@POSIX
+@pytest.mark.skipif(not shutil.which("git"), reason="needs git")
 @pytest.mark.skipif(sys.platform.startswith("linux") and
                     [n for _, n in socket.if_nameindex()] == ["lo"],
                     reason="the machine has no interface but loopback")
 def test_no_cli_runs_where_an_interface_other_than_loopback_is_up(tmp_path, monkeypatch):
-    # An `unshare` that makes no namespace, and an `ip` that does nothing: the capture's own
-    # check of the interfaces stops it.
-    runs = tmp_path / "runs"
-    exe = stub_executable(tmp_path, monkeypatch, f"#!/bin/sh\necho run >> {runs}\n".encode())
-    monkeypatch.setenv("PATH", str(fake_tools(tmp_path, {
-        "unshare": '#!/bin/sh\nshift\nexec "$@"\n', "ip": "#!/bin/sh\nexit 0\n"})))
+    # No new namespace, taken for one: the capture's own check of the interfaces stops it.
+    monkeypatch.setattr(copilot_cli, "_own_netns", lambda: "net:[0]")
+    exe = stub_executable(tmp_path, monkeypatch, ran(tmp_path))
+    monkeypatch.setenv("PATH", str(fake_tools(tmp_path, {"unshare": NO_NAMESPACE},
+                                              real=("git",))))
     with pytest.raises(CopilotCliError) as stop:
         copilot_cli.read_texts(exe)
     assert "an interface other than loopback" in str(stop.value)
-    assert not runs.exists()
+    assert not (tmp_path / "runs").exists()
+
+
+@needs_userns
+def test_temporary_files_that_cannot_be_written_are_refused(tmp_path, monkeypatch):
+    exe = stub_executable(tmp_path, monkeypatch, ran(tmp_path))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "no-such-dir"))
+    with pytest.raises(CopilotCliError) as stop:
+        copilot_cli.read_texts(exe)
+    assert "temporary files cannot be written" in str(stop.value)
 
 
 def stub_cli(tmp_path: Path, monkeypatch, plan: dict) -> Path:
-    """A stub of the CLI, pinned: it exits 4 outside a new network namespace, 5 when it sees an
-    interface other than loopback, 6 when it is not offline or sees a variable of the caller's
-    environment, and 7 when not started in a git repository; then it writes `say` to its
-    output, sleeps, sends `requests` to the provider and exits `exit`."""
+    """A stub of the CLI, pinned: it records the path it runs as, then exits 4 outside a new
+    network namespace, 5 when it sees an interface other than loopback, 6 when it is not
+    offline or sees a variable of the caller's environment, and 7 when not started in a git
+    repository; then it writes `say` to its output, starts a `linger` process that outlives it
+    (recording its pid), sleeps, sends `requests` to the provider and exits `exit`."""
     (tmp_path / "plan.json").write_text(json.dumps(plan), "utf-8")
     outside = os.readlink("/proc/self/ns/net")
     script = f"""#!{sys.executable}
-import json, os, socket, sys, time, urllib.request
+import json, os, socket, subprocess, sys, time, urllib.request
 plan = json.load(open({str(tmp_path / "plan.json")!r}))
 with open({str(tmp_path / "runs")!r}, "a") as f:
-    f.write("run\\n")
+    f.write(os.path.realpath(sys.argv[0]) + "\\n")
 if os.readlink("/proc/self/ns/net") == {outside!r}:
     sys.exit(4)
 if [n for _, n in socket.if_nameindex()] != ["lo"]:
@@ -465,6 +621,10 @@ if not os.path.isdir(".git"):
     sys.exit(7)
 print(plan.get("say", ""), flush=True)
 print(plan.get("say", ""), file=sys.stderr, flush=True)
+if plan.get("linger"):
+    child = subprocess.Popen(["sleep", "300"])
+    with open({str(tmp_path / "lingering")!r}, "a") as f:
+        f.write(f"{{child.pid}}\\n")
 time.sleep(plan.get("sleep", 0))
 base = os.environ["COPILOT_PROVIDER_BASE_URL"].rsplit("/v1", 1)[0]
 for r in plan.get("requests", []):
@@ -479,9 +639,10 @@ sys.exit(plan.get("exit", 0))
     return stub_executable(tmp_path, monkeypatch, script.encode())
 
 
-def runs(tmp_path: Path) -> int:
+def runs(tmp_path: Path) -> list:
+    """The paths the stub ran as, one per run."""
     path = tmp_path / "runs"
-    return len(path.read_text().splitlines()) if path.exists() else 0
+    return path.read_text().splitlines() if path.exists() else []
 
 
 @needs_userns
@@ -491,9 +652,58 @@ def test_the_cli_runs_offline_in_a_loopback_namespace_and_its_output_is_not_show
     exe = stub_cli(tmp_path, monkeypatch, {"say": f"{SENTINEL} said", "requests": [request()]})
     texts = copilot_cli.read_texts(exe)
     assert dict(texts) == STUB
-    assert runs(tmp_path) == len(copilot_cli.PROBES)
+    assert len(runs(tmp_path)) == len(copilot_cli.PROBES)
     out = capfd.readouterr()
     no_text(out.out, out.err)
+
+
+@needs_userns
+def test_the_run_is_of_a_private_copy_of_the_checked_bytes(tmp_path, monkeypatch):
+    # The given file need not be executable: the copy that runs is the one checked.
+    exe = stub_cli(tmp_path, monkeypatch, {"requests": [request()]})
+    exe.chmod(0o644)
+    copilot_cli.read_texts(exe)
+    assert runs(tmp_path) and all(Path(r) != exe.resolve() for r in runs(tmp_path))
+
+
+@needs_userns
+@pytest.mark.parametrize("given", ["copilot", "./copilot"])
+def test_a_relative_executable_path_is_the_file_checked_not_one_on_path(given, tmp_path,
+                                                                       monkeypatch):
+    stub_cli(tmp_path, monkeypatch, {"requests": [request()]})
+    other = tmp_path / "bin" / "copilot"  # an unchecked `copilot` on PATH
+    other.parent.mkdir()
+    other.write_text(f"#!/bin/sh\necho other >> {tmp_path / 'runs'}\nexit 9\n")
+    other.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{other.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.chdir(tmp_path)
+    assert dict(copilot_cli.read_texts(Path(given))) == STUB
+    assert "other" not in runs(tmp_path)
+
+
+def alive(pid: int) -> bool:
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (OSError, IndexError):
+        return False
+    return state != "Z"
+
+
+@needs_userns
+@pytest.mark.parametrize("exit_status", [0, 3])
+def test_every_process_the_cli_started_is_stopped_when_it_ends(exit_status, tmp_path,
+                                                               monkeypatch):
+    exe = stub_cli(tmp_path, monkeypatch, {"linger": True, "requests": [request()],
+                                           "exit": exit_status})
+    try:
+        copilot_cli.read_texts(exe)
+    except CopilotCliError:
+        assert exit_status != 0
+    pids = [int(p) for p in (tmp_path / "lingering").read_text().split()]
+    deadline = time.monotonic() + 10
+    while any(alive(p) for p in pids) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert pids and not any(alive(p) for p in pids)
 
 
 @needs_userns
@@ -559,7 +769,10 @@ def test_the_pinned_cli_gives_its_texts_at_run_time(tmp_path, monkeypatch, capfd
                              check=True).stdout.decode().split("\0")
     contents = [(ROOT / p).read_bytes().decode("utf-8", "replace") for p in tracked
                 if p and (ROOT / p).is_file()]
+    leaked = set()
     for cli_id, text in texts.items():
         for window in windows(text):
-            assert window not in shown, cli_id
-            assert not any(window in c for c in contents), cli_id
+            # Booleans only: pytest would show a string an assertion compares.
+            if window in shown or any(window in c for c in contents):
+                leaked.add(cli_id)
+    assert not sorted(leaked)

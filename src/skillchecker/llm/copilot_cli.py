@@ -65,8 +65,9 @@ CLI_TEXT = {
         "sha256": "5c7fe5372b7f10e989048d283816ce42b1cbfa79cad93b6baaa3b544085ab0cf",
         "utf16_len": 46},
 }
-# Seconds a probe's CLI may run.
+# Seconds a probe's CLI may run, and seconds each step around it (the namespace check, git) may.
 TIMEOUT = 300
+SETUP_TIMEOUT = 60
 
 
 class CopilotCliError(Exception):
@@ -114,12 +115,13 @@ PROBES = {
 
 SECTION = re.compile(r"<skill>\n<available_skills>.*?</available_skills>\n</skill>", re.S)
 HEAD, TAIL = "<skill>\n<available_skills>\n", "</available_skills>\n</skill>"
+# A listed name has no space (the CLI lists a name with a space with a '-'), so prose does not
+# pass for a name: a built-in skill's name becomes part of an id, which messages show.
+NAME = r"[A-Za-z0-9][A-Za-z0-9._:-]*"
 # An entry. Probe text is XML-escaped in it, so holds no '<'.
-ENTRY = re.compile(r"<skill>\n  <name>([^<\n]+)</name>\n  <description>([^<]*)</description>\n"
+ENTRY = re.compile(rf"<skill>\n  <name>({NAME})</name>\n  <description>([^<]*)</description>\n"
                    r"  <location>(project|user|builtin)</location>\n</skill>\n")
-# The names on the names line: a listed name has no space (the CLI lists a name with a space
-# with a '-'), so a line of prose does not pass.
-NAMES = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*(?:, [A-Za-z0-9][A-Za-z0-9._:-]*)*\n")
+NAMES = re.compile(rf"{NAME}(?:, {NAME})*\n")
 # The `skill` tool with its two descriptions taken out: any other field, or any other value,
 # is refused, so no other text the CLI wrote is taken.
 TOOL_SHAPE = {"name": "skill", "description": None,
@@ -131,8 +133,10 @@ INSTRUCTIONS = ("<skills_instructions>", "</skills_instructions>")
 def digest(text: str) -> dict:
     """What may be shown of a text the CLI wrote: the SHA-256 of its UTF-8 bytes and its length
     in UTF-16 code units (the unit of the CLI's limits)."""
-    return {"sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
-            "utf16_len": len(text.encode("utf-16-le")) // 2}
+    # A lone surrogate (a JSON escape can give one) has no UTF-8 form: kept as is, it gives a
+    # digest no pin has, not an error.
+    return {"sha256": hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest(),
+            "utf16_len": len(text.encode("utf-16-le", "surrogatepass")) // 2}
 
 
 def placeholder(cli_id: str) -> str:
@@ -149,6 +153,8 @@ def redact_section(section: str) -> tuple[str, dict]:
     while m := ENTRY.match(body, pos):
         name, description, location = m.groups()
         if location == "builtin":
+            if f"builtin/{name}/description" in texts:
+                raise CopilotCliError(f"the built-in skill {name} is listed twice")
             texts[f"builtin/{name}/description"] = description
             description = placeholder(f"builtin/{name}/description")
         out.append(f"<skill>\n  <name>{name}</name>\n  <description>{description}</description>\n"
@@ -286,6 +292,7 @@ def read_texts(copilot: Path, protected: Iterable[Path] = (), write_cache: bool 
     """The CLI's texts, from the cache or from a capture with the executable `copilot`.
     `protected` are the folders the cache must not be in (the trusted root, --out); with
     `write_cache` false (--dry-run), no cache is written."""
+    copilot = Path(os.path.abspath(copilot))  # the file checked, never one looked up on PATH
     check_executable(copilot)
     path = cache_file(protected)
     cached = _read_cache(path)
@@ -293,32 +300,55 @@ def read_texts(copilot: Path, protected: Iterable[Path] = (), write_cache: bool 
         return cached
     texts = check_texts(capture(copilot))
     if write_cache:
-        _write_cache(path, texts)
+        _write_cache(path, texts, protected)
     return texts
+
+
+def _wanted() -> str:
+    return (f"skillchecker reads the CLI's texts from `package/copilot` of the npm package "
+            f"{CLI_PACKAGE}@{CLI_VERSION}, whose SHA-256 is {CLI_SHA256}")
+
+
+def _copy_checked(copilot: Path, dest: Path | None = None) -> None:
+    """Refuse `copilot` unless it is a regular file with the pinned SHA-256, copying it to
+    `dest` (a new file of mode 0700) if given. It is opened once and checked as opened, so the
+    bytes hashed are the bytes copied, and a FIFO does not block."""
+    sha256 = hashlib.sha256()
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        if os.path.isdir(copilot):  # Windows does not open a folder
+            raise CopilotCliError(f"the Copilot CLI executable {copilot} is not a file. "
+                                  f"{_wanted()}")
+        fd = os.open(copilot, flags)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):  # before open(), which refuses a folder
+                raise CopilotCliError(f"the Copilot CLI executable {copilot} is not a file. "
+                                      f"{_wanted()}")
+        except BaseException:
+            os.close(fd)
+            raise
+        with open(fd, "rb") as f:
+            with (open(os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o700), "wb")
+                  if dest is not None else open(os.devnull, "wb")) as out:
+                while chunk := f.read(1 << 20):
+                    sha256.update(chunk)
+                    out.write(chunk)
+    except OSError as exc:
+        raise CopilotCliError(f"the Copilot CLI executable {copilot} cannot be read: "
+                              f"{exc.strerror}. {_wanted()}") from None
+    if sha256.hexdigest() != CLI_SHA256:
+        raise CopilotCliError(f"{copilot} is not the pinned Copilot CLI: its SHA-256 is "
+                              f"{sha256.hexdigest()}. {_wanted()}")
 
 
 def check_executable(copilot: Path) -> None:
     """Refuse any file but the pinned CLI executable."""
-    try:
-        if not stat.S_ISREG(os.stat(copilot).st_mode):
-            raise CopilotCliError(f"the Copilot CLI executable {copilot} is not a file")
-        sha256 = hashlib.sha256()
-        with open(copilot, "rb") as f:
-            while chunk := f.read(1 << 20):
-                sha256.update(chunk)
-    except OSError as exc:
-        raise CopilotCliError(f"the Copilot CLI executable {copilot} cannot be read: "
-                              f"{exc.strerror}") from None
-    if sha256.hexdigest() != CLI_SHA256:
-        raise CopilotCliError(
-            f"{copilot} is not the pinned Copilot CLI: its SHA-256 is {sha256.hexdigest()}. "
-            f"skillchecker reads the CLI's texts from `package/copilot` of the npm package "
-            f"{CLI_PACKAGE}@{CLI_VERSION}, whose SHA-256 is {CLI_SHA256}")
+    _copy_checked(copilot)
 
 
 def capture(copilot: Path) -> dict:
-    """Run the executable `copilot` once on each probe tree and return the texts it wrote, by
-    id, each the pinned one."""
+    """Run a private copy of the executable `copilot` once on each probe tree and return the
+    texts it wrote, by id, each the pinned one."""
     tools = {}
     for name in ("unshare", "ip", "git"):
         tools[name] = shutil.which(name)
@@ -326,24 +356,35 @@ def capture(copilot: Path) -> dict:
             raise CopilotCliError(f"reading the Copilot CLI's texts needs `{name}`, which is not "
                                   f"on PATH: the CLI runs only in a network namespace with only "
                                   f"loopback")
-    made = subprocess.run([tools["unshare"], "-rn", tools["ip"], "link", "set", "lo", "up"],
-                          env=_path_only(), stdin=subprocess.DEVNULL, capture_output=True,
-                          text=True, errors="replace")
+    try:
+        made = subprocess.run([tools["unshare"], "-rn", tools["ip"], "link", "set", "lo", "up"],
+                              env=_path_only(), stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, errors="replace", timeout=SETUP_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise CopilotCliError(f"`unshare -rn` ran past {SETUP_TIMEOUT} seconds") from None
+    except OSError as exc:
+        raise CopilotCliError(f"`unshare -rn` could not be started: {exc.strerror}") from None
     if made.returncode != 0:
         said = made.stderr.strip()[-500:] or f"exit {made.returncode}"
         raise CopilotCliError(f"no network namespace with only loopback could be made "
                               f"(`unshare -rn`), and the Copilot CLI runs only in one: {said}")
     texts = {}
-    with tempfile.TemporaryDirectory(prefix="skillchecker-copilot-") as tmp:
-        cli_cache = Path(tmp) / "cli-cache"  # the CLI unpacks itself here, once for both probes
-        for probe, files in PROBES.items():
-            try:
-                found = texts_of_requests(_run_probe(Path(tmp) / probe, files, copilot,
-                                                     cli_cache, tools))
-                check_pinned(found)
-            except CopilotCliError as exc:
-                raise CopilotCliError(f"{probe} probe: {exc}") from None
-            texts.update(found)
+    try:
+        with tempfile.TemporaryDirectory(prefix="skillchecker-copilot-") as tmp:
+            private = Path(tmp) / "copilot"  # the bytes run are the bytes checked
+            _copy_checked(copilot, private)
+            cli_cache = Path(tmp) / "cli-cache"  # the CLI unpacks itself here, once
+            for probe, files in PROBES.items():
+                try:
+                    found = texts_of_requests(_run_probe(Path(tmp) / probe, files, private,
+                                                         cli_cache, tools))
+                    check_pinned(found)
+                except CopilotCliError as exc:
+                    raise CopilotCliError(f"{probe} probe: {exc}") from None
+                texts.update(found)
+    except OSError as exc:
+        raise CopilotCliError(f"the capture's temporary files cannot be written: "
+                              f"{exc.strerror}") from None
     return texts
 
 
@@ -362,7 +403,7 @@ def cli_env(base: Path, cli_cache: Path, url: str) -> dict:
 
 def init_repo(repo: Path, home: Path, git: str = "git") -> None:
     """Make `repo` a git repository of its files, with no user or system git configuration,
-    hooks or signing. Raises subprocess.CalledProcessError."""
+    hooks or signing. Raises subprocess.CalledProcessError or subprocess.TimeoutExpired."""
     env = {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(home),
            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
     command = [git, "-c", "user.name=capture", "-c", "user.email=capture@example.com",
@@ -370,16 +411,24 @@ def init_repo(repo: Path, home: Path, git: str = "git") -> None:
                "-C", str(repo)]
     for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "capture"]):
         subprocess.run([*command, *args], env=env, check=True, stdin=subprocess.DEVNULL,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=SETUP_TIMEOUT)
 
 
 def _path_only() -> dict:
     return {"PATH": os.environ.get("PATH", os.defpath)}
 
 
+def _own_netns() -> str:
+    """The network namespace this process is in; the CLI's must be another."""
+    return os.readlink("/proc/self/ns/net")
+
+
 # What the process inside the namespace reports, by stage.
-_STAGES = {"loopback": "loopback could not be brought up in the network namespace",
+_STAGES = {"namespace": "the capture is not in a new network namespace",
+           "loopback": "loopback could not be brought up in the network namespace (exit {status})",
            "interfaces": "the network namespace holds an interface other than loopback",
+           "start": "the Copilot CLI could not be started: {status}",
            "timeout": "the Copilot CLI ran past {timeout} seconds"}
 
 
@@ -395,8 +444,10 @@ def _run_probe(base: Path, files: dict, copilot: Path, cli_cache: Path, tools: d
     except subprocess.CalledProcessError as exc:
         raise CopilotCliError(f"git could not make the probe's repository (exit "
                               f"{exc.returncode})") from None
+    except subprocess.TimeoutExpired:
+        raise CopilotCliError(f"git ran past {SETUP_TIMEOUT} seconds") from None
     config = {"ip": tools["ip"], "copilot": str(copilot), "start": str(base / "repo"),
-              "env": cli_env(base, cli_cache, ""), "timeout": TIMEOUT}
+              "env": cli_env(base, cli_cache, ""), "timeout": TIMEOUT, "outside": _own_netns()}
     # The process inside reads its configuration from stdin and writes its report to stdout,
     # requests included: they stay in memory. Its stderr is not read, as it may quote a request.
     try:
@@ -405,9 +456,10 @@ def _run_probe(base: Path, files: dict, copilot: Path, cli_cache: Path, tools: d
                               str(Path(__file__).resolve()), "--inside"],
                              input=json.dumps(config), env=_path_only(), cwd=base,
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-                             encoding="utf-8", errors="replace", timeout=TIMEOUT + 60)
+                             encoding="utf-8", errors="replace",
+                             timeout=TIMEOUT + SETUP_TIMEOUT)
     except subprocess.TimeoutExpired:
-        raise CopilotCliError(f"the capture ran past {TIMEOUT + 60} seconds") from None
+        raise CopilotCliError(f"the capture ran past {TIMEOUT + SETUP_TIMEOUT} seconds") from None
     try:
         report = json.loads(run.stdout) if run.returncode == 0 else None
     except ValueError:
@@ -415,7 +467,8 @@ def _run_probe(base: Path, files: dict, copilot: Path, cli_cache: Path, tools: d
     if not isinstance(report, dict):
         raise CopilotCliError(f"the capture did not start (exit {run.returncode})")
     if report["stage"] in _STAGES:
-        raise CopilotCliError(_STAGES[report["stage"]].format(timeout=TIMEOUT))
+        raise CopilotCliError(_STAGES[report["stage"]].format(timeout=TIMEOUT,
+                                                              status=report["status"]))
     if report["status"] != 0:
         raise CopilotCliError(f"the Copilot CLI exited {report['status']}")
     return report["requests"]
@@ -487,16 +540,20 @@ def provider(record: Callable[[int, dict], None]) -> type:
 
 
 def _in_namespace() -> None:
-    """The process inside the namespace: bring loopback up, check that it is the only interface,
-    serve the stand-in provider on 127.0.0.1, run the CLI with its output discarded, and report
-    the stage reached, the CLI's exit status and the requests on stdout."""
+    """The process inside the namespace: check that it is a new one, bring loopback up, check
+    that it is the only interface, serve the stand-in provider on 127.0.0.1, run the CLI with
+    its output discarded, and report the stage reached, the CLI's exit status and the requests
+    on stdout. Every process the CLI started is killed when it ends."""
     config = json.loads(sys.stdin.read())
 
-    def report(stage: str, status: int | None = None, requests: Iterable = ()) -> NoReturn:
+    def report(stage: str, status: int | str | None = None,
+               requests: Iterable = ()) -> NoReturn:
         sys.stdout.write(json.dumps({"stage": stage, "status": status,
                                      "requests": list(requests)}))
         sys.exit(0)
 
+    if _own_netns() == config["outside"]:
+        report("namespace")
     up = subprocess.run([config["ip"], "link", "set", "lo", "up"], stdin=subprocess.DEVNULL,
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if up.returncode != 0:
@@ -508,17 +565,26 @@ def _in_namespace() -> None:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     env = {**config["env"],
            "COPILOT_PROVIDER_BASE_URL": f"http://127.0.0.1:{server.server_address[1]}/v1"}
-    cli = subprocess.Popen([config["copilot"], "--no-auto-update", "-p", "Say hello."],
-                           cwd=config["start"], env=env, stdin=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           start_new_session=True)
+    try:
+        cli = subprocess.Popen([config["copilot"], "--no-auto-update", "-p", "Say hello."],
+                               cwd=config["start"], env=env, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               start_new_session=True)
+    except OSError as exc:
+        report("start", exc.strerror)
     try:
         status = cli.wait(timeout=config["timeout"])
     except subprocess.TimeoutExpired:
-        os.killpg(cli.pid, signal.SIGKILL)  # the CLI and any process it started
+        status = None
+    finally:
+        try:
+            os.killpg(cli.pid, signal.SIGKILL)  # the CLI, if still running, and its children
+        except ProcessLookupError:
+            pass
         cli.wait()
-        report("timeout")
     server.shutdown()
+    if status is None:
+        report("timeout")
     report("done", status, (recorded[n] for n in sorted(recorded)))
 
 
@@ -530,13 +596,18 @@ def cache_file(protected: Iterable[Path] = ()) -> Path:
     when it is inside one of the `protected` folders."""
     base = os.environ.get("XDG_CACHE_HOME", "")
     if not os.path.isabs(base):
-        home = os.path.expanduser("~")
-        if not os.path.isabs(home):
+        home = os.path.expanduser("~")  # an empty HOME gives "/"
+        if not os.path.isabs(home) or os.environ.get("HOME") == "":
             raise CopilotCliError("no cache directory: XDG_CACHE_HOME is not an absolute path "
                                   "and HOME is not set")
         base = os.path.join(home, ".cache")
     path = Path(os.path.abspath(os.path.join(base, "skillchecker", "copilot",
                                              f"{CLI_SHA256}.json")))
+    _check_cache_path(path, protected)
+    return path
+
+
+def _check_cache_path(path: Path, protected: Iterable[Path]) -> None:
     for part in (path, *path.parents):
         if os.path.islink(part):
             raise CopilotCliError(f"the cache path {path} has a symbolic link on it: {part}")
@@ -545,7 +616,6 @@ def cache_file(protected: Iterable[Path] = ()) -> Path:
         if _contains(os.path.realpath(folder), os.path.realpath(path)):
             raise CopilotCliError(f"the cache path {path} is inside {folder}: set "
                                   f"XDG_CACHE_HOME to a directory outside it")
-    return path
 
 
 def _contains(folder: str, path: str) -> bool:
@@ -556,12 +626,16 @@ def _contains(folder: str, path: str) -> bool:
 
 
 def _read_cache(path: Path) -> CliTexts | None:
-    """The cached texts, or None when the file is missing, unreadable, malformed or off its
-    pins: they are captured anew."""
+    """The cached texts, or None when the file is missing, unreadable, malformed, not a regular
+    file private to this user, or off its pins: they are captured anew."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
-        if not stat.S_ISREG(os.lstat(path).st_mode):
-            return None
-        data = json.loads(path.read_text(encoding="utf-8"))
+        with open(os.open(path, flags), "rb") as f:
+            info = os.fstat(f.fileno())
+            if not stat.S_ISREG(info.st_mode) or (
+                    os.name == "posix" and (info.st_uid != os.getuid() or info.st_mode & 0o077)):
+                return None
+            data = json.loads(f.read().decode("utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(data, dict) or data.get("cli_sha256") != CLI_SHA256:
@@ -575,10 +649,13 @@ def _read_cache(path: Path) -> CliTexts | None:
         return None
 
 
-def _write_cache(path: Path, texts: CliTexts) -> None:
-    """Write the texts to a temporary file of mode 0600 beside `path`, then rename it."""
+def _write_cache(path: Path, texts: CliTexts, protected: Iterable[Path]) -> None:
+    """Write the texts to a temporary file of mode 0600 beside `path`, then rename it. The path
+    is checked again once its folders exist, just before the write."""
     try:
+        _check_cache_path(path, protected)  # before making folders on a path changed since
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _check_cache_path(path, protected)
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".", suffix=".tmp")  # mode 0600
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:

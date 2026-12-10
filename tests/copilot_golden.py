@@ -31,7 +31,6 @@ into an empty directory, and compares that directory with tests/fixtures/copilot
 import argparse
 import hashlib
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -43,7 +42,9 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+# The checkout's package, whether or not it is installed: the provider process this script
+# starts with a bare environment imports it too.
+sys.path[:0] = [str(HERE), str(HERE.parent / "src")]
 from copilot_cases import (CASES, CLI_PACKAGE, CLI_SHA256, CLI_TEXT, CLI_VERSION,  # noqa: E402
                            Link)
 # The structure a text is taken by, the stand-in provider, the CLI's environment and the git
