@@ -36,7 +36,7 @@ loopback, with nothing of the caller's environment but `PATH`, and with a stand-
 on `127.0.0.1`. The CLI runs as the user and can read what the user can; it is never shown the
 arms. The texts it wrote are also written to a cache file of mode `0600` under
 `$XDG_CACHE_HOME/skillchecker/copilot/` or `~/.cache/skillchecker/copilot/`, which must be
-outside `--trusted-root` and `--out`.
+outside `--trusted-root` and `--out` and not be the `--log` file.
 
 `skillchecker security --judge` (preview) reads each `SKILL.md` under its path and the key
 variable of the judge's endpoint, and sends each `SKILL.md` whole to that endpoint. An endpoint

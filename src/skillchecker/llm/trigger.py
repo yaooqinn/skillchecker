@@ -14,7 +14,7 @@ import os
 import sys
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 from importlib.metadata import version
 from pathlib import Path
@@ -642,7 +642,9 @@ class Prepared:
     request_bytes: bytes
     changed: dict[str, bool]  # by each key a request may expect: whether its row changed
     listed: dict[str, set[str]]  # by arm, the names its list shows (the confusion table)
-    system: dict[str, str]  # by arm, the system text sent
+    # By arm, the system text sent; with the copilot host it holds the CLI's texts, which no
+    # repr may show.
+    system: dict[str, str] = field(repr=False)
     shown: dict[str, str]  # by arm, the system text as --log and --dry-run show it
     manifest: dict  # the host's part of the manifest
     inputs: list[tuple[str, object]]  # the arms' inputs the key check reads, by what they are
@@ -794,6 +796,13 @@ def _instructions(description: str) -> str:
     return description[start:description.index(closing, start) + len(closing)]
 
 
+def _refused(arm: str, exc: CopilotIndexError) -> TriggerError:
+    """The renderer's refusal, its reason before the path below the arm: an error message is
+    cut to 300 characters, and the path may be long."""
+    detail = f" ({exc.detail})" if exc.detail else ""
+    return TriggerError(f"--{arm}: {exc.reason.value}{detail}: {exc.path}")
+
+
 def _prepare_copilot(args, root: str) -> Early | Prepared:
     """The list Copilot CLI shows for each arm, with the CLI's texts read at run time, and the
     names a request may expect; or the verdict of a fresh run that needs no call. The run
@@ -801,9 +810,11 @@ def _prepare_copilot(args, root: str) -> Early | Prepared:
     cli = {"package": copilot_cli.CLI_PACKAGE, "version": copilot_cli.CLI_VERSION,
            "sha256": copilot_cli.CLI_SHA256}
     # 1. The CLI's texts, before either arm is read. Only the requests sent hold them: every
-    # output shows a placeholder or a digest instead.
+    # output shows a placeholder or a digest instead. The cache holds them too, so it may be
+    # none of the files the run writes.
+    protected = (Path(root), args.out) + ((args.log,) if args.log is not None else ())
     try:
-        texts = copilot_cli.read_texts(args.copilot, protected=(Path(root), args.out),
+        texts = copilot_cli.read_texts(args.copilot, protected=protected,
                                        write_cache=not args.dry_run)
     except copilot_cli.CopilotCliError as exc:
         raise TriggerError(f"--copilot: {exc}") from None
@@ -814,9 +825,7 @@ def _prepare_copilot(args, root: str) -> Early | Prepared:
         try:
             arms[arm] = copilot_index.read_arm(getattr(args, arm))
         except CopilotIndexError as exc:
-            # The path below the arm and the reason; the arm's own path, which may be long,
-            # would push them past the 300 characters an error keeps.
-            raise TriggerError(f"--{arm}: {exc}") from None
+            raise _refused(arm, exc) from None
     # 3. Names that come or go.
     changes = _name_changes(arms)
     # 4. The requests, against the names either arm shows.
@@ -850,7 +859,7 @@ def _prepare_copilot(args, root: str) -> Early | Prepared:
         try:
             sections[arm] = copilot_index.section(listings[arm], texts)
         except CopilotIndexError as exc:
-            raise TriggerError(f"--{arm}: {exc}") from None
+            raise _refused(arm, exc) from None
         shown[arm] = copilot_index.section(listings[arm], placeholders)
     # 7. No visible change.
     if not args.resume and sections["baseline"] == sections["candidate"]:

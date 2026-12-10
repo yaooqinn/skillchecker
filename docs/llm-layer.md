@@ -496,7 +496,7 @@ skillchecker eval trigger \
 | `--hermes-python` | The Python interpreter the quarantine scan runs under: Python 3.11 or later, as the pinned Hermes needs, with Hermes's runtime dependencies (see [CI recipe](#ci-recipe)). Required with `--host hermes`, refused with `--host copilot`. |
 | `--copilot` | The pinned Copilot CLI executable, whose texts the list holds ([CLI text at run time](eval-trigger-copilot.md#cli-text-at-run-time)). Required with `--host copilot`, refused with `--host hermes`. |
 | `--trusted-root` | The directory both arm roots must resolve inside. Default: `git rev-parse --show-toplevel` of the current directory. |
-| `--baseline`, `--candidate` | The two skill directories (`hermes`), or repository roots (`copilot`). Both must hold the same skills (see [Visible skills](#visible-skills-what-hermes-shows)). |
+| `--baseline`, `--candidate` | The two skill directories (`hermes`), or repository roots (`copilot`). Both must hold the same skills (see [Visible skills](#visible-skills-what-hermes-shows); for `copilot`, [Skills across the arms](eval-trigger-copilot.md#skills-across-the-arms), where a name may be hidden in one arm and scored). |
 | `--requests` | A JSONL request file. |
 | `--router` | A model reference. Repeat for more routers. |
 | `--always-on NAME` | A skill that may load on any request. Repeatable. |
@@ -762,7 +762,9 @@ for a no-skill request. `group` is optional and names the underlying task:
 {"id": "none-01", "text": "What does git rebase --onto do?", "expected": []}
 ```
 
-The run exits `2` when an `id` repeats, when an expected name is not a skill in both arms or is
+The run exits `2` when an `id` repeats, when an expected name is not a skill in both arms (with
+`--host copilot`, a name either arm lists; see
+[Skills across the arms](eval-trigger-copilot.md#skills-across-the-arms)) or is
 always-on, when one `group` mixes expected skills, when a row holds a field other than `id`,
 `text`, `expected` and `group` (a misspelt `group` would split a group), when a row repeats a
 field (`json.loads` would keep the last value unchecked), when a string cannot be encoded as

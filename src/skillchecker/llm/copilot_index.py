@@ -89,7 +89,7 @@ class CopilotIndexError(Exception):
 
     def __init__(self, path: str, reason: Refusal, detail: str = ""):
         super().__init__(f"{path}: {reason.value}" + (f" ({detail})" if detail else ""))
-        self.path, self.reason = path, reason
+        self.path, self.reason, self.detail = path, reason, detail
 
 
 class _Refused(Exception):

@@ -15,9 +15,10 @@ All notable changes to this project are listed here. The format follows
   its skill instructions (skillchecker ships none of them); they reach only the requests sent
   to the routers, and every output, file and error shows a placeholder or a digest instead. A
   skill the baseline lists that fails to load in the candidate is a regression before any
-  call; a name listed in one arm only, other than one that fails to load in the other, input
-  the list cannot be rendered from exactly, and an empty list exit `2`. The report names the
-  CLI package, version and SHA-256, and each hidden, shadowed and not-loaded copy (#119).
+  call; a name listed in one arm and absent from the other, unless it fails to load there,
+  exits `2`, and so do input the list cannot be rendered from exactly and an empty list; a
+  name listed in one arm and hidden in the other is scored. The report names the CLI package,
+  version and SHA-256, and each hidden, shadowed and not-loaded copy (#119).
 - `eval trigger` reports a per-pair confusion table for each router and arm, in `trigger.json`
   (`confusion` in each router's result) and in the text report: for each expected skill, the
   answered calls, the hits, the calls that returned no skill but always-on ones, and, for each

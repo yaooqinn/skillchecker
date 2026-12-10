@@ -21,7 +21,7 @@ import test_copilot_cli
 from hermes_cases import skill
 from helpers import needs_userns
 from skillchecker.cli import main
-from skillchecker.llm import copilot_cli, copilot_index
+from skillchecker.llm import copilot_cli, copilot_index, trigger
 from llm_server import Reply
 from test_eval_trigger import KEY, exit_code, router, rows, run, write_tree
 
@@ -92,18 +92,25 @@ def stub_executable(tmp_path: Path, monkeypatch, content: bytes = b"#!/bin/sh\ne
     return exe
 
 
-@pytest.fixture
-def world(tmp_path, monkeypatch) -> World:
-    """Two repository roots and the requests in a trusted root; a pinned stub executable whose
-    capture gives the stand-in texts; the cache below tmp_path."""
+def make_world(tmp_path: Path, monkeypatch) -> World:
+    """Two repository roots and the requests in a trusted root, the key, and the cache below
+    tmp_path; no executable yet."""
     root = tmp_path / "ws"
     w = World(root, root / "base", root / "pr", root / "requests.jsonl", tmp_path / "run",
-              stub_executable(tmp_path, monkeypatch))
+              tmp_path / "copilot")
     write_tree(w.base, BASE)
     write_tree(w.cand, CAND)
     w.requests.write_text(rows(SHOULD + NONE), encoding="utf-8", newline="\n")
     monkeypatch.setenv("TRIGGER_KEY", KEY)
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
+    return w
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch) -> World:
+    """make_world, with a pinned stub executable whose capture gives the stand-in texts."""
+    w = make_world(tmp_path, monkeypatch)
+    w.copilot = stub_executable(tmp_path, monkeypatch)
     monkeypatch.setattr(copilot_cli, "CLI_TEXT", pins(TEXTS))
     monkeypatch.setattr(copilot_cli, "capture",
                         lambda copilot: w.captures.append(copilot) or dict(TEXTS))
@@ -233,8 +240,18 @@ def test_an_arm_the_renderer_refuses_exits_2_naming_the_arm_path_and_reason(worl
     with router(wins) as server:
         code, _, err = run(capsys, world.argv(server.url))
     assert code == 2
-    assert f"--{arm}: {GH}/odd/SKILL.md: no description key" in err
+    assert f"--{arm}: no description key: {GH}/odd/SKILL.md" in err
     assert server.requests == [] and not world.out.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a path over 260 characters")
+def test_a_refusal_keeps_its_reason_under_a_long_path(world, capsys):
+    # An error message is cut to 300 characters: the reason comes before the path.
+    deep = "/".join(c * 90 for c in "abc")
+    write_tree(world.cand, {f"{GH}/{deep}/odd/SKILL.md": "---\nname: odd\n---\nNo description.\n"})
+    code, _, err = run(capsys, world.argv("http://127.0.0.1:9"))
+    assert code == 2
+    assert err.startswith(f"skillchecker: --candidate: no description key: {GH}/{'a' * 90}")
 
 
 def test_a_name_that_disappears_without_a_load_error_exits_2(world, capsys):
@@ -332,7 +349,7 @@ def test_an_empty_list_exits_2(world, capsys):
     with router(wins) as server:
         code, _, err = run(capsys, world.argv(server.url))
     assert code == 2
-    assert "--candidate: .: no skill to list" in err
+    assert "--candidate: no skill to list: ." in err
     assert server.requests == [] and not world.out.exists()
 
 
@@ -381,6 +398,20 @@ def test_resume_with_another_cli_exits_2(world, capsys, monkeypatch, tmp_path):
         code, _, err = run(capsys, world.argv(server.url))
         assert code == 0, err
         stub_executable(tmp_path, monkeypatch, b"#!/bin/sh\nexit 1\n")
+        code, _, err = run(capsys, world.argv(server.url, "--resume"))
+    assert code == 2 and "does not match" in err
+    assert len(server.requests) == 12
+
+
+def test_resume_after_a_copy_moved_without_a_visible_change_exits_2(world, capsys):
+    with router(wins) as server:
+        code, _, err = run(capsys, world.argv(server.url))
+        assert code == 0, err
+        before = section(world.cand)
+        # csv-clean moves to another root: the list is the same, its row's folder is not.
+        shutil.rmtree(world.cand / GH / "csv")
+        write_tree(world.cand, {f"{AG}/csv/SKILL.md": skill("csv-clean", "Clean a CSV file")})
+        assert section(world.cand) == before
         code, _, err = run(capsys, world.argv(server.url, "--resume"))
     assert code == 2 and "does not match" in err
     assert len(server.requests) == 12
@@ -586,6 +617,76 @@ def test_no_output_or_file_holds_a_cli_text(world, capsys, tmp_path, fmt, layout
     assert all(p in s for s in logged for p in shown)
 
 
+def entry(name: str, description: str, location: str = "project") -> str:
+    """A list entry, as the CLI writes it."""
+    return (f"<skill>\n  <name>{name}</name>\n  <description>{description}</description>\n"
+            f"  <location>{location}</location>\n</skill>\n")
+
+
+def budget_edge() -> dict:
+    """Skills that, with the baseline's, leave room in the list's 15,000 UTF-16 units for the
+    first built-in skill's entry with its stand-in description and no more: in the candidate,
+    whose deploy description is longer, it goes to the names line, and so it would in the
+    baseline with a placeholder, which is longer than the stand-in."""
+    first = entry("customize-cloud-agent", TEXTS["builtin/customize-cloud-agent/description"],
+                  "builtin")
+    assert len(PLACEHOLDERS["builtin/customize-cloud-agent/description"]) > len(
+        TEXTS["builtin/customize-cloud-agent/description"])
+    room = 15_000 - len(first) - sum(len(entry(n, d)) for n, d in (
+        ("csv-clean", "Clean a CSV file"), ("deploy", "Deploy the service"),
+        ("sql-lint", "Lint SQL files")))
+    files = {}
+    for i in range(13):
+        files[f"{GH}/f{i:02d}/SKILL.md"] = skill(f"f{i:02d}", "y" * 1000)
+        room -= len(entry(f"f{i:02d}", "y" * 1000))
+    files[f"{GH}/f13/SKILL.md"] = skill("f13", "y" * (room - len(entry("f13", ""))))
+    return files
+
+
+def test_the_log_is_the_request_sent_with_placeholders_where_the_budget_ends(world, capsys,
+                                                                             tmp_path):
+    for arm in (world.base, world.cand):
+        write_tree(arm, budget_edge())
+    log = tmp_path / "requests.log"
+    with router(wins) as server:
+        code, out, err = run(capsys, world.argv(server.url, "--format", "json", "--log",
+                                                str(log)))
+        sent = {r.json()["messages"][0]["content"] for r in server.requests}
+    assert code == 0, err
+    logged = {json.loads(line)["body"]["messages"][0]["content"]
+              for line in log.read_text(encoding="utf-8").splitlines()}
+
+    def redacted(system: str) -> str:
+        system = system.replace(INSTRUCTIONS, INSTRUCTIONS_PLACEHOLDER)
+        for cli_id in ("names-line/prefix", *(f"builtin/{n}/description" for n in BUILTINS)):
+            system = system.replace(TEXTS[cli_id], PLACEHOLDERS[cli_id])
+        return system
+
+    # Each line shows the request as sent, its list cut where the CLI's texts cut it.
+    assert len(sent) == 2 and logged == {redacted(s) for s in sent}
+    no_cli_text(*logged)
+    first = {s["skill"]: s for s in json.loads(out)["manifest"]["skills"]}["customize-cloud-agent"]
+    assert first["baseline"]["state"] == "entry" and first["candidate"]["state"] == "names line"
+    assert first["changed"] is True
+
+
+def test_a_log_that_is_the_cache_file_is_refused(world, capsys, tmp_path):
+    cache = (tmp_path / "xdg-cache" / "skillchecker" / "copilot"
+             / f"{copilot_cli.CLI_SHA256}.json")
+    with router(wins) as server:
+        code, _, err = run(capsys, world.argv(server.url, "--log", str(cache)))
+    assert code == 2
+    assert "--copilot: the cache path is inside" in err
+    assert world.captures == [] and server.requests == [] and not cache.exists()
+
+
+def test_no_repr_of_the_prepared_run_holds_a_cli_text(world):
+    args = trigger._parser().parse_args(world.argv("http://127.0.0.1:9")[1:])
+    prepared = trigger._prepare_copilot(args, os.path.realpath(world.root))
+    assert INSTRUCTIONS in prepared.system["baseline"]  # what is sent holds them
+    no_cli_text(repr(prepared), str(prepared))
+
+
 def test_a_dry_run_shows_placeholders_and_writes_no_cache(world, capsys, tmp_path):
     with router(wins) as server:
         code, out, err = run(capsys, world.argv(server.url, "--dry-run"))
@@ -639,16 +740,14 @@ def test_a_cache_inside_the_trusted_root_or_the_run_is_refused(world, capsys, mo
 
 
 @needs_userns
-def test_a_run_with_a_stub_cli_in_the_capture_namespaces(world, capsys, monkeypatch, tmp_path):
-    monkeypatch.undo()  # the real capture, with this test's pins
+def test_a_run_with_a_stub_cli_in_the_capture_namespaces(tmp_path, monkeypatch, capsys):
+    world = make_world(tmp_path, monkeypatch)  # the real capture, with this test's pins
     stub = tmp_path / "stub"
     stub.mkdir()
     world.copilot = test_copilot_cli.stub_cli(stub, monkeypatch, {"requests": [
         test_copilot_cli.request(test_copilot_cli.body(sections=[test_copilot_cli.section(TEXTS)],
                                                        tools=[test_copilot_cli.tool(TEXTS)]))]})
     monkeypatch.setattr(copilot_cli, "CLI_TEXT", pins(TEXTS))
-    monkeypatch.setenv("TRIGGER_KEY", KEY)
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
     with router(wins) as server:
         code, out, err = run(capsys, world.argv(server.url))
     assert code == 0, err
@@ -662,34 +761,38 @@ def test_a_run_with_a_stub_cli_in_the_capture_namespaces(world, capsys, monkeypa
 REAL_CLI = os.environ.get("SKILLCHECKER_COPILOT", "")
 
 
-@pytest.mark.skipif(not REAL_CLI, reason="needs the pinned Copilot CLI in SKILLCHECKER_COPILOT")
-def test_a_run_with_the_pinned_cli(world, monkeypatch, tmp_path, capfd):
-    from copilot_cases import CLI_TEXT
-    monkeypatch.undo()
-    monkeypatch.setattr(copilot_cli, "CLI_TEXT", CLI_TEXT)
-    monkeypatch.setenv("TRIGGER_KEY", KEY)
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
-    log = tmp_path / "requests.log"
-    world.copilot = Path(REAL_CLI)
-    code, sent, texts = None, [], {}
+def pinned_cli_run(world: World, log: Path, capfd) -> tuple:
+    """Run the command with the real CLI and return only what a failure may show: the exit
+    code, whether every request held the instructions element, the ids of the texts a run of
+    24 characters of which is in the output, the run directory or the log, and the type of an
+    error. The texts stay in this frame, which no failure report shows."""
     try:
-        with router(wins) as server:
-            code = main(world.argv(server.url, "--log", str(log)))
-            sent = [r.json()["messages"][0]["content"] for r in server.requests]
+        try:
+            with router(wins) as server:
+                code = main(world.argv(server.url, "--log", str(log)))
+                sent = [r.json()["messages"][0]["content"] for r in server.requests]
+        finally:
+            # Taken before anything is reported, so pytest has no output of the run to show.
+            shown = "".join(capfd.readouterr()) + files_text(world.out) + (
+                log.read_text(encoding="utf-8") if log.exists() else "")
         texts = dict(copilot_cli.read_texts(Path(REAL_CLI)))  # from the cache
-    finally:
-        # Taken before any failure is reported, so pytest has no output of the run to show.
-        shown = "".join(capfd.readouterr()) + files_text(world.out) + (
-            log.read_text(encoding="utf-8") if log.exists() else "")
-    instructions = texts["skill/description"]
-    start = instructions.index("<skills_instructions>")
-    end = instructions.index("</skills_instructions>") + len("</skills_instructions>")
-    # Booleans only: pytest would show a string an assertion compares.
-    routed = len(sent) == 12 and all(s.startswith(instructions[start:end] + "\n\n<skill>\n")
-                                     for s in sent)
-    assert code == 0
-    assert routed
-    # No run of 24 characters of a text the CLI wrote is in the output, the run or the log.
-    leaked = sorted(cli_id for cli_id, text in texts.items()
-                    if any(window in shown for window in test_copilot_cli.windows(text, 24)))
-    assert not leaked
+        description = texts["skill/description"]
+        start = description.index("<skills_instructions>")
+        end = description.index("</skills_instructions>") + len("</skills_instructions>")
+        routed = len(sent) == 12 and all(s.startswith(description[start:end] + "\n\n<skill>\n")
+                                         for s in sent)
+        leaked = sorted(cli_id for cli_id, text in texts.items()
+                        if any(window in shown for window in test_copilot_cli.windows(text, 24)))
+        return code, routed, leaked, None
+    except Exception as exc:  # noqa: BLE001 - reported by type only
+        return None, False, [], type(exc).__name__
+
+
+@pytest.mark.skipif(not REAL_CLI, reason="needs the pinned Copilot CLI in SKILLCHECKER_COPILOT")
+def test_a_run_with_the_pinned_cli(tmp_path, monkeypatch, capfd):
+    from copilot_cases import CLI_TEXT
+    world = make_world(tmp_path, monkeypatch)
+    world.copilot = Path(REAL_CLI)
+    monkeypatch.setattr(copilot_cli, "CLI_TEXT", CLI_TEXT)
+    code, routed, leaked, error = pinned_cli_run(world, tmp_path / "requests.log", capfd)
+    assert (code, routed, leaked, error) == (0, True, [], None)

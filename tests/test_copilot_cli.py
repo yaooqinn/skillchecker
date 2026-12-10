@@ -849,13 +849,28 @@ def windows(text: str, size: int = 32) -> set:
     return {text[i:i + size] for i in range(max(1, len(text) - size + 1))}
 
 
+def leaked_ids(texts, shown: str) -> list:
+    """The ids of the texts a run of 32 characters of which is in `shown` or in a tracked file.
+    The texts and the output stay in this frame: a failure report (such as pytest's
+    --showlocals) shows the test's locals, which hold only the ids."""
+    tracked = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True,
+                             check=True).stdout.decode().split("\0")
+    contents = [(ROOT / p).read_bytes().decode("utf-8", "replace") for p in tracked
+                if p and (ROOT / p).is_file()]
+    return sorted(cli_id for cli_id, text in (texts or {}).items()
+                  if any(window in shown or any(window in c for c in contents)
+                         for window in windows(text)))
+
+
 @pytest.mark.skipif(not REAL_CLI, reason="needs the pinned Copilot CLI in SKILLCHECKER_COPILOT")
 def test_the_pinned_cli_gives_its_texts_at_run_time(tmp_path, monkeypatch, capfd):
     from copilot_cases import CLI_TEXT
     monkeypatch.setattr(copilot_cli, "CLI_TEXT", CLI_TEXT)
+    texts = None  # CliTexts, whose repr shows placeholders only
     try:
         texts = copilot_cli.read_texts(Path(REAL_CLI), protected=[ROOT])
-        assert pins(dict(texts)) == CLI_TEXT
+        digests = pins(dict(texts))  # compared alone: pytest would show the call's argument
+        assert digests == CLI_TEXT
         # With them, the renderer gives each `render` case's section as the CLI sent it.
         docs = {name: json.loads((FIXTURES / f"{name}.json").read_text("utf-8"))
                 for name in CASES}
@@ -867,16 +882,6 @@ def test_the_pinned_cli_gives_its_texts_at_run_time(tmp_path, monkeypatch, capfd
         assert copilot_cli.read_texts(Path(REAL_CLI), protected=[ROOT]) == texts
     finally:
         # Taken before any failure is reported, so pytest has no output of the run to show.
-        shown = "".join(capfd.readouterr())
+        leaked = leaked_ids(texts, "".join(capfd.readouterr()))
     # No text the CLI wrote is in the output or in any file of the repository.
-    tracked = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True,
-                             check=True).stdout.decode().split("\0")
-    contents = [(ROOT / p).read_bytes().decode("utf-8", "replace") for p in tracked
-                if p and (ROOT / p).is_file()]
-    leaked = set()
-    for cli_id, text in texts.items():
-        for window in windows(text):
-            # Booleans only: pytest would show a string an assertion compares.
-            if window in shown or any(window in c for c in contents):
-                leaked.add(cli_id)
-    assert not sorted(leaked)
+    assert not leaked

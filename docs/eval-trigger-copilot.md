@@ -435,7 +435,8 @@ copy of the pinned CLI:
 4. **The cache.** The checked texts are written to
    `$XDG_CACHE_HOME/skillchecker/copilot/<CLI_SHA256>.json`, or below `~/.cache` when
    `XDG_CACHE_HOME` is unset or not absolute (with `HOME` empty, the run exits `2`). The path
-   must resolve outside the trusted root and `--out`, with no symbolic link on it, or the run
+   must resolve outside the trusted root and `--out`, must not be the `--log` file, and must
+   have no symbolic link on it, or the run
    exits `2`; it is checked again just before the write. The file is written to a temporary name
    with mode `0600` and renamed; a write failure exits `2`. A later run with the same executable
    reads it, on POSIX systems, where its privacy can be checked, and checks each text against
@@ -477,7 +478,7 @@ codes](llm-layer.md#outputs-and-exit-codes):
 
 Its `manifest` holds, where the hermes host's holds the Hermes commit, the scanner version and
 the index digests: `copilot_cli`; `section_sha256`, per arm, the SHA-256 of the section as sent;
-and `skills`, per name a request may expect, its row in each arm and whether that row changed. A
+and `skills`, per name either arm lists, its row in each arm and whether that row changed. A
 row is `{"state": "entry", "location", "folder", "description"}` for a project skill's entry,
 `{"state": "entry", "location": "builtin", "description": {"cli_text", "sha256",
 "utf16_len"}}` for a built-in skill's, `{"state": "names line", ...}` without a description
@@ -494,11 +495,11 @@ option, then the reason, then a path:
 | `--hermes-src` or `--hermes-python` with `--host copilot` | `--hermes-src is for --host hermes` |
 | `--copilot` is missing, a folder, unreadable, or not the pinned executable | `--copilot: the Copilot CLI is ... of @github/copilot-linux-x64@1.0.123; ...`, with the SHA-256 found |
 | no namespace, a missing tool, a failed probe, a text off its pin | `--copilot: ...`, by probe, stage, exit status, id and digest |
-| a cache path inside `--trusted-root` or `--out`, or with a link on it | `--copilot: the cache path ...` |
-| input the renderer refuses ([Renderer](#renderer), step 3) | `--baseline: <path below the arm>: <reason>` |
+| a cache path inside `--trusted-root` or `--out`, that is the `--log` file, or with a link on it | `--copilot: the cache path ...` |
+| input the renderer refuses ([Renderer](#renderer), step 3) | `--baseline: <reason>: <path below the arm>` |
 | a name listed in one arm and absent in the other | `the arms do not list the same skills: ...` |
 | a request that expects a name neither arm lists | `--requests line N: expected '...' is not a skill either arm lists` |
-| an arm whose list is empty | `--candidate: .: no skill to list` |
+| an arm whose list is empty | `--candidate: no skill to list: .` |
 
 ## Routing call
 
