@@ -68,6 +68,9 @@ by trying values.
 - A lint root below a folder that the top-level `exclude` leaves out whole, such as `vendor/sub`
   for `vendor/**`, is no longer walked, as `vendor` itself is not: a link in it to a directory
   outside the root no longer gives `repo.not-checked` (#184).
+- A YAML escape past U+10FFFF, such as `"\U00110000"`, is a YAML error at its line, not a
+  traceback: in frontmatter it gives the host's YAML finding, and in a config or a baseline it
+  is a config error (exit 2) (#191).
 
 ## [0.8.0] - 2026-12-10
 

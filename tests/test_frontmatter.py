@@ -3,7 +3,7 @@ import time
 import pytest
 import strictyaml
 
-from skillchecker.frontmatter import parse, parse_bytes
+from skillchecker.frontmatter import PARSERS, parse, parse_bytes
 
 TEXT = """---
 name: demo
@@ -84,6 +84,13 @@ def test_yaml_that_pyyaml_cannot_construct_is_an_error_not_a_crash():
         doc = parse(text)
         assert doc.frontmatter == {}, label
         assert doc.error is not None and doc.error[1] == line, label
+
+
+@pytest.mark.parametrize("parser", list(PARSERS))
+def test_an_escape_past_the_last_code_point_is_an_error_at_its_line(parser):
+    # PyYAML's scanner calls chr() on the escape, which raises a ValueError past U+10FFFF.
+    doc = parse('---\nname: a\ndescription: "\\U00110000"\n---\n', parser)
+    assert (doc.frontmatter, doc.error) == ({}, ("YAML error at line 3, column 17", 3))
 
 
 def test_an_alias_bomb_is_an_error():

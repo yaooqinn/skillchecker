@@ -164,6 +164,16 @@ class _Bounded:
         except (ValueError, OverflowError, LookupError, AttributeError) as exc:
             raise yaml.constructor.ConstructorError(None, None, str(exc), node.start_mark) from exc
 
+    def scan_flow_scalar_non_spaces(self, double, start_mark):
+        # The scanner calls chr() on a \U escape, which raises a ValueError past U+10FFFF
+        # ("\U00110000"); report it as the scanner reports a bad escape, at the escape's digits.
+        try:
+            return super().scan_flow_scalar_non_spaces(double, start_mark)
+        except ValueError:
+            raise yaml.scanner.ScannerError(
+                "while scanning a double-quoted scalar", start_mark,
+                "found an escape past U+10FFFF", self.get_mark()) from None
+
 
 class _WrittenInt(int):
     """An int with more decimal digits than Python prints (sys.get_int_max_str_digits), such as

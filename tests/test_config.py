@@ -177,6 +177,14 @@ def test_a_malformed_config_exits_2_not_a_crash(tree, capsys, config):
     assert "skillchecker: " in capsys.readouterr().err
 
 
+def test_an_escape_past_the_last_code_point_is_a_yaml_error_at_its_line(tree, capsys):
+    # PyYAML's scanner calls chr() on the escape, which raises a ValueError past U+10FFFF.
+    root = tree({".skillchecker.yaml": 'version: 1\nbaseline: "\\U00110000"\n'})
+    assert main(["lint", str(root), "--hosts", "spec"]) == 2
+    err = capsys.readouterr().err
+    assert ".skillchecker.yaml: " in err and "line 2, column 14" in err
+
+
 @pytest.mark.parametrize("config, at", [
     ('version: 1\nallowed-keys: {"a.b": 5}\n', "$.allowed-keys['a.b']"),  # not a.b nested
     ('version: 1\nallowed-keys: {"team[0]": 5}\n', "$.allowed-keys['team[0]']"),  # not a list

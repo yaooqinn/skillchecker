@@ -395,7 +395,9 @@ def test_findings_that_share_a_fingerprint_on_one_line_are_numbered_in_check_ord
     'entries:\n- fingerprint: "0123456789abcdef\\n"\n  reason: r\n',
     "entries: {fingerprint: 0123456789abcdef}\n",
     "entries:\n- fingerprint: 0123456789abcdef\n  notes: 0123456789abcdef\n",
-], ids=["yaml-error", "yaml-error-after", "int", "final-newline", "not-a-list", "unknown-key"])
+    'entries:\n- fingerprint: 0123456789abcdef\n  reason: "\\U00110000"\n',
+], ids=["yaml-error", "yaml-error-after", "int", "final-newline", "not-a-list", "unknown-key",
+        "escape-past-the-last-code-point"])
 @pytest.mark.parametrize("fmt", list(EMITTERS))
 def test_a_baseline_error_quotes_no_value(tree, capsys, fmt, text):
     root = tree({".skillchecker.yaml": {"version": 1, "baseline": "b.yaml"}, "b.yaml": text})
