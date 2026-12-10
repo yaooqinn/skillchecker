@@ -8,7 +8,10 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from jsonschema import Draft202012Validator
 from jsonschema.protocols import Validator
+
+from .formats import FORMATS
 
 
 class Severity(str, Enum):
@@ -25,15 +28,13 @@ class Rule:
     source: str
     message: str
     check: dict | None  # None: raised by the kind's JSON Schema through x-rule
-    # The validator of a `schema` check, built once when the rule is loaded; else None.
-    validator: Validator | None = field(default=None, compare=False, repr=False)
+    # The validator of a `schema` check, built from it once, when the rule is made; else None.
+    validator: Validator | None = field(default=None, init=False, compare=False, repr=False)
 
     def __post_init__(self) -> None:
-        schema = bool(self.check) and self.check["type"] == "schema"
-        if schema != (self.validator is not None) or \
-                schema and self.validator.schema is not self.check["schema"]:
-            raise ValueError(f"rule {self.id}: a validator goes with a schema check, and only "
-                             "with the schema it was built from")
+        if self.check and self.check["type"] == "schema":  # built here, so with FORMATS
+            object.__setattr__(self, "validator", Draft202012Validator(
+                self.check["schema"], format_checker=FORMATS))
 
 
 @dataclass(frozen=True)

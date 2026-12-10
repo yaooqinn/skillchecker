@@ -9,8 +9,10 @@ import time
 from pathlib import Path, PurePath
 
 import pytest
+import yaml
 
 from helpers import link_chain, needs_symlinks, skill
+from skillchecker import config as config_module
 from skillchecker import engine
 from skillchecker.cli import main, run
 from skillchecker.config import ConfigError, load_config, load_profiles
@@ -789,6 +791,7 @@ def test_a_key_a_pattern_cannot_match_is_reported_not_a_crash(tree, schema, foun
     # The file, not a key, so the fingerprint does not depend on which key jsonschema met first.
     assert findings[0].fingerprint == "ceb18f37c8061244"
     assert findings[0].severity is Severity.ERROR  # a stopped check fails the run
+    assert findings[0].message.endswith("so the schema check stopped; quote such keys")
 
 
 def test_the_stop_is_reported_once_per_file(tree):
@@ -876,35 +879,51 @@ def test_a_pattern_that_is_not_a_string_is_a_config_error(tree):
         run(root, ["spec"])
 
 
-def test_a_schema_rule_builds_its_validator_once_per_config(tree, monkeypatch):
+@pytest.mark.parametrize("where", ["config", "host", "pack"])
+def test_a_schema_rule_builds_its_validator_once_per_config(tree, monkeypatch, tmp_path, where):
     schema = {"required": ["owner"]}
     built = []
     real = engine.Draft202012Validator.__init__
     monkeypatch.setattr(engine.Draft202012Validator, "__init__", lambda self, *args, **kwargs:
                         built.append(args[0] if args else kwargs["schema"])
                         or real(self, *args, **kwargs))
-    rules = [{"id": "repo.owner", "kinds": ["skill", "agent"], "severity": "error",
-              "message": "owner", "source": "https://example.test",
-              "check": {"type": "schema", "schema": schema}}]
-    root = tree({".agents/skills/a/SKILL.md": skill("a"),
-                 ".skillchecker.yaml": {"version": 1, "kinds": KINDS, "hosts": ["spec"],
-                                        "rules": rules}})
+    ids = {"config": "repo.owner", "host": "host.acme.owner", "pack": "pack.owner"}
+    rule = {"id": ids[where], "severity": "error", "message": "owner",
+            "source": "https://example.test", "check": {"type": "schema", "schema": schema}}
+    files = {".agents/skills/a/SKILL.md": skill("a")}
+    raw = {"version": 1, "kinds": KINDS, "hosts": ["spec"]}
+    if where == "config":
+        raw["rules"] = [{**rule, "kinds": ["skill", "agent"]}]
+    elif where == "host":
+        files["hosts/acme/profile.yaml"] = yaml.safe_dump({
+            "host": "acme", "title": "acme", "kinds": {"skill": {"rules": [rule]}}})
+        raw.update({"hosts": ["acme"], "host-dirs": ["hosts"]})
+    else:
+        (tmp_path / "packs").mkdir()
+        (tmp_path / "packs" / "pack.yaml").write_text(
+            yaml.safe_dump({"rules": [{**rule, "kinds": ["skill", "agent"]}]}), encoding="utf-8")
+        monkeypatch.setattr(config_module, "PACKS", tmp_path / "packs")
+        raw["rule-packs"] = ["pack"]
+    root = tree({**files, ".skillchecker.yaml": raw})
     config = load_config(root)
+    profiles = load_profiles([root / "hosts"] if where == "host" else [])
     assert built.count(schema) == 1
-    profiles = load_profiles([])
     for _ in range(2):
-        assert [f.id for f in engine.lint(root, config, profiles)] == ["repo.owner"]
+        assert [f.id for f in engine.lint(root, config, profiles)] == [rule["id"]]
     assert built.count(schema) == 1
 
 
-def test_a_schema_check_and_its_validator_go_together():
-    check = {"type": "schema", "schema": {}}
-    rule = Rule("repo.x", "repo", Severity.ERROR, "https://example.test", "x", check,
-                engine.Draft202012Validator(check["schema"]))
-    for wrong in [{"validator": None}, {"check": None},
-                  {"check": {"type": "schema", "schema": {"required": ["owner"]}}}]:
-        with pytest.raises(ValueError, match="a validator goes with a schema check"):
-            dataclasses.replace(rule, **wrong)
+def test_a_schema_rule_builds_its_own_validator_with_the_formats():
+    # A validator built elsewhere could skip the format checker and pass any `format`.
+    check = {"type": "schema", "schema": {"properties": {"name": {"format": "agentskills-name"}}}}
+    rule = Rule("repo.x", "repo", Severity.ERROR, "https://example.test", "x", check)
+    assert [rule.validator.is_valid({"name": name}) for name in ("a-b", "A_B")] == [True, False]
+    with pytest.raises(TypeError):
+        Rule("repo.x", "repo", Severity.ERROR, "https://example.test", "x", check,
+             engine.Draft202012Validator(check["schema"]))
+    other = {"type": "schema", "schema": {"required": ["owner"]}}
+    assert dataclasses.replace(rule, check=other).validator.schema is other["schema"]
+    assert dataclasses.replace(rule, check=None).validator is None
 
 
 def _schema_rule(schema: dict) -> dict:
