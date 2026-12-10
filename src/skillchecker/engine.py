@@ -13,10 +13,11 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from urllib.parse import unquote
 
 import yaml
-from jsonschema import Draft202012Validator, ValidationError
+from jsonschema import ValidationError
+from jsonschema.protocols import Validator
 
 from .files import discover, exists_inside, file_state, inside, read
-from .formats import FORMATS, strip_nfkc
+from .formats import FORMATS, SchemaValidator, strip_nfkc
 from .frontmatter import Document, parse_bytes
 from .model import (Finding, HostProfile, KindGlobs, LineAnchor, RepoConfig, Rule, Severity,
                     forget_lines, hashing_lines_once, line_anchor)
@@ -147,7 +148,7 @@ class Context:
     size: int  # bytes in the file
     # The validator of each `schema` check, by id() of the check, while the rules that hold
     # the checks and their validators are alive.
-    validators: dict[int, Draft202012Validator]
+    validators: dict[int, Validator]
     # The paths each (extension manifest, contribution point) lists, read once per lint run.
     contributions: dict[tuple[Path, str], frozenset[str]]
     # The skill folders of each plugin by its path from the root, filled as files need them:
@@ -251,7 +252,7 @@ def _typed_path(frontmatter: object, path: tuple, mappings: dict[int, tuple[dict
     return json.dumps(steps) if typed else None
 
 
-def _schema_errors(validator: Draft202012Validator, doc: Document, allowed: frozenset[str],
+def _schema_errors(validator: Validator, doc: Document, allowed: frozenset[str],
                    rel: str) -> Iterator[tuple[ValidationError, int, str, LineAnchor] | Finding]:
     """(error, line, detail, fingerprint anchor). A key that the schema does not name is
     redacted in the detail, but not in the anchor, so baselines keep matching.
@@ -990,7 +991,7 @@ def _run_checks(rules: tuple[Rule, ...], ctx: Context, reported: set[Finding]) -
 
 
 # (validator, rule by id) of a host's schema
-SchemaCheck = tuple[Draft202012Validator, dict[str, Rule]]
+SchemaCheck = tuple[Validator, dict[str, Rule]]
 # (host or "repo", rules, schema check, parser, the config's more in-root roots for the rules)
 Owner = tuple[str, tuple[Rule, ...], SchemaCheck | None, str, tuple[str, ...]]
 
@@ -1035,7 +1036,7 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
 def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> list[Finding]:
     selected = [profiles[h] for h in config.hosts]
     validators: dict[tuple[str, str], SchemaCheck] = {
-        (p.host, name): (Draft202012Validator(kp.schema, format_checker=FORMATS),
+        (p.host, name): (SchemaValidator(kp.schema, format_checker=FORMATS),
                          {r.id: r for r in kp.rules})
         for p in selected for name, kp in p.kinds.items() if kp.schema is not None}
     checks = {id(r.check): r.validator

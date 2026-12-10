@@ -1,5 +1,6 @@
 """Load and validate the data: host profiles shipped with the tool and the repository config."""
 import json
+import math
 import os
 import re
 import stat
@@ -189,11 +190,43 @@ def check_schema(schema: dict, where: str) -> None:
     # Another dialect brings keywords the walk above does not visit.
     if any(sub.get("$schema", _DIALECT) not in (_DIALECT, _DIALECT + "#") for sub in subs):
         raise ConfigError(f"{where}: only JSON Schema draft 2020-12 is supported")
+    # YAML reads .inf and .nan, numbers JSON does not have, and engine's multipleOf takes none.
+    for multiple in (sub.get("multipleOf") for sub in subs):
+        if isinstance(multiple, float) and not math.isfinite(multiple):
+            raise ConfigError(f"{where}: multipleOf: {multiple!r} is not a finite number")
     # YAML reads a name such as 1 as an int, which jsonschema's meta-schema lets through and
     # `re` cannot use as a pattern.
     for name in (n for sub in subs for n in sub.get("patternProperties", {})):
         if not isinstance(name, str):
             raise ConfigError(f"{where}: patternProperties: {name!r} is not a string; quote it")
+
+
+def _one_class(schema: Any) -> Any:
+    """A copy of `schema`, or `true` as is, without the `$schema` of a subschema below the root,
+    which makes jsonschema validate that subschema, and those below it, by its own class, without
+    the multipleOf of formats.SchemaValidator. check_schema accepts only this dialect, so the name
+    changes nothing else. Only subschemas are copied, each once however many YAML aliases name
+    it: a value such as a const stays as written, even when an alias shares it with a subschema."""
+    copies: dict[int, dict] = {}
+
+    def applied(key: str, value: Any) -> Any:
+        if key in _MAP:
+            return {name: subschema(sub) for name, sub in value.items()}
+        if key in _LIST:
+            return [subschema(sub) for sub in value]
+        return subschema(value) if key in _ONE else value
+
+    def subschema(node: Any) -> Any:
+        if not isinstance(node, dict):
+            return node
+        if id(node) not in copies:
+            copies[id(node)] = {key: applied(key, value) for key, value in node.items()
+                                if key != "$schema"}
+        return copies[id(node)]
+
+    if not isinstance(schema, dict):
+        return schema
+    return {key: applied(key, value) for key, value in schema.items()}
 
 
 def check_x_rules(schema: dict, where: str) -> None:
@@ -270,6 +303,7 @@ def _rule(raw: dict, host: str, where: str) -> Rule:
     check = raw.get("check")
     if check and check["type"] == "schema":
         check_schema(check["schema"], f"{where}rule {raw['id']}")
+        check = {**check, "schema": _one_class(check["schema"])}
     return Rule(raw["id"], host, Severity(raw["severity"]), raw["source"], raw["message"], check)
 
 
@@ -315,6 +349,7 @@ def load_profile(directory: Path, within: Path | None = None) -> HostProfile:
                 raise ConfigError(f"{schema_path}: {exc}") from exc
             check_schema(schema, str(schema_path))
             check_x_rules(schema, str(schema_path))
+            schema = _one_class(schema)
         # Each schema-raised rule must be named by the schema and vice versa, so no schema
         # error lacks an id, severity and source, and no declared rule is dead.
         named = schema_rule_ids(schema) if schema else set()

@@ -79,6 +79,15 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- A schema `multipleOf` stopped lint with a traceback where jsonschema's float arithmetic
+  raises: under a float `multipleOf` such as `1.5` or `1.0`, a frontmatter integer past the
+  float range, such as a long `0x...`, or `.inf` or `.nan`; under an integer `multipleOf` past
+  the float range, any float. Such a number is now checked exactly (`0x` and 300 `f`s, a
+  multiple of 3, is a multiple of `1.5`), and `.inf` and `.nan` are reported as a multiple of
+  no number, as jsonschema already did under an integer `multipleOf`. Values jsonschema checked
+  keep its result, so no finding or fingerprint changes. A `multipleOf` of `.inf` or
+  `.nan` in a schema is a config error (exit 2): with `.nan` lint raised on every number, with
+  `.inf` on the values above (#166).
 - A frontmatter key or value that PyYAML builds but Python cannot encode or print stopped lint
   with a traceback: a lone surrogate escape such as `"\uD800"` cannot be encoded as UTF-8 for
   a fingerprint, and an integer with more decimal digits than Python prints (4,300 by

@@ -8,10 +8,9 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from jsonschema import Draft202012Validator
 from jsonschema.protocols import Validator
 
-from .formats import FORMATS
+from .formats import FORMATS, SchemaValidator
 
 
 class Severity(str, Enum):
@@ -33,7 +32,7 @@ class Rule:
 
     def __post_init__(self) -> None:
         if self.check and self.check["type"] == "schema":
-            object.__setattr__(self, "validator", Draft202012Validator(
+            object.__setattr__(self, "validator", SchemaValidator(
                 self.check["schema"], format_checker=FORMATS))
 
 

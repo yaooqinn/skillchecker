@@ -10,6 +10,7 @@ from pathlib import Path, PurePath
 
 import pytest
 import yaml
+from jsonschema import Draft202012Validator
 
 from helpers import link_chain, needs_symlinks, skill
 from skillchecker import config as config_module
@@ -777,7 +778,7 @@ UNCHECKED = (None, engine.SCHEMA_UNCHECKED.message)
     # Each keyword that matches the patterns, met first.
     ({"additionalProperties": {"not": {}}, "patternProperties": {"^[a-z]+$": {}}}, [UNCHECKED]),
     ({"unevaluatedProperties": {"not": {}}, "patternProperties": {"^[a-z]+$": {}}}, [UNCHECKED]),
-    # A subschema that names the dialect is validated by jsonschema's own class.
+    # A subschema that names the dialect.
     ({"anyOf": [{"$schema": "https://json-schema.org/draft/2020-12/schema",
                  "patternProperties": {"^[a-z]+$": {}}}]}, [UNCHECKED]),
     # An error found before the stop is dropped: what jsonschema finds first can follow set order.
@@ -849,7 +850,7 @@ def test_a_type_error_that_is_not_jsonschema_searching_a_key_is_raised(call):
             if call == "search-key":  # not jsonschema
                 re.search("x", next(key for key in instance if key is None))
             if call == "another-instance":  # jsonschema, but not on the frontmatter
-                engine.Draft202012Validator({"patternProperties": {"x": {}}}).validate({1: "x"})
+                Draft202012Validator({"patternProperties": {"x": {}}}).validate({1: "x"})
             yield
     doc = parse_bytes(b"---\nname: a\nnull: x\ntrue: x\nnumber: 1\nlist: []\n---\n", "pyyaml")
     with pytest.raises(TypeError) as raised:
@@ -879,12 +880,114 @@ def test_a_pattern_that_is_not_a_string_is_a_config_error(tree):
         run(root, ["spec"])
 
 
+_ALL_F = "0x" + "f" * 300  # 2**1200 - 1, past the float range and a multiple of 3
+_HUGE = int(_ALL_F, 16)
+_DIALECT = "https://json-schema.org/draft/2020-12/schema"
+
+
+def _x_rule(tree, schema: dict, value: str):
+    rules = [{"id": "repo.x", "kinds": ["skill"], "severity": "error", "message": "x",
+              "source": "https://example.test", "check": {"type": "schema", "schema": schema}}]
+    return tree({".agents/skills/a/SKILL.md": skill("a", f"x: {value}"),
+                 ".skillchecker.yaml": {"version": 1, "allowed-keys": {"skill": ["x"]},
+                                        "rules": rules}})
+
+
+@pytest.mark.parametrize("multiple, value, found", [
+    # Values that do not fit a float, which jsonschema's multipleOf converts them to.
+    (1.5, _ALL_F, False),
+    (1.5, "-" + _ALL_F, False),
+    (1.5, _ALL_F[:-1] + "e", True),
+    (0.5, _ALL_F, False),
+    (_HUGE, "1.5", True),
+    (_HUGE, "0.0", False),
+    # Not a number, so no multiple of one, as jsonschema finds under an integer multipleOf.
+    (1.5, ".inf", True),
+    (1.5, "-.inf", True),
+    (1.5, ".nan", True),
+    (_HUGE, ".inf", True),
+    # Values jsonschema checks: its results, float rounding included, are kept.
+    (1.5, "6", False),
+    (1.5, "7", True),
+    (0.1, "0.3", True),
+    (0.1, "100000000000000000000", False),
+    (3, ".inf", True),
+    (_HUGE, _ALL_F, False),
+], ids=lambda v: str(v).replace(str(_HUGE), "2**1200-1").replace("f" * 299, "f*299")[:16])
+def test_multiple_of_checks_a_number_a_float_cannot_hold(tree, multiple, value, found):
+    for schema in ({"properties": {"x": {"multipleOf": multiple}}},
+                   # A subschema that names the dialect, which jsonschema would validate by its
+                   # own class.
+                   {"allOf": [{"$schema": _DIALECT,
+                               "properties": {"x": {"multipleOf": multiple}}}]}):
+        findings = [(f.id, f.line, f.message) for f in run(_x_rule(tree, schema, value), ["spec"])]
+        assert findings == ([("repo.x", 4, "x: x (multipleOf)")] if found else [])
+
+
+@pytest.mark.parametrize("multiple", [float("inf"), float("nan")])
+def test_a_multiple_of_that_is_not_finite_is_a_config_error(tree, multiple):
+    root = _x_rule(tree, {"properties": {"x": {"multipleOf": multiple}}}, "1")
+    with pytest.raises(ConfigError, match="multipleOf: (inf|nan) is not a finite number"):
+        run(root, ["spec"])
+
+
+@pytest.mark.parametrize("value, found", [
+    # More decimal digits than Python prints by default, which the error message must handle.
+    ("0x" + "f" * 3899 + "e", [("host.acme.x", 4, "x: x (multipleOf)")]),
+    ("0x" + "f" * 3900, []),
+])
+def test_a_host_schema_checks_multiple_of_on_a_number_a_float_cannot_hold(
+        tree, default_int_digit_limit, value, found):
+    profile = ("host: acme\ntitle: Acme\nkinds:\n  skill:\n    schema: skill.schema.json\n"
+               "    rules:\n      - id: host.acme.x\n        severity: error\n        message: x\n"
+               "        source: https://example.test\n")
+    schema = ('{"properties": {"x": {"$schema": "%s", "multipleOf": 1.5, '
+              '"x-rule": "host.acme.x"}}}' % _DIALECT)
+    root = tree({"hosts/acme/profile.yaml": profile, "hosts/acme/skill.schema.json": schema,
+                 ".agents/skills/a/SKILL.md": skill("a", f"x: {value}"),
+                 ".skillchecker.yaml": {"version": 1, "host-dirs": ["hosts"]}})
+    assert [(f.id, f.line, f.message) for f in run(root, ["acme"])] == found
+
+
+def test_a_host_schema_that_is_true_checks_nothing(tree):
+    profile = "host: acme\ntitle: Acme\nkinds:\n  skill:\n    schema: s.json\n    rules: []\n"
+    root = tree({"hosts/acme/profile.yaml": profile, "hosts/acme/s.json": "true",
+                 ".agents/skills/a/SKILL.md": skill("a", "x: 1"),
+                 ".skillchecker.yaml": {"version": 1, "host-dirs": ["hosts"]}})
+    assert run(root, ["acme"]) == []
+
+
+@pytest.mark.parametrize("value, found", [("{}", True), (f"{{$schema: '{_DIALECT}'}}", False)])
+def test_a_literal_that_an_alias_shares_with_a_subschema_keeps_its_dialect(tree, value, found):
+    config = ("version: 1\nallowed-keys: {skill: [x, y]}\nrules:\n- id: repo.x\n  kinds: [skill]\n"
+              "  severity: error\n  message: x\n  source: https://example.test\n  check:\n"
+              "    type: schema\n    schema:\n      properties:\n"
+              f"        x: &s {{$schema: '{_DIALECT}'}}\n        y: {{const: *s}}\n")
+    root = tree({".agents/skills/a/SKILL.md": skill("a", f"y: {value}"),
+                 ".skillchecker.yaml": config})
+    assert [(f.id, f.message) for f in run(root, ["spec"]) if f.id == "repo.x"] == (
+        [("repo.x", "x: y (const)")] if found else [])
+
+
+def test_a_subschema_that_aliases_share_is_kept_once(tree):
+    # A rule keeps its schema while the config lives: one copy per alias would grow
+    # exponentially with nested aliases.
+    config = ("version: 1\nrules:\n- id: repo.x\n  kinds: [skill]\n  severity: error\n"
+              "  message: x\n  source: https://example.test\n  check:\n    type: schema\n"
+              f"    schema:\n      properties:\n        a: &s {{$schema: '{_DIALECT}'}}\n"
+              "        b: *s\n")
+    (rule,) = {r.id: r for rules in load_config(tree({".skillchecker.yaml": config})).rules.values()
+               for r in rules}.values()
+    properties = rule.check["schema"]["properties"]
+    assert properties["a"] is properties["b"] and "$schema" not in properties["a"]
+
+
 @pytest.mark.parametrize("where", ["config", "host", "pack"])
 def test_a_schema_rule_builds_its_validator_once_per_config(tree, monkeypatch, tmp_path, where):
     schema = {"required": ["owner"]}
     built = []
-    real = engine.Draft202012Validator.__init__
-    monkeypatch.setattr(engine.Draft202012Validator, "__init__", lambda self, *args, **kwargs:
+    real = engine.SchemaValidator.__init__
+    monkeypatch.setattr(engine.SchemaValidator, "__init__", lambda self, *args, **kwargs:
                         built.append(args[0] if args else kwargs["schema"])
                         or real(self, *args, **kwargs))
     ids = {"config": "repo.owner", "host": "host.acme.owner", "pack": "pack.owner"}
@@ -920,7 +1023,7 @@ def test_a_schema_rule_builds_its_own_validator_with_the_formats():
     assert [rule.validator.is_valid({"name": name}) for name in ("a-b", "A_B")] == [True, False]
     with pytest.raises(TypeError):
         Rule("repo.x", "repo", Severity.ERROR, "https://example.test", "x", check,
-             engine.Draft202012Validator(check["schema"]))
+             Draft202012Validator(check["schema"]))
     other = {"type": "schema", "schema": {"required": ["owner"]}}
     replaced = dataclasses.replace(rule, check=other).validator
     assert [replaced.is_valid(doc) for doc in ({}, {"owner": "x"})] == [False, True]
