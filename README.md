@@ -147,6 +147,21 @@ to set up first: an environment with required reviewers that holds the key, a ha
 requirements file and a request file. Each rule it follows, and why, is in the
 [CI recipe](docs/llm-layer.md#ci-recipe).
 
+### Run eval trigger for Copilot CLI in CI
+
+For `--host copilot`, copy
+[docs/examples/eval-trigger-copilot.yml](docs/examples/eval-trigger-copilot.yml) instead. It
+needs skillchecker 0.8.0 or later: 0.8.0 is the first release with `eval trigger --host copilot`.
+It follows the same rules and takes the same setup, and needs no Hermes Agent: it fetches the
+Copilot CLI that the installed skillchecker pins from npm, checks the tarball against the pinned
+integrity before it unpacks it, and passes its `package/copilot` as `--copilot`. The run reads
+the CLI's texts by running it offline in a network namespace that holds only loopback; the hosted
+`ubuntu-latest` runner blocks the unprivileged user namespace this needs, so a step lifts the
+block with `sudo` when it is on. A router's reply is kept as received in the run directory and
+can quote the CLI's texts, so the workflow uploads `trigger.json` alone: never upload the run
+directory, its `calls/`, a `--log` file or the cache. See
+[CI recipe](docs/eval-trigger-copilot.md#ci-recipe).
+
 ## Judge skills with a model (preview)
 
 `skillchecker security --judge` asks one model whether each `SKILL.md` under one directory is

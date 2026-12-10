@@ -8,6 +8,15 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- A CI recipe for `eval trigger --host copilot`: `docs/examples/eval-trigger-copilot.yml`
+  installs skillchecker as the `--host hermes` recipe does, fetches the Copilot CLI that the
+  installed skillchecker pins from npm, checks the tarball against the pinned integrity before
+  it unpacks `package/copilot`, passes it as `--copilot`, lifts the hosted runner's block on
+  unprivileged user namespaces, and uploads `trigger.json` alone: a router's reply is kept as
+  received in the run directory and can quote the CLI's texts. A test checks each rule, and that
+  an upload of the run directory, `calls/`, a log or the cache breaks the recipe; a CI job runs
+  the recipe's commands against a local router, and another checks that job's log for the CLI's
+  texts (#119, #179).
 - `eval trigger --host copilot` compares the skill list that GitHub Copilot CLI 1.0.123 gives
   its model, for a session at the root of each arm's repository: the skills of `.github/skills`,
   `.agents/skills` and `.claude/skills`, then the CLI's built-in skills. `--copilot` names the

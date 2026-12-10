@@ -1,0 +1,120 @@
+# Runs `skillchecker eval trigger --host copilot` on pull requests that change skills. Copy it to
+# .github/workflows/ and see "CI recipe" in docs/llm-layer.md and in
+# docs/eval-trigger-copilot.md for why each rule holds.
+#
+# Before the first run:
+# - Create the environment `eval-trigger` with required reviewers, and add the router's key
+#   (OPENAI_API_KEY here) as an environment secret. A maintainer releases the key per run.
+# - Commit .github/skillchecker-requirements.txt with skillchecker 0.8.0 or later (0.8.0 is the
+#   first release with `eval trigger --host copilot`) and every dependency pinned by hash, for
+#   example from a file holding `skillchecker==0.8.0`:
+#   `uv pip compile --generate-hashes requirements.in`. Each package must have a wheel for
+#   Python 3.14 on Linux x86_64: the installs take no sdist.
+# - Commit eval/requests.jsonl. The run reads it, and the baseline skills, from the base branch.
+# - Replace YOUR-DEFAULT-BRANCH with the name of your default branch, and openai:gpt-example
+#   with your router model.
+#
+# The run reads texts that GitHub Copilot CLI writes (its skill instructions, its built-in
+# skills' descriptions) from the CLI this workflow fetches, and sends them to the router only.
+# A router's reply is kept as received in the run directory, so a reply can quote them: upload
+# trigger.json alone, never the run directory, its calls/, a --log file or the cache under
+# ~/.cache/skillchecker.
+name: Eval trigger (Copilot CLI)
+
+# The workflow file and its flags come from the base branch. Never use pull_request here: the
+# workflow file would come from the pull request.
+on:
+  pull_request_target:
+    # The base/ checkout holds the default branch whatever branch the pull request targets.
+    branches: [YOUR-DEFAULT-BRANCH]
+    # The three project roots Copilot CLI reads.
+    paths: [".github/skills/**", ".agents/skills/**", ".claude/skills/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eval-trigger-copilot-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  eval-trigger:
+    runs-on: ubuntu-latest
+    environment: eval-trigger
+    # Longer than --deadline, so the run stops itself and writes trigger.json first.
+    timeout-minutes: 60
+    steps:
+      - name: Check out the base branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: base
+          persist-credentials: false
+
+      # The same Python and the same hash-pinned requirements file as the --host hermes recipe.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      # Before the pull-request checkout, so no file of the pull request is on disk yet.
+      - name: Install skillchecker
+        run: |
+          python -m venv "$RUNNER_TEMP/skillchecker"
+          "$RUNNER_TEMP/skillchecker/bin/python" -m pip install -q --require-hashes --only-binary=:all: -r base/.github/skillchecker-requirements.txt
+
+      # The npm tarball of the CLI version the installed skillchecker follows, checked against the
+      # integrity skillchecker pins before anything is unpacked. The run checks the executable's
+      # SHA-256 against its own pin before it runs it.
+      - name: Fetch the Copilot CLI that skillchecker pins, by integrity
+        run: |
+          pins=$("$RUNNER_TEMP/skillchecker/bin/python" -I -c 'from skillchecker.llm.copilot_cli import CLI_INTEGRITY, CLI_TARBALL; print(CLI_TARBALL, CLI_INTEGRITY)')
+          read -r tarball integrity <<< "$pins"
+          curl -fsS --retry 2 --retry-all-errors --max-time 180 -o "$RUNNER_TEMP/copilot.tgz" "$tarball"
+          found="sha512-$(openssl dgst -sha512 -binary "$RUNNER_TEMP/copilot.tgz" | base64 -w0)"
+          test "$found" = "$integrity"
+          tar -xzf "$RUNNER_TEMP/copilot.tgz" -C "$RUNNER_TEMP" package/copilot
+
+      # The run reads the CLI's texts by running the CLI offline, in new user, network and PID
+      # namespaces whose network holds only loopback (`unshare`). The hosted ubuntu-latest runner
+      # blocks unprivileged user namespaces through Ubuntu's AppArmor setting
+      # kernel.apparmor_restrict_unprivileged_userns: the step lifts it with sudo when it is on.
+      - name: Allow an unprivileged network namespace
+        run: |
+          if ! unshare -rn true; then
+            echo "unprivileged user namespaces are restricted; lifting the restriction with sudo"
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          unshare -rn ip -brief link show
+
+      - name: Check out the pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr
+          persist-credentials: false
+          # Needed for a fork's head. pr/ is read as data only, and nothing runs from it.
+          allow-unsafe-pr-checkout: true
+
+      # Each arm is a repository root. The CLI's texts are cached under ~/.cache/skillchecker,
+      # outside the workspace and the run directory.
+      - name: Run eval trigger
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          "$RUNNER_TEMP/skillchecker/bin/skillchecker" eval trigger --host copilot \
+            --copilot "$RUNNER_TEMP/package/copilot" \
+            --trusted-root "$GITHUB_WORKSPACE" \
+            --baseline base --candidate pr \
+            --requests base/eval/requests.jsonl \
+            --router openai:gpt-example \
+            --repeats 3 --max-requests 2400 --deadline 3000 \
+            --out "$RUNNER_TEMP/trigger"
+
+      # The report only: the run directory holds every reply as received.
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trigger-report
+          path: ${{ runner.temp }}/trigger/trigger.json
+          if-no-files-found: ignore
