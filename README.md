@@ -544,6 +544,7 @@ Check types:
 | `body-present` | Closed frontmatter with nothing but whitespace after it. |
 | `text-present` | A file that is empty or holds only whitespace: Unicode White_Space, as Rust's `str::trim()` strips it (not a BOM). |
 | `max-bytes` | A file larger than `max` bytes. |
+| `chain-max-bytes` | A file that a host reads after others, one per folder from a project root down to the file's folder, and cuts or skips because they leave less than its size of a budget of `max` bytes. In each folder the host reads the first of `names` that is a regular file; the project root is the nearest folder at or above the file's that holds one of `markers` (any entry, links followed), and without one only the file's folder is read. A file is cut to the bytes left and uses them only when the text it keeps is not blank (Rust's `str::trim()`). The finding shows the bytes of the files on the way that are not blank, its own included. A file over `max` alone, a blank one, or one that another of `names` in its folder replaces, is not reported. Folders above the lint root are not read: a marker there starts the count at the root. |
 | `sibling-absent` | A file with a regular file named `file` next to it (it is not read). `file` is a file name, not a path. |
 
 With `extension-contributes: chatSkills`, `in-root` also accepts a file that an entry of
@@ -905,8 +906,10 @@ it.
   so its findings carry its absolute path. The tests of FIFOs and unreadable directories, and
   of links through a missing directory, are skipped on Windows; the other symlink tests are
   skipped only where creating a link needs a privilege the user lacks (no developer mode).
-- Codex budgets the combined size of every `AGENTS.md` from the project root to the working
-  directory; `host.codex.agents-md-max-bytes` reports only a single file over the budget.
+- `host.codex.agents-md-combined-max-bytes` counts the `AGENTS.md` files from the project root
+  to each folder that holds one, inside the lint root only: when the Git root is above the lint
+  root, the files between them are not counted. It assumes Codex's defaults: `.git` as the only
+  project root marker, no `project_doc_fallback_filenames`, and one environment.
 - A file that a Claude Code plugin loads as a subagent gets the plugin subagent rules only when
   no other kind claims it, since a file has one kind (#32). So the `claude-code` host does not
   apply them to a `*.agent.md` (an `agent`, which the subagent rules skip in a plugin), an

@@ -6,7 +6,7 @@ from collections import Counter
 
 import pytest
 
-from helpers import link_chain, needs_symlinks, skill
+from helpers import link_chain, needs_symlinks, skill, v2
 from skillchecker import engine
 from skillchecker.cli import run
 
@@ -749,6 +749,66 @@ def test_codex_truncates_an_agents_md_over_the_default_32_kib_budget(tree):
     root = tree({"AGENTS.md": "x" * 32768, "pkg/AGENTS.md": "x" * 32769})
     got = [(f.id, f.path, f.line, f.severity.value) for f in run(root, ["codex"])]
     assert got == [("host.codex.agents-md-max-bytes", "pkg/AGENTS.md", None, "warning")]
+
+
+COMBINED = "host.codex.agents-md-combined-max-bytes"
+
+
+def test_codex_cuts_an_agents_md_once_the_files_from_the_project_root_pass_the_budget(tree):
+    # Codex reads the AGENTS.md of each folder from the Git root down to its working folder, so
+    # a file is cut when the ones above it leave too little of the 32 KiB budget.
+    root = tree({".git/HEAD": "ref: refs/heads/main\n", "AGENTS.md": "x" * 20000,
+                 "pkg/AGENTS.md": "x" * 20000, "pkg/deep/AGENTS.md": "x",
+                 "other/AGENTS.md": "x" * 12000,  # 32,000 bytes on its own chain
+                 "fits/AGENTS.md": " \n", "fits/b/AGENTS.md": "x" * 12768})  # blank: not counted
+    findings = run(root, ["codex"])
+    got = [(f.id, f.path, f.severity.value, f.message) for f in findings]
+    message = ("Codex truncates or skips this AGENTS.md: with the AGENTS.md files from the project "
+               "root to it, the text passes project_doc_max_bytes, 32 KiB by default")
+    assert got == [("host.codex.agents-md-empty", "fits/AGENTS.md", "warning",
+                     "Codex skips an AGENTS.md that is empty or only whitespace: empty or "
+                     "whitespace only"),
+                   (COMBINED, "pkg/AGENTS.md", "warning",
+                    f"{message}: 40,000 bytes from the project root, limit 32,768"),
+                   (COMBINED, "pkg/deep/AGENTS.md", "warning",
+                    f"{message}: 40,001 bytes from the project root, limit 32,768")]
+    # The size moves with every edit, so the fingerprint leaves it out, as for one file.
+    assert {f.path: f.fingerprint for f in findings if f.id == COMBINED} == {
+        path: v2(COMBINED, path, "codex", "") for path in ("pkg/AGENTS.md", "pkg/deep/AGENTS.md")}
+
+
+def test_codex_combined_budget_counts_the_file_codex_reads_in_each_folder(tree):
+    # An AGENTS.override.md replaces the AGENTS.md next to it, in the sum too; a nested Git
+    # checkout starts its own chain; a file over the budget alone keeps its own finding only.
+    root = tree({".git/HEAD": "ref: refs/heads/main\n", "AGENTS.md": "x" * 20000,
+                 "a/AGENTS.override.md": "x", "a/AGENTS.md": "x" * 30000,
+                 "a/b/AGENTS.md": "x" * 12000,
+                 "sub/.git": "gitdir: ../.git/worktrees/sub\n", "sub/AGENTS.md": "x" * 20000,
+                 "big/AGENTS.md": "x" * 32769})
+    findings = run(root, ["codex"])
+    assert [(f.id, f.path) for f in findings] == [
+        ("host.codex.agents-md-overridden", "a/AGENTS.md"),
+        ("host.codex.agents-md-max-bytes", "big/AGENTS.md")]
+    assert findings[1].fingerprint == v2("host.codex.agents-md-max-bytes", "big/AGENTS.md",
+                                         "codex", "")
+
+
+def test_codex_reads_only_the_working_folder_outside_a_git_checkout(tree):
+    # With no .git at or above the folder, Codex finds no project root and reads one file.
+    root = tree({"AGENTS.md": "x" * 20000, "pkg/AGENTS.md": "x" * 20000})
+    assert run(root, ["codex"]) == []
+
+
+@needs_symlinks
+def test_codex_combined_budget_reports_a_file_above_it_that_it_cannot_read(tree):
+    # The AGENTS.md above links out of the root: it is reported once, as the linter reports it
+    # for its own checks, and the file below gets no budget finding it cannot back.
+    base = tree({"shared.md": "x" * 20000, "repo/.git/HEAD": "ref: refs/heads/main\n",
+                 "repo/pkg/AGENTS.md": "x" * 20000})
+    os.symlink(os.path.normpath("../shared.md"), base / "repo/AGENTS.md")
+    got = [(f.id, f.path, f.message) for f in run(base / "repo", ["codex"])]
+    assert got == [("repo.not-checked", "AGENTS.md",
+                    "not checked: symlink to a file outside the lint root")]
 
 
 def test_codex_skips_an_empty_or_whitespace_only_agents_md(tree):
