@@ -748,7 +748,9 @@ The findings about the baseline itself (`repo.baseline-reason` and the three bel
 path from the directory of the config that names it, not from the lint root, and the entry's
 fingerprint (for an old entry, its position, below), not its line; they are numbered once per
 baseline. So with `--config` and several roots, their fingerprints do not depend on the roots
-or their order.
+or their order. Entries with one value on one line, such as an anchor and its alias in a flow
+sequence, each get their report, told apart by their position in the message, such as
+`0123456789abcdef-1 (entry 2)`; the position is not hashed.
 
 A line or byte limit finding (`max-lines`, `max-bytes`) keeps its fingerprint as the file
 grows, so give its entry the size it accepts: the count in the finding's message, without
@@ -842,22 +844,25 @@ skillchecker baseline migrate . --hosts spec,claude-code
 For each baseline, over every root that reads it, it rewrites an old entry only when the new
 fingerprints hide exactly the findings the old one hides. It replaces the value's text and
 nothing else, so comments, quotes, line ends and the other keys stay. An entry that hides two
-copies of a line becomes one entry per copy: its lines are copied after it with only the value
-changed. It prints one line per old entry, with its line and position in the file as it leaves
-it, and lists, without changing them:
+copies of a line becomes one entry per copy: its lines, from its `-` to its last field and the
+comment lines indented past its `-` after that, are copied after it with only the value
+changed. A comment line at the column of the `-` or less stays where it is, since it may head
+the next entry. It prints one line per old entry, with its line and position in the file as
+it leaves it, and lists, without changing them:
 
 - an entry that matches no finding: delete it (`lint` reports it as `repo.baseline-unused`);
 - an entry whose new fingerprints would also hide another finding, such as one that shows the
   same at the same path in another root: review it;
 - an entry it cannot rewrite safely, with an alias, an anchor, a tag or a merge key, written
   as a flow mapping or in a flow sequence, or, when it must be copied, holding an anchor, an
-  alias or a tag in another field; and every entry of a file with a lone CR line break: write
-  the printed fingerprints by hand.
+  alias or a tag in another field; and every entry of a file with a line break other than LF
+  or CRLF (a lone CR, NEL, U+2028 or U+2029): write the printed fingerprints by hand.
 
 Before it writes, it reads the new text as a baseline (its schema, and the 1 MiB limit wherever
-the baseline is) and checks that it hides the same findings; on any failure, a file that
-changed while it ran, a file it cannot write, or a baseline that is itself linted, it leaves
-the file as it was and exits `2`. It exits `0` when no old entry is left and `1` when some are.
+the baseline is) and checks that it hides the same findings and that every other field of every
+entry and copy reads as before; on any failure, a file that changed while it ran, a file it
+cannot write, or a baseline that is itself linted, it leaves the file as it was and exits `2`.
+It exits `0` when no old entry is left and `1` when some are.
 A second run changes nothing. To upgrade past this release, install it first and migrate with
 it.
 
