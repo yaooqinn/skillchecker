@@ -195,8 +195,8 @@ _NAMING = frozenset({"properties", "items", "prefixItems", "allOf", "anyOf", "on
 
 def _keywords(err: ValidationError) -> list[str]:
     """The keywords of the error's absolute schema path, without the entries that name a
-    subschema, so a property the schema calls `propertyNames` is not one; the last is
-    err.validator."""
+    subschema, so a property the schema calls `propertyNames` is not one. The last is the
+    keyword that reported the error, such as `enum`, or `contains` for `maxContains`."""
     schema_path, keywords, i = list(err.absolute_schema_path), [], 0
     while i < len(schema_path):
         keywords.append(schema_path[i])
