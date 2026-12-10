@@ -591,6 +591,13 @@ def test_the_log_check_ignores_the_timestamps_github_puts_before_each_line():
     assert copilot_log_check.leaked({"tool": "\n".join(lines)}, log) == ["tool"]
 
 
+def test_the_log_check_ignores_terminal_colour_codes():
+    """The job log keeps the escape sequences that colour its lines; a text they split is found."""
+    text = "Use this tool to load a skill."
+    log = f"\x1b[36;1m{text[:12]}\x1b[0m{text[12:]}"
+    assert copilot_log_check.leaked({"tool": text}, log) == ["tool"]
+
+
 @pytest.mark.parametrize("log, code, says", [
     ("2026-12-10T08:00:00.0000000Z verdict: pass\n", 0, "no run of 24 characters"),
     ("prefix " + TEXTS["builtin"] + " suffix", 1, "builtin"),

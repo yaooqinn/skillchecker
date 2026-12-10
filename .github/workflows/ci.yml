@@ -331,7 +331,8 @@ jobs:
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
           unshare -rn ip -brief link show
-      # A finished job's log can take a few seconds to be served.
+      # A finished job's log can take a few seconds to be served. It holds the escape sequences
+      # that colour its lines, which gh prints only when told to.
       - name: Download the recipe job's log
         env:
           GH_TOKEN: ${{ github.token }}
@@ -339,7 +340,7 @@ jobs:
           job=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" --jq '.jobs[] | select(.name == "eval-trigger-copilot-recipe") | .id')
           test -n "$job"
           for _ in $(seq 10); do
-            gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" > "$RUNNER_TEMP/recipe.log" && test -s "$RUNNER_TEMP/recipe.log" && break
+            gh api --allow-escape-sequences "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" > "$RUNNER_TEMP/recipe.log" && test -s "$RUNNER_TEMP/recipe.log" && break
             sleep 6
           done
           wc -c "$RUNNER_TEMP/recipe.log"
