@@ -81,7 +81,7 @@ class RepoConfig:
 @dataclass(frozen=True)
 class Summary:
     """What a lint run checked, over every root; its findings are counted where they print."""
-    files: dict[str, int]  # kind -> files a selected rule read; every kind of every root's config
+    files: dict[str, int]  # kind name -> files a selected rule or schema checked; every kind
     hosts: tuple[str, ...]
     packs: tuple[str, ...]
     accepted: int  # findings a baseline hid

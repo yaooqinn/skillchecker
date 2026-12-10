@@ -214,7 +214,6 @@ def test_run_prints_annotations_as_workflow_commands(tmp_path):
     *annotations, summary = proc.stdout.splitlines()
     assert annotations and all(line.startswith(("::error ", "::warning ", "::notice "))
                                for line in annotations)
-    # The run summary is a plain log line: no annotation on every run.
     assert summary.startswith("skillchecker: ") and " files checked (" in summary
 
 

@@ -87,3 +87,29 @@ def test_the_summary_line_cannot_carry_a_runner_command(tree, capsys, fmt):
     [line] = capsys.readouterr().out.splitlines()
     assert line.startswith("skillchecker: 1 file checked (1 x\\n::error::pwn #\\x23[warning]")
     assert "##[" not in line and "##vso[" not in line
+
+
+@pytest.mark.parametrize("fmt", ["json", "sarif", "text"])
+def test_a_kind_name_yaml_reads_as_a_date_or_a_number_is_shown_as_text(tree, capsys, fmt):
+    # JSON object keys are text; json.dumps cannot write a date key.
+    root = tree({"README.md": "# Readme\n",
+                 ".skillchecker.yaml": "version: 1\nhosts: [spec]\n"
+                                       "kinds:\n  2026-01-15: ['**/*.md']\n  7: ['x/**']\n"})
+    assert main(["lint", str(root), "--format", fmt]) == 0
+    out = capsys.readouterr().out
+    if fmt == "text":
+        assert out.startswith("skillchecker: 0 files checked; ")
+    else:
+        data = json.loads(out)
+        summary = data["summary"] if fmt == "json" else data["runs"][0]["properties"]
+        assert summary["files"] == {"2026-01-15": 0, "7": 0}
+
+
+def test_a_file_that_no_rule_checks_is_not_counted(tree, capsys):
+    # The host reads skills but has no rule and no schema for them.
+    root = tree({"hosts/acme/profile.yaml": "host: acme\ntitle: Acme\nkinds:\n  skill:\n"
+                                            "    rules: []\n",
+                 ".skillchecker.yaml": {"version": 1, "host-dirs": ["hosts"], "hosts": ["acme"]},
+                 ".agents/skills/a/SKILL.md": skill("a")})
+    assert main(["lint", str(root)]) == 0
+    assert capsys.readouterr().out.startswith("skillchecker: 0 files checked; hosts: acme; ")

@@ -195,8 +195,8 @@ def main(argv: list[str] | None = None) -> int:
         baselines: dict[tuple, tuple[Path, baseline.Baseline, dict[str, int | None]]] = {}
         for root in args.paths:
             found, cfg, checked = _lint(root, hosts, args.config)
-            for kind in cfg.kinds:
-                files[kind] = files.get(kind, 0) + checked[kind]
+            for kind in cfg.kinds:  # YAML may read a kind name as a number or a date
+                files[str(kind)] = files.get(str(kind), 0) + checked[kind]
             hosts_run.update(dict.fromkeys(cfg.hosts))
             packs.update(dict.fromkeys(cfg.packs))
             if cfg.baseline is not None:
