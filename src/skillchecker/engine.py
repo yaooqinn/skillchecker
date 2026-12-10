@@ -871,7 +871,7 @@ _TITLE_TEXT = (r"""(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'"""
                r"""|\((?:[^()\\]|\\[\s\S])*\))""")
 _TITLE = re.compile(r"(?:\s+" + _TITLE_TEXT + r")?\s*\)")
 _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:")
-# A link label (4.7): '[', text with no unescaped bracket, ']'. It holds at most 999
+# A link label (6.3): '[', text with no unescaped bracket, ']'. It holds at most 999
 # characters, at least one of them not a space, tab or line ending; callers check both. The
 # bound keeps the match from holding a longer run, which is no label.
 _LABEL = re.compile(r"\[((?:[^\\\[\]]|\\[\s\S]){0,999})\]")
@@ -1024,7 +1024,7 @@ def _destination(text: str, i: int) -> tuple[str, int, int] | None:
 
 
 def _label_key(label: str) -> str | None:
-    """What a link label is matched by (4.7): its text case-folded, without the spaces, tabs
+    """What a link label is matched by (6.3): its text case-folded, without the spaces, tabs
     and line endings around it and with each run of them inside it one space; None when it is
     too long or blank to be a label. Escapes are not read: '[a\\!]' does not match '[a!]'."""
     if len(label) > _MAX_LABEL:

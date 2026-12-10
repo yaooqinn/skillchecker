@@ -387,6 +387,14 @@ def test_links_exist_shows_only_the_path_of_a_target_outside_the_lint_root(tree)
         ("repo.link-outside-root", "info", f"{LEAVES}: '/x.md'")]
 
 
+def test_links_exist_numbers_reference_and_inline_links_on_a_line_together(tree):
+    # A reference link counts in the number a hidden target shows, as an inline link does.
+    root, _ = _skills_root(tree, "[ref] [x](../../a@b.md)\n\n[ref]: ../../c@d.md\n")
+    assert _link_findings(run(root, ["spec"])) == [
+        ("repo.link-outside-root", "info", f"{LEAVES}: link {n} on its line (target not shown)")
+        for n in (1, 2)]
+
+
 def test_links_exist_reports_each_link_outside_the_lint_root_once(tree):
     # Two rules read each link; the same target twice on a line is two links.
     root, _ = _skills_root(tree, "[x](../../outside.md) [y](../../outside.md)\n", rules=2)
