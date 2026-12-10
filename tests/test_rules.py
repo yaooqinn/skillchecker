@@ -12,7 +12,7 @@ import pytest
 import yaml
 from jsonschema import Draft202012Validator
 
-from helpers import link_chain, needs_symlinks, skill
+from helpers import link_chain, needs_symlinks, skill, v2
 from skillchecker import config as config_module
 from skillchecker import engine
 from skillchecker.cli import main, run
@@ -262,9 +262,12 @@ def test_links_exist_check_ignores_urls_anchors_and_code_fences(tree):
 def test_links_exist_reports_each_broken_link_on_a_line(tree):
     rules = [{"id": "repo.links", "kinds": ["skill"], "severity": "error", "message": "broken link",
               "source": "https://example.test", "check": {"type": "links-exist"}}]
-    root = tree({".agents/skills/a/SKILL.md": skill("a", body="[a](missing.md) [b](missing.md)\n"),
+    root = tree({".agents/skills/a/SKILL.md": skill(
+        "a", body="[a](missing.md) [b](other.md) [c](missing.md)\n"),
                  ".skillchecker.yaml": {"version": 1, "rules": rules}})
-    assert [f.message for f in run(root, ["spec"])] == ["broken link: 'missing.md'"] * 2
+    # Two links to one target on one line are one finding: nothing tells them apart.
+    assert [f.message for f in run(root, ["spec"])] == [
+        "broken link: 'missing.md'", "broken link: 'other.md'"]
 
 
 LEAVES = "link leaves the lint root and is not checked"
@@ -790,7 +793,9 @@ def test_a_key_a_pattern_cannot_match_is_reported_not_a_crash(tree, schema, foun
     findings = run(root, ["spec"])
     assert [(f.line, f.message) for f in findings] == found
     # The file, not a key, so the fingerprint does not depend on which key jsonschema met first.
-    assert findings[0].fingerprint == "ceb18f37c8061244"
+    assert findings[0].v1 == "ceb18f37c8061244"
+    rule = engine.SCHEMA_UNCHECKED
+    assert findings[0].fingerprint == v2(rule.id, ".agents/skills/a/SKILL.md", rule.host, "")
     assert findings[0].severity is Severity.ERROR  # a stopped check fails the run
     assert findings[0].message.endswith("so the schema check stopped; quote such keys")
 
@@ -868,10 +873,22 @@ def test_a_type_error_that_is_not_jsonschema_searching_a_key_is_raised(call):
 ])
 def test_a_schema_without_patterns_checks_a_key_that_is_not_a_string_as_before(tree, schema, line,
                                                                                found):
-    # The findings and fingerprints of 0.7.0.
-    assert [(f.line, f.message, f.fingerprint)
-            for f in run(_owners_rule(tree, schema, line), ["spec"])] == [
+    # The findings and v1 fingerprints of 0.7.0, and v2 over what each shows.
+    findings = run(_owners_rule(tree, schema, line), ["spec"])
+    assert [(f.line, f.message, f.v1) for f in findings] == [
         (n, f"owners: {detail}", fingerprint) for n, detail, fingerprint in found]
+    assert [f.fingerprint for f in findings] == _v2_of_shown(findings)
+
+
+def _v2_of_shown(findings) -> list[str]:
+    """Each finding's v2, written out from the detail its message shows, numbered in order."""
+    seen: dict[str, int] = {}
+    prints = []
+    for f in findings:
+        shown = f.message.split(": ", 1)[1]
+        seen[shown] = seen.get(shown, 0) + 1
+        prints.append(v2(f.id, f.path, f.host, shown, seen[shown]))
+    return prints
 
 
 def test_a_pattern_that_is_not_a_string_is_a_config_error(tree):
@@ -1044,33 +1061,34 @@ def test_keys_1_and_quoted_1_give_findings_with_two_fingerprints(tree):
                      "a", "owners:", "  1:", "    owner: 2", "  '1':", "    owner: 2", "  2:",
                      "    owner: 2"),
                  ".skillchecker.yaml": {"version": 1, "rules": [_schema_rule(schema)]}})
-    prints = {f.line: f.fingerprint for f in run(root, ["spec"]) if f.id == "repo.owners"}
-    assert prints.keys() == {6, 8, 10}
-    assert prints[6] != prints[8]
-    assert (prints[8], prints[10]) == ("5e1bf2e8ac6426c0", "c73f903301fffe48")
+    found = {f.line: f for f in run(root, ["spec"]) if f.id == "repo.owners"}
+    assert found.keys() == {6, 8, 10}
+    assert found[6].fingerprint != found[8].fingerprint and found[6].v1 != found[8].v1
+    assert (found[8].v1, found[10].v1) == ("5e1bf2e8ac6426c0", "c73f903301fffe48")
 
 
 def test_keys_1_and_quoted_1_on_one_line_give_two_findings(tree):
     # A string key spelled like the int key's tag gets a third fingerprint. The keys '1',
-    # '!!int 1' and 2 keep the fingerprints they had: the first is the one 1 shared.
+    # '!!int 1' and 2 keep the v1 fingerprints they had: the first is the one 1 shared.
     schema = {"properties": {"owners": {"propertyNames": {"not": {}}}}}
     frontmatter = "owners: {1: x, '1': x, 2: x, '!!int 1': x}"
     root = tree({".agents/skills/a/SKILL.md": skill("a", frontmatter),
                  ".skillchecker.yaml": {"version": 1, "rules": [_schema_rule(schema)]}})
-    prints = [f.fingerprint for f in run(root, ["spec"]) if f.id == "repo.owners"]
-    assert len(set(prints)) == 4
-    assert {"75b10075412984d4", "7c77200f54c8a41f", "7f99079cb92fb748"} <= set(prints)
+    found = [f for f in run(root, ["spec"]) if f.id == "repo.owners"]
+    assert len({f.fingerprint for f in found}) == len({f.v1 for f in found}) == 4
+    assert {"75b10075412984d4", "7c77200f54c8a41f", "7f99079cb92fb748"} <= {f.v1 for f in found}
 
 
 def test_a_key_under_keys_1_and_quoted_1_that_fails_property_names_gets_two_fingerprints(tree):
-    # The finding under '1' keeps the fingerprint the two shared.
+    # The finding under '1' keeps the v1 fingerprint the two shared.
     schema = {"properties": {"owners": {"additionalProperties": {"propertyNames": {"not": {}}}}}}
     root = tree({".agents/skills/a/SKILL.md": skill(
                      "a", "owners:", "  1:", "    x: 0", "  '1':", "    x: 0"),
                  ".skillchecker.yaml": {"version": 1, "rules": [_schema_rule(schema)]}})
-    prints = {f.line: f.fingerprint for f in run(root, ["spec"]) if f.id == "repo.owners"}
-    assert prints.keys() == {6, 8}
-    assert prints[6] != prints[8] == "156c98e2cc8169d0"
+    found = {f.line: f for f in run(root, ["spec"]) if f.id == "repo.owners"}
+    assert found.keys() == {6, 8}
+    assert found[6].fingerprint != found[8].fingerprint
+    assert found[6].v1 != found[8].v1 == "156c98e2cc8169d0"
 
 
 _LEAVES = {"properties": {"owners": {"additionalProperties": {
@@ -1089,9 +1107,9 @@ def test_findings_under_keys_that_differ_only_in_type_get_distinct_fingerprints(
         tree, schema, frontmatter, count, kept):
     root = tree({".agents/skills/a/SKILL.md": skill("a", frontmatter),
                  ".skillchecker.yaml": {"version": 1, "rules": [_schema_rule(schema)]}})
-    prints = [f.fingerprint for f in run(root, ["spec"]) if f.id == "repo.owners"]
-    assert len(prints) == len(set(prints)) == count
-    assert kept <= set(prints)
+    found = [f for f in run(root, ["spec"]) if f.id == "repo.owners"]
+    assert len(found) == len({f.fingerprint for f in found}) == len({f.v1 for f in found}) == count
+    assert kept <= {f.v1 for f in found}
 
 
 @pytest.mark.parametrize("schema, frontmatter, prints", [
@@ -1110,4 +1128,6 @@ def test_a_key_that_is_not_a_string_alone_with_its_text_keeps_its_fingerprint(
         tree, schema, frontmatter, prints):
     root = tree({".agents/skills/a/SKILL.md": skill("a", frontmatter),
                  ".skillchecker.yaml": {"version": 1, "rules": [_schema_rule(schema)]}})
-    assert sorted(f.fingerprint for f in run(root, ["spec"]) if f.id == "repo.owners") == prints
+    found = [f for f in run(root, ["spec"]) if f.id == "repo.owners"]
+    assert sorted(f.v1 for f in found) == prints
+    assert [f.fingerprint for f in found] == _v2_of_shown(found)

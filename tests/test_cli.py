@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from conftest import HAS_DIGIT_LIMIT
-from helpers import needs_symlinks, skill
+from helpers import needs_symlinks, skill, v2
 from skillchecker.cli import main, run
 from skillchecker.emit import EMITTERS
 
@@ -153,7 +153,7 @@ def test_a_shared_config_resolves_its_paths_from_its_own_directory(tree, capsys,
             "        check: {type: max-lines, max: 100}\n")
     base = tree({"ci/.skillchecker.yaml": "version: 1\nhost-dirs: [hosts]\nbaseline: baseline.yaml\n",
                  "ci/hosts/acme/profile.yaml": acme,
-                 "ci/baseline.yaml": "entries:\n  - fingerprint: 0123456789abcdef\n",
+                 "ci/baseline.yaml": "entries:\n  - fingerprint: 0123456789abcdef-1\n",
                  "one/.agents/skills/a/SKILL.md": skill("a"),
                  "two/.agents/skills/b/SKILL.md": skill("b")})
     monkeypatch.chdir(base)
@@ -180,7 +180,7 @@ def test_a_baseline_with_no_path_from_the_root_is_reported_by_its_absolute_path(
                                                                                  monkeypatch):
     # On Windows a baseline on another drive than the root has no relative path from it.
     base = tree({"ci/.skillchecker.yaml": "version: 1\nbaseline: baseline.yaml\n",
-                 "ci/baseline.yaml": "entries:\n  - fingerprint: 0123456789abcdef\n",
+                 "ci/baseline.yaml": "entries:\n  - fingerprint: 0123456789abcdef-1\n",
                  "one/.agents/skills/a/SKILL.md": skill("a")})
     monkeypatch.chdir(base)
 
@@ -250,31 +250,39 @@ def test_a_match_is_printed_in_full_without_redact(tree, capsys, fmt):
     assert f"token: '{FAKE_TOKEN}'" in capsys.readouterr().out
 
 
-def _fingerprint(tree, body=f"key = {FAKE_TOKEN}\n", **check) -> str:
+def _finding(tree, body=f"key = {FAKE_TOKEN}\n", **check):
     [finding] = run(_token_rule(tree, body, **check), ["spec"])
-    return finding.fingerprint
+    return finding
 
 
 def test_a_text_absent_fingerprint_is_unchanged(tree):
-    # Baselines store fingerprints: this one was reviewed before redact existed.
-    assert _fingerprint(tree) == "4ba91a4f3d9db2bb"
+    # v1 entries store this fingerprint: it was reviewed before redact existed.
+    finding = _finding(tree)
+    assert finding.v1 == "4ba91a4f3d9db2bb"
+    assert finding.fingerprint == v2("repo.token", ".agents/skills/a/SKILL.md", "repo",
+                                     f"'{FAKE_TOKEN}'")
 
 
-def test_redacting_a_match_keeps_its_fingerprint(tree):
-    assert _fingerprint(tree, redact=True) == _fingerprint(tree)
+def test_redacting_a_match_keeps_its_v1_fingerprint_and_changes_its_v2(tree):
+    # v2 hashes what the message shows, and redacting changes that; v1 hashed the match.
+    redacted, shown = _finding(tree, redact=True), _finding(tree)
+    assert redacted.v1 == shown.v1 and redacted.fingerprint != shown.fingerprint
 
 
 def test_a_redacted_fingerprint_survives_reruns_and_a_line_shift(tree):
-    first = _fingerprint(tree, redact=True)
-    assert _fingerprint(tree, redact=True) == first
-    assert _fingerprint(tree, body=f"intro\n\nkey = {FAKE_TOKEN}\n", redact=True) == first
+    first = _finding(tree, redact=True)
+    assert _finding(tree, redact=True) == first
+    shifted = _finding(tree, body=f"intro\n\nkey = {FAKE_TOKEN}\n", redact=True)
+    assert (shifted.fingerprint, shifted.v1) == (first.fingerprint, first.v1)
 
 
-def test_different_redacted_matches_on_one_line_have_distinct_fingerprints(tree):
-    # Both show as 'skc_***' (13 characters): a baseline entry for one must not hide the other.
+def test_redacted_matches_that_show_alike_share_a_v2_fingerprint(tree):
+    # Both show as 'skc_***' (13 characters), each alone in its run: v2 cannot tell them apart,
+    # since it hashes only what a report shows. v1 hashed the matches themselves.
     body = "key = skc_FAKE_AAAA skc_FAKE_BBBB\n"
-    assert _fingerprint(tree, body, pattern="skc_FAKE_AAAA", redact=True) \
-        != _fingerprint(tree, body, pattern="skc_FAKE_BBBB", redact=True)
+    one = _finding(tree, body, pattern="skc_FAKE_AAAA", redact=True)
+    other = _finding(tree, body, pattern="skc_FAKE_BBBB", redact=True)
+    assert one.fingerprint == other.fingerprint and one.v1 != other.v1
 
 
 # A credential in each place where a finding quoted file text, or might.
@@ -295,7 +303,7 @@ _HIDDEN = "link 1 on its line (target not shown)"
 _MASKED = f"'skc_***' ({len(FAKE_TOKEN)} characters)"
 _REJECTED = "frontmatter is not a YAML mapping; rejected on write: "
 # (hosts, text, rule, message, fingerprint). The fingerprint each finding had before this text
-# was masked: baselines store fingerprints.
+# was masked: v1 baseline entries store fingerprints.
 QUOTED = [
     ("spec", skill(FAKE_TOKEN), "spec.name-matches-dir",
      f"name differs from the parent directory: {_MASKED} vs directory 'a'", "fbfb0cb5bc8c4efb"),
@@ -398,10 +406,16 @@ def test_no_finding_quotes_file_text(tree, capsys, monkeypatch, fmt, hosts, text
 
 
 @pytest.mark.parametrize("hosts, text, rule, message, fingerprint", QUOTED, ids=QUOTED_IDS)
-def test_masking_file_text_keeps_its_fingerprint(tree, hosts, text, rule, message, fingerprint):
+def test_masking_file_text_keeps_its_v1_fingerprint(tree, hosts, text, rule, message, fingerprint):
     findings = run(_quoted_tree(tree, text, rule), [hosts])
-    assert [(f.message, f.fingerprint) for f in findings if f.id == rule] \
-        == [(message, fingerprint)]
+    assert [(f.message, f.v1) for f in findings if f.id == rule] == [(message, fingerprint)]
+
+
+@pytest.mark.parametrize("hosts, text, rule, message, _", QUOTED, ids=QUOTED_IDS)
+def test_a_v2_fingerprint_hashes_the_detail_as_shown(tree, hosts, text, rule, message, _):
+    [finding] = [f for f in run(_quoted_tree(tree, text, rule), [hosts]) if f.id == rule]
+    shown = message.split(": ", 1)[1]  # no rule message here holds ": "
+    assert finding.fingerprint == v2(rule, ".agents/skills/a/SKILL.md", finding.host, shown)
 
 
 def test_findings_that_show_the_same_message_on_one_line_are_all_reported(tree, capsys):
@@ -579,7 +593,7 @@ def test_a_shared_baseline_entry_is_unused_only_if_no_root_matches_it(tree, caps
     base = tree({"ci/.skillchecker.yaml": "version: 1\nbaseline: baseline.yaml\n",
                  "ci/baseline.yaml": "entries:\n" + "".join(
                      f"  - fingerprint: {fp}\n    reason: r\n"
-                     for fp in [*prints, "0123456789abcdef"])})
+                     for fp in [*prints, "0123456789abcdef-1"])})
     monkeypatch.chdir(base)
     # The roots are spelled differently, so each gives the baseline another path.
     one = str(base / "one") if absolute else "one"
@@ -591,9 +605,9 @@ def test_a_shared_baseline_entry_is_unused_only_if_no_root_matches_it(tree, caps
 
 def test_each_entry_of_a_shared_baseline_is_reported_once_per_entry(tree, capsys, monkeypatch):
     base = tree({"ci/.skillchecker.yaml": "version: 1\nbaseline: baseline.yaml\n",
-                 "ci/baseline.yaml": "entries: [{fingerprint: 0123456789abcdef, reason: r}, "
-                                     "{fingerprint: 0123456789abcdef, reason: r},\n"
-                                     "  {fingerprint: 0123456789abcdef}]\n",
+                 "ci/baseline.yaml": "entries: [{fingerprint: 0123456789abcdef-1, reason: r}, "
+                                     "{fingerprint: 0123456789abcdef-1, reason: r},\n"
+                                     "  {fingerprint: 0123456789abcdef-1}]\n",
                  "one/.agents/skills/a/SKILL.md": skill("a"),
                  "two/.agents/skills/b/SKILL.md": skill("b")})
     monkeypatch.chdir(base)
@@ -611,7 +625,7 @@ def test_a_shared_baseline_entry_is_reported_once_however_the_roots_are_spelled(
                                                                              absolute):
     # A relative and an absolute root give the baseline two paths from the roots.
     base = tree({"config.yaml": "version: 1\nbaseline: b.yaml\n",
-                 "b.yaml": "entries:\n- fingerprint: 0123456789abcdef\n",
+                 "b.yaml": "entries:\n- fingerprint: 0123456789abcdef-1\n",
                  "one/.agents/skills/a/SKILL.md": skill("a"),
                  "two/.agents/skills/b/SKILL.md": skill("b")})
     monkeypatch.chdir(base)
@@ -629,8 +643,8 @@ def test_a_shared_baseline_report_has_one_fingerprint_whatever_the_roots(tree, c
                                                                         monkeypatch):
     # Roots at different depths have different paths to the baseline. Its reports hash the
     # path from the config's directory, as for a root that holds its config: here 'b.yaml'.
-    entries = ("entries:\n- fingerprint: 0123456789abcdef\n"
-               "- fingerprint: fedcba9876543210\n  reason: r\n")
+    entries = ("entries:\n- fingerprint: 0123456789abcdef-1\n"
+               "- fingerprint: fedcba9876543210-1\n  reason: r\n")
     base = tree({"ci/cfg.yaml": "version: 1\nbaseline: b.yaml\n", "ci/b.yaml": entries,
                  "one/.agents/skills/a/SKILL.md": skill("a"),
                  "sub/two/.agents/skills/b/SKILL.md": skill("b"),
@@ -661,11 +675,16 @@ def test_a_host_named_twice_reports_each_finding_once_with_its_fingerprint(tree,
     assert main(["lint", str(root / "one"), "--hosts", "spec,spec", "--format", "json"]) == 1
     assert [f["id"] for f in json.loads(capsys.readouterr().out)["findings"]] == [
         "spec.unknown-key"]
-    # f63cdc3c780aafc5 is the fingerprint this finding has always had with the host named twice.
+    # f63cdc3c780aafc5 is the v1 fingerprint this finding has always had with the host named
+    # twice. Its message names the host twice, as it always has, and v2 hashes that.
+    assert [f.v1 for f in run(root / "two", ["claude-code", "claude-code"])] == [
+        "f63cdc3c780aafc5"]
     main(["lint", str(root / "two"), "--hosts", "claude-code,claude-code", "--format", "json"])
     [finding] = json.loads(capsys.readouterr().out)["findings"]
-    assert (finding["id"], finding["fingerprint"]) == ("repo.frontmatter-unchecked",
-                                                       "f63cdc3c780aafc5")
+    shown = "frontmatter has no closing '---' (claude-code, claude-code)"
+    assert (finding["id"], finding["message"].split(": ", 1)[1], finding["fingerprint"]) == (
+        "repo.frontmatter-unchecked", shown,
+        v2("repo.frontmatter-unchecked", ".claude/skills/a/SKILL.md", "repo", shown))
 
 
 def test_two_findings_with_one_message_on_one_line_are_both_reported(tree, capsys):

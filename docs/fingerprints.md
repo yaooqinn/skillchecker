@@ -1,7 +1,7 @@
 # Fingerprints that do not reveal a short secret: design
 
-Status: accepted (option 8); nothing is implemented yet. Delivery starts after the 0.8.0
-release. Tracks issue #132. The commands below were run with
+Status: accepted (option 8). [Delivery](#delivery) step 1, v2 fingerprints with v1 matching,
+is implemented; steps 2 and 3 are not. Tracks issue #132. The commands below were run with
 skillchecker at `a15059a` on 2026-12-10, and the external pages were fetched that day.
 
 ## Problem

@@ -53,9 +53,10 @@ lint for specific risky behaviors that a reviewer should see, not a malicious-sk
 - **Opt-in.** The pack is off unless the configuration names it. Existing runs get no new
   findings on upgrade.
 - **Reviewed findings go in the baseline.** Each finding has a fingerprint; a vendor
-  installer a team trusts is one baseline entry with a reason. The fingerprint hashes the line
-  text, not the line number, so one entry also covers an identical copy of the line in the
-  same file.
+  installer a team trusts is one baseline entry with a reason. The fingerprint hashes the
+  detail as the message shows it, not the line number, and ends with a number that counts the
+  findings in the file that show the same detail, so an identical copy of the line in the same
+  file needs an entry of its own.
 - **A lint, not a malware scanner.** The rules catch careless and lazy cases: a hidden
   character, a piped installer, a decoded payload. A determined attacker can split a pattern
   across lines or encode it. Detecting intent needs a model or dynamic analysis, which is
@@ -123,7 +124,8 @@ detail to the message, which goes to every output format. A `download-and-run` m
 everything from `curl` to the pipe, so a header such as `-H "Authorization: token <value>"` on
 that line is in the match. `text-absent` has `redact: true` (pull request 46): the detail is
 then `***` and the match length, plus the first 4 characters when the match has 12 or more,
-such as `'curl***' (52 characters)`. Redacting a match does not change its fingerprint.
+such as `'curl***' (52 characters)`. The fingerprint hashes the detail as redacted, so it
+reveals no more of the match than the message does.
 
 - `security.download-and-run` and `security.decode-and-run` set `redact: true`. The line
   number and the first 4 characters point the reviewer to the text in the file. A
@@ -132,8 +134,8 @@ such as `'curl***' (52 characters)`. Redacting a match does not change its finge
   `echo PAYLOAD | base64 -d | sh` the payload comes before the match.
 - `security.invisible-unicode` does not: each branch of its pattern matches exactly one code
   point, shown as an escape such as `'\u200b'`.
-- The fingerprint hashes the rule, the path, the host, the line text and the detail. A line
-  yields at most one finding per rule, since `check_text_absent` takes the first match.
+- The fingerprint hashes the rule, the path, the host and the detail as shown. A line yields
+  at most one finding per rule, since `check_text_absent` takes the first match.
 
 What this covers: a finding of the pack shows at most 4 characters of its match. It does not
 make a whole report free of file content. Since issue 47, findings of other rules mask the
@@ -314,8 +316,7 @@ names are defined under [Method](#method).
   except `ASB04_000046`, whose line is the `uv` installer. The 14 benign test skills are
   vendor installers (Tavily, Omni, Hugging Face, Resend, Apollo, inference.sh, Bun): the
   rule reports a behavior, not intent. A team that trusts the vendor adds one baseline
-  entry per distinct line; an identical copy of the line in the same file has the same
-  fingerprint, so the entry covers it too.
+  entry per line.
 - **False positives found and how the rule avoids them:** the Hermes form hit 15 lines in
   anthropics, openai and hermes, 5 true. The 10 false ones pipe a JSON response into Python
   as data (`| python -c "..."`, `| python -m json.tool`, 9 lines) or name the pattern in a

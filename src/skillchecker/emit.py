@@ -65,7 +65,7 @@ def to_sarif(findings: list[Finding]) -> str:
                         "level": _SARIF_LEVEL[f.severity],
                         "message": {"text": f"[{f.host}] {f.message}"},
                         "locations": [{"physicalLocation": physical}],
-                        "partialFingerprints": {f"{TOOL}/v1": f.fingerprint},
+                        "partialFingerprints": {f"{TOOL}/v2": f.fingerprint},
                         "properties": {"host": f.host}})
     sarif = {"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0",
              "runs": [{"tool": {"driver": {"name": TOOL, "rules": rules}}, "results": results}]}

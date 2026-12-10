@@ -1,3 +1,4 @@
+import hashlib
 import os
 import shutil
 import subprocess
@@ -45,6 +46,12 @@ def link_chain(link: Path, target: str, length: int = 70) -> None:
     names = [link.name] + [f"{link.name}.{i}" for i in range(1, length)]
     for name, to in zip(names, names[1:] + [target]):
         os.symlink(to, link.with_name(name))
+
+
+def v2(rule_id: str, path: str, host: str, shown: str, n: int = 1) -> str:
+    """The v2 fingerprint, written out from its definition: what the finding shows, numbered."""
+    text = "\0".join(("v2", rule_id, path, host, shown))
+    return f"{hashlib.sha256(text.encode()).hexdigest()[:16]}-{n}"
 
 
 def skill(name: str, *extra: str, body: str = "# Skill\n") -> str:

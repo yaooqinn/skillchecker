@@ -27,7 +27,10 @@ class ConfigError(ValueError):
     """A data file (profile, config, baseline) is unreadable or malformed."""
 
 
-def validate(doc: Any, definition: str, where: str) -> None:
+def validate(doc: Any, definition: str, where: str, quote: bool = True) -> None:
+    """Raise ConfigError for the first error of `doc` against `definition`; with `quote`
+    False, the error names the keyword it fails but not the value, for a file whose values must
+    not be printed."""
     validator = Draft202012Validator({**_META, "$ref": f"#/$defs/{definition}"},
                                      format_checker=FormatChecker())
     try:
@@ -35,7 +38,10 @@ def validate(doc: Any, definition: str, where: str) -> None:
     except RecursionError as exc:  # aliases can nest a value past Python's recursion limit
         raise ConfigError(f"{where}: nested too deeply") from exc
     if error is not None:
-        raise ConfigError(f"{where}: {_json_path(doc, error.absolute_path)}: {error.message}")
+        problem = error.message if quote else (f"does not meet {error.validator}: "
+                                               f"{json.dumps(error.validator_value)} (the value "
+                                               "is not shown)")
+        raise ConfigError(f"{where}: {_json_path(doc, error.absolute_path)}: {problem}")
 
 
 def _key(error: ValidationError) -> list[str]:
