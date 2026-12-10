@@ -96,7 +96,8 @@ def test_an_escape_past_the_last_code_point_is_an_error_at_its_line(parser, esca
 
 @pytest.mark.skipif(not HAS_DIGIT_LIMIT, reason="no digit limit")
 @pytest.mark.parametrize("parser", list(PARSERS))
-def test_a_yaml_version_past_the_digit_limit_is_an_error_at_its_line(parser):
+def test_a_yaml_version_past_the_digit_limit_is_an_error_at_its_line(
+        default_int_digit_limit, parser):
     doc = parse("---\n%YAML 1." + "0" * 4301 + "\n---\n", parser)
     assert (doc.frontmatter, doc.error) == ({}, ("YAML error at line 2, column 9", 2))
 
