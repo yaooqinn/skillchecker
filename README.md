@@ -46,7 +46,8 @@ Exit codes: `0` no finding at or above `--fail-on`; `1` at least one; `2` bad in
 an unknown host, a malformed config or a path that is not a directory.
 
 `skillchecker --version` prints the installed version, such as `skillchecker 0.8.0`, and exits
-`0`.
+`0`. `skillchecker baseline migrate` rewrites a baseline's old fingerprints
+([Baseline](#fingerprints-of-080-and-before)).
 
 A JSON finding looks like this (source shortened):
 
@@ -767,6 +768,35 @@ it still hides its finding shows whether the text it hashed changed. The next mi
 reads only the new shape. Older releases reject an entry in the new shape, so migrate a
 baseline that several projects share once all of them run this release. An error in the
 baseline file names the place and the rule it breaks, never its text.
+
+`skillchecker baseline migrate` rewrites old entries. Run it with the roots, config and hosts
+that CI's `lint` uses, then commit the baseline:
+
+```bash
+skillchecker baseline migrate . --hosts spec,claude-code
+```
+
+For each baseline, over every root that reads it, it rewrites an old entry only when the new
+fingerprints hide exactly the findings the old one hides. It replaces the value's text and
+nothing else, so comments, quotes, line ends and the other keys stay. An entry that hides two
+copies of a line becomes one entry per copy: its lines are copied after it with only the value
+changed. It prints one line per old entry, with its line and position in the file as it leaves
+it, and lists, without changing them:
+
+- an entry that matches no finding: delete it (`lint` reports it as `repo.baseline-unused`);
+- an entry whose new fingerprints would also hide another finding, such as one that shows the
+  same at the same path in another root: review it;
+- an entry it cannot rewrite safely, with an alias, an anchor, a tag or a merge key, written
+  as a flow mapping or in a flow sequence, or, when it must be copied, holding an anchor, an
+  alias or a tag in another field; and every entry of a file with a lone CR line break: write
+  the printed fingerprints by hand.
+
+Before it writes, it reads the new text as a baseline (its schema, and the 1 MiB limit wherever
+the baseline is) and checks that it hides the same findings; on any failure, a file that
+changed while it ran, a file it cannot write, or a baseline that is itself linted, it leaves
+the file as it was and exits `2`. It exits `0` when no old entry is left and `1` when some are.
+A second run changes nothing. To upgrade past this release, install it first and migrate with
+it.
 
 ## Limitations
 
