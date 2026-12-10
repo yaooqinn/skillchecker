@@ -795,20 +795,22 @@ entries:
 
 Each entry holds the finding's fingerprint, the `--reason`, the `size` of a line or byte limit
 finding (the largest it has, in any root), and its rule id and path as notes. `--reason` is
-required and must not be blank: a baseline hides only what someone has said why to accept,
-and a placeholder would hide every finding without saying it. Give each entry its own reason
-where one applies; editing a reason does not change what the entry hides. The next `lint` with
-the same arguments reports none of these findings, `repo.baseline-*` included, even with
-`--fail-on info`.
+required and must not be blank, since a placeholder would hide every finding without saying
+why. Give each entry its own reason where one applies; editing a reason does not change what
+the entry hides.
 
 It refuses, with exit `2`, a baseline file that exists and holds other text, unless `--force`
 is given; `--force` replaces the whole file, so entries and reasons that are not rewritten are
 lost. A file that already holds the same text is left as it is, so a second run with the same
 arguments changes nothing and exits `0`. With `--config` and several roots, a shared baseline
-gets the findings of every root. Before it writes, it checks that the new text reads as a
-baseline (its schema and the 1 MiB limit) and hides every finding; on any failure, a baseline
-outside the lint root or itself linted, or a config that names no baseline, it writes nothing
-and exits `2`.
+gets the findings of every root. It refuses a config that names no baseline, a baseline whose
+directory does not exist or that is not a regular file, one over 1 MiB, and, for a config in
+the lint root, one outside the root.
+
+After writing, it runs `lint` again with the same arguments, `repo.baseline-*` and every
+severity included. When that run fails or reports any finding, such as when a linted file, a
+link or the config itself reads the new file, it puts every file back as it was and exits `2`.
+Like `lint`, it assumes the checkout does not change while it runs.
 
 ### Fingerprints of 0.8.0 and before
 

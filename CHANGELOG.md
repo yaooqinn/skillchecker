@@ -39,10 +39,10 @@ by trying values.
 
 - `skillchecker baseline write PATH... --reason TEXT [--hosts H] [--config FILE] [--force]`
   writes the baseline the config names, with one entry per current finding: its fingerprint,
-  the reason, the size of a size-limit finding, and its rule id and path as notes. The next
-  `lint` with the same arguments reports none of them. It does not replace a baseline that holds
-  other text unless `--force` is given, leaves one that holds the same text as it is, and
-  writes nothing over 1 MiB.
+  the reason, the size of a size-limit finding, and its rule id and path as notes. It does not
+  replace a baseline that holds other text unless `--force` is given, leaves one that holds the
+  same text as it is, writes nothing over 1 MiB, and puts every file back when `lint` with the
+  same arguments still reports a finding afterwards.
 - `skillchecker baseline migrate PATH... [--hosts H] [--config FILE]` rewrites baseline entries
   with a 0.8.0 fingerprint to the new ones. It changes only the value's text, gives an entry
   that hid two copies of a line one entry per copy, lists aliases, anchors, tags, merge keys,

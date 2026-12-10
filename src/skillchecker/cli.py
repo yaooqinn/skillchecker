@@ -156,24 +156,88 @@ def _migrate(paths: list[Path], hosts: list[str] | None, config: Path | None) ->
 def _write(paths: list[Path], hosts: list[str] | None, config: Path | None, reason: str,
            force: bool) -> int:
     """skillchecker baseline write: each baseline gets an entry for each finding of every
-    root that reads it, after every baseline is checked."""
+    root that reads it, after every baseline is checked. Then lint runs again: the new files
+    change the tree, so a baseline that a linted file, a link or the config reads can give
+    findings of its own. On any failure each file is put back as it was."""
     from . import writer  # only this command needs it
 
     if not reason.strip():
         raise ConfigError("--reason is blank; say why the findings are accepted")
-    plans = [(root, path, writer.plan(root, path, within, (config or root / CONFIG_NAME).parent,
-                                      runs, reason, force))
+    plans = [(root, path, writer.plan(root, path, within, runs, reason, force))
              for root, path, within, runs in _by_baseline(paths, hosts, config, need=True)]
-    for root, path, plan in plans:
+    done = []
+    try:
+        for _, _, plan in plans:
+            try:
+                writer.write(plan)
+            except OSError as exc:
+                raise ConfigError(f"{plan.rel}: cannot write it "
+                                  f"({exc.strerror or type(exc).__name__})") from None
+            done.append(plan)
         try:
-            writer.write(plan)
-        except OSError as exc:
-            raise ConfigError(f"{baseline._relative(path, root)}: cannot write it "
-                              f"({exc.strerror or type(exc).__name__})") from None
+            left, _ = _lint_all(paths, hosts, config)
+        except ConfigError as exc:
+            raise ConfigError(f"with the new baseline, lint fails: {exc}") from None
+        if left:
+            f = left[0]
+            where = f"{f.path}:{f.line}" if f.line is not None else f.path
+            raise ConfigError(f"with the new baseline, lint still reports {len(left)} "
+                              f"finding{'s' * (len(left) > 1)}, such as {f.id} at {where}: a "
+                              "linted file, a link or the config reads the baseline; name "
+                              "another file")
+    except ConfigError as exc:
+        for plan in reversed(done):
+            try:
+                writer.undo(plan)
+            except OSError as undone:
+                raise ConfigError(f"{exc}; and {plan.rel} cannot be put back "
+                                  f"({undone.strerror or type(undone).__name__})") from None
+        raise ConfigError(f"{exc}; nothing written" if done else str(exc)) from None
+    for root, path, plan in plans:
         count = f"{plan.count} entr{'y' if plan.count == 1 else 'ies'}"
         print(plain(f"{_shown(root, path)}: {'unchanged, ' if plan.unchanged else 'wrote '}"
                     f"{count}"))
     return 0
+
+
+def _lint_all(paths: list[Path], hosts: list[str] | None,
+              config: Path | None) -> tuple[list[Finding], Summary]:
+    """The findings `lint` reports for `paths`, after each baseline, sorted; and what it
+    checked."""
+    _no_overlap(paths)
+    findings: list[Finding] = []
+    # Over every root: files per kind, and hosts and packs as ordered sets.
+    files: dict[str, int] = {}
+    hosts_run: dict[str, None] = {}
+    packs: dict[str, None] = {}
+    accepted = 0
+    # A shared config's baseline (--config) holds entries for the findings of every root.
+    # It is read once, and its entries are reported once, with a path from the last root:
+    # an entry is unused only if no root has its finding. A root's own
+    # config names a baseline in that root (data_root), which no other root reads.
+    baselines: dict[tuple, tuple[Path, baseline.Baseline, dict[str, int | None]]] = {}
+    for root in paths:
+        found, cfg, checked = _lint(root, hosts, config)
+        for kind in cfg.kinds:  # YAML may read a kind name as a number or a date
+            files[str(kind)] = files.get(str(kind), 0) + checked[kind]
+        hosts_run.update(dict.fromkeys(cfg.hosts))
+        packs.update(dict.fromkeys(cfg.packs))
+        if cfg.baseline is not None:
+            key = (os.path.abspath(cfg.baseline), cfg.data_root)
+            if key not in baselines:
+                baselines[key] = (root, baseline.read(root, cfg.baseline, cfg.data_root), {})
+            _, base, matched = baselines[key]
+            baselines[key] = (root, base, matched)
+            baseline.measure(found, matched)
+            kept = base.hide(found)
+            accepted += len(found) - len(kept)
+            found = kept
+        findings += [_under(root, f) for f in found]
+    for root, base, matched in baselines.values():
+        home = (config or root / CONFIG_NAME).parent
+        findings += [_under(root, f) for f in base.reports(root, home, matched)]
+    findings.sort(key=Finding.sort_key)
+    return findings, Summary(files, tuple(hosts_run), tuple(packs), accepted)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -237,46 +301,13 @@ def main(argv: list[str] | None = None) -> int:
         except ConfigError as exc:
             print(plain(f"skillchecker: {exc}"), file=sys.stderr)
             return 2
-    findings: list[Finding] = []
-    # Over every root: files per kind, and hosts and packs as ordered sets.
-    files: dict[str, int] = {}
-    hosts_run: dict[str, None] = {}
-    packs: dict[str, None] = {}
-    accepted = 0
     try:
-        _no_overlap(args.paths)
-        # A shared config's baseline (--config) holds entries for the findings of every root.
-        # It is read once, and its entries are reported once, with a path from the last root:
-        # an entry is unused only if no root has its finding. A root's own
-        # config names a baseline in that root (data_root), which no other root reads.
-        baselines: dict[tuple, tuple[Path, baseline.Baseline, dict[str, int | None]]] = {}
-        for root in args.paths:
-            found, cfg, checked = _lint(root, hosts, args.config)
-            for kind in cfg.kinds:  # YAML may read a kind name as a number or a date
-                files[str(kind)] = files.get(str(kind), 0) + checked[kind]
-            hosts_run.update(dict.fromkeys(cfg.hosts))
-            packs.update(dict.fromkeys(cfg.packs))
-            if cfg.baseline is not None:
-                key = (os.path.abspath(cfg.baseline), cfg.data_root)
-                if key not in baselines:
-                    baselines[key] = (root, baseline.read(root, cfg.baseline, cfg.data_root), {})
-                _, base, matched = baselines[key]
-                baselines[key] = (root, base, matched)
-                baseline.measure(found, matched)
-                kept = base.hide(found)
-                accepted += len(found) - len(kept)
-                found = kept
-            findings += [_under(root, f) for f in found]
-        for root, base, matched in baselines.values():
-            home = (args.config or root / CONFIG_NAME).parent
-            findings += [_under(root, f) for f in base.reports(root, home, matched)]
+        findings, summary = _lint_all(args.paths, hosts, args.config)
     except ConfigError as exc:
         # The message can quote file names and config text from the checkout.
         error = {"github": github_error, "azure": azure_error}.get(args.format)
         print(error(f"skillchecker: {exc}") if error else plain(f"skillchecker: {exc}"),
               file=sys.stderr)
         return 2
-    findings.sort(key=Finding.sort_key)
-    summary = Summary(files, tuple(hosts_run), tuple(packs), accepted)
     sys.stdout.write(EMITTERS[args.format](findings, summary))
     return 1 if any(f.severity in FAIL_ON[args.fail_on] for f in findings) else 0

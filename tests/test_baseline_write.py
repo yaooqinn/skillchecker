@@ -6,11 +6,12 @@ import pytest
 import yaml
 
 from helpers import skill
+from skillchecker import writer
 from skillchecker.cli import main, run
 
 _TODO_RULE = {"id": "repo.todo", "kinds": ["skill"], "severity": "error", "message": "todo",
               "source": "https://example.test", "check": {"type": "text-absent", "pattern": "TODO"}}
-_CONFIG = {"version": 1, "baseline": "lint/baseline.yaml", "rules": [_TODO_RULE]}
+_CONFIG = {"version": 1, "baseline": "baseline.yaml", "rules": [_TODO_RULE]}
 # Two unknown keys that show alike, two copies of a TODO line and a line limit.
 _SKILL = skill("a", "bravo1: 2", "delta1: 4", body="TODO\nTODO\n" + "x\n" * 500)
 
@@ -26,6 +27,11 @@ def _lint(root, capsys) -> tuple[int, list]:
     return code, json.loads(capsys.readouterr().out)["findings"]
 
 
+def _files(root) -> dict:
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*")
+            if p.is_file()}
+
+
 def test_write_hides_every_finding_and_a_second_run_changes_nothing(tree, capsys):
     root = tree({".agents/skills/a/SKILL.md": _SKILL,
                  ".skillchecker.yaml": {"version": 1, "rules": [_TODO_RULE]}})
@@ -34,13 +40,16 @@ def test_write_hides_every_finding_and_a_second_run_changes_nothing(tree, capsys
     capsys.readouterr()
     tree({".skillchecker.yaml": _CONFIG})
     code, out, err = _write(root, capsys, "--reason", "accepted when adopting skillchecker")
-    path = root / "lint/baseline.yaml"
+    path = root / "baseline.yaml"
     assert (code, out, err) == (0, f"{path.as_posix()}: wrote 5 entries\n", "")
-    # One entry per finding, by its v2 fingerprint, the size of a size limit, and notes.
     assert yaml.safe_load(path.read_text(encoding="utf-8")) == {"entries": [
         {"fingerprint": f.fingerprint, "reason": "accepted when adopting skillchecker",
          **({"size": f.size} if f.size is not None else {}), "id": f.id, "path": f.path}
         for f in found]}
+    if os.name != "nt":
+        umask = os.umask(0)
+        os.umask(umask)
+        assert os.stat(path).st_mode & 0o777 == 0o666 & ~umask
     assert _lint(root, capsys) == (0, [])
     text = path.read_bytes()
     assert _write(root, capsys, "--reason", "accepted when adopting skillchecker") == (
@@ -51,22 +60,30 @@ def test_write_hides_every_finding_and_a_second_run_changes_nothing(tree, capsys
 def test_write_replaces_a_baseline_only_when_asked(tree, capsys):
     old = "entries:\n- fingerprint: 0123456789abcdef-1\n  reason: reviewed\n"
     root = tree({".agents/skills/a/SKILL.md": _SKILL, ".skillchecker.yaml": _CONFIG,
-                 "lint/baseline.yaml": old})
+                 "baseline.yaml": old})
     code, out, err = _write(root, capsys, "--reason", "r")
     assert (code, out) == (2, "") and "exists; pass --force to replace it" in err
-    assert (root / "lint/baseline.yaml").read_text(encoding="utf-8") == old
+    assert (root / "baseline.yaml").read_text(encoding="utf-8") == old
     assert _write(root, capsys, "--reason", "r", "--force")[0] == 0
     assert _lint(root, capsys) == (0, [])
 
 
 def test_write_keeps_the_mode_of_a_baseline_it_replaces(tree, capsys):
     root = tree({".agents/skills/a/SKILL.md": _SKILL, ".skillchecker.yaml": _CONFIG,
-                 "lint/baseline.yaml": "entries: []\n"})
-    os.chmod(root / "lint/baseline.yaml", 0o640)
+                 "baseline.yaml": "entries: []\n"})
+    os.chmod(root / "baseline.yaml", 0o640)
     assert _write(root, capsys, "--reason", "r", "--force")[0] == 0
     if os.name != "nt":
-        assert os.stat(root / "lint/baseline.yaml").st_mode & 0o777 == 0o640
-    assert sorted(os.listdir(root / "lint")) == ["baseline.yaml"]
+        assert os.stat(root / "baseline.yaml").st_mode & 0o777 == 0o640
+    assert sorted(os.listdir(root)) == [".agents", ".skillchecker.yaml", "baseline.yaml"]
+
+
+def test_a_reason_reads_back_as_given(tree, capsys):
+    root = tree({".agents/skills/a/SKILL.md": _SKILL, ".skillchecker.yaml": _CONFIG})
+    reason = "r\u00e9viewed\u0085with the owner"  # PyYAML folds a NEL it does not escape
+    assert _write(root, capsys, "--reason", reason)[0] == 0
+    entries = yaml.safe_load((root / "baseline.yaml").read_text(encoding="utf-8"))["entries"]
+    assert {e["reason"] for e in entries} == {reason}
 
 
 def test_a_shared_baseline_gets_the_findings_of_every_root(tree, capsys, monkeypatch):
@@ -84,13 +101,15 @@ def test_a_shared_baseline_gets_the_findings_of_every_root(tree, capsys, monkeyp
     (" ", _CONFIG, "--reason is blank"),
     ("r", {"version": 1}, "names no baseline; add 'baseline: FILE' to it"),
     ("r", {**_CONFIG, "baseline": "../outside.yaml"}, "outside the lint root"),
-])
+    ("r", {**_CONFIG, "baseline": "lint/baseline.yaml"}, "its directory does not exist"),
+    ("r" * (1 << 20), _CONFIG, "would be over 1 MiB; nothing written"),
+], ids=["blank-reason", "no-baseline", "outside", "no-directory", "over-1-mib"])
 def test_write_fails_on_bad_input_and_writes_nothing(tree, capsys, reason, config, error):
     root = tree({"r/.agents/skills/a/SKILL.md": _SKILL, "r/.skillchecker.yaml": config}) / "r"
+    before = _files(root.parent)
     code, out, err = _write(root, capsys, "--reason", reason)
     assert (code, out) == (2, "") and error in err
-    assert sorted(os.listdir(root)) == [".agents", ".skillchecker.yaml"]
-    assert sorted(os.listdir(root.parent)) == ["r"]
+    assert _files(root.parent) == before
 
 
 def test_write_needs_a_reason(tree, capsys):
@@ -101,17 +120,46 @@ def test_write_needs_a_reason(tree, capsys):
     assert "the following arguments are required: --reason" in capsys.readouterr().err
 
 
-def test_write_refuses_a_baseline_over_1_mib(tree, capsys):
+_LINKS_RULE = {"id": "repo.links", "kinds": ["skill"], "severity": "error", "message": "link",
+               "source": "https://example.test", "check": {"type": "links-exist"}}
+
+
+@pytest.mark.parametrize("files, error", [
+    # The new file is a SKILL.md that lint reads.
+    ({".skillchecker.yaml": {"version": 1, "baseline": "SKILL.md"}},
+     "lint still reports 1 finding, such as spec."),
+    # A skill links to it: the link's finding goes, and its entry is unused.
+    ({".skillchecker.yaml": {"version": 1, "baseline": "b.yaml", "rules": [_LINKS_RULE]},
+      ".agents/skills/a/SKILL.md": skill("a", body="[b](../../../b.yaml)\n")},
+     "lint still reports 1 finding, such as repo.baseline-unused at "),
+    # It replaces the config.
+    ({".skillchecker.yaml": "version: 1\nbaseline: .skillchecker.yaml\n"},
+     "lint fails: "),
+    # The OS needs `missing` to open it, though its real path does not.
+    ({".skillchecker.yaml": {"version": 1, "baseline": "missing/../b.yaml"},
+      ".agents/skills/a/SKILL.md": _SKILL}, "lint fails: "),
+], ids=["linted", "linked", "config", "dot-dot"])
+def test_write_puts_back_a_baseline_that_lint_then_reads_differently(tree, capsys, files,
+                                                                    error):
+    one = tree({"one/.agents/skills/a/SKILL.md": _SKILL, "one/.skillchecker.yaml": _CONFIG})
+    two = tree({f"two/{rel}": text for rel, text in files.items()}) / "two"
+    before = _files(one.parent)
+    code = main(["baseline", "write", str(one / "one"), str(two), "--hosts", "spec", "--reason",
+                 "r", "--force"])
+    out, err = capsys.readouterr()
+    assert (code, out) == (2, "") and error in err and err.rstrip().endswith("nothing written")
+    assert _files(one.parent) == before
+
+
+def test_write_does_not_replace_a_file_that_appeared_after_it_looked(tree, capsys, monkeypatch):
     root = tree({".agents/skills/a/SKILL.md": _SKILL, ".skillchecker.yaml": _CONFIG})
-    code, out, err = _write(root, capsys, "--reason", "r" * (1 << 20))
-    assert (code, out) == (2, "") and "would be over 1 MiB; nothing written" in err
-    assert not (root / "lint").exists()
+    planned = writer.plan
 
-
-def test_write_refuses_a_baseline_that_is_itself_linted(tree, capsys):
-    config = {**_CONFIG, "baseline": ".agents/skills/a/baseline.md",
-              "rules": [{**_TODO_RULE, "kinds": ["skill", "skill-file"]}]}
-    root = tree({".agents/skills/a/SKILL.md": _SKILL, ".skillchecker.yaml": config,
-                 ".agents/skills/a/baseline.md": "TODO\n"})
-    code, out, err = _write(root, capsys, "--reason", "r", "--force")
-    assert (code, out) == (2, "") and "the baseline is itself linted" in err
+    def raced(*args):
+        made = planned(*args)
+        (root / "baseline.yaml").write_text("entries: []\n", encoding="utf-8")
+        return made
+    monkeypatch.setattr(writer, "plan", raced)
+    code, out, err = _write(root, capsys, "--reason", "r")
+    assert (code, out) == (2, "") and "appeared while write ran" in err
+    assert (root / "baseline.yaml").read_text(encoding="utf-8") == "entries: []\n"
