@@ -802,6 +802,14 @@ def test_codex_reads_only_the_working_folder_outside_a_git_checkout(tree):
     assert run(root, ["codex"]) == []
 
 
+def test_codex_combined_budget_starts_at_the_lint_root_below_a_git_root(tree):
+    # The files between a Git root above the lint root and the lint root are not read.
+    base = tree({".git/HEAD": "ref: refs/heads/main\n", "AGENTS.md": "x" * 30000,
+                 "sub/AGENTS.md": "x" * 20000, "sub/p/AGENTS.md": "x" * 20000})
+    got = [(f.id, f.path, f.size) for f in run(base / "sub", ["codex"])]
+    assert got == [(COMBINED, "p/AGENTS.md", 40000)]
+
+
 def test_codex_combined_budget_follows_what_codex_keeps_of_each_file(tree):
     # Codex loads a cut file only when the text it keeps is not blank, and once nothing is
     # left it skips the next files without reading them.
