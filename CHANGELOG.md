@@ -53,6 +53,11 @@ by trying values.
 - An error in the baseline file no longer quotes it: a YAML error shows its line and column,
   and a schema error the place and the rule it breaks, not the value (#132).
 
+### Fixed
+
+- `tests/test_rules.py` defined one linear-time `links-exist` test twice, so pytest saw only the
+  second; each now has its own name and cases (#178).
+
 ## [0.8.0] - 2026-12-10
 
 ### Upgrading from 0.7.0
