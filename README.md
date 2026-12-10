@@ -46,8 +46,9 @@ Exit codes: `0` no finding at or above `--fail-on`; `1` at least one; `2` bad in
 an unknown host, a malformed config or a path that is not a directory.
 
 `skillchecker --version` prints the installed version, such as `skillchecker 0.8.0`, and exits
-`0`. `skillchecker baseline migrate` rewrites a baseline's old fingerprints
-([Baseline](#fingerprints-of-080-and-before)).
+`0`. `skillchecker baseline write` writes a baseline that hides every current finding
+([Write a baseline](#write-a-baseline)), and `skillchecker baseline migrate` rewrites a
+baseline's old fingerprints ([Baseline](#fingerprints-of-080-and-before)).
 
 A JSON finding looks like this (source shortened):
 
@@ -774,6 +775,41 @@ run still passes; `--fail-on info` makes a stale entry fail it. With `--config` 
 roots, an entry is unused only if it matches a finding in none of them. A run with `--hosts`
 reports the entries for the hosts it leaves out as unused too.
 
+### Write a baseline
+
+`skillchecker baseline write` writes the baseline the config names, with one entry for each
+finding that `lint` with the same roots, config and hosts reports without a baseline. Add
+`baseline:` to the config first (`lint` fails with exit `2` until the file exists), then:
+
+```bash
+skillchecker baseline write . --hosts spec,claude-code --reason "accepted when adopting skillchecker"
+```
+
+```yaml
+entries:
+- fingerprint: 9f44008612b9da98-1
+  reason: accepted when adopting skillchecker
+  id: host.claude-code.not-in-root
+  path: .agents/skills/clean-skill/SKILL.md
+```
+
+Each entry holds the finding's fingerprint, the `--reason`, the `size` of a line or byte limit
+finding (the largest it has, in any root), and its rule id and path as notes. `--reason` is
+required and must not be blank: a baseline hides only what someone has said why to accept,
+and a placeholder would hide every finding without saying it. Give each entry its own reason
+where one applies; editing a reason does not change what the entry hides. The next `lint` with
+the same arguments reports none of these findings, `repo.baseline-*` included, even with
+`--fail-on info`.
+
+It refuses, with exit `2`, a baseline file that exists and holds other text, unless `--force`
+is given; `--force` replaces the whole file, so entries and reasons that are not rewritten are
+lost. A file that already holds the same text is left as it is, so a second run with the same
+arguments changes nothing and exits `0`. With `--config` and several roots, a shared baseline
+gets the findings of every root. Before it writes, it checks that the new text reads as a
+baseline (its schema and the 1 MiB limit) and hides every finding; on any failure, a baseline
+outside the lint root or itself linted, or a config that names no baseline, it writes nothing
+and exits `2`.
+
 ### Fingerprints of 0.8.0 and before
 
 Up to 0.8.0 a fingerprint was 16 hex digits without `-N`, and it hashed the text of the
@@ -826,7 +862,6 @@ it.
 
 - Azure Pipelines output is tested for format only. Azure has no info issue type, so info
   findings print as plain log lines.
-- There is no command to write a baseline.
 - Each host profile covers one version of the host.
 - Outside a Git checkout (no `.git` at or above the lint root), kinds and location rules match
   the directory names above the lint root up to the file system root.
