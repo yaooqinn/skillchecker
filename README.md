@@ -625,7 +625,8 @@ repository `schema` rule, inline or in a file, cannot use `$ref` or `$dynamicRef
 is self-contained, so a lint run never fetches a file or a URL. Schemas use JSON Schema draft
 2020-12; a `$schema` anywhere in a schema, `$defs` included, that names another dialect is a
 config error. A `false` subschema is a config error too; write `{"not": {}}` instead. So is a
-`patternProperties` name that YAML reads as another type than a string; quote it.
+`patternProperties` name that YAML reads as another type than a string; quote it. So is a
+`multipleOf` of `.inf` or `.nan`, numbers JSON does not have.
 
 Data files (config, baseline, profiles, schemas) are read as UTF-8 on every platform; one that
 is not UTF-8 stops the run with exit code 2.
