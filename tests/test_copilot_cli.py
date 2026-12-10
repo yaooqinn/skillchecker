@@ -147,7 +147,8 @@ def test_a_relative_executable_path_is_named_as_the_absolute_file(tmp_path, monk
     monkeypatch.chdir(tmp_path)
     with pytest.raises(CopilotCliError) as stop:
         copilot_cli.read_texts(Path("copilot"))
-    assert f"executable {tmp_path / 'copilot'} cannot be read" in str(stop.value)
+    assert "cannot be read" in str(stop.value)
+    assert str(stop.value).endswith(f": {tmp_path / 'copilot'}")
 
 
 def test_a_directory_is_not_the_executable(tmp_path):
@@ -173,9 +174,12 @@ def test_an_executable_off_its_pinned_sha256_is_refused(tmp_path, monkeypatch):
     with pytest.raises(CopilotCliError) as stop:
         copilot_cli.read_texts(exe)
     message = str(stop.value)
-    assert f"{copilot_cli.CLI_PACKAGE}@{copilot_cli.CLI_VERSION}" in message
-    assert hashlib.sha256(exe.read_bytes()).hexdigest() in message
-    assert copilot_cli.CLI_SHA256 in message and "another CLI" not in message
+    # The package and version to fetch, and the SHA-256 found, come first: an error message is
+    # cut to 300 characters, and the path last.
+    assert message.startswith(f"the Copilot CLI is `package/copilot` of "
+                              f"{copilot_cli.CLI_PACKAGE}@{copilot_cli.CLI_VERSION}; ")
+    assert message.index(hashlib.sha256(exe.read_bytes()).hexdigest()) < message.index(str(exe))
+    assert "another CLI" not in message
     assert calls == []
 
 
@@ -845,17 +849,39 @@ def windows(text: str, size: int = 32) -> set:
     return {text[i:i + size] for i in range(max(1, len(text) - size + 1))}
 
 
+def leaked_ids(texts, shown: str) -> list:
+    """The ids of the texts a run of 32 characters of which is in `shown` or in a tracked file.
+    The texts and the output stay in this frame: a failure report (such as pytest's
+    --showlocals) shows the test's locals, which hold only the ids."""
+    tracked = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True,
+                             check=True).stdout.decode().split("\0")
+    contents = [(ROOT / p).read_bytes().decode("utf-8", "replace") for p in tracked
+                if p and (ROOT / p).is_file()]
+    return sorted(cli_id for cli_id, text in (texts or {}).items()
+                  if any(window in shown or any(window in c for c in contents)
+                         for window in windows(text)))
+
+
 @pytest.mark.skipif(not REAL_CLI, reason="needs the pinned Copilot CLI in SKILLCHECKER_COPILOT")
 def test_the_pinned_cli_gives_its_texts_at_run_time(tmp_path, monkeypatch, capfd):
     from copilot_cases import CLI_TEXT
     monkeypatch.setattr(copilot_cli, "CLI_TEXT", CLI_TEXT)
+    texts = None  # CliTexts, whose repr shows placeholders only
     try:
         texts = copilot_cli.read_texts(Path(REAL_CLI), protected=[ROOT])
-        assert pins(dict(texts)) == CLI_TEXT
-        # With them, the renderer gives each `render` case's section as the CLI sent it.
+        digests = pins(dict(texts))  # compared alone: pytest would show the call's argument
+        assert digests == CLI_TEXT
+        # With them, the renderer gives each `render` case's section as the CLI sent it. A
+        # mismatch is reported by its message, which names the case and digests: the frame
+        # that raised it holds the rendered section, and a failure report could show it.
         docs = {name: json.loads((FIXTURES / f"{name}.json").read_text("utf-8"))
                 for name in CASES}
-        copilot_golden.check_render(docs, texts, CASES)
+        try:
+            copilot_golden.check_render(docs, texts, CASES)
+            mismatch = None
+        except (SystemExit, Exception) as stop:  # whatever stops it, by its message alone
+            mismatch = f"{type(stop).__name__}: {stop}"
+        assert mismatch is None, mismatch
         path = cache_path(tmp_path / "xdg-cache")
         assert path.stat().st_mode & 0o777 == 0o600
         monkeypatch.setattr(copilot_cli, "capture",
@@ -863,16 +889,6 @@ def test_the_pinned_cli_gives_its_texts_at_run_time(tmp_path, monkeypatch, capfd
         assert copilot_cli.read_texts(Path(REAL_CLI), protected=[ROOT]) == texts
     finally:
         # Taken before any failure is reported, so pytest has no output of the run to show.
-        shown = "".join(capfd.readouterr())
+        leaked = leaked_ids(texts, "".join(capfd.readouterr()))
     # No text the CLI wrote is in the output or in any file of the repository.
-    tracked = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True,
-                             check=True).stdout.decode().split("\0")
-    contents = [(ROOT / p).read_bytes().decode("utf-8", "replace") for p in tracked
-                if p and (ROOT / p).is_file()]
-    leaked = set()
-    for cli_id, text in texts.items():
-        for window in windows(text):
-            # Booleans only: pytest would show a string an assertion compares.
-            if window in shown or any(window in c for c in contents):
-                leaked.add(cli_id)
-    assert not sorted(leaked)
+    assert not leaked

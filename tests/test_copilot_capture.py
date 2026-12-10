@@ -49,7 +49,7 @@ def test_ci_regenerates_the_captures_with_the_fetched_cli_and_compares_them():
     runs = [shlex.split(s["run"]) for s in steps]
     fetch = ["python", "tests/copilot_fetch.py", "$RUNNER_TEMP/copilot"]
     tests = ["python", "-m", "pytest", "-q", "-rs", "tests/test_copilot_capture.py",
-             "tests/test_copilot_cli.py"]
+             "tests/test_copilot_cli.py", "tests/test_eval_trigger_copilot.py"]
     golden = ["python", "tests/copilot_golden.py", "--copilot", "$RUNNER_TEMP/copilot",
               "--out", "$RUNNER_TEMP/captures", "--check-render"]  # every case: no --only
     compare = ["diff", "-qr", "tests/fixtures/copilot-index", "$RUNNER_TEMP/captures"]

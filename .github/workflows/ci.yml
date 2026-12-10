@@ -120,9 +120,10 @@ jobs:
           unshare -rn ip -brief link show
       # The capture's tests that need the namespace skip where it is blocked; here none may. The
       # run-time capture's test with the real CLI runs here only: it reads the CLI's texts as
-      # `eval trigger` will, renders each `render` case with them, and checks that no output and
-      # no file of the repository holds them.
-      - run: python -m pytest -q -rs tests/test_copilot_capture.py tests/test_copilot_cli.py
+      # `eval trigger` does, renders each `render` case with them, and checks that no output and
+      # no file of the repository holds them. One `eval trigger --host copilot` run against a
+      # local router checks the same of its output, its run directory and its log.
+      - run: python -m pytest -q -rs tests/test_copilot_capture.py tests/test_copilot_cli.py tests/test_eval_trigger_copilot.py
         env:
           SKILLCHECKER_REQUIRE_USERNS: "1"
           SKILLCHECKER_COPILOT: ${{ runner.temp }}/copilot

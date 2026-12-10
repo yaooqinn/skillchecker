@@ -29,6 +29,14 @@ repository given by `--hermes-src` (through git, objects only), and the key vari
 endpoints its routers use. It runs Hermes's scanner under `--hermes-python` with an empty
 environment, and sends each request with the rendered skill index to those endpoints. It
 writes only the run directory and the `--log` file, which must be outside `--trusted-root`.
+With `--host copilot` it reads the two repository roots' skill folders instead of a Hermes
+repository, and runs the executable `--copilot` names, once it has checked its SHA-256, on two
+probe trees of its own: offline, in user, network and PID namespaces whose network holds only
+loopback, with nothing of the caller's environment but `PATH`, and with a stand-in model server
+on `127.0.0.1`. The CLI runs as the user and can read what the user can; it is never shown the
+arms. The texts it wrote are also written to a cache file of mode `0600` under
+`$XDG_CACHE_HOME/skillchecker/copilot/` or `~/.cache/skillchecker/copilot/`, which must be
+outside `--trusted-root` and `--out` and not be the `--log` file.
 
 `skillchecker security --judge` (preview) reads each `SKILL.md` under its path and the key
 variable of the judge's endpoint, and sends each `SKILL.md` whole to that endpoint. An endpoint

@@ -1,12 +1,13 @@
 # `eval trigger` for GitHub Copilot CLI: design
 
-Status: design (issue #119). The [renderer](#renderer), its golden test
+Status: implemented (issue #119): the [renderer](#renderer) and its golden test
 (`src/skillchecker/llm/copilot_index.py`, `tests/test_copilot_index.py`), the
-[per-pair confusion table](#report-the-per-pair-confusion-table) for the hermes host, and the
-`copilot-capture` CI job, which regenerates the captures and checks the `render` cases'
-`section_digest` with the real texts, and the [run-time capture of the CLI's
-texts](#cli-text-at-run-time) (`src/skillchecker/llm/copilot_cli.py`) are implemented;
-`--host copilot` is not implemented yet.
+[per-pair confusion table](#report-the-per-pair-confusion-table), the `copilot-capture` CI job,
+which regenerates the captures and checks the `render` cases' `section_digest` with the real
+texts, the [run-time capture of the CLI's texts](#cli-text-at-run-time)
+(`src/skillchecker/llm/copilot_cli.py`), and `eval trigger --host copilot`
+(`src/skillchecker/llm/trigger.py`, `tests/test_eval_trigger_copilot.py`). A CI recipe for
+`--host copilot` is not written yet ([Delivery](#delivery), step 7).
 It extends [llm-layer.md](llm-layer.md), which stays
 the contract for the call layer, the trust rules, the request file, the run directory and the
 gate. The captures below were recorded on 2026-12-09 with GitHub Copilot CLI 1.0.123. The CLI is
@@ -234,9 +235,12 @@ root, written from the captures; no CLI code is copied, and the CLI runs only to
 own text ([CLI text at run time](#cli-text-at-run-time)). The steps:
 
 1. **Roots.** `<arm>/.github/skills`, `<arm>/.agents/skills`, `<arm>/.claude/skills`, in that
-   order. A missing root is empty. The trust checks of [Inputs and
-   trust](llm-layer.md#inputs-and-trust) apply unchanged: links stay inside the arm, the arms do
-   not overlap, and the run reads a private copy.
+   order. A missing root is empty. The arm-root checks of [Inputs and
+   trust](llm-layer.md#inputs-and-trust) apply unchanged: each arm root resolves inside the
+   trusted root with no link on its path, and the arms do not overlap; a link the walk meets
+   stays inside the arm. There is no private copy: the hermes host copies an arm because its
+   scan and its renderer read it apart, and here the run reads each `SKILL.md` once, so the
+   section, the rows and the report all come from that one read.
 2. **Walk.** In each root, a folder that holds `SKILL.md` is a skill, and the walk does not go
    below it; a folder whose name starts with `.` is skipped. A `SKILL.md` at the top of a root
    makes the root one skill.
@@ -353,7 +357,7 @@ instructions let the model name an unlisted skill the user asks for.
   alone, with the case's files that are not refused, and the renderer exits `2` naming that path
   and its reason; `.` is the arm as a whole. `outside` cases (a session in a subfolder, personal
   skills, a budget setting) are only regenerated. The decisions that need two arms (the order
-  above) are tested with the command, in delivery step 6.
+  above) are tested with the command (`tests/test_eval_trigger_copilot.py`).
 - **CI job `copilot-capture`.** `tests/copilot_fetch.py` reads the npm registry's record of
   the pinned package and fails unless it lists the pinned tarball and `sha512` integrity,
   downloads the tarball and checks its integrity, and writes its `package/copilot`, nothing else,
@@ -372,9 +376,12 @@ instructions let the model name an unlisted skill the user asks for.
   `kernel.apparmor_restrict_unprivileged_userns`; the job sets it to `0` with `sudo` when
   `unshare -rn true` fails, and the namespace then holds only `lo`. Before the regeneration, the
   job runs `tests/test_copilot_cli.py` with the fetched CLI (`SKILLCHECKER_COPILOT`): it reads the
-  texts at run time, as `eval trigger` will, from the CLI and then from the cache, renders each
+  texts at run time, as `eval trigger` does, from the CLI and then from the cache, renders each
   `render` case with them and checks its `section_digest`, and fails if its output, or any
-  tracked file, holds a run of 32 characters of a text. The job runs on pull
+  tracked file, holds a run of 32 characters of a text. It also runs
+  `tests/test_eval_trigger_copilot.py`, whose last test runs `eval trigger --host copilot` with
+  the fetched CLI against a local router and fails if the output, the run directory or the
+  `--log` file holds a run of 24 characters of a text. The job runs on pull
   requests, on `main` and nightly, like the `hermes-scan` job that also fetches a pinned
   dependency.
 - **A new CLI version** is a pull request that changes the four pinned values and `CLI_TEXT` in
@@ -428,7 +435,8 @@ copy of the pinned CLI:
 4. **The cache.** The checked texts are written to
    `$XDG_CACHE_HOME/skillchecker/copilot/<CLI_SHA256>.json`, or below `~/.cache` when
    `XDG_CACHE_HOME` is unset or not absolute (with `HOME` empty, the run exits `2`). The path
-   must resolve outside the trusted root and `--out`, with no symbolic link on it, or the run
+   must resolve outside the trusted root and `--out`, must not be the `--log` file, and must
+   have no symbolic link on it, or the run
    exits `2`; it is checked again just before the write. The file is written to a temporary name
    with mode `0600` and renamed; a write failure exits `2`. A later run with the same executable
    reads it, on POSIX systems, where its privacy can be checked, and checks each text against
@@ -442,6 +450,57 @@ copy of the pinned CLI:
    holds its id and digest. The manifest also records the CLI version and the executable's SHA-256,
    so a resume with another CLI exits `2`. A router's reply is stored as received, as for every
    host.
+
+## The command and its report
+
+```bash
+skillchecker eval trigger --host copilot --copilot package/copilot \
+	--trusted-root "$GITHUB_WORKSPACE" --baseline base --candidate pr \
+	--requests base/eval/requests.jsonl --router openai:gpt-example \
+	--repeats 3 --max-requests 2400 --deadline 3000 --out "$RUNNER_TEMP/trigger"
+```
+
+`--copilot` is required with `--host copilot`, and `--hermes-src` and `--hermes-python` are
+refused with it; `--host hermes` needs those two and refuses `--copilot`. Every other option is
+the hermes host's ([Shape](llm-layer.md#shape)).
+
+A name's state in an arm is `listed` (in an entry or on the names line, a built-in skill's
+with `"location": "builtin"`), `hidden`, `not loaded` (the folder the other arm's winning copy
+came from holds a skill that fails to load here, with its load error) or `absent`.
+`trigger.json` holds, besides the fields of [Outputs and exit
+codes](llm-layer.md#outputs-and-exit-codes):
+
+- `copilot_cli`: the package, the version and the executable's SHA-256, where the hermes host
+  writes `hermes_commit`;
+- `copies`, per arm: each hidden winning copy (`skill`, `folder`), each skill that is not loaded
+  (`folder`, `error`) and each shadowed copy (`skill`, `folder`, and `by`, the winner's folder);
+- `name_changes`: each name whose state differs between the arms, with its state in each.
+
+Its `manifest` holds, where the hermes host's holds the Hermes commit, the scanner version and
+the index digests: `copilot_cli`; `section_sha256`, per arm, the SHA-256 of the section as sent;
+and `skills`, per name either arm lists, its row in each arm and whether that row changed. A
+row is `{"state": "entry", "location", "folder", "description"}` for a project skill's entry,
+`{"state": "entry", "location": "builtin", "description": {"cli_text", "sha256",
+"utf16_len"}}` for a built-in skill's, `{"state": "names line", ...}` without a description
+for a name on the names line, or the name's state where the list shows nothing. A resume with
+another executable, or another row, exits `2`. The text report opens with `Copilot CLI:`, the
+package, version and SHA-256, then a line per copy and per name change.
+
+The run exits `2` with a message, cut to 300 characters like every error, that names the
+option, then the reason, then a path:
+
+| Cause | Message (start) |
+|---|---|
+| no `--copilot` with `--host copilot` | `--host copilot needs --copilot, ...` |
+| `--hermes-src` or `--hermes-python` with `--host copilot` | `--hermes-src is for --host hermes` (or `--hermes-python`) |
+| `--copilot` is missing, a folder or unreadable | `--copilot: the Copilot CLI is ... of @github/copilot-linux-x64@1.0.123; this ...`, with the reason |
+| `--copilot` is not the pinned executable | the same start, then the SHA-256 found |
+| no namespace, a missing tool, a failed probe, a text off its pin | `--copilot: ...`, by probe, stage, exit status, id and digest |
+| a cache path inside `--trusted-root` or `--out`, that is the `--log` file, or with a link on it | `--copilot: the cache path ...` |
+| input the renderer refuses ([Renderer](#renderer), step 3) | `--baseline: <reason>: <path below the arm>` |
+| a name listed in one arm and absent in the other | `the arms do not list the same skills: ...` |
+| a request that expects a name neither arm lists | `--requests line N: expected '...' is not a skill either arm lists` |
+| an arm whose list is empty | `--candidate: no skill to list: .` |
 
 ## Routing call
 
@@ -464,7 +523,10 @@ replying to the user's message. Do not answer the message. Reply with JSON only:
 {"skills": ["<skill-name>", ...]}, or {"skills": []} when no skill applies.
 ```
 
-The user text is the request, verbatim. No tools are offered.
+The user text is the request, verbatim. No tools are offered. The instruction after the list is
+one line, wrapped here. Outputs that show the system text (`--log`, `--dry-run`) show
+`<cli-text id="skill/description/skills_instructions"/>` in place of the element, and the
+section with the placeholders of [CLI text at run time](#cli-text-at-run-time).
 
 The `<skills_instructions>` element is the one in the `skill` tool's description, taken from it by
 its tags. In Copilot the model picks a skill by calling the `skill` tool, and the rest of its system

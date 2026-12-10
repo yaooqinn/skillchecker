@@ -89,7 +89,7 @@ class CopilotIndexError(Exception):
 
     def __init__(self, path: str, reason: Refusal, detail: str = ""):
         super().__init__(f"{path}: {reason.value}" + (f" ({detail})" if detail else ""))
-        self.path, self.reason = path, reason
+        self.path, self.reason, self.detail = path, reason, detail
 
 
 class _Refused(Exception):
@@ -145,6 +145,15 @@ class Arm:
         return out
 
 
+@dataclass(frozen=True)
+class Row:
+    """A name the list shows: a project skill's, or a built-in skill's (`skill` None), in an
+    entry or, past the budget, on the names line."""
+    name: str
+    skill: Loaded | None
+    entry: bool
+
+
 def render(arm: Path, texts: Mapping[str, str]) -> str:
     """The `<skill>` section the CLI sends for a session at `arm`, with `texts` by id."""
     return render_section(read_arm(arm), texts)
@@ -152,26 +161,43 @@ def render(arm: Path, texts: Mapping[str, str]) -> str:
 
 def render_section(arm: Arm, texts: Mapping[str, str]) -> str:
     """The section for the skills `read_arm` gave, with the CLI's `texts` by id."""
+    return section(listing(arm, texts), texts)
+
+
+def listing(arm: Arm, texts: Mapping[str, str]) -> tuple[Row, ...]:
+    """The names the section shows, in its order, each in an entry or on the names line. The
+    budget counts the entries with `texts`, the CLI's."""
     taken = arm.winners()
-    rows = [(s.name, _entry(s.name, _escape(s.description), "project"))
-            for s in sorted(taken.values(), key=lambda s: s.name) if not s.hidden]
-    # The CLI's texts are inserted as given: it writes them already escaped.
-    rows += [(name, _entry(name, texts[f"builtin/{name}/description"], "builtin"))
-             for name in BUILTINS if name not in taken]
+    shown: list[Row] = [Row(s.name, s, True)
+                        for s in sorted(taken.values(), key=lambda s: s.name) if not s.hidden]
+    shown += [Row(name, None, True) for name in BUILTINS if name not in taken]
+    rows, total, cut = [], 0, False
+    for row in shown:
+        size = _utf16_len(_row_entry(row, texts))
+        cut = cut or total + size > BUDGET  # from the first that does not fit, every later one
+        if not cut:
+            total += size
+        rows.append(Row(row.name, row.skill, not cut))
+    return tuple(rows)
+
+
+def section(rows: Iterable[Row], texts: Mapping[str, str]) -> str:
+    """The section of `rows` from `listing`, with `texts` by id: the CLI's, or placeholders to
+    show it without them (the rows keep the budget the CLI's texts gave)."""
+    rows = tuple(rows)
     if not rows:
         raise CopilotIndexError(".", Refusal.NOTHING_TO_LIST)
-    entries: list[str] = []
-    rest: list[str] = []
-    total = 0
-    for name, entry in rows:
-        size = _utf16_len(entry)
-        if rest or total + size > BUDGET:
-            rest.append(name)  # from the first entry that does not fit, every later one too
-        else:
-            entries.append(entry)
-            total += size
+    rest = [row.name for row in rows if not row.entry]
     names_line = texts[NAMES_LINE_PREFIX] + ", ".join(rest) + "\n" if rest else ""
-    return _HEAD + "".join(entries) + names_line + _TAIL
+    return (_HEAD + "".join(_row_entry(row, texts) for row in rows if row.entry) + names_line
+            + _TAIL)
+
+
+def _row_entry(row: Row, texts: Mapping[str, str]) -> str:
+    if row.skill is not None:
+        return _entry(row.name, _escape(row.skill.description), "project")
+    # The CLI's texts are inserted as given: it writes them already escaped.
+    return _entry(row.name, texts[f"builtin/{row.name}/description"], "builtin")
 
 
 def _entry(name: str, description: str, location: str) -> str:

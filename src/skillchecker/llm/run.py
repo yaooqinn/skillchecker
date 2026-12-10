@@ -256,6 +256,9 @@ class Exchange(Generic[C, T]):
     # The value of an answer's text, which json.dumps can write; None: no answer: parse.
     parse: Callable[[str], T | None]
     field: str  # the stored call's field that holds the value
+    # The prompt as --log shows it, where the one sent holds text that no output may show;
+    # None: as sent.
+    shown: Callable[[C], tuple[str, str]] | None = None
 
 
 class KeyInOutput(Exception):
@@ -457,8 +460,9 @@ def send(calls: list[C], clients: dict[str, Client], exchange: Exchange[C, T], f
             return
         client = clients[call.ref]
         try:
-            system, user = exchange.prompt(call)
-            files.log(call, client.body(system, user))
+            system, user = exchange.prompt(call)  # once: a prompt may draw a nonce
+            files.log(call, client.body(*(exchange.shown(call) if exchange.shown is not None
+                                          else (system, user))))
             files.store(call, _record(client.call(system, user, exchange.parse), exchange))
         except (LLMError, OSError) as exc:
             with lock:

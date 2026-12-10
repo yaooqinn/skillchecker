@@ -313,25 +313,25 @@ def read_texts(copilot: Path, protected: Iterable[Path] = (), write_cache: bool 
 
 
 def _wanted() -> str:
-    return (f"skillchecker reads the CLI's texts from `package/copilot` of the npm package "
-            f"{CLI_PACKAGE}@{CLI_VERSION}, whose SHA-256 is {CLI_SHA256}")
+    # What a message about the executable leads with: an error message is cut to 300
+    # characters, and the path given, which may be long, comes last.
+    return f"the Copilot CLI is `package/copilot` of {CLI_PACKAGE}@{CLI_VERSION}"
 
 
 def _copy_checked(copilot: Path, dest: Path | None = None) -> None:
     """Refuse `copilot` unless it is a regular file with the pinned SHA-256, copying it to
     `dest` (a new file of mode 0700) if given. It is opened once and checked as opened, so the
-    bytes hashed are the bytes copied, and a FIFO does not block."""
+    bytes hashed are the bytes copied, and a FIFO does not block. A message names the package
+    and version to fetch, and the SHA-256 found, before the path."""
     sha256 = hashlib.sha256()
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
     try:
         if os.path.isdir(copilot):  # Windows does not open a folder
-            raise CopilotCliError(f"the Copilot CLI executable {copilot} is not a file. "
-                                  f"{_wanted()}")
+            raise CopilotCliError(f"{_wanted()}; this is not a file: {copilot}")
         fd = os.open(copilot, flags)
         try:
             if not stat.S_ISREG(os.fstat(fd).st_mode):  # before open(), which refuses a folder
-                raise CopilotCliError(f"the Copilot CLI executable {copilot} is not a file. "
-                                      f"{_wanted()}")
+                raise CopilotCliError(f"{_wanted()}; this is not a file: {copilot}")
         except BaseException:
             os.close(fd)
             raise
@@ -342,11 +342,11 @@ def _copy_checked(copilot: Path, dest: Path | None = None) -> None:
                     sha256.update(chunk)
                     out.write(chunk)
     except OSError as exc:
-        raise CopilotCliError(f"the Copilot CLI executable {copilot} cannot be read: "
-                              f"{exc.strerror}. {_wanted()}") from None
+        raise CopilotCliError(f"{_wanted()}; this cannot be read ({exc.strerror}): "
+                              f"{copilot}") from None
     if sha256.hexdigest() != CLI_SHA256:
-        raise CopilotCliError(f"{copilot} is not the pinned Copilot CLI: its SHA-256 is "
-                              f"{sha256.hexdigest()}. {_wanted()}")
+        raise CopilotCliError(f"{_wanted()}; this file is not the pinned Copilot CLI, its "
+                              f"SHA-256 is {sha256.hexdigest()}: {copilot}")
 
 
 def check_executable(copilot: Path) -> None:
@@ -615,14 +615,16 @@ def cache_file(protected: Iterable[Path] = ()) -> Path:
 
 
 def _check_cache_path(path: Path, protected: Iterable[Path]) -> None:
+    # The reason and the folder to change come before the cache path, which is long: an error
+    # message is cut to 300 characters.
     for part in (path, *path.parents):
         if os.path.islink(part):
-            raise CopilotCliError(f"the cache path {path} has a symbolic link on it: {part}")
+            raise CopilotCliError(f"the cache path has a symbolic link on it, {part}: {path}")
     for folder in protected:
         # Both real: no link is on the path, but Windows may spell a folder two ways.
         if _contains(os.path.realpath(folder), os.path.realpath(path)):
-            raise CopilotCliError(f"the cache path {path} is inside {folder}: set "
-                                  f"XDG_CACHE_HOME to a directory outside it")
+            raise CopilotCliError(f"the cache path is inside {folder}; set XDG_CACHE_HOME to a "
+                                  f"directory outside it: {path}")
 
 
 def _contains(folder: str, path: str) -> bool:
@@ -683,7 +685,7 @@ def _write_cache(path: Path, texts: CliTexts, protected: Iterable[Path]) -> None
                 pass
             raise
     except OSError as exc:
-        raise CopilotCliError(f"cannot write the cache {path}: {exc.strerror}") from None
+        raise CopilotCliError(f"cannot write the cache ({exc.strerror}): {path}") from None
 
 
 if __name__ == "__main__" and sys.argv[1:] == ["--inside"]:
