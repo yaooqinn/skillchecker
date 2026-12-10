@@ -1028,7 +1028,8 @@ def test_a_schema_rule_builds_its_validator_once_per_config(tree, monkeypatch, t
     profiles = load_profiles([root / "hosts"] if where == "host" else [])
     assert built.count(schema) == 1
     for _ in range(2):
-        assert [f.id for f in engine.lint(root, config, profiles)] == [rule["id"]]
+        findings, _ = engine.lint(root, config, profiles)
+        assert [f.id for f in findings] == [rule["id"]]
     assert built.count(schema) == 1
 
 
