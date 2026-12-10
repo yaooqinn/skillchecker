@@ -67,9 +67,10 @@ by trying values.
   `host.codex.not-in-root` reports a skill in a hidden folder below `.agents/skills` or
   `.codex/skills`, and `host.hermes.not-in-root` a skill in a folder Hermes skips: one of its
   excluded folders, such as `node_modules` or `.archive`, or a `references/`, `templates/`,
-  `scripts/` or `assets/` folder of another skill. Their messages say so; the fingerprints of
-  findings for a skill outside the roots do not change. As before, `lint` does not walk `.git`
-  folders, so a skill in one is not reported.
+  `scripts/` or `assets/` folder of another skill. As for any skill a host does not load, that
+  host then reports only its location for it. The two rules' messages name these folders; the
+  fingerprints of findings for a skill outside the roots do not change. As before, `lint` does
+  not walk `.git` folders, so a skill in one is not reported.
 
 ### Changed
 
