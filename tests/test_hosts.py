@@ -168,7 +168,10 @@ def test_hermes_skips_a_skill_md_in_a_support_folder_of_another_skill(tree):
                  ".hermes/skills/tools/scripts/c/SKILL.md": skill("c"),
                  ".hermes/skills/a/b/templates/t/SKILL.md": skill("t"),
                  ".hermes/skills/k/SKILL.md/notes.txt": "a folder named SKILL.md is no skill\n",
-                 ".hermes/skills/k/references/r/SKILL.md": skill("r")})
+                 ".hermes/skills/k/references/r/SKILL.md": skill("r"),
+                 # Hermes compares the name, so on a file system that ignores case too.
+                 ".hermes/skills/m/skill.md": "notes\n",
+                 ".hermes/skills/m/scripts/s/SKILL.md": skill("s")})
     findings = run(root, ["hermes"])
     assert found(findings) == sorted(
         ("host.hermes.not-in-root", rel, None) for rel in [*nested, direct, agents])
@@ -288,6 +291,28 @@ def test_codex_skips_a_skill_in_a_hidden_folder_below_its_root(tree):
     # Linting the hidden folder itself keeps its place below the root.
     assert found(run(root / ".agents/skills/.drafts", ["codex"])) == [
         ("host.codex.not-in-root", "a/SKILL.md", None)]
+
+
+def test_skip_dirs_apply_below_where_a_host_root_starts(tree):
+    # A config root's scan starts at the folders before its first wildcard, so it may name a
+    # hidden folder itself; one that a wildcard matches is skipped.
+    staged, hidden = "stage/.drafts/a/SKILL.md", "other/.drafts/b/SKILL.md"
+    root = tree({staged: skill("a"), hidden: skill("b"),
+                 ".skillchecker.yaml": {"version": 1, "host-roots": {
+                     "codex": ["stage/.drafts/*/SKILL.md", "other/*/*/SKILL.md"]}}})
+    findings = run(root, ["codex"])
+    assert [(f.id, f.path, f.message.rpartition(": ")[2]) for f in findings] == [
+        ("host.codex.not-in-root", hidden, "it skips the folder other/.drafts")]
+
+
+@needs_symlinks
+def test_hermes_finds_the_skill_md_of_a_support_folder_above_the_lint_root(tree):
+    # os.walk lists a dangling link among the files, so Hermes prunes scripts/ below it.
+    root = tree({".hermes/skills/a/scripts/n/SKILL.md": skill("n")})
+    below = root / ".hermes/skills/a/scripts/n"
+    assert found(run(below, ["hermes"])) == []
+    os.symlink("missing.md", root / ".hermes/skills/a/SKILL.md")
+    assert found(run(below, ["hermes"])) == [("host.hermes.not-in-root", "SKILL.md", None)]
 
 
 @needs_symlinks

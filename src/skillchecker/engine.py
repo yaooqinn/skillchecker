@@ -523,9 +523,16 @@ def _scanned_from(glob: str) -> str:
 
 def _holds_skill_md(folder: Path) -> bool:
     """Whether a walk of `folder` lists a SKILL.md among its files, as os.walk does: an entry
-    that is not a directory once links are followed, a dangling link included."""
-    path = folder / "SKILL.md"
-    return os.path.lexists(path) and not os.path.isdir(path)
+    that is not a directory once links are followed, a dangling link included. The entry is
+    found by its exact name in the listing: a lookup of the path would also find `skill.md` on
+    a file system that ignores case."""
+    entry = None
+    try:
+        with os.scandir(folder) as entries:
+            entry = next((e for e in entries if e.name == "SKILL.md"), None)
+            return entry is not None and not entry.is_dir()
+    except OSError:  # os.walk lists an entry whose type it cannot tell among the files
+        return entry is not None
 
 
 def _skipped_folder(check: dict, ctx: Context, prefix: str, glob: str) -> str | None:
@@ -545,7 +552,7 @@ def _skipped_folder(check: dict, ctx: Context, prefix: str, glob: str) -> str | 
         if any(glob_match(pattern, name) for pattern in check.get("skip-dirs", ())):
             return f"it skips the folder {folder}"
         if name in check.get("support-dirs", ()) and _holds_skill_md(base / parent):
-            return f"it skips the folder {folder}, a support folder of the skill {parent}"
+            return f"it skips the folder {folder}, a support folder of the skill {parent or '.'}"
     return None
 
 

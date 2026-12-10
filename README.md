@@ -9,7 +9,7 @@ All rules are data. Every rule has an id, a severity, a message and a `source` t
 the document or code line it comes from. `lint` does not read your home directory or any
 environment variable, so the same tree gives the same findings on every machine. (File kinds
 and location rules also look at the names of the directories above the lint root, up to the
-nearest one that holds `.git`, but read nothing there.)
+nearest one that holds `.git`, and whether one holds a `SKILL.md`, but read no file there.)
 
 It runs on your machine, as a GitHub Action, and in Azure Pipelines.
 
