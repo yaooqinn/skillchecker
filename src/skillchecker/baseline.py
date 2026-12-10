@@ -148,6 +148,6 @@ def apply(findings: list[Finding], root: Path, home: Path, path: Path,
     base = read(root, path, within)
     found: dict[str, int | None] = {}
     measure(findings, found)
-    with hashing_lines_once():  # entries on one line hash it once
+    with hashing_lines_once():  # entries on one long line hash it once
         reports = base.reports(root, home, found)
     return sorted(base.hide(findings) + reports, key=Finding.sort_key)

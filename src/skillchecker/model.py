@@ -78,8 +78,8 @@ class RepoConfig:
 
 class LineAnchor(NamedTuple):
     """The fingerprint anchor of a finding by default: its line, which the fingerprint hashes
-    stripped, and its detail. They are not joined, so that the findings of one rule on one line
-    hash the line once (see Finding.make)."""
+    stripped, and its detail. They are not joined, so that the findings of one rule on one long
+    line hash the line once (see Finding.make)."""
     line: str
     detail: str
 

@@ -155,7 +155,7 @@ class _CountingLine(str):
     __hash__ = str.__hash__
 
 
-def test_a_line_is_stripped_once_and_never_compared(monkeypatch):
+def test_a_long_line_is_stripped_once_and_never_compared(monkeypatch):
     monkeypatch.setattr(_CountingLine, "strips", 0)
     monkeypatch.setattr(_CountingLine, "compares", 0)
     rule = Rule("repo.x", "repo", Severity.ERROR, "https://example.test", "x", None)
@@ -180,15 +180,15 @@ def test_lint_holds_the_lines_of_one_file_at_a_time(tree, monkeypatch):
 
 
 def test_only_a_long_line_keeps_its_hash():
-    # A file may have a finding on each of thousands of short lines, and the problems found
-    # before the first file have no line: hashing such a line again costs less than keeping it.
     rule = Rule("repo.x", "repo", Severity.ERROR, "https://example.test", "x", None)
     with model.hashing_lines_once():
         for path in ("a.md", "b.md"):
-            Finding.make(rule, path, 1, ["x" * (model.LONG_LINE - 1)], "d")
+            # Long in UTF-8 bytes, short in characters.
+            Finding.make(rule, path, 1, ["\u00e9" * (model.LONG_LINE - 1)], "d")
             Finding.make(rule, path, None, [], "not checked")
         assert model._LINE_DIGESTS.get()[0] == {}
-        Finding.make(rule, "a.md", 1, ["x" * model.LONG_LINE], "d")
+        # Long before it is stripped.
+        Finding.make(rule, "a.md", 1, [" " * (model.LONG_LINE - 1) + "x"], "d")
         assert len(model._LINE_DIGESTS.get()[0]) == 1
 
 
