@@ -137,7 +137,9 @@ All notable changes to this project are listed here. The format follows
   entries are now reported once, with the path and fingerprint from the last root, as before.
 - A rule's findings on one long line hash the line once while lint checks that file, not once
   per finding. A flow sequence of 8,000 bad items on a 0.8 MB line took 6.8 s before this
-  change. Fingerprints do not change (#94).
+  change. Only a line of 1,024 characters or more keeps its hash: a file with a finding on each
+  of 30,000 short lines peaked at 21.1 MB of traced memory while each line kept one, and at
+  15.4 MB now. Fingerprints do not change (#94, #155).
 - A schema check whose `patternProperties` meets a frontmatter key that YAML reads as another
   type than a string, such as `1: x`, no longer crashes lint. The new `repo.schema-unchecked`
   error reports it once for the file, in place of that check's other findings. A

@@ -78,8 +78,8 @@ class RepoConfig:
 
 class LineAnchor(NamedTuple):
     """The fingerprint anchor of a finding by default: its line, which the fingerprint hashes
-    stripped, and its detail. They are not joined, so that the findings of one rule on one line
-    hash the line once (see Finding.make)."""
+    stripped, and its detail. They are not joined, so that the findings of one rule on one long
+    line hash the line once (see Finding.make)."""
     line: str
     detail: str
 
@@ -111,8 +111,9 @@ _LINE_DIGESTS: ContextVar[list | None] = ContextVar("line_digests", default=None
 
 @contextmanager
 def hashing_lines_once() -> Iterator[None]:
-    """Inside, a rule's findings on one line hash the line once, as a line may hold thousands of
-    findings. The lines stay referenced until forget_lines or the end of the block."""
+    """Inside, a rule's findings on one long line hash the line once, as a line may hold
+    thousands of findings. The lines stay referenced until forget_lines or the end of the
+    block."""
     box: list = [{}]
     token = _LINE_DIGESTS.set(box)
     try:
@@ -128,9 +129,15 @@ def forget_lines() -> None:
         box[0].clear()
 
 
+# The shortest line whose hash hashing_lines_once keeps. Hashing a shorter line again costs
+# about as much as looking its hash up, and a file may have a finding on each of thousands of
+# such lines, or many findings with no line, whose line is empty.
+LONG_LINE = 1024  # characters
+
+
 def _line_digest(rule_id: str, path: str, host: str, line: str) -> Any:  # a hashlib state
     box = _LINE_DIGESTS.get()
-    digests = None if box is None else box[0]
+    digests = None if box is None or len(line) < LONG_LINE else box[0]
     key = (str(rule_id), str(path), str(host), _Same(line))  # by text, as joined
     if digests is None or (state := digests.get(key)) is None:
         state = hashlib.sha256("\0".join((rule_id, path, host, f"{line.strip()}", ""))
