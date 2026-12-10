@@ -35,10 +35,11 @@ def windows(text: str, size: int = WINDOW) -> set:
 def leaked(texts: Mapping[str, str], log: str) -> list:
     """The ids of the texts a run of WINDOW characters of which is in `log`: as written, or as a
     JSON string, from json.dumps with and without ensure_ascii, and from skillchecker's own JSON
-    writer, which also escapes `#`."""
+    writer, which also escapes `#`. A run is counted in characters of the text, not of an
+    encoding of it."""
     log = COLOUR.sub("", TIMESTAMP.sub("", log))
     return sorted(cli_id for cli_id, text in texts.items()
-                  if any(w in log for form in forms(text) for w in windows(form)))
+                  if any(form in log for w in windows(text) for form in forms(w)))
 
 
 def forms(text: str) -> set:
@@ -58,14 +59,15 @@ def main(argv=None) -> int:
     if not log.strip():
         print(f"{args.log} is empty: there is no log to check", file=sys.stderr)
         return 1
-    if args.expect not in COLOUR.sub("", log):
-        print(f"{args.log} does not show {args.expect!r}: it is not the log to check",
-              file=sys.stderr)
-        return 1
+    # Leaks first: a log that is not the one expected is still checked.
     texts = read_texts(args.copilot, write_cache=False)
     found = leaked(texts, log)
     if found:
         print(f"{args.log} holds a run of {WINDOW} characters of the CLI's {', '.join(found)}",
+              file=sys.stderr)
+        return 1
+    if args.expect not in COLOUR.sub("", log):
+        print(f"{args.log} does not show {args.expect!r}: it is not the log to check",
               file=sys.stderr)
         return 1
     print(f"{args.log}: {len(log)} characters, no run of {WINDOW} characters of the "

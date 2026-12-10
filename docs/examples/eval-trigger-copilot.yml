@@ -27,9 +27,10 @@ on:
   pull_request_target:
     # The base/ checkout holds the default branch whatever branch the pull request targets.
     branches: [YOUR-DEFAULT-BRANCH]
-    # The three project roots Copilot CLI reads. If a root, or a skill in it, links to another
-    # folder of the repository, add that folder too: the run follows the link.
-    paths: [".github/skills/**", ".agents/skills/**", ".claude/skills/**"]
+    # The three project roots Copilot CLI reads, and the entries of a root, or of `.agents` or
+    # `.claude`, that is a link. If a root, or a skill in it, links to another folder of the
+    # repository, add that folder too: the run follows the link.
+    paths: [".github/skills", ".github/skills/**", ".agents", ".agents/**", ".claude", ".claude/**"]
 
 permissions:
   contents: read
@@ -63,15 +64,15 @@ jobs:
           "$RUNNER_TEMP/skillchecker/bin/python" -m pip install -q --require-hashes --only-binary=:all: -r base/.github/skillchecker-requirements.txt
 
       # The npm tarball of the CLI version the installed skillchecker follows, checked against the
-      # integrity skillchecker pins before anything is unpacked. The run checks the executable's
-      # SHA-256 against its own pin before it runs it.
+      # integrity skillchecker pins before anything is unpacked; a mismatch exits the step. The
+      # run checks the executable's SHA-256 against its own pin before it runs it.
       - name: Fetch the Copilot CLI that skillchecker pins, by integrity
         run: |
           pins=$("$RUNNER_TEMP/skillchecker/bin/python" -I -c 'from skillchecker.llm.copilot_cli import CLI_INTEGRITY, CLI_TARBALL; print(CLI_TARBALL, CLI_INTEGRITY)')
           read -r tarball integrity <<< "$pins"
           curl -fsS --retry 2 --retry-all-errors --max-time 180 -o "$RUNNER_TEMP/copilot.tgz" "$tarball"
           found="sha512-$(openssl dgst -sha512 -binary "$RUNNER_TEMP/copilot.tgz" | base64 -w0)"
-          test "$found" = "$integrity"
+          test "$found" = "$integrity" || exit 1
           tar -xzf "$RUNNER_TEMP/copilot.tgz" -C "$RUNNER_TEMP" package/copilot
 
       # The run reads the CLI's texts by running the CLI offline, in new user, network and PID

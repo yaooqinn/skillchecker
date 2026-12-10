@@ -255,7 +255,7 @@ jobs:
           read -r tarball integrity <<< "$pins"
           curl -fsS --retry 2 --retry-all-errors --max-time 180 -o "$RUNNER_TEMP/copilot.tgz" "$tarball"
           found="sha512-$(openssl dgst -sha512 -binary "$RUNNER_TEMP/copilot.tgz" | base64 -w0)"
-          test "$found" = "$integrity"
+          test "$found" = "$integrity" || exit 1
           tar -xzf "$RUNNER_TEMP/copilot.tgz" -C "$RUNNER_TEMP" package/copilot
       - name: Allow an unprivileged network namespace
         run: |
@@ -348,7 +348,8 @@ jobs:
           test -s "$RUNNER_TEMP/recipe.log"
           wc -c "$RUNNER_TEMP/recipe.log"
       - name: Check the log for the CLI's texts
-        run: python tests/copilot_log_check.py --copilot "$RUNNER_TEMP/copilot" --expect "eval trigger --host copilot" "$RUNNER_TEMP/recipe.log"
+        run: |
+          python tests/copilot_log_check.py --copilot "$RUNNER_TEMP/copilot" --expect "Copilot CLI: @github/copilot-linux-x64@" "$RUNNER_TEMP/recipe.log"
 
   action:
     name: action${{ matrix.os != 'ubuntu-latest' && format(' ({0})', matrix.os) || '' }}

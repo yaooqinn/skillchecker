@@ -18,9 +18,10 @@ CI = ROOT / ".github" / "workflows" / "ci.yml"
 SELF_TEST = "eval-trigger-recipe"
 COPILOT_SELF_TEST = "eval-trigger-copilot-recipe"
 LOG_CHECK = "eval-trigger-copilot-log"
-# The skill roots each host reads, below an arm: a pull request that changes one must run the job.
-# For hermes the arm is a skills directory, so its root is the --baseline path below base/.
-COPILOT_ROOTS = (".github/skills", ".agents/skills", ".claude/skills")
+# The path filters that run the copilot recipe for every pull request that changes a project root
+# Copilot CLI reads: a file below one, or the entry of a root, or of `.agents` or `.claude`, that
+# is a link. (For hermes the arm is a skills directory, which may not be a link: `<dir>/**`.)
+COPILOT_PATHS = (".github/skills", ".github/skills/**", ".agents", ".agents/**", ".claude", ".claude/**")
 # The one line the self-test adds to the example's command: the built-in openai endpoint,
 # pointed at the local stand-in router.
 LOCAL_ENDPOINT = '  --endpoint "openai=openai-responses,$ROUTER_URL,key=OPENAI_API_KEY" \\\n'
@@ -79,24 +80,22 @@ def hermes_deps_locked(steps: list[dict], opts: dict[str, str]) -> bool:
                and option(c, "-r") in exported for c in lines)
 
 
-def copilot_fetched(workflow: dict, job: dict, copilot: str) -> bool:
+def copilot_fetched(job: dict, copilot: str) -> bool:
     """Whether a step before the pull-request checkout writes the --copilot file as the
     `package/copilot` of the tarball whose URL and integrity the installed skillchecker pins,
-    extracting it only after the tarball's SHA-512 matched that integrity. The step stops at the
-    failed check only under the default shell, `bash -e`. (The run then checks the executable's
-    SHA-256 itself.)"""
+    extracting it only after the tarball's SHA-512 matched that integrity: a failed check exits
+    the step whatever the shell's options. (The run then checks the executable's SHA-256 itself.)"""
     steps = job["steps"]
     folder, sep, _ = copilot.rpartition("/package/copilot")
     prs = [i for i, s in enumerate(steps) if is_pr_checkout(s)]
-    shells = [node.get("defaults", {}).get("run", {}).get("shell") for node in (workflow, job)]
-    if not sep or _ or not prs or any(shells):
+    if not sep or _ or not prs:
         return False
     for step in steps[:prs[0]]:
         lines = commands(step.get("run", ""))
         text = [" ".join(c) for c in lines]
         tar = [n for n, c in enumerate(lines)
                if c[:2] == ["tar", "-xzf"] and option(c, "-C") == folder and c[-1] == "package/copilot"]
-        if not tar or "shell" in step:
+        if not tar:
             continue
         archive = lines[tar[0]][2]
         pins = [n for n, t in enumerate(text) if t.startswith('pins=$($RUNNER_TEMP/skillchecker/bin/python -I -c')
@@ -106,21 +105,21 @@ def copilot_fetched(workflow: dict, job: dict, copilot: str) -> bool:
                 if c[:1] == ["curl"] and option(c, "-o") == archive and c[-1] == "$tarball"]
         found = [n for n, t in enumerate(text) if t.startswith("found=sha512-$(openssl dgst -sha512 -binary "
                                                               + archive + " |")]
-        check = [n for n, c in enumerate(lines) if c == ["test", "$found", "=", "$integrity"]]
+        check = [n for n, c in enumerate(lines) if c == ["test", "$found", "=", "$integrity", "||", "exit", "1"]]
         if (pins and read and curl and found and check
                 and pins[0] < read[0] < curl[0] < found[0] < check[0] < tar[0]):
             return True
     return False
 
 
-def paths_cover(workflow: dict, roots) -> bool:
-    """Whether every pull request that changes a skill root the host reads runs the workflow."""
+def paths_cover(workflow: dict, patterns) -> bool:
+    """Whether the workflow's path filter holds each of `patterns`, and takes nothing out."""
     event = workflow.get("on", workflow.get(True))
     event = (event.get("pull_request_target") if isinstance(event, dict) else None) or {}
     paths = event.get("paths")
     # A pattern with `!` takes out what an earlier one matched.
     return "paths-ignore" not in event and (paths is None or (
-        all(f"{r}/**" in paths for r in roots) and not any(str(p).startswith("!") for p in paths)))
+        all(p in paths for p in patterns) and not any(str(p).startswith("!") for p in paths)))
 
 
 def flags(run: str) -> dict[str, str]:
@@ -234,12 +233,16 @@ def violations(workflow: dict, host: str) -> set[str]:
         # The upload, on every outcome, holds the report only. The run directory holds every reply
         # as received, and with --host copilot a reply can quote the CLI's texts; the log and the
         # cache of those texts are private too. So nothing else leaves the runner: no action but
-        # the few the recipe needs, no other upload or path, and nothing in the job summary.
+        # the few the recipe needs (no local one), none of them keeping a cache, one upload of
+        # one path after the run, and nothing in the job summary.
         out = opts.get("--out", "")
         report = "${{ runner.temp }}" + out.removeprefix("$RUNNER_TEMP") + "/trigger.json"
         uploads = [s for s in steps if s.get("uses", "").startswith("actions/upload-artifact@")]
         if ([(s.get("if"), s.get("with", {}).get("path")) for s in uploads] != [("always()", report)]
-                or any(action(s) not in ACTIONS for s in steps if "uses" in s and not s["uses"].startswith("."))
+                or steps.index(uploads[0]) < steps.index(step)
+                or any(action(s) not in ACTIONS for s in steps if "uses" in s)
+                or any("cache" in s.get("with", {}) or s.get("with", {}).get("enable-cache", "false") != "false"
+                       for s in steps if "uses" in s)
                 or any("GITHUB_STEP_SUMMARY" in s.get("run", "") for s in steps)):
             broken.add("artifact")
         if opts.get("--trusted-root") != "$GITHUB_WORKSPACE" or "working-directory" in step or dirs[0]:
@@ -258,21 +261,21 @@ def violations(workflow: dict, host: str) -> set[str]:
             if (not copilot.startswith("$RUNNER_TEMP/") or {"--hermes-src", "--hermes-python"} & set(opts)
                     or any("hermes" in s.get("run", "").lower() for s in steps)):
                 broken.add("copilot")
-            if not copilot_fetched(workflow, job, copilot):
+            if not copilot_fetched(job, copilot):
                 broken.add("copilot-fetch")
             # The capture's namespaces, which the hosted runner blocks until a step lifts the block.
             lift = [i for i, s in enumerate(steps) for c in commands(s.get("run", "")) if c == LIFT]
             if not lift or lift[0] > steps.index(step):
                 broken.add("namespace")
-            roots = COPILOT_ROOTS
+            patterns = COPILOT_PATHS
         else:
             if not (opts.get("--hermes-src", "").startswith("$RUNNER_TEMP/")
                     and opts.get("--hermes-python", "").startswith("$RUNNER_TEMP/")):
                 broken.add("hermes")
             if not hermes_deps_locked(steps, opts):
                 broken.add("hermes-deps")
-            roots = (baseline.removeprefix("base/"),)
-        if not paths_cover(workflow, roots):
+            patterns = (baseline.removeprefix("base/") + "/**",)
+        if not paths_cover(workflow, patterns):
             broken.add("paths")
         if not opts.get("--requests", "").startswith("base/"):
             broken.add("requests-from-base")
@@ -433,7 +436,7 @@ MUTATIONS = {
     "step runs in pr/": ("pr-as-data", edit_step("Install skillchecker", "working-directory", "pr")),
     "step runs a PR script": ("pr-as-data", add_step({"name": "Build", "run": "bash ./pr/build.sh"})),
     "step enters pr/": ("pr-as-data", add_step({"name": "Build", "run": "cd pr\nmake"})),
-    "local action from pr/": ("pr-as-data", add_step({"uses": "./pr/.github/actions/setup"})),
+    "local action from pr/": ("pr-as-data artifact", add_step({"uses": "./pr/.github/actions/setup"})),
     "tag instead of SHA": ("pinned-actions", edit_step(BASE_CHECKOUT, "uses", "actions/checkout@v7")),
     "eval skipped": ("eval-unconditional", edit_step(EVAL, "if", False)),
     "eval failure ignored": ("eval-unconditional", edit_step(EVAL, "continue-on-error", True)),
@@ -478,6 +481,11 @@ UPLOADS = {
         {"uses": "someone/publish@" + "0" * 40, "with": {"files": RUN_DIR}}),
     "the run directory in the job summary": add_step(
         {"name": "Summary", "run": 'cat "$RUNNER_TEMP"/trigger/calls/* >> "$GITHUB_STEP_SUMMARY"\n'}),
+    "a local action of the base branch": add_step({"uses": "./base/.github/actions/publish"}),
+    "a cache kept by setup-python": lambda w: next(
+        s for s in steps_of(w) if s.get("uses", "").startswith("actions/setup-python@"))["with"].update(cache="pip"),
+    # The report does not exist yet, and the upload ignores a missing file.
+    "the upload before the run": lambda w: steps_of(w).insert(0, steps_of(w).pop(steps_of(w).index(step_named(w, UPLOAD)))),
 }
 
 HERMES_MUTATIONS = {
@@ -495,7 +503,7 @@ HERMES_MUTATIONS = {
 }
 
 FETCH = "Fetch the Copilot CLI that skillchecker pins, by integrity"
-CHECK = 'test "$found" = "$integrity"\n'
+CHECK = 'test "$found" = "$integrity" || exit 1\n'
 TAR = 'tar -xzf "$RUNNER_TEMP/copilot.tgz" -C "$RUNNER_TEMP" package/copilot\n'
 NAMESPACE = "Allow an unprivileged network namespace"
 
@@ -516,14 +524,15 @@ COPILOT_MUTATIONS = {
     "digest of another file": ("copilot-fetch", edit_run(FETCH, '-binary "$RUNNER_TEMP/copilot.tgz"', '-binary "$RUNNER_TEMP/other.tgz"')),
     "pins not from the installed skillchecker": ("copilot-fetch", edit_run(FETCH, '$("$RUNNER_TEMP/skillchecker/bin/python" -I', "$(python -I")),
     "CLI fetched after the PR checkout": ("copilot-fetch", move_after_pr(FETCH)),
-    # Without -e, a failed check does not stop the step before tar.
-    "fetch without bash -e": ("copilot-fetch", edit_step(FETCH, "shell", "bash {0}")),
-    "job runs without bash -e": ("copilot-fetch", edit_job("defaults", {"run": {"shell": "bash {0}"}})),
+    # Without `|| exit 1`, a failed check stops the step only under `bash -e`, which the step can
+    # turn off.
+    "a check that relies on bash -e": ("copilot-fetch", edit_run(FETCH, " || exit 1", "")),
     "pins never read": ("copilot-fetch", edit_run(FETCH, 'read -r tarball integrity <<< "$pins"\n', "")),
     "tarball from another URL": ("copilot-fetch", edit_run(FETCH, '"$tarball"', "https://example.com/copilot.tgz")),
     "no namespace step": ("namespace", lambda w: steps_of(w).remove(step_named(w, NAMESPACE))),
     "namespace step after the run": ("namespace", lambda w: steps_of(w).append(steps_of(w).pop(steps_of(w).index(step_named(w, NAMESPACE))))),
-    "a skill root without a run": ("paths", edit_event("paths", [".github/skills/**", ".agents/skills/**"])),
+    "a skill root without a run": ("paths", edit_event("paths", list(COPILOT_PATHS[:-1]))),
+    "a root's link without a run": ("paths", edit_event("paths", [p for p in COPILOT_PATHS if p != ".agents"])),
 }
 
 EXAMPLES = {"hermes": (EXAMPLE, HERMES_MUTATIONS), "copilot": (COPILOT_EXAMPLE, COPILOT_MUTATIONS)}
@@ -546,15 +555,25 @@ def test_each_rule_catches_its_violation(host, mutation):
 
 @pytest.mark.parametrize("host, mutation", [(h, m) for h in EXAMPLES for m in UPLOADS])
 def test_an_upload_of_anything_but_the_report_breaks_the_recipe(host, mutation):
-    """Only trigger.json leaves the runner. A router's reply is stored as received in the run
-    directory, so with --host copilot it can quote the CLI's texts; the run directory, its
-    calls/, the --log file and the cache stay on the runner."""
     workflow = load(EXAMPLES[host][0])
     UPLOADS[mutation](workflow)
     assert violations(workflow, host) == {"artifact"}
 
 
 SELF_TESTS = {"hermes": (EXAMPLE, SELF_TEST), "copilot": (COPILOT_EXAMPLE, COPILOT_SELF_TEST)}
+
+
+@pytest.mark.parametrize("job_id", [SELF_TEST, COPILOT_SELF_TEST])
+def test_the_self_test_fails_unless_the_run_passed(job_id):
+    """The eval step may fail without stopping the job, so the last step turns its outcome and
+    the report's verdict into the job's result."""
+    steps = load(CI)["jobs"][job_id]["steps"]
+    [eval_step] = [s for s in steps if s.get("id") == "eval"]
+    last = steps[-1]
+    assert steps.index(eval_step) < len(steps) - 1 and not {"if", "continue-on-error"} & set(last)
+    assert last["env"] == {"OUTCOME": "${{ steps.eval.outcome }}"}
+    assert ["test", "$OUTCOME", "=", "success"] in commands(last["run"])
+    assert 'assert report["complete"] is True and report["verdict"] == "pass", report' in last["run"]
 
 
 @pytest.mark.parametrize("host", SELF_TESTS)
@@ -601,9 +620,9 @@ def test_the_copilot_self_test_log_is_checked_for_cli_text():
     assert {action(s) for s in job["steps"] if "uses" in s} <= ACTIONS - {"actions/upload-artifact"}
     runs = [c for s in job["steps"] for c in commands(s.get("run", ""))]
     [check] = [c for c in runs if c[:2] == ["python", "tests/copilot_log_check.py"]]
-    # The log must show the recipe's own command, so a log of another job, or an error body
-    # in its place, fails.
-    assert check[2:6] == ["--copilot", "$RUNNER_TEMP/copilot", "--expect", "eval trigger --host copilot"]
+    # The log must show what the recipe's run prints, which no command line holds, so a log of
+    # another job, or an error body in its place, fails.
+    assert check[2:6] == ["--copilot", "$RUNNER_TEMP/copilot", "--expect", "Copilot CLI: @github/copilot-linux-x64@"]
 
 
 TEXTS = {"tool": "Use this tool to load a skill when the request matches it.",
@@ -614,6 +633,13 @@ TEXTS = {"tool": "Use this tool to load a skill when the request matches it.",
 def test_the_log_check_finds_a_run_of_24_characters_and_not_23():
     assert copilot_log_check.leaked(TEXTS, "x" + TEXTS["tool"][5:29] + "y") == ["tool"]
     assert copilot_log_check.leaked(TEXTS, "x" + TEXTS["tool"][5:28] + "y") == []
+
+
+def test_the_log_check_counts_characters_of_the_text_not_of_its_json_escapes():
+    """Four letters escaped as `\\u00e9` take 24 characters of JSON: 4 of the text, no leak."""
+    text = "abc" + "\u00e9\u00e8\u00e0\u00f9" + "defghijklmnopqrstuvwxyz"
+    assert copilot_log_check.leaked({"t": text}, json.dumps(text[3:7])) == []
+    assert copilot_log_check.leaked({"t": text}, json.dumps(text[:24])) == ["t"]
 
 
 # Every run of 24 characters of each holds a quote, which JSON escapes, and an accented letter or
@@ -656,6 +682,8 @@ def test_the_log_check_ignores_terminal_colour_codes():
     ("", 1, "is empty"),
     # An error body in place of the log, or the log of another job.
     ('{"message": "Not Found", "status": "404"}', 1, "does not show"),
+    # A leak is reported even in a log that is not the one expected.
+    ("prefix " + TEXTS["builtin"], 1, "builtin"),
 ])
 def test_the_log_check_exits_by_what_the_log_holds_and_shows_only_ids(
         tmp_path, monkeypatch, capsys, log, code, says):
