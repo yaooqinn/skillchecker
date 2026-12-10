@@ -62,6 +62,12 @@ by trying values.
   its size of the 32 KiB budget. A file over the budget alone keeps its
   `host.codex.agents-md-max-bytes` finding and fingerprint, and gets no second one. The new
   `chain-max-bytes` check type does the counting.
+- `in-root` checks take `skip-dirs`, folder names a host's scan skips below its root, and
+  `support-dirs`, folders it skips directly inside a folder that holds a `SKILL.md`. With them,
+  `host.codex.not-in-root` reports a skill in a hidden folder below `.agents/skills` or
+  `.codex/skills`, and `host.hermes.not-in-root` a skill in a folder Hermes skips: one of its
+  excluded folders, such as `node_modules` or `.archive`, or a `references/`, `templates/`,
+  `scripts/` or `assets/` folder of another skill.
 
 ### Changed
 

@@ -104,7 +104,8 @@ def prefixes(root: Path) -> tuple[str, ...]:
     (linting .agents/skills or .github/agents) keeps that location. The walk stops at the
     nearest directory, the root included, that holds .git, as the Copilot CLI search stops at
     the Git root: a checkout inside another tree's folder is not in it. Above the root, only
-    the names and whether .git exists are used."""
+    the names and whether .git exists are used (and, for an in-root check's `support-dirs`,
+    whether a folder holds a SKILL.md)."""
     out, prefix, directory = [""], "", Path(os.path.abspath(root))
     # exists(), not lexists(): a dangling .git link is neither a Git directory nor a .git file.
     while not os.path.exists(directory / ".git") and directory.parent != directory:
@@ -513,18 +514,59 @@ class Plugins:
         return False
 
 
+def _scanned_from(glob: str) -> str:
+    """The folders a root glob starts with, before its first wildcard: where the host starts
+    its scan ('.agents/skills/' of '.agents/skills/*/SKILL.md')."""
+    first = _glob_parts(glob)[0]
+    return "" if first in ("**/", "**", "*") else first[:first.rfind("/") + 1]
+
+
+def _holds_skill_md(folder: Path) -> bool:
+    """Whether a walk of `folder` lists a SKILL.md among its files, as os.walk does: an entry
+    that is not a directory once links are followed, a dangling link included."""
+    path = folder / "SKILL.md"
+    return os.path.lexists(path) and not os.path.isdir(path)
+
+
+def _skipped_folder(check: dict, ctx: Context, prefix: str, glob: str) -> str | None:
+    """Why the host does not load the file at `prefix` + its path, which the root `glob`
+    matches: a folder between the scan's start and the file that the scan skips, by its name
+    (`skip-dirs`), or as a support folder (`support-dirs`) directly in a folder that holds a
+    SKILL.md; or None."""
+    start = _scanned_from(glob)
+    names = (prefix + ctx.path)[len(start):].split("/")[:-1]
+    # The directory that `prefix` is relative to: the root, or the one that many levels above.
+    base = Path(os.path.abspath(ctx.root))
+    for _ in range(prefix.count("/")):
+        base = base.parent
+    folder = start.rstrip("/")
+    for name in names:
+        parent, folder = folder, f"{folder}/{name}" if folder else name
+        if any(glob_match(pattern, name) for pattern in check.get("skip-dirs", ())):
+            return f"it skips the folder {folder}"
+        if name in check.get("support-dirs", ()) and _holds_skill_md(base / parent):
+            return f"it skips the folder {folder}, a support folder of the skill {parent}"
+    return None
+
+
 def check_in_root(check: dict, ctx: Context) -> Iterator[Hit]:
     roots = tuple(check["roots"])
-    # The finding names only the profile's roots: a config's roots do not change it.
-    if any(matches(prefix + ctx.path, roots + ctx.host_roots) for prefix in ctx.above):
-        return
+    skipped = None  # why the first root that matches skips the file
+    for prefix in ctx.above:
+        for glob in roots + ctx.host_roots:
+            if glob_match(glob, prefix + ctx.path):
+                why = _skipped_folder(check, ctx, prefix, glob)
+                if why is None:
+                    return
+                skipped = skipped or why
     if "plugin-roots" in check and _in_plugin(tuple(check["plugin-roots"]), ctx.path, ctx.root):
         return
     if "extension-contributes" in check and _contributed(check["extension-contributes"], ctx):
         return
     if check.get("plugin-skills", False) and _plugin_skill(ctx):
         return
-    yield None, f"roots {', '.join(roots)}"
+    # The finding names only the profile's roots: a config's roots do not change it.
+    yield None, skipped or f"roots {', '.join(roots)}"
 
 
 def check_symlink(check: dict, ctx: Context) -> Iterator[Hit]:
