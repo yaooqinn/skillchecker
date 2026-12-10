@@ -42,6 +42,14 @@ by trying values.
   that hid two copies of a line one entry per copy, lists aliases, anchors, tags, merge keys,
   flow style, unused entries and entries whose new value would hide more, and writes nothing
   unless the new baseline hides the same findings (#132).
+- `lint` ends `text`, `github` and `azure` output with one summary line, such as
+  `skillchecker: 19 files checked (14 skill, 1 skill-file, 2 agents-md, 2 agent); hosts:
+  spec, claude-code, copilot, hermes; rule packs: none; 36 findings, 0 accepted by the
+  baseline`, so a CI log shows what a run checked, also when it passes; `0 files checked`
+  points at a wrong path, `exclude` or host. It is a plain log line, not an annotation or a
+  logging command. `json` output has the same counts in a `summary` object, and `sarif` in the
+  run's `properties`. Findings, fingerprints, exit codes and SARIF results do not change; a
+  script that reads `text` output line by line gets one more line (#182).
 
 ### Changed
 

@@ -7,6 +7,7 @@ import itertools
 import os
 import posixpath
 import sys
+from collections import Counter
 from dataclasses import replace
 from importlib import metadata
 from pathlib import Path
@@ -15,7 +16,7 @@ from . import baseline
 from .config import CONFIG_NAME, ConfigError, load_config, load_profiles
 from .emit import EMITTERS, azure_error, github_error, plain
 from .engine import lint
-from .model import Finding, RepoConfig, Severity
+from .model import Finding, RepoConfig, Severity, Summary
 
 # --fail-on LEVEL: the severities that make the exit code 1.
 FAIL_ON = {
@@ -41,7 +42,7 @@ class _Version(argparse.Action):
 def run(root: Path, hosts: list[str] | None = None, config: Path | None = None) -> list[Finding]:
     """Lint `root` for the selected hosts (default: the config's), after the baseline.
     Finding paths are relative to `root`."""
-    findings, cfg = _lint(root, hosts, config)
+    findings, cfg, _ = _lint(root, hosts, config)
     if cfg.baseline is None:
         return findings
     return baseline.apply(findings, root, (config or root / CONFIG_NAME).parent, cfg.baseline,
@@ -49,8 +50,9 @@ def run(root: Path, hosts: list[str] | None = None, config: Path | None = None) 
 
 
 def _lint(root: Path, hosts: list[str] | None,
-          config: Path | None) -> tuple[list[Finding], RepoConfig]:
-    """Lint `root` as run() does, before the baseline; and the config it applied."""
+          config: Path | None) -> tuple[list[Finding], RepoConfig, Counter[str]]:
+    """Lint `root` as run() does, before the baseline; the config it applied; and the files of
+    each kind it checked."""
     if not root.is_dir():
         raise ConfigError(f"{root}: not a directory")
     cfg = load_config(root, config)
@@ -66,7 +68,8 @@ def _lint(root: Path, hosts: list[str] | None,
     if unknown:
         raise ConfigError(f"{config or root / CONFIG_NAME}: host-roots: unknown host "
                           f"{unknown[0]!r}; known: {sorted(profiles)}")
-    return lint(root, cfg, profiles), cfg
+    findings, checked = lint(root, cfg, profiles)
+    return findings, cfg, checked
 
 
 def _identities(path: Path) -> list[tuple[int, int]]:
@@ -105,7 +108,7 @@ def _migrate(paths: list[Path], hosts: list[str] | None, config: Path | None) ->
     # As lint keys them: a shared config's baseline once for all roots, a root's own apart.
     baselines: dict[tuple, tuple[Path, Path, Path | None, list[list[Finding]]]] = {}
     for root in paths:
-        found, cfg = _lint(root, hosts, config)
+        found, cfg, _ = _lint(root, hosts, config)
         if cfg.baseline is not None:
             key = (os.path.abspath(cfg.baseline), cfg.data_root)
             runs = baselines[key][3] if key in baselines else []
@@ -178,6 +181,11 @@ def main(argv: list[str] | None = None) -> int:
             print(plain(f"skillchecker: {exc}"), file=sys.stderr)
             return 2
     findings: list[Finding] = []
+    # Over every root: files per kind, and hosts and packs as ordered sets.
+    files: dict[str, int] = {}
+    hosts_run: dict[str, None] = {}
+    packs: dict[str, None] = {}
+    accepted = 0
     try:
         _no_overlap(args.paths)
         # A shared config's baseline (--config) holds entries for the findings of every root.
@@ -186,7 +194,11 @@ def main(argv: list[str] | None = None) -> int:
         # config names a baseline in that root (data_root), which no other root reads.
         baselines: dict[tuple, tuple[Path, baseline.Baseline, dict[str, int | None]]] = {}
         for root in args.paths:
-            found, cfg = _lint(root, hosts, args.config)
+            found, cfg, checked = _lint(root, hosts, args.config)
+            for kind in cfg.kinds:
+                files[kind] = files.get(kind, 0) + checked[kind]
+            hosts_run.update(dict.fromkeys(cfg.hosts))
+            packs.update(dict.fromkeys(cfg.packs))
             if cfg.baseline is not None:
                 key = (os.path.abspath(cfg.baseline), cfg.data_root)
                 if key not in baselines:
@@ -194,7 +206,9 @@ def main(argv: list[str] | None = None) -> int:
                 _, base, matched = baselines[key]
                 baselines[key] = (root, base, matched)
                 baseline.measure(found, matched)
-                found = base.hide(found)
+                kept = base.hide(found)
+                accepted += len(found) - len(kept)
+                found = kept
             findings += [_under(root, f) for f in found]
         for root, base, matched in baselines.values():
             home = (args.config or root / CONFIG_NAME).parent
@@ -206,5 +220,6 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return 2
     findings.sort(key=Finding.sort_key)
-    sys.stdout.write(EMITTERS[args.format](findings))
+    summary = Summary(files, tuple(hosts_run), tuple(packs), accepted)
+    sys.stdout.write(EMITTERS[args.format](findings, summary))
     return 1 if any(f.severity in FAIL_ON[args.fail_on] for f in findings) else 0

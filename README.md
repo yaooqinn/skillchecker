@@ -67,6 +67,29 @@ A JSON finding looks like this (source shortened):
 `line` is `null` when the finding is about the file as a whole, such as a skill in a
 directory the host does not load.
 
+`text`, `github` and `azure` output end with one summary line, also when there is no finding:
+
+```text
+skillchecker: 19 files checked (14 skill, 1 skill-file, 2 agents-md, 2 agent); hosts: spec, claude-code, copilot, hermes; rule packs: none; 36 findings, 0 accepted by the baseline
+```
+
+It counts, over every `PATH`, the files of each kind that a selected rule read (a kind with
+none is left out), the hosts and rule packs that ran, the findings printed, and the findings a
+baseline hid. `0 files checked` usually means a wrong `PATH`, `exclude`, `kinds` or `--hosts`.
+In `github` and `azure` output it is a plain log line, not an annotation or a logging command.
+`json` output has the same counts in a `summary` object next to `findings`, with every kind of
+the config; `sarif` has them in the run's `properties`. For the line above:
+
+```json
+{
+ "files": {"skill": 14, "skill-file": 1, "agents-md": 2, "agent": 2},
+ "hosts": ["spec", "claude-code", "copilot", "hermes"],
+ "packs": [],
+ "findings": 36,
+ "accepted": 0
+}
+```
+
 File names and frontmatter text come from the checkout, so text output keeps each finding on
 one line: unprintable characters, such as a newline, print as escapes, and so does a
 CI runner command marker (`##[`, `##vso[`, or `::` at the start of a line). With

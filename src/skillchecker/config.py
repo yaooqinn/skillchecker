@@ -483,4 +483,5 @@ def load_config(root: Path, path: Path | None = None) -> RepoConfig:
         baseline=path.parent / raw["baseline"] if "baseline" in raw else None,
         data_root=within,
         exclude=exclude,
+        packs=tuple(raw.get("rule-packs", ())),
     )

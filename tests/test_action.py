@@ -211,7 +211,11 @@ def test_run_stops_workflow_commands_around_output_that_is_not_annotations(tmp_p
 def test_run_prints_annotations_as_workflow_commands(tmp_path):
     proc = _run(tmp_path, "tests/fixtures/repo", fmt="github")
     assert proc.returncode == 1
-    assert all(line.startswith(("::error ", "::warning ", "::notice ")) for line in proc.stdout.splitlines())
+    *annotations, summary = proc.stdout.splitlines()
+    assert annotations and all(line.startswith(("::error ", "::warning ", "::notice "))
+                               for line in annotations)
+    # The run summary is a plain log line: no annotation on every run.
+    assert summary.startswith("skillchecker: ") and " files checked (" in summary
 
 
 @pytest.mark.parametrize("fmt, fail_on, name", [("::warning::injected", "error", "format"),

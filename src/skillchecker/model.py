@@ -75,6 +75,16 @@ class RepoConfig:
     data_root: Path | None = None
     # The top-level exclude, already in each kind's `exclude`; kept apart to prune the walk.
     exclude: tuple[str, ...] = ()
+    packs: tuple[str, ...] = ()  # the rule packs whose rules are in `rules`
+
+
+@dataclass(frozen=True)
+class Summary:
+    """What a lint run checked, over every root; its findings are counted where they print."""
+    files: dict[str, int]  # kind -> files a selected rule read; every kind of every root's config
+    hosts: tuple[str, ...]
+    packs: tuple[str, ...]
+    accepted: int  # findings a baseline hid
 
 
 class LineAnchor(NamedTuple):
