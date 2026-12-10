@@ -670,7 +670,7 @@ def _companion_value(check: dict, ctx: Context) -> object:
         return None
     try:
         value = yaml.safe_load(data.decode("utf-8"))
-    except (UnicodeDecodeError, yaml.YAMLError, ValueError, RecursionError):
+    except (UnicodeDecodeError, yaml.YAMLError, ValueError, OverflowError, RecursionError):
         return None
     for key in unless["path"]:
         value = value.get(key) if isinstance(value, dict) else None

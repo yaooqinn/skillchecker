@@ -1373,3 +1373,10 @@ def test_codex_dmi_warning_respects_the_openai_yaml_policy(tree):
     root = tree({SKILL_A: skill("a", "disable-model-invocation: true"),
                  ".agents/skills/a/agents/openai.yaml": "policy:\n  allow_implicit_invocation: false\n"})
     assert run(root, ["codex"]) == []
+
+
+@pytest.mark.parametrize("escape", ["\\U00110000", "\\UFFFFFFFF"])
+def test_codex_dmi_warning_stands_when_the_openai_yaml_does_not_parse(tree, escape):
+    root = tree({SKILL_A: skill("a", "disable-model-invocation: true"),
+                 ".agents/skills/a/agents/openai.yaml": f'policy: "{escape}"\n'})
+    assert found(run(root, ["codex"])) == [("host.codex.dmi-ignored", SKILL_A, 4)]

@@ -164,6 +164,17 @@ class _Bounded:
         except (ValueError, OverflowError, LookupError, AttributeError) as exc:
             raise yaml.constructor.ConstructorError(None, None, str(exc), node.start_mark) from exc
 
+    def fetch_more_tokens(self):
+        # The scanner converts some text with chr() or int() before any node is built: an
+        # escape past U+10FFFF ("\U00110000") raises a ValueError, or an OverflowError past
+        # 0x7FFFFFFF on Python 3.10, and a %YAML version number past Python's digit limit a
+        # ValueError. Report each as the scanner reports a bad escape, where it stopped.
+        try:
+            return super().fetch_more_tokens()
+        except (ValueError, OverflowError):
+            raise yaml.scanner.ScannerError(
+                None, None, "found a value the scanner cannot convert", self.get_mark()) from None
+
 
 class _WrittenInt(int):
     """An int with more decimal digits than Python prints (sys.get_int_max_str_digits), such as

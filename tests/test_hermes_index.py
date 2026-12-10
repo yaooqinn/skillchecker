@@ -181,6 +181,9 @@ def test_no_skills_render_no_index(tmp_path):
     ("---\nname: x\ndescription: !!set {a, b}\n---\n", "tags"),
     # Hermes's parser reads a tab inside a plain value; PyYAML cannot.
     ("---\nname: x\ndescription: hello\tworld\n---\n", "YAML"),
+    # An escape past U+10FFFF: chr() raises a ValueError, or an OverflowError on Python 3.10.
+    ('---\nname: x\ndescription: "\\U00110000"\n---\n', "YAML"),
+    ('---\nname: x\ndescription: "\\UFFFFFFFF"\n---\n', "YAML"),
     # In a flow collection PyYAML ends a plain key at a ':' that a flow indicator follows;
     # Hermes's parser keeps the ':' in the key, or fails and falls back to splitting lines.
     *((f"---\nname: x\ndescription: >\n  Folded\nmetadata: {flow}\n---\n", "flow") for flow in _FLOW_COLONS),
