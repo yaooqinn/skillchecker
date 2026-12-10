@@ -3,8 +3,6 @@ v2 fingerprints of the findings it hides, when those hide exactly the same findi
 the rest (#132). It goes with v1 matching in the next minor release."""
 import os
 import re
-import shutil
-import tempfile
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -15,6 +13,7 @@ from .config import ConfigError, read_text
 from .files import MAX_BYTES
 from .frontmatter import PARSERS
 from .model import Finding
+from .writer import replace_file
 
 _LONE_CR = re.compile(r"\r(?!\n)")
 
@@ -227,18 +226,9 @@ def migrate(root: Path, path: Path, within: Path | None,
 
 
 def write(plan: Plan) -> None:
-    """Replace the file the plan was read from with its new text, keeping its mode, through a
-    file next to it, so a failure leaves the file as it was. Raises ConfigError when the file
-    changed since it was read, and OSError when it cannot be written."""
+    """Replace the file the plan was read from with its new text, as writer.replace_file does.
+    Raises ConfigError when the file changed since it was read, and OSError when it cannot be
+    written."""
     if plan.real.read_bytes() != plan.old.encode("utf-8"):
         raise ConfigError(f"{plan.real.name}: changed while migrate ran; run it again")
-    handle, tmp = tempfile.mkstemp(dir=plan.real.parent, prefix=f".{plan.real.name}.",
-                                   suffix=".tmp")
-    try:
-        with os.fdopen(handle, "wb") as out:
-            out.write(plan.new.encode("utf-8"))
-        shutil.copymode(plan.real, tmp)
-        os.replace(tmp, plan.real)
-    except BaseException:
-        os.unlink(tmp)
-        raise
+    replace_file(plan.real, plan.new.encode("utf-8"))
