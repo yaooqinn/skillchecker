@@ -356,9 +356,9 @@ included, so a repository need not copy the `kinds` map to add one: `exclude:
 A glob that is absolute, names a drive or has a `..` name is a config error, as in `host-roots`.
 The walk does not enter a folder that a glob ending in `/**` leaves out whole, such as `.venv`
 for `.venv/**` or `a/node_modules` for `**/node_modules/**`, so a link there to a directory
-outside the root is not reported, nor one it cannot read; a lint root inside such a folder is
-not walked either. It still enters a folder that other globs leave out only in part, such as
-`docs` for `docs/*`. A kind's own `exclude` never stops the walk, since a file
+outside the root is not reported, nor one it cannot read; a lint root inside such a folder, at
+any depth, is not walked either. It still enters a folder that other globs leave out only in
+part, such as `docs` for `docs/*`. A kind's own `exclude` never stops the walk, since a file
 it leaves out can still get a later kind.
 
 `{claude-plugin: agents}` in a kind's list is not a glob. It stands for the files that a Claude
