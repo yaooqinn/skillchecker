@@ -1031,16 +1031,20 @@ def _entry(profile: HostProfile, kind: str, rel: str, above: tuple[str, ...]) ->
                  and (not kp.paths or any(matches(p + rel, kp.paths) for p in above))), None)
 
 
-def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> list[Finding]:
-    """The findings of `root`, numbered (see model.number). A host named twice gives each of
-    its findings twice: they are one."""
+def lint(root: Path, config: RepoConfig,
+         profiles: dict[str, HostProfile]) -> tuple[list[Finding], Counter[str]]:
+    """The findings of `root`, numbered (see model.number), and the number of files of each
+    kind that a selected rule or schema checked. A host named twice gives each of its findings
+    twice: they are one."""
+    checked: Counter[str] = Counter()
     with hashing_lines_once():
-        found = _lint(root, config, profiles)
+        found = _lint(root, config, profiles, checked)
     by_line = sorted(dict.fromkeys(found), key=lambda f: f.line or 0)  # stable: yield order
-    return sorted(number_findings(by_line), key=Finding.sort_key)
+    return sorted(number_findings(by_line), key=Finding.sort_key), checked
 
 
-def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> list[Finding]:
+def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile],
+          checked: Counter[str]) -> list[Finding]:
     selected = [profiles[h] for h in config.hosts]
     validators: dict[tuple[str, str], SchemaCheck] = {
         (p.host, name): (SchemaValidator(kp.schema, format_checker=FORMATS),
@@ -1076,6 +1080,8 @@ def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> l
         if isinstance(data, str):
             findings.append(Finding.make(NOT_CHECKED, rel, None, [], data))
             continue
+        if any(rules or schema for _, rules, schema, _, _ in by_host + repo):
+            checked[kind] += 1  # a host may load the kind with no rule or schema for it
         docs = {parser: parse_bytes(data, parser) for parser in {o[3] for o in by_host + repo}}
 
         def context(owner: Owner) -> Context:
