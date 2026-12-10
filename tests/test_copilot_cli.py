@@ -147,7 +147,8 @@ def test_a_relative_executable_path_is_named_as_the_absolute_file(tmp_path, monk
     monkeypatch.chdir(tmp_path)
     with pytest.raises(CopilotCliError) as stop:
         copilot_cli.read_texts(Path("copilot"))
-    assert f"executable {tmp_path / 'copilot'} cannot be read" in str(stop.value)
+    assert "cannot be read" in str(stop.value)
+    assert str(stop.value).endswith(f": {tmp_path / 'copilot'}")
 
 
 def test_a_directory_is_not_the_executable(tmp_path):
@@ -173,9 +174,12 @@ def test_an_executable_off_its_pinned_sha256_is_refused(tmp_path, monkeypatch):
     with pytest.raises(CopilotCliError) as stop:
         copilot_cli.read_texts(exe)
     message = str(stop.value)
-    assert f"{copilot_cli.CLI_PACKAGE}@{copilot_cli.CLI_VERSION}" in message
-    assert hashlib.sha256(exe.read_bytes()).hexdigest() in message
-    assert copilot_cli.CLI_SHA256 in message and "another CLI" not in message
+    # The package and version to fetch, and the SHA-256 found, come first: an error message is
+    # cut to 300 characters, and the path last.
+    assert message.startswith(f"the Copilot CLI is `package/copilot` of "
+                              f"{copilot_cli.CLI_PACKAGE}@{copilot_cli.CLI_VERSION}; ")
+    assert message.index(hashlib.sha256(exe.read_bytes()).hexdigest()) < message.index(str(exe))
+    assert "another CLI" not in message
     assert calls == []
 
 

@@ -103,6 +103,39 @@ calls that hit it (co-loads), and the calls that returned no skill but always-on
 names the index does not list count together, as `null` in JSON. The table is a report: the
 verdict does not use it. See [Confusion table](docs/llm-layer.md#confusion-table).
 
+### Evaluate routing for GitHub Copilot CLI
+
+`--host copilot` renders the skill list that GitHub Copilot CLI 1.0.123 gives its model, for a
+session started at the root of a repository: the skills of `.github/skills`, `.agents/skills`
+and `.claude/skills`, then the CLI's built-in skills. Each arm is a repository root.
+
+```bash
+npm pack @github/copilot-linux-x64@1.0.123   # writes github-copilot-linux-x64-1.0.123.tgz
+tar -xzf github-copilot-linux-x64-1.0.123.tgz package/copilot
+skillchecker eval trigger --host copilot --copilot package/copilot \
+  --trusted-root . --baseline base --candidate pr \
+  --requests base/eval/requests.jsonl --router openai:gpt-example \
+  --max-requests 400 --out ../trigger-run
+```
+
+The list and the system text hold text that the CLI writes: the `skill` tool's instructions,
+the built-in skills' descriptions and the line that names skills past the list's budget.
+GitHub Copilot CLI is under its own license, and skillchecker ships none of that text. Each run
+reads it from your own copy of the CLI: `--copilot` names the `package/copilot` executable of
+the npm package `@github/copilot-linux-x64@1.0.123` (there is no default and no search of
+`PATH`), and the run exits `2` for any other file. It runs that executable on two small trees
+of its own, offline, in a network namespace that holds only loopback (Linux, with `unshare`,
+`ip` and `git`), with a stand-in model server that keeps the request in memory, and checks each
+text against a pinned SHA-256. The checked texts are cached, readable by you alone, at
+`$XDG_CACHE_HOME/skillchecker/copilot/` (or `~/.cache/skillchecker/copilot/`), outside
+`--trusted-root` and `--out`. Only the requests sent to the routers hold them: the report, the
+run directory, `--log`, `--dry-run` and error messages show `<cli-text id="..."/>` in their
+place, and the manifest and the report give their digests. A skill the baseline lists that
+fails to load in the candidate, which Copilot would stop listing, is a regression before
+any call; input the list cannot be rendered from exactly, such as a skill without a
+`description` key, exits `2`. The decision order, what the run refuses and the report's fields
+are in [docs/eval-trigger-copilot.md](docs/eval-trigger-copilot.md).
+
 ### Run eval trigger in CI
 
 Copy [docs/examples/eval-trigger.yml](docs/examples/eval-trigger.yml) to `.github/workflows/`.

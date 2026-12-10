@@ -491,11 +491,12 @@ skillchecker eval trigger \
 
 | Option | Meaning |
 |---|---|
-| `--host` | The host whose index is rendered. Only `hermes` in the first version. |
-| `--hermes-src` | A git repository of Hermes Agent that holds the pinned commit, for the quarantine scan. Required. |
-| `--hermes-python` | The Python interpreter the quarantine scan runs under: Python 3.11 or later, as the pinned Hermes needs, with Hermes's runtime dependencies (see [CI recipe](#ci-recipe)). Required. |
+| `--host` | The host whose index is rendered: `hermes`, or `copilot` ([eval-trigger-copilot.md](eval-trigger-copilot.md)). |
+| `--hermes-src` | A git repository of Hermes Agent that holds the pinned commit, for the quarantine scan. Required with `--host hermes`, refused with `--host copilot`. |
+| `--hermes-python` | The Python interpreter the quarantine scan runs under: Python 3.11 or later, as the pinned Hermes needs, with Hermes's runtime dependencies (see [CI recipe](#ci-recipe)). Required with `--host hermes`, refused with `--host copilot`. |
+| `--copilot` | The pinned Copilot CLI executable, whose texts the list holds ([CLI text at run time](eval-trigger-copilot.md#cli-text-at-run-time)). Required with `--host copilot`, refused with `--host hermes`. |
 | `--trusted-root` | The directory both arm roots must resolve inside. Default: `git rev-parse --show-toplevel` of the current directory. |
-| `--baseline`, `--candidate` | The two skill directories. Both must hold the same skills (see [Visible skills](#visible-skills-what-hermes-shows)). |
+| `--baseline`, `--candidate` | The two skill directories (`hermes`), or repository roots (`copilot`). Both must hold the same skills (see [Visible skills](#visible-skills-what-hermes-shows)). |
 | `--requests` | A JSONL request file. |
 | `--router` | A model reference. Repeat for more routers. |
 | `--always-on NAME` | A skill that may load on any request. Repeatable. |
@@ -961,8 +962,8 @@ not add to these counts. The defaults have not been checked across repositories.
 | Code | Meaning |
 |---|---|
 | `0` | Verdict `pass` or `no visible change`, or `inconclusive` without `--fail-on-inconclusive`. |
-| `1` | Verdict `regression`, a listed skill quarantined in the candidate included, or `inconclusive` with `--fail-on-inconclusive`. |
-| `2` | Error: bad input, an arm root outside the trusted root, with a symlink below it or overlapping the other arm, a Hermes checkout that is missing or not at the pin, a scan error, an unknown host or endpoint, a URL or proxy that breaks the transport rules, a missing or empty key variable, a manifest mismatch on resume, a run directory another invocation holds (its lock), the request ceiling or the run deadline, or a call left unanswered. |
+| `1` | Verdict `regression`, a listed skill quarantined in the candidate included (or, with `--host copilot`, a listed skill that fails to load in the candidate), or `inconclusive` with `--fail-on-inconclusive`. |
+| `2` | Error: bad input, an arm root outside the trusted root, with a symlink below it or overlapping the other arm, a Hermes checkout that is missing or not at the pin, a scan error, a Copilot CLI executable that is not the pinned one or whose texts cannot be read ([eval-trigger-copilot.md](eval-trigger-copilot.md#the-command-and-its-report)), an unknown host or endpoint, a URL or proxy that breaks the transport rules, a missing or empty key variable, a manifest mismatch on resume, a run directory another invocation holds (its lock), the request ceiling or the run deadline, or a call left unanswered. |
 
 A run that exits `2` after its first call still writes `trigger.json`, marked incomplete: it
 holds the manifest, the quarantined skills and the accounting, and no verdict. `--resume`
@@ -1139,8 +1140,8 @@ Each item needs its own design change before it ships.
     budget "scales at 1% of the model's context window", descriptions are dropped "starting
     with the skills you invoke least", and the 1,536-character cap "is configurable with
     `skillListingMaxDescChars`". The listing depends on settings and usage history.
-  - `copilot`: designed in [eval-trigger-copilot.md](eval-trigger-copilot.md), from captures of
-    the pinned Copilot CLI. `vscode`: not researched yet.
+  - `copilot`: implemented, from captures of the pinned Copilot CLI; see
+    [eval-trigger-copilot.md](eval-trigger-copilot.md). `vscode`: not researched yet.
 - **A Copilot CLI provider** for the Actions token, with its limits stated: an agent system
   prompt around ours, no sampling settings, billed to the seat or the organization. Before
   adding it, measure how far its routing differs from the direct API on the same requests.

@@ -13,13 +13,15 @@ import math
 import os
 import sys
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
 from importlib.metadata import version
 from pathlib import Path
 
-from . import hermes_source, run
+from . import copilot_cli, copilot_index, hermes_source, run
 from .client import Client
+from .copilot_index import BUILTINS, CopilotIndexError, Loaded, NotLoaded
 from .hermes_index import (HermesIndexError, HermesSource, quarantined, read_skills, render_index,
                            snapshot)
 from .run import (KEY_IN_REPLY, Exchange, Model, RunError, RunFiles, add_call_options, call_policy,
@@ -37,6 +39,14 @@ INSTRUCTION = (
     "List the skills you would load before replying to the user's message. Do not answer the "
     "message. Reply with JSON only: {\"skills\": [\"<skill-name>\", ...]}, or {\"skills\": []} "
     "when no skill applies.")
+# The copilot host's instruction, after the CLI's skill instructions and the list.
+COPILOT_INSTRUCTION = (
+    "No tool can be called here. List the skills you would invoke with the skill tool before "
+    "replying to the user's message. Do not answer the message. Reply with JSON only: "
+    "{\"skills\": [\"<skill-name>\", ...]}, or {\"skills\": []} when no skill applies.")
+# The id of the <skills_instructions> element of the skill tool's description, which outputs
+# show in its place.
+INSTRUCTIONS_ID = "skill/description/skills_instructions"
 
 class TriggerError(RunError):
     """Bad input to eval trigger: the command exits 2."""
@@ -52,16 +62,22 @@ def _parser() -> argparse.ArgumentParser:
     cmd = commands.add_parser("trigger", help="compare how often a router loads the right skill, "
                               "with the baseline and with the candidate descriptions")
     add = cmd.add_argument
-    add("--host", choices=["hermes"], required=True, help="the host whose skill index is rendered")
-    add("--hermes-src", type=Path, required=True,
-        help="a git repository of Hermes Agent that holds the pinned commit")
-    add("--hermes-python", required=True,
-        help="the Python 3.11+ interpreter the quarantine scan runs under")
+    add("--host", choices=["hermes", "copilot"], required=True,
+        help="the host whose skill index is rendered")
+    add("--hermes-src", type=Path,
+        help="with --host hermes: a git repository of Hermes Agent that holds the pinned commit")
+    add("--hermes-python",
+        help="with --host hermes: the Python 3.11+ interpreter the quarantine scan runs under")
+    add("--copilot", type=Path,
+        help=f"with --host copilot: the `package/copilot` executable of "
+             f"{copilot_cli.CLI_PACKAGE}@{copilot_cli.CLI_VERSION}")
     add("--trusted-root", type=Path,
         help="both arm roots must resolve inside it (default: the git top level of the current "
              "directory)")
-    add("--baseline", type=Path, required=True, help="the baseline skills directory")
-    add("--candidate", type=Path, required=True, help="the candidate skills directory")
+    add("--baseline", type=Path, required=True,
+        help="the baseline skills directory (hermes) or repository root (copilot)")
+    add("--candidate", type=Path, required=True,
+        help="the candidate skills directory (hermes) or repository root (copilot)")
     add("--requests", type=Path, required=True, help="the JSONL request file")
     add("--router", action="append", required=True, metavar="ENDPOINT:MODEL",
         help="a router model; repeat for more")
@@ -97,6 +113,24 @@ class Gate:
     max_unexpected_load_increase: Fraction
     max_no_answer: Fraction
     fail_on_inconclusive: bool
+
+
+def _check_host_options(args) -> None:
+    """Each host's own options are given, and the other host's are not."""
+    hermes = ((args.hermes_src, "--hermes-src"), (args.hermes_python, "--hermes-python"))
+    if args.host == "hermes":
+        for value, option in hermes:
+            if value is None:
+                raise TriggerError(f"--host hermes needs {option}")
+        if args.copilot is not None:
+            raise TriggerError("--copilot is for --host copilot")
+        return
+    if args.copilot is None:
+        raise TriggerError(f"--host copilot needs --copilot, the `package/copilot` executable of "
+                           f"{copilot_cli.CLI_PACKAGE}@{copilot_cli.CLI_VERSION}")
+    for value, option in hermes:
+        if value is not None:
+            raise TriggerError(f"{option} is for --host hermes")
 
 
 def _settings(args) -> tuple[Policy, Gate]:
@@ -201,8 +235,9 @@ def _parse_requests(data: bytes) -> list[Request]:
     return requests
 
 
-def _check_requests(requests: list[Request], skills: set[str], always_on: set[str]) -> None:
-    """The rules across rows, against the skills both arms hold."""
+def _check_requests(requests: list[Request], skills: set[str], always_on: set[str],
+                    named: str = "a skill in both arms") -> None:
+    """The rules across rows, against the skills a request may expect, which are `named`."""
     ids: set[str] = set()
     groups: dict[tuple[str, str], str | None] = {}
     for n, r in enumerate(requests, 1):
@@ -211,7 +246,7 @@ def _check_requests(requests: list[Request], skills: set[str], always_on: set[st
             raise TriggerError(f"{where}: the id {r.id!r} repeats")
         ids.add(r.id)
         if r.expected is not None and r.expected not in skills:
-            raise TriggerError(f"{where}: expected {r.expected!r} is not a skill in both arms")
+            raise TriggerError(f"{where}: expected {r.expected!r} is not {named}")
         if r.expected in always_on:
             raise TriggerError(f"{where}: expected {r.expected!r} is always-on")
         if groups.setdefault(r.group, r.expected) != r.expected:
@@ -501,12 +536,7 @@ def _rate(value: float | None) -> str:
 
 
 def _text_report(doc: dict) -> list[str]:
-    lines = [f"Hermes commit: {doc['hermes_commit']}"]
-    for arm in ARMS:
-        if doc["quarantined"][arm]:
-            lines.append(f"quarantined in the {arm}: {', '.join(doc['quarantined'][arm])}")
-    lines += [f"skill {c['skill']} ({c['folder']}): {c['change']}"
-              for c in doc["quarantine_changes"]]
+    lines = _copilot_lines(doc) if "copilot_cli" in doc else _hermes_lines(doc)
     for r in doc.get("routers", []):
         lines.append(f"router {r['router']}: verdict {r['verdict']}")
         for arm in ARMS:
@@ -530,6 +560,37 @@ def _text_report(doc: dict) -> list[str]:
         lines += [f"  lost: {request_id}" for request_id in r["lost"]]
     lines.append(f"verdict: {doc['verdict']}")
     return lines
+
+
+def _hermes_lines(doc: dict) -> list[str]:
+    lines = [f"Hermes commit: {doc['hermes_commit']}"]
+    for arm in ARMS:
+        if doc["quarantined"][arm]:
+            lines.append(f"quarantined in the {arm}: {', '.join(doc['quarantined'][arm])}")
+    return lines + [f"skill {c['skill']} ({c['folder']}): {c['change']}"
+                    for c in doc["quarantine_changes"]]
+
+
+def _copilot_lines(doc: dict) -> list[str]:
+    cli = doc["copilot_cli"]
+    lines = [f"Copilot CLI: {cli['package']}@{cli['version']}, SHA-256 {cli['sha256']}"]
+    for arm in ARMS:
+        copies = doc["copies"][arm]
+        lines += [f"in the {arm}: {c['folder']}: not loaded: {c['error']}"
+                  for c in copies["not_loaded"]]
+        lines += [f"in the {arm}: skill {c['skill']} ({c['folder']}): hidden"
+                  for c in copies["hidden"]]
+        lines += [f"in the {arm}: skill {c['skill']} ({c['folder']}): shadowed by {c['by']}"
+                  for c in copies["shadowed"]]
+
+    def where(arm: str, state: dict) -> str:
+        found = state.get("folder") or state.get("location")
+        detail = f" ({found}: {state['error']})" if "error" in state else (
+            f" ({found})" if found else "")
+        return f"{state['state']} in the {arm}{detail}"
+
+    return lines + [f"skill {c['skill']}: {where('baseline', c['baseline'])}, "
+                    f"{where('candidate', c['candidate'])}" for c in doc["name_changes"]]
 
 
 def _confusion_lines(table: dict) -> list[str]:
@@ -566,36 +627,67 @@ def _emit(doc: dict, fmt: str, keyring: Keyring) -> None:
 # -- the run ---------------------------------------------------------------------------------
 
 
-def _render(args, requests: list[Request]) -> tuple[dict[str, Arm], dict[str, Skill]]:
-    """Each arm's index, after Hermes's scan, and the skills of both arms, which the requests
-    must name."""
+@dataclass(frozen=True)
+class Early:
+    """A fresh run's verdict before any call: no key is read, and the report is its only file."""
+    code: int
+    doc: dict
+
+
+@dataclass(frozen=True)
+class Prepared:
+    """What a host gives a run that sends calls."""
+    head: dict  # the host's fields of every report
+    requests: list[Request]
+    request_bytes: bytes
+    changed: dict[str, bool]  # by each key a request may expect: whether its row changed
+    listed: dict[str, set[str]]  # by arm, the names its list shows (the confusion table)
+    system: dict[str, str]  # by arm, the system text sent
+    shown: dict[str, str]  # by arm, the system text as --log and --dry-run show it
+    manifest: dict  # the host's part of the manifest
+    inputs: list[tuple[str, object]]  # the arms' inputs the key check reads, by what they are
+
+
+def _read_requests(args) -> tuple[bytes, list[Request]]:
+    try:
+        request_bytes = args.requests.read_bytes()
+    except OSError as exc:
+        raise TriggerError(f"--requests {args.requests}: {exc.strerror}") from None
+    return request_bytes, _parse_requests(request_bytes)
+
+
+def _prepare_hermes(args) -> Early | Prepared:
+    """The index Hermes shows for each arm, after its scan, and the skills of both arms, which
+    the requests must name; or the verdict of a fresh run that needs no call."""
+    request_bytes, requests = _read_requests(args)
     hermes = HermesSource.at_pin(args.hermes_src)
     arms = {arm: _render_arm(arm, getattr(args, arm), hermes, args.hermes_python) for arm in ARMS}
     skills = _pair(arms["baseline"], arms["candidate"])
     _check_requests(requests, set(skills), set(args.always_on))
-    return arms, skills
-
-
-def _check_inputs(args, requests: list[Request], arms: dict[str, Arm], keyring: Keyring) -> None:
-    """Before the run is created, no input that can reach a file or the output holds a loaded
-    key: such output raises (see run.serialize), and a setting with the key replaced could not be
-    told from one spelled '***'. Errors name the input, never its text."""
-    inputs = [(f"--{name.replace('_', '-')}", value) for name, value in vars(args).items()]
-    inputs.append(("the request file", [vars(r) for r in requests]))
-    inputs += [(f"the {arm} skills", [arms[arm].index, {key: vars(row) for key, row in
-                                                       arms[arm].rows.items()}]) for arm in ARMS]
-    for what, value in inputs:
-        if holds_key(json.dumps(value, ensure_ascii=True, default=str), keyring):
-            raise TriggerError(f"{what} holds a loaded key")
-
-
-def _manifest(args, gate: Gate, arms: dict[str, Arm], skills: dict[str, Skill],
-              request_bytes: bytes, routers: list[Model], clients: dict[str, Client]) -> dict:
-    """Everything that decides a call or the verdict: a run resumes only with all of it equal.
-    The skill rows count, not only the prompts: a category the index does not print still
-    decides whether a skill changed."""
-    return {
-        "format": FORMAT, "skillchecker": version("skillchecker"),
+    changed = {key: skill.changed for key, skill in skills.items()}
+    head = {"format": FORMAT, "hermes_commit": hermes_source.HERMES_COMMIT,
+            "quarantined": {arm: arms[arm].quarantined for arm in ARMS},
+            "quarantine_changes": [
+                {"skill": key, "folder": skills[key].baseline.folder,
+                 "change": skills[key].quarantine_change}
+                for key in sorted(skills) if skills[key].quarantine_change is not None]}
+    # Neither shortcut reads a key or sends a call. A resumed run takes neither: its manifest
+    # must match first, and a mismatch exits 2.
+    if not args.resume and any(c["change"] == "quarantined in candidate"
+                               for c in head["quarantine_changes"]):
+        # The host would hide a skill it lists today, whatever the routers answer.
+        return Early(1, {**head, "complete": True, "verdict": "regression",
+                         "reason": "a listed skill is quarantined in the candidate",
+                         "skills": [{"skill": key, "changed": changed[key]}
+                                    for key in sorted(changed)]})
+    if not args.resume and arms["baseline"].index == arms["candidate"].index:
+        return Early(0, {**head, "complete": True, "verdict": "no visible change",
+                         "reason": "the rendered indexes are identical",
+                         "skills": [{"skill": key, "changed": False} for key in sorted(changed)]})
+    system = {arm: f"{arms[arm].index}\n\n{INSTRUCTION}" for arm in ARMS}
+    # The skill rows count, not only the prompts: a category the index does not print still
+    # decides whether a skill changed.
+    manifest = {
         "hermes_commit": hermes_source.HERMES_COMMIT,
         "scanner_version": hermes_source.HERMES_SCANNER_VERSION,
         "index_sha256": {arm: _sha256(arms[arm].index.encode("utf-8")) for arm in ARMS},
@@ -603,8 +695,201 @@ def _manifest(args, gate: Gate, arms: dict[str, Arm], skills: dict[str, Skill],
                     **{arm: {"quarantined": isinstance(row, Quarantined), **vars(row)}
                        for arm, row in (("baseline", skills[key].baseline),
                                         ("candidate", skills[key].candidate))}}
-                   for key in sorted(skills)],
-        "requests_sha256": _sha256(request_bytes),
+                   for key in sorted(skills)]}
+    return Prepared(
+        head, requests, request_bytes, changed,
+        {arm: {key for key, row in arms[arm].rows.items() if isinstance(row, Listed)}
+         for arm in ARMS},
+        system, system, manifest,
+        [(f"the {arm} skills", [arms[arm].index, {key: vars(row) for key, row in
+                                                  arms[arm].rows.items()}]) for arm in ARMS])
+
+
+# The states of a name in an arm's list: shown (in an entry or on the names line), hidden by
+# its winning copy, not loaded where the other arm's winning copy is, or absent.
+LISTED, HIDDEN, NOT_LOADED, ABSENT = "listed", "hidden", "not loaded", "absent"
+
+
+def _folder(path: str) -> str:
+    return path.rpartition("/")[0]  # a SKILL.md's folder below the arm
+
+
+def _copies(arm: copilot_index.Arm) -> dict:
+    """The copies the report names but the run does not compare: hidden winners, skills that
+    are not loaded, and copies a winner in an earlier root or path shadows."""
+    winners = arm.winners()
+    loaded = [s for s in arm.skills if isinstance(s, Loaded)]
+    return {
+        "hidden": [{"skill": s.name, "folder": _folder(s.path)} for s in loaded
+                   if winners[s.name] is s and s.hidden],
+        "not_loaded": [{"folder": _folder(s.path), "error": s.error.value} for s in arm.skills
+                       if isinstance(s, NotLoaded)],
+        "shadowed": [{"skill": s.name, "folder": _folder(s.path),
+                      "by": _folder(winners[s.name].path)}
+                     for s in loaded if winners[s.name] is not s],
+    }
+
+
+def _name_changes(arms: dict[str, copilot_index.Arm]) -> list[dict]:
+    """Each name whose state differs between the arms, by name, with its state in each arm.
+    A name shown in one arm and absent in the other is allowed only when the other arm holds,
+    in its winning copy's folder, a skill that fails to load; any other such name exits 2."""
+    winners = {arm: arms[arm].winners() for arm in ARMS}
+    failed = {arm: {s.path: s for s in arms[arm].skills if isinstance(s, NotLoaded)}
+              for arm in ARMS}
+
+    def state(arm: str, other: str, name: str) -> dict:
+        copy = winners[arm].get(name)
+        if copy is not None:
+            return {"state": HIDDEN if copy.hidden else LISTED, "folder": _folder(copy.path)}
+        if name in BUILTINS:
+            return {"state": LISTED, "location": "builtin"}
+        theirs = winners[other].get(name)
+        broken = failed[arm].get(theirs.path) if theirs is not None else None
+        if broken is None:
+            return {"state": ABSENT}
+        return {"state": NOT_LOADED, "folder": _folder(broken.path), "error": broken.error.value}
+
+    changes, only = [], {arm: [] for arm in ARMS}
+    for name in sorted(set(BUILTINS).union(*winners.values())):
+        states = {arm: state(arm, other, name) for arm, other in zip(ARMS, reversed(ARMS))}
+        if states["baseline"]["state"] == states["candidate"]["state"]:
+            continue
+        for arm, other in zip(ARMS, reversed(ARMS)):
+            if states[arm]["state"] == LISTED and states[other]["state"] == ABSENT:
+                only[arm].append(name)
+        changes.append({"skill": name, **states})
+    if only["baseline"] or only["candidate"]:
+        raise TriggerError(f"the arms do not list the same skills: listed only in the baseline: "
+                           f"{only['baseline']}; listed only in the candidate: "
+                           f"{only['candidate']}")
+    return changes
+
+
+def _copilot_row(row: copilot_index.Row, texts: Mapping[str, str]) -> dict:
+    """What the list shows for a name: its entry, with a built-in skill's description as its
+    id and digest, or the name on the names line."""
+    where = "entry" if row.entry else "names line"
+    if row.skill is None:
+        cli_id = f"builtin/{row.name}/description"
+        return {"state": where, "location": "builtin",
+                **({"description": {"cli_text": cli_id, **copilot_cli.digest(texts[cli_id])}}
+                   if row.entry else {})}
+    return {"state": where, "location": "project", "folder": _folder(row.skill.path),
+            **({"description": row.skill.description} if row.entry else {})}
+
+
+def _shown_row(row: dict) -> tuple | None:
+    """The part of a row the list shows: the entry, or the name alone on the names line."""
+    if row["state"] == "entry":
+        return row["state"], row["location"], json.dumps(row["description"], sort_keys=True)
+    return (row["state"],) if row["state"] == "names line" else None
+
+
+def _instructions(description: str) -> str:
+    """The <skills_instructions> element of the skill tool's description, tags included;
+    copilot_cli.check_texts found exactly one."""
+    opening, closing = copilot_cli.INSTRUCTIONS
+    start = description.index(opening)
+    return description[start:description.index(closing, start) + len(closing)]
+
+
+def _prepare_copilot(args, root: str) -> Early | Prepared:
+    """The list Copilot CLI shows for each arm, with the CLI's texts read at run time, and the
+    names a request may expect; or the verdict of a fresh run that needs no call. The run
+    decides in the order of docs/eval-trigger-copilot.md, Skills across the arms."""
+    cli = {"package": copilot_cli.CLI_PACKAGE, "version": copilot_cli.CLI_VERSION,
+           "sha256": copilot_cli.CLI_SHA256}
+    # 1. The CLI's texts, before either arm is read. Only the requests sent hold them: every
+    # output shows a placeholder or a digest instead.
+    try:
+        texts = copilot_cli.read_texts(args.copilot, protected=(Path(root), args.out),
+                                       write_cache=not args.dry_run)
+    except copilot_cli.CopilotCliError as exc:
+        raise TriggerError(f"--copilot: {exc}") from None
+    placeholders = {cli_id: copilot_cli.placeholder(cli_id) for cli_id in texts}
+    # 2. Input the renderer refuses.
+    arms = {}
+    for arm in ARMS:
+        try:
+            arms[arm] = copilot_index.read_arm(getattr(args, arm))
+        except CopilotIndexError as exc:
+            # The path below the arm and the reason; the arm's own path, which may be long,
+            # would push them past the 300 characters an error keeps.
+            raise TriggerError(f"--{arm}: {exc}") from None
+    # 3. Names that come or go.
+    changes = _name_changes(arms)
+    # 4. The requests, against the names either arm shows.
+    listings = {arm: copilot_index.listing(arms[arm], texts) for arm in ARMS}
+    listed = {arm: {row.name for row in listings[arm]} for arm in ARMS}
+    request_bytes, requests = _read_requests(args)
+    _check_requests(requests, listed["baseline"] | listed["candidate"], set(args.always_on),
+                    "a skill either arm lists")
+    states = {c["skill"]: c for c in changes}
+    by_name = {arm: {row.name: row for row in listings[arm]} for arm in ARMS}
+    # Each name a request may expect, by arm: what the list shows for it, or, where it shows
+    # nothing, the name's state there (which differs from the other arm's, so is a change).
+    rows = {name: {arm: _copilot_row(by_name[arm][name], texts) if name in by_name[arm]
+                   else states[name][arm] for arm in ARMS}
+            for name in sorted(listed["baseline"] | listed["candidate"])}
+    changed = {name: _shown_row(row["baseline"]) != _shown_row(row["candidate"])
+               for name, row in rows.items()}
+    head = {"format": FORMAT, "copilot_cli": cli,
+            "copies": {arm: _copies(arms[arm]) for arm in ARMS}, "name_changes": changes}
+    skills = [{"skill": name, "changed": changed[name]} for name in sorted(changed)]
+    # 5. A skill the baseline lists that fails to load in the candidate: Copilot would stop
+    # listing it. A resumed run compares its manifest instead.
+    if not args.resume and any(c["baseline"]["state"] == LISTED
+                               and c["candidate"]["state"] == NOT_LOADED for c in changes):
+        return Early(1, {**head, "complete": True, "verdict": "regression",
+                         "reason": "a skill the baseline lists fails to load in the candidate",
+                         "skills": skills})
+    # 6. An empty list: the CLI sends no list and no skill tool, so no request loads a skill.
+    sections, shown = {}, {}
+    for arm in ARMS:
+        try:
+            sections[arm] = copilot_index.section(listings[arm], texts)
+        except CopilotIndexError as exc:
+            raise TriggerError(f"--{arm}: {exc}") from None
+        shown[arm] = copilot_index.section(listings[arm], placeholders)
+    # 7. No visible change.
+    if not args.resume and sections["baseline"] == sections["candidate"]:
+        return Early(0, {**head, "complete": True, "verdict": "no visible change",
+                         "reason": "the rendered lists are identical", "skills": skills})
+    instructions = _instructions(texts["skill/description"])
+    manifest = {"copilot_cli": cli,
+                "section_sha256": {arm: _sha256(sections[arm].encode("utf-8")) for arm in ARMS},
+                "skills": [{"skill": name, "changed": changed[name], **rows[name]}
+                           for name in sorted(rows)]}
+    return Prepared(
+        head, requests, request_bytes, changed, listed,
+        {arm: f"{instructions}\n\n{sections[arm]}\n\n{COPILOT_INSTRUCTION}" for arm in ARMS},
+        {arm: f"{copilot_cli.placeholder(INSTRUCTIONS_ID)}\n\n{shown[arm]}\n\n"
+              f"{COPILOT_INSTRUCTION}" for arm in ARMS},
+        manifest,
+        [(f"the {arm} skills", [shown[arm], {name: row[arm] for name, row in rows.items()},
+                                head["copies"][arm]]) for arm in ARMS] + [
+            ("the skills", changes)])
+
+
+def _check_inputs(args, prepared: Prepared, keyring: Keyring) -> None:
+    """Before the run is created, no input that can reach a file or the output holds a loaded
+    key: such output raises (see run.serialize), and a setting with the key replaced could not be
+    told from one spelled '***'. Errors name the input, never its text."""
+    inputs = [(f"--{name.replace('_', '-')}", value) for name, value in vars(args).items()]
+    inputs.append(("the request file", [vars(r) for r in prepared.requests]))
+    for what, value in inputs + prepared.inputs:
+        if holds_key(json.dumps(value, ensure_ascii=True, default=str), keyring):
+            raise TriggerError(f"{what} holds a loaded key")
+
+
+def _manifest(args, gate: Gate, prepared: Prepared, routers: list[Model],
+              clients: dict[str, Client]) -> dict:
+    """Everything that decides a call or the verdict: a run resumes only with all of it equal."""
+    return {
+        "format": FORMAT, "skillchecker": version("skillchecker"),
+        **prepared.manifest,
+        "requests_sha256": _sha256(prepared.request_bytes),
         "always_on": sorted(set(args.always_on)),
         "routers": [{"router": r.ref, "wire": r.endpoint.wire.value,
                      "base_url": r.endpoint.base_url.url, "cap_field": r.endpoint.cap,
@@ -630,45 +915,23 @@ def _finish_early(args, files: RunFiles, doc: dict) -> None:
 
 
 def _trigger(args, keyring: Keyring, started: float) -> int:
+    _check_host_options(args)
     policy, gate = _settings(args)
     routers = read_models(args.router, endpoints(args.endpoint), "router")
     root = trusted_root(args.trusted_root)
     _check_paths(args, root)
-    try:
-        request_bytes = args.requests.read_bytes()
-    except OSError as exc:
-        raise TriggerError(f"--requests {args.requests}: {exc.strerror}") from None
-    requests = _parse_requests(request_bytes)
-    arms, skills = _render(args, requests)
-    changed = {key: skill.changed for key, skill in skills.items()}
-    head = {"format": FORMAT, "hermes_commit": hermes_source.HERMES_COMMIT,
-            "quarantined": {arm: arms[arm].quarantined for arm in ARMS},
-            "quarantine_changes": [
-                {"skill": key, "folder": skills[key].baseline.folder,
-                 "change": skills[key].quarantine_change}
-                for key in sorted(skills) if skills[key].quarantine_change is not None]}
-    # Neither shortcut reads a key or sends a call; each writes trigger.json alone, with its
-    # reason. A resumed run takes neither: its manifest must match first, and a mismatch exits 2.
+    prepared = _prepare_hermes(args) if args.host == "hermes" else _prepare_copilot(args, root)
     deadline_at = None if args.deadline is None else started + args.deadline
     files = RunFiles(args.out, keyring, deadline_at, args.log)
-    if not args.resume and any(c["change"] == "quarantined in candidate"
-                               for c in head["quarantine_changes"]):
-        # The host would hide a skill it lists today, whatever the routers answer.
-        _finish_early(args, files, {
-            **head, "complete": True, "verdict": "regression",
-            "reason": "a listed skill is quarantined in the candidate",
-            "skills": [{"skill": key, "changed": changed[key]} for key in sorted(changed)]})
-        return 1
-    if not args.resume and arms["baseline"].index == arms["candidate"].index:
-        _finish_early(args, files, {
-            **head, "complete": True, "verdict": "no visible change",
-            "reason": "the rendered indexes are identical",
-            "skills": [{"skill": key, "changed": False} for key in sorted(changed)]})
-        return 0
+    if isinstance(prepared, Early):
+        # No key is read and no call sent; trigger.json alone is written, with its reason.
+        _finish_early(args, files, prepared.doc)
+        return prepared.code
 
+    requests, head = prepared.requests, prepared.head
     clients = run.clients(routers, "router", args, keyring, policy, files)
-    _check_inputs(args, requests, arms, keyring)
-    manifest = _manifest(args, gate, arms, skills, request_bytes, routers, clients)
+    _check_inputs(args, prepared, keyring)
+    manifest = _manifest(args, gate, prepared, routers, clients)
     if args.resume:
         stored = json.loads((args.out / "manifest.json").read_text(encoding="utf-8"))
         if stored != json.loads(serialize(manifest, keyring, "document")):
@@ -683,7 +946,7 @@ def _trigger(args, keyring: Keyring, started: float) -> int:
         if args.max_requests is not None and len(to_send) > args.max_requests:
             raise TriggerError(f"{len(to_send)} calls are not yet stored, more than "
                                f"--max-requests {args.max_requests}")
-        system = {arm: f"{arms[arm].index}\n\n{INSTRUCTION}" for arm in ARMS}
+        system, shown = prepared.system, prepared.shown
         hosts = {r.endpoint.base_url.host: 0 for r in routers}
         for c in to_send:
             hosts[c.router.endpoint.base_url.host] += 1
@@ -693,14 +956,15 @@ def _trigger(args, keyring: Keyring, started: float) -> int:
         if args.dry_run:
             first = (to_send or plan)[0]
             say([f"first call: router {first.router.ref}, {first.arm}"]
-                 + [f"system | {line}" for line in system[first.arm].split("\n")]
+                 + [f"system | {line}" for line in shown[first.arm].split("\n")]
                  + [f"user | {line}" for line in first.request.text.split("\n")],
                  keyring, sys.stderr)
             return 0
 
         if not args.resume:
             files.create(manifest)
-        exchange = Exchange(lambda c: (system[c.arm], c.request.text), parse_skills, "skills")
+        exchange = Exchange(lambda c: (system[c.arm], c.request.text), parse_skills, "skills",
+                            shown=lambda c: (shown[c.arm], c.request.text))
         errors = send(to_send, clients, exchange, files, args.jobs)
         records = files.records(plan, exchange.field, routers)
         unanswered = [c for c, exc in errors if isinstance(exc, (ProtocolError, TransportError))]
@@ -714,10 +978,10 @@ def _trigger(args, keyring: Keyring, started: float) -> int:
             raise TriggerError(f"router {routers.index(call.router) + 1}: {exc}; {len(records)} "
                                f"of {len(plan)} calls stored; continue with --resume")
         always_on = set(args.always_on)
-        listed = {arm: {key for key, row in arms[arm].rows.items() if isinstance(row, Listed)}
-                  for arm in ARMS}
-        results = [{**_score(r, requests, args.repeats, records, always_on, changed, gate),
-                    "confusion": _confusion(r, requests, args.repeats, records, always_on, listed)}
+        results = [{**_score(r, requests, args.repeats, records, always_on, prepared.changed,
+                             gate),
+                    "confusion": _confusion(r, requests, args.repeats, records, always_on,
+                                            prepared.listed)}
                    for r in routers]
         verdict = min((r["verdict"] for r in results), key=VERDICTS.index)
         doc = {**head, "complete": True, "verdict": verdict, "manifest": manifest,
@@ -736,7 +1000,10 @@ def main(argv: list[str]) -> int:
     keyring = Keyring()
     try:
         return _trigger(args, keyring, started)
-    except (RunError, LLMError, HermesIndexError, OSError) as exc:  # OSError: a run file
+    # OSError: a run file. The copilot host's errors are raised as TriggerError, with the
+    # option they concern; caught here too, so none can end the run with another code.
+    except (RunError, LLMError, HermesIndexError, copilot_cli.CopilotCliError, CopilotIndexError,
+            OSError) as exc:
         message = keyring.clean(exc)
     # Outside the except block: a KeyInOutput raised here does not chain to the error.
     say([f"skillchecker: {message}"], keyring, sys.stderr)
