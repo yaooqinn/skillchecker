@@ -1,12 +1,15 @@
 """Fingerprint v2 hashes only what a finding shows, so no output tests hidden text (#132)."""
 import hashlib
 import json
+import os
 import re
+import subprocess
+import sys
 
 import pytest
 import yaml
 
-from helpers import skill
+from helpers import skill, v2
 from skillchecker import cli
 from skillchecker.cli import main, run
 from skillchecker.emit import EMITTERS
@@ -185,7 +188,10 @@ def test_a_shown_lone_surrogate_gets_a_v2_fingerprint(tree, capsys):
     assert main(["lint", str(root), "--hosts", "spec", "--format", "json"]) == 1
     found = [f for f in json.loads(capsys.readouterr().out)["findings"] if f["id"] == "repo.named"]
     assert [f["message"] for f in found] == ["named: \ud800 (type)"]
-    assert V2.match(found[0]["fingerprint"])
+    # The shown key cannot be encoded with surrogateescape: surrogatepass, after 0xFF.
+    text = "v2\0repo.named\0.agents/skills/a/SKILL.md\0repo\0\ud800 (type)"
+    digest = hashlib.sha256(b"\xff" + text.encode("utf-8", "surrogatepass")).hexdigest()
+    assert found[0]["fingerprint"] == f"{digest[:16]}-1"
 
 
 def _unknown_keys(tree, *keys: str):
@@ -321,9 +327,78 @@ def test_no_output_holds_a_v1_value(tree, capsys, fmt):
     assert finding.v1 not in out and unused not in out
     for entry, line in ((1, 2), (2, 4), (3, 6)):
         assert f"entry {entry}" in out and str(line) in out
-    # Each finding about a v1 entry names it by its position; the warning does not fail a run.
-    assert main(["lint", str(root), "--hosts", "spec", "--format", fmt, "--fail-on", "error"]) == 1
-    capsys.readouterr()
+
+
+def test_baseline_findings_about_v1_entries_hash_their_position(tree):
+    finding = _size_finding(tree)
+    unused = "0123456789abcdef"
+    root = _size_tree(tree, f"- fingerprint: {finding.v1}\n  reason: r\n"
+                            f"- fingerprint: {unused}\n  reason: r\n"
+                            f"- fingerprint: {unused}\n")
+    found = [(f.id, f.line, f.fingerprint) for f in run(root, ["spec"])
+             if f.path == "b.yaml"]
+
+    def at(rule, position, n=1):
+        return v2(rule, "b.yaml", "repo", f"entry {position}", n)
+
+    old, size = "repo.baseline-old-fingerprint", "repo.baseline-size"
+    assert sorted(found) == sorted([
+        (old, 2, at(old, 1)), (size, 2, at(size, 1)),
+        (old, 4, at(old, 2)), ("repo.baseline-unused", 4, at("repo.baseline-unused", 2)),
+        (old, 6, at(old, 3)), ("repo.baseline-reason", 6, at("repo.baseline-reason", 3))])
+
+
+_REPEAT_RULES = [{**_RULE, "id": "repo.repeat", "message": message,
+                  "check": {"type": "max-bytes", "max": 8}} for message in ("Z", "A")]
+
+
+def test_keys_under_additional_properties_are_numbered_in_mapping_order(tree):
+    # jsonschema checks such keys in a set's order, which follows the hash of their hidden text
+    # and changes with the hash seed. Once a v1 entry hides the first, the number of the second
+    # would show that order.
+    rule = {**_RULE, "id": "repo.owners", "message": "owner",
+            "check": {"type": "schema", "schema": {"properties": {"owners": {
+                "additionalProperties": {"type": "string"}}}}}}
+    files = {**_skill("owners: {k111111: 1, k731906: 2}"),
+             ".skillchecker.yaml": {"version": 1, "rules": [rule]}}
+    first = next(f for f in run(tree(files), ["spec"]) if f.id == "repo.owners").v1
+    root = tree({**files, ".skillchecker.yaml": {"version": 1, "rules": [rule],
+                                                 "baseline": "b.yaml"},
+                 "b.yaml": f"entries:\n- fingerprint: {first}\n  reason: r\n"})
+    code = ("import sys; from skillchecker.cli import main; "
+            "sys.exit(main(sys.argv[1:]))")
+    outs = {subprocess.run([sys.executable, "-c", code, "lint", str(root), "--hosts", "spec",
+                            "--format", "json"], capture_output=True, text=True,
+                           env={**os.environ, "PYTHONHASHSEED": seed}).stdout
+            for seed in "1234"}
+    assert len(outs) == 1
+    found = [f for f in json.loads(outs.pop())["findings"] if f["id"] == "repo.owners"]
+    assert [f["fingerprint"][-2:] for f in found] == ["-2"]
+
+
+def test_findings_that_share_a_fingerprint_on_one_line_are_numbered_in_check_order(tree):
+    # Two rules of one id with a fixed anchor: only the order the checks run tells them apart.
+    root = tree({**_skill(), ".skillchecker.yaml": {"version": 1, "rules": _REPEAT_RULES}})
+    found = {f.message.split(":")[0]: f.fingerprint for f in run(root, ["spec"])
+             if f.id == "repo.repeat"}
+    assert (found["Z"][-2:], found["A"][-2:]) == ("-1", "-2")
+
+
+@pytest.mark.parametrize("text", [
+    "entries: [{fingerprint: 0123456789abcdef, reason: r}\n",
+    "entries:\n- fingerprint: 0123456789abcdef\n  reason: [r\n",
+    "entries:\n- fingerprint: 1234567890123456\n  reason: r\n",
+    'entries:\n- fingerprint: "0123456789abcdef\\n"\n  reason: r\n',
+    "entries: {fingerprint: 0123456789abcdef}\n",
+    "entries:\n- fingerprint: 0123456789abcdef\n  notes: 0123456789abcdef\n",
+], ids=["yaml-error", "yaml-error-after", "int", "final-newline", "not-a-list", "unknown-key"])
+@pytest.mark.parametrize("fmt", list(EMITTERS))
+def test_a_baseline_error_quotes_no_value(tree, capsys, fmt, text):
+    root = tree({".skillchecker.yaml": {"version": 1, "baseline": "b.yaml"}, "b.yaml": text})
+    assert main(["lint", str(root), "--hosts", "spec", "--format", fmt]) == 2
+    out, err = capsys.readouterr()
+    assert "b.yaml" in err and "not shown" in err
+    assert "0123456789abcdef" not in out + err and "1234567890123456" not in out + err
 
 
 def test_an_old_entry_warns_but_does_not_fail_a_default_run(tree, capsys):

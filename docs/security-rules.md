@@ -54,9 +54,9 @@ lint for specific risky behaviors that a reviewer should see, not a malicious-sk
   findings on upgrade.
 - **Reviewed findings go in the baseline.** Each finding has a fingerprint; a vendor
   installer a team trusts is one baseline entry with a reason. The fingerprint hashes the
-  detail as the message shows it, not the line number, and a number that counts the findings
-  in the file that show the same detail, so an identical copy of the line in the same file
-  needs an entry of its own.
+  detail as the message shows it, not the line number, and ends with a number that counts the
+  findings in the file that show the same detail, so an identical copy of the line in the same
+  file needs an entry of its own.
 - **A lint, not a malware scanner.** The rules catch careless and lazy cases: a hidden
   character, a piped installer, a decoded payload. A determined attacker can split a pattern
   across lines or encode it. Detecting intent needs a model or dynamic analysis, which is

@@ -6,8 +6,8 @@ from pathlib import Path
 
 import yaml
 
-from .config import ConfigError, parse_yaml, read_text, validate
-from .frontmatter import PARSERS, line_numbers, split_lines
+from .config import ConfigError, read_text, validate
+from .frontmatter import PARSERS, line_numbers
 from .model import Finding, Rule, Severity, number
 
 MISSING_REASON = Rule(
@@ -66,7 +66,6 @@ def _values(f: Finding) -> tuple[str, str]:
 @dataclass(frozen=True)
 class Baseline:
     path: Path
-    lines: list[str]
     entries: tuple[Entry, ...]
 
     def hide(self, findings: list[Finding]) -> list[Finding]:
@@ -102,7 +101,7 @@ class Baseline:
         def report(rule: Rule, e: Entry, detail: str) -> Finding:
             # They hash the entry's name, not its line, which may hold every entry, nor the
             # size, which moves as the file grows.
-            return replace(Finding.make(rule, key, e.line, self.lines, detail, e.name), path=rel)
+            return replace(Finding.make(rule, key, e.line, [], detail, e.name), path=rel)
 
         reports = []
         for e in self.entries:
@@ -115,7 +114,7 @@ class Baseline:
             elif e.size is None and found[e.fingerprint] is not None:
                 reports.append(report(NO_SIZE, e, f"{e.name}; add 'size: "
                                                   f"{found[e.fingerprint]}'"))
-        return number(sorted(reports, key=Finding.sort_key))
+        return number(sorted(reports, key=lambda f: f.line))  # stable: in entry order
 
 
 def measure(findings: list[Finding], found: dict[str, int | None]) -> None:
@@ -136,15 +135,22 @@ def _relative(path: Path, root: Path) -> str:
 
 def read(root: Path, path: Path, within: Path | None) -> Baseline:
     """The baseline at `path`; errors name it relative to `root`. `within` as for
-    config.read_text."""
+    config.read_text. An error never quotes the file: a v1 value tests guesses of the text it
+    hashes, and the error goes where reports go."""
     rel = _relative(path, root)
     text = read_text(path, within)  # one read: the values and their lines come from the same text
-    raw = parse_yaml(text, rel)
-    validate(raw, "baseline", rel)
+    line_of = line_numbers(text)
+    try:
+        raw = yaml.load(text, Loader=PARSERS["pyyaml"])
+    except yaml.YAMLError as exc:
+        mark = getattr(exc, "problem_mark", None) or getattr(exc, "context_mark", None)
+        at = f" at line {line_of(mark.index)}, column {mark.column + 1}" if mark else ""
+        raise ConfigError(f"{rel}: YAML error{at} (the text is not shown)") from None
+    validate(raw, "baseline", rel, quote=False)
     for i, entry in enumerate(raw["entries"]):
-        if not FINGERPRINT.fullmatch(entry["fingerprint"]):
-            raise ConfigError(f"{rel}: $.entries[{i}].fingerprint: {entry['fingerprint']!r} "
-                              f"does not match '^{FINGERPRINT.pattern}$'")
+        if not FINGERPRINT.fullmatch(entry["fingerprint"]):  # a final newline, which `$` lets by
+            raise ConfigError(f"{rel}: $.entries[{i}].fingerprint: does not meet pattern: "
+                              f"\"^{FINGERPRINT.pattern}$\" (the value is not shown)")
     # Each entry's line, read from the nodes. No node budget applies: a baseline may hold any
     # number of entries, and its schema accepts only flat entries, so validation never walks
     # into what an alias expands to.
@@ -156,8 +162,7 @@ def read(root: Path, path: Path, within: Path | None) -> Baseline:
     finally:
         loader.dispose()
     entries = [v for k, v in node.value if k.value == "entries"][-1]
-    line_of = line_numbers(text)
-    return Baseline(path, split_lines(text), tuple(
+    return Baseline(path, tuple(
         Entry(entry["fingerprint"], bool((entry.get("reason") or "").strip()),
               line_of(loader.item_marks[id(entries), i].index), entry.get("size"), i + 1)
         for i, entry in enumerate(raw["entries"])))

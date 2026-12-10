@@ -194,13 +194,6 @@ def test_only_a_long_line_keeps_its_hash():
         assert len(model._LINE_DIGESTS.get()[0]) == 1
 
 
-def _long_baseline_line(tree, padding: int):
-    return tree({".agents/skills/a/SKILL.md": skill("a"),
-                 ".skillchecker.yaml": {"version": 1, "baseline": "baseline.yaml"},
-                 "baseline.yaml": "entries:\n  - {fingerprint: 0123456789abcdef-1} # "
-                                  + "x" * padding + "\n"})
-
-
 @pytest.mark.parametrize("detail", ["d", Severity.ERROR])
 def test_a_line_anchor_hashes_as_the_joined_text_did(detail):
     # A str enum formats as its name, not as its value.
@@ -265,18 +258,16 @@ def _following_long_lines(monkeypatch, length: int) -> list[weakref.ref]:
         followed.extend(weakref.ref(line) for line in lines if len(line) >= length)
         return lines
     monkeypatch.setattr(frontmatter, "split_lines", split_lines)
-    monkeypatch.setattr(baseline, "split_lines", split_lines)
     return followed
 
 
 @pytest.mark.parametrize("make, hosts, mode", [
     (lambda tree, padding: _long_tools_line(tree, 1, padding), ["vscode"], "returns"),
-    (_long_baseline_line, ["spec"], "returns"),
     # The checks after the vscode schema finding raise.
     (lambda tree, padding: _long_tools_line(tree, 1, padding), ["vscode"], "raises"),
     # A context copied during the run outlives it.
     (lambda tree, padding: _long_tools_line(tree, 1, padding), ["vscode"], "copied"),
-], ids=["lint", "baseline", "lint-raises", "lint-copied"])
+], ids=["lint", "lint-raises", "lint-copied"])
 def test_a_run_keeps_no_line_after_it_returns(tree, monkeypatch, make, hosts, mode):
     root = make(tree, 500_000)
     copied = []

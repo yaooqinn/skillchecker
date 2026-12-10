@@ -593,8 +593,8 @@ pattern split across lines or encoded is not seen, and most malicious skills of 
 (728 of 839) are harmful requests in prose. To detect malicious skills, use a scanner built for
 it, such as
 [Cisco skill-scanner](https://github.com/cisco-ai-defense/skill-scanner) with its LLM judge
-(`--use-llm`). Put a vendor installer you trust in the baseline, with a reason; the entry also
-covers an identical copy of the line in the same file.
+(`--use-llm`). Put a vendor installer you trust in the baseline, with a reason; each copy of the
+line in the same file gets its own fingerprint and needs its own entry.
 
 A pack's rule ids start with the pack name (`security.`), and a repository rule's id starts
 with `repo.`, so a repository rule cannot take a pack rule's id.
@@ -719,8 +719,9 @@ An entry without a reason is an error (`repo.baseline-reason`) and hides nothing
 
 The findings about the baseline itself (`repo.baseline-reason` and the three below) hash its
 path from the directory of the config that names it, not from the lint root, and the entry's
-fingerprint, not its line; they are numbered once per baseline. So with `--config` and several
-roots, their fingerprints do not depend on the roots or their order.
+fingerprint (for an old entry, its position, below), not its line; they are numbered once per
+baseline. So with `--config` and several roots, their fingerprints do not depend on the roots
+or their order.
 
 A line or byte limit finding (`max-lines`, `max-bytes`) keeps its fingerprint as the file
 grows, so give its entry the size it accepts: the count in the finding's message, without
@@ -742,7 +743,8 @@ entry with a `size` hides no finding that is not a size limit.
 
 An entry with a reason that matches no finding in the run, because the file was fixed, moved or
 deleted, is reported as `repo.baseline-unused` (info) at its line in the baseline file; its fingerprint
-hashes the entry's fingerprint, not the line, so editing the reason keeps it. A default
+hashes the entry's fingerprint (or an old entry's position), not the line, so editing the
+reason keeps it. A default
 run still passes; `--fail-on info` makes a stale entry fail it. With `--config` and several
 roots, an entry is unused only if it matches a finding in none of them. A run with `--hosts`
 reports the entries for the hosts it leaves out as unused too.
@@ -758,11 +760,13 @@ included: its `partialFingerprints` key is now `skillchecker/v2`.
 For this release, an entry with an old value still matches the finding it matched, as does an
 entry with the finding's new value; with both, the rules above apply to the two together. Each
 old entry is reported as `repo.baseline-old-fingerprint` (warning) at its line, and the
-findings about it name it by its position, such as `entry 3`, not by its value. A default run
-still passes, so an upgrade does not fail CI; `--fail-on warning` fails until the baseline is
-migrated. The next minor release reads only the new shape. Older releases reject an entry in
-the new shape, so migrate a baseline that several projects share once all of them run this
-release.
+findings about it name and hash it by its position, such as `entry 3`, not by its value, so
+moving it changes their fingerprints. A default run still passes, so an upgrade does not fail
+CI; `--fail-on warning` fails until the baseline is migrated. While an old entry stays, whether
+it still hides its finding shows whether the text it hashed changed. The next minor release
+reads only the new shape. Older releases reject an entry in the new shape, so migrate a
+baseline that several projects share once all of them run this release. An error in the
+baseline file names the place and the rule it breaks, never its text.
 
 ## Limitations
 

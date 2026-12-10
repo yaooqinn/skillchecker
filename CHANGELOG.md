@@ -21,8 +21,9 @@ by trying values.
 - A baseline entry with a 0.8.0 value still hides the finding it hid, for this release only.
   Each such entry gets `repo.baseline-old-fingerprint` (warning), which a default run does not
   fail on; `--fail-on warning` does. The findings about such an entry name it by its position,
-  such as `entry 3`, not by its value. Replace each old value with the fingerprint the JSON or
-  SARIF output shows for its finding. The next minor release no longer reads old values.
+  such as `entry 3`, not by its value. The next minor release no longer reads old values.
+- `repo.baseline-old-fingerprint` is a built-in id, so a repository rule with that id is now
+  a config error (exit 2); rename the rule.
 - An entry binds to what the report shows: it still hides its finding when only hidden text
   changes, such as an unknown key renamed to another of the same length. Two identical copies
   of a line now get two fingerprints, `-1` and `-2`, so each needs its own entry.
@@ -38,6 +39,8 @@ by trying values.
   numbered once per baseline (#132).
 - A baseline `fingerprint` that ends with a newline, such as `"0123456789abcdef\n"`, is a
   config error (exit 2); 0.8.0 accepted it and it matched nothing (#132).
+- An error in the baseline file no longer quotes it: a YAML error shows its line and column,
+  and a schema error the place and the rule it breaks, not the value (#132).
 
 ## [0.8.0] - 2026-12-10
 

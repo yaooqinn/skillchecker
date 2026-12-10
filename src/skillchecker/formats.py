@@ -7,6 +7,7 @@ from fractions import Fraction
 from typing import Any
 
 from jsonschema import Draft202012Validator, FormatChecker, ValidationError
+from jsonschema._utils import find_additional_properties
 from jsonschema.protocols import Validator
 from jsonschema.validators import extend
 
@@ -48,6 +49,7 @@ def _integer_literal(value: object) -> bool:
 
 
 _JSONSCHEMA_MULTIPLE_OF = Draft202012Validator.VALIDATORS["multipleOf"]
+_JSONSCHEMA_ADDITIONAL_PROPERTIES = Draft202012Validator.VALIDATORS["additionalProperties"]
 
 
 def _multiple_of(validator: Validator, multiple: float, instance: Any,
@@ -67,4 +69,18 @@ def _multiple_of(validator: Validator, multiple: float, instance: Any,
             yield ValidationError(f"{instance!r} is not a multiple of {multiple}")
 
 
-SchemaValidator = extend(Draft202012Validator, {"multipleOf": _multiple_of})
+def _additional_properties(validator: Any, additional: Any, instance: Any,
+                           schema: dict) -> Iterator[ValidationError]:
+    """jsonschema's additionalProperties, with a subschema checked on the other keys in the
+    mapping's order. jsonschema checks them in a set's order, which follows the hash of each key
+    and so of text a finding may hide; that order numbers findings that show alike (see
+    model.number)."""
+    if validator.is_type(instance, "object") and validator.is_type(additional, "object"):
+        for extra in find_additional_properties(instance, schema):
+            yield from validator.descend(instance[extra], additional, path=extra)
+    else:
+        yield from _JSONSCHEMA_ADDITIONAL_PROPERTIES(validator, additional, instance, schema)
+
+
+SchemaValidator = extend(Draft202012Validator, {"multipleOf": _multiple_of,
+                                                "additionalProperties": _additional_properties})

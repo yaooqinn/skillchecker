@@ -188,13 +188,10 @@ class Finding:
     # A size limit's measured size, in the limit's unit (lines, bytes): a baseline entry with a
     # size accepts the finding up to it. Not hashed, so an entry survives edits to the file.
     size: int | None = None
-    # The 0.8.0 fingerprint, kept in memory only to match baseline entries in that shape. It
-    # hashes file text the message may not show, so it is never printed.
-    v1: str = field(default="", compare=False, repr=False)
-    # What tells apart two findings that show the same message, such as the unmasked detail;
-    # two findings equal in it and every other field are one. Never printed, and not in the
-    # fingerprint.
-    key: str = field(default="", repr=False)
+    # The 0.8.0 fingerprint, kept in memory to match baseline entries in that shape. It hashes
+    # the line and the unmasked detail, so it also tells apart two findings that show the same
+    # message: two findings equal in it and every other field are one. Never printed.
+    v1: str = field(default="", repr=False)
 
     @staticmethod
     def make(rule: Rule, path: str, line: int | None, lines: list[str], detail: str = "",
@@ -213,8 +210,7 @@ class Finding:
         digest = hashlib.sha256(_encode("\0".join(("v2", rule.id, path, rule.host, shown))))
         message = f"{rule.message}: {detail}" if detail else rule.message
         return Finding(rule.id, path, line, rule.host, rule.severity, rule.source, message,
-                       digest.hexdigest()[:16], size, _v1(rule, path, old),
-                       old.detail if isinstance(old, LineAnchor) else old)
+                       digest.hexdigest()[:16], size, _v1(rule, path, old))
 
     def to_dict(self) -> dict:
         return {"id": self.id, "path": self.path, "line": self.line, "host": self.host,
@@ -227,9 +223,9 @@ class Finding:
 
 def number(findings: list[Finding]) -> list[Finding]:
     """`findings`, each fingerprint followed by `-N`: the finding is the Nth in the list with
-    those 16 hex digits. Such findings share the rule, path and host, so a list in the order of
-    Finding.sort_key, sorted from the order the checks yield them, numbers them by line and then
-    in that order. Run once per lint root, and once per baseline for its own findings."""
+    those 16 hex digits. Such findings share the rule, path and host, so a list sorted by line
+    from the order the checks yield them numbers them by line and then in that order. Run once
+    per lint root, and once per baseline for its own findings."""
     seen: Counter[str] = Counter()
     numbered = []
     for f in findings:

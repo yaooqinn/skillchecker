@@ -230,12 +230,11 @@ def _searched_a_key(exc: TypeError, frontmatter: object) -> bool:
 
 def _typed_path(frontmatter: object, path: tuple, mappings: dict[int, tuple[dict, Counter]]
                 ) -> str | None:
-    """`path` as JSON pairs of each key's type and text, for the v1 anchor and the key (see
-    Finding) of a finding whose path holds a key that is not a string and shares its text with
-    another key of its mapping, as YAML's 1 does with '1'. None for any other path, whose v1
-    anchor keeps the plain text that v1 entries pin, and for a path through a mapping with a
-    null key, which the validator leaves out of paths. `mappings` holds each mapping's keys and
-    key texts, by id."""
+    """`path` as JSON pairs of each key's type and text, for the v1 anchor (see Finding.v1) of a
+    finding whose path holds a key that is not a string and shares its text with another key of
+    its mapping, as YAML's 1 does with '1'. None for any other path, whose v1 anchor keeps the
+    plain text that v1 entries pin, and for a path through a mapping with a null key, which the
+    validator leaves out of paths. `mappings` holds each mapping's keys and key texts, by id."""
     steps, node, typed = [], frontmatter, False
     for key in path:
         if isinstance(node, dict):
@@ -1036,7 +1035,8 @@ def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> li
     its findings twice: they are one."""
     with hashing_lines_once():
         found = _lint(root, config, profiles)
-    return number_findings(sorted(dict.fromkeys(found), key=Finding.sort_key))
+    by_line = sorted(dict.fromkeys(found), key=lambda f: f.line or 0)  # stable: yield order
+    return sorted(number_findings(by_line), key=Finding.sort_key)
 
 
 def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> list[Finding]:

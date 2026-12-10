@@ -522,7 +522,8 @@ def test_a_host_rule_source_is_a_url_or_a_path_from_its_profile(tree, source, er
 
 @pytest.mark.parametrize("rule_id", [
     "repo.not-checked", "repo.frontmatter-unchecked", "repo.link-outside-root",
-    "repo.baseline-reason", "repo.baseline-unused", "repo.baseline-size", "repo.schema-unchecked"])
+    "repo.baseline-reason", "repo.baseline-unused", "repo.baseline-size", "repo.schema-unchecked",
+    "repo.baseline-old-fingerprint"])
 def test_a_repository_rule_cannot_take_the_id_of_a_built_in_rule(tree, capsys, rule_id):
     # Findings of one id share one SARIF rule descriptor, so the built-in's would be lost.
     rule = {"id": rule_id, "kinds": ["skill"], "severity": "warning", "message": "m",
