@@ -27,7 +27,8 @@ on:
   pull_request_target:
     # The base/ checkout holds the default branch whatever branch the pull request targets.
     branches: [YOUR-DEFAULT-BRANCH]
-    # The three project roots Copilot CLI reads.
+    # The three project roots Copilot CLI reads. If a root, or a skill in it, links to another
+    # folder of the repository, add that folder too: the run follows the link.
     paths: [".github/skills/**", ".agents/skills/**", ".claude/skills/**"]
 
 permissions:

@@ -8,22 +8,21 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
-- A CI recipe for `eval trigger --host copilot`: `docs/examples/eval-trigger-copilot.yml`
-  installs skillchecker as the `--host hermes` recipe does, fetches the Copilot CLI that the
-  installed skillchecker pins from npm, checks the tarball against the pinned integrity before
-  it unpacks `package/copilot`, passes it as `--copilot`, lifts the hosted runner's block on
-  unprivileged user namespaces, and uploads `trigger.json` alone: a router's reply is kept as
-  received in the run directory and can quote the CLI's texts. A test checks each rule, and that
-  an upload of the run directory, `calls/`, a log or the cache breaks the recipe; a CI job runs
-  the recipe's commands against a local router, and another checks that job's log for the CLI's
-  texts (#119, #179).
+- A CI recipe for `eval trigger --host copilot`, `docs/examples/eval-trigger-copilot.yml`: the
+  rules of the `--host hermes` recipe without Hermes. It fetches the Copilot CLI that the
+  installed skillchecker pins, checked against the pinned integrity before it is unpacked, and
+  uploads `trigger.json` alone, since a router's reply is kept as received in the run directory
+  and can quote the CLI's texts. A test enforces each rule, the upload of `trigger.json` alone
+  among them, and CI runs the recipe's commands against a local router and checks that job's
+  log for the CLI's texts (#119, #179).
 - `eval trigger --host copilot` compares the skill list that GitHub Copilot CLI 1.0.123 gives
   its model, for a session at the root of each arm's repository: the skills of `.github/skills`,
   `.agents/skills` and `.claude/skills`, then the CLI's built-in skills. `--copilot` names the
   pinned CLI executable, from which each run reads the texts the CLI writes into the list and
   its skill instructions (skillchecker ships none of them); they reach only the requests sent
   to the routers and the private cache, and every output, run file and error shows a
-  placeholder or a digest instead. A skill the baseline lists that fails to load in the
+  placeholder or a digest instead, except a router's reply, which the run directory keeps as
+  received. A skill the baseline lists that fails to load in the
   candidate is a regression before any call; a name listed in one arm and absent from the
   other, unless it fails to load there, exits `2`, and so do input the list cannot be rendered
   from exactly and an empty list; a name listed in one arm and hidden in the other is scored.

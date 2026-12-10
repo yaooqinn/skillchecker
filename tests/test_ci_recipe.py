@@ -31,8 +31,14 @@ HEAD_SHA = "${{ github.event.pull_request.head.sha }}"
 # gives, then the pull-request head, from whichever repository holds it.
 CHECKOUTS = [(None, None, "base"), (HEAD_REPO, HEAD_SHA, "pr")]
 OPT_IN = "allow-unsafe-pr-checkout"
-# Actions that store files of the runner where others can read them.
-STORES = ("actions/upload-artifact", "actions/cache", "actions/upload-pages-artifact")
+# The only actions an example runs. Any other could store a file of the runner where others can
+# read it: the report is the one file that may leave.
+ACTIONS = {"actions/checkout", "actions/setup-python", "actions/upload-artifact", "astral-sh/setup-uv"}
+LIFT = ["sudo", "sysctl", "-w", "kernel.apparmor_restrict_unprivileged_userns=0"]
+
+
+def action(step: dict) -> str:
+    return step["uses"].split("@")[0]
 
 
 def load(path: Path) -> dict:
@@ -73,30 +79,36 @@ def hermes_deps_locked(steps: list[dict], opts: dict[str, str]) -> bool:
                and option(c, "-r") in exported for c in lines)
 
 
-def copilot_fetched(steps: list[dict], copilot: str) -> bool:
+def copilot_fetched(workflow: dict, job: dict, copilot: str) -> bool:
     """Whether a step before the pull-request checkout writes the --copilot file as the
     `package/copilot` of the tarball whose URL and integrity the installed skillchecker pins,
-    extracting it only after the tarball's SHA-512 matched that integrity. (The run then checks
-    the executable's SHA-256 itself.)"""
+    extracting it only after the tarball's SHA-512 matched that integrity. The step stops at the
+    failed check only under the default shell, `bash -e`. (The run then checks the executable's
+    SHA-256 itself.)"""
+    steps = job["steps"]
     folder, sep, _ = copilot.rpartition("/package/copilot")
     prs = [i for i, s in enumerate(steps) if is_pr_checkout(s)]
-    if not sep or _ or not prs:
+    shells = [node.get("defaults", {}).get("run", {}).get("shell") for node in (workflow, job)]
+    if not sep or _ or not prs or any(shells):
         return False
     for step in steps[:prs[0]]:
         lines = commands(step.get("run", ""))
         text = [" ".join(c) for c in lines]
         tar = [n for n, c in enumerate(lines)
                if c[:2] == ["tar", "-xzf"] and option(c, "-C") == folder and c[-1] == "package/copilot"]
-        if not tar:
+        if not tar or "shell" in step:
             continue
         archive = lines[tar[0]][2]
         pins = [n for n, t in enumerate(text) if t.startswith('pins=$($RUNNER_TEMP/skillchecker/bin/python -I -c')
                 and "from skillchecker.llm.copilot_cli import" in t]
-        curl = [n for n, c in enumerate(lines) if c[:1] == ["curl"] and option(c, "-o") == archive]
+        read = [n for n, c in enumerate(lines) if c == ["read", "-r", "tarball", "integrity", "<<<", "$pins"]]
+        curl = [n for n, c in enumerate(lines)
+                if c[:1] == ["curl"] and option(c, "-o") == archive and c[-1] == "$tarball"]
         found = [n for n, t in enumerate(text) if t.startswith("found=sha512-$(openssl dgst -sha512 -binary "
                                                               + archive + " |")]
         check = [n for n, c in enumerate(lines) if c == ["test", "$found", "=", "$integrity"]]
-        if pins and curl and found and check and pins[0] < curl[0] < found[0] < check[0] < tar[0]:
+        if (pins and read and curl and found and check
+                and pins[0] < read[0] < curl[0] < found[0] < check[0] < tar[0]):
             return True
     return False
 
@@ -106,7 +118,9 @@ def paths_cover(workflow: dict, roots) -> bool:
     event = workflow.get("on", workflow.get(True))
     event = (event.get("pull_request_target") if isinstance(event, dict) else None) or {}
     paths = event.get("paths")
-    return "paths-ignore" not in event and (paths is None or all(f"{r}/**" in paths for r in roots))
+    # A pattern with `!` takes out what an earlier one matched.
+    return "paths-ignore" not in event and (paths is None or (
+        all(f"{r}/**" in paths for r in roots) and not any(str(p).startswith("!") for p in paths)))
 
 
 def flags(run: str) -> dict[str, str]:
@@ -165,8 +179,8 @@ def under_pr(path: str) -> bool:
     return re.search(r"(^|/)pr(/|$)", path.removeprefix("./")) is not None
 
 
-def violations(workflow: dict) -> set[str]:
-    """The recipe rules `workflow` breaks, by name."""
+def violations(workflow: dict, host: str) -> set[str]:
+    """The recipe rules `workflow`, an example for `host`, breaks, by name."""
     broken = set()
     if triggers(workflow) != {"pull_request_target"}:
         broken.add("trigger")
@@ -219,24 +233,37 @@ def violations(workflow: dict) -> set[str]:
             broken.add("secret-scope")
         # The upload, on every outcome, holds the report only. The run directory holds every reply
         # as received, and with --host copilot a reply can quote the CLI's texts; the log and the
-        # cache of those texts are private too. So nothing else leaves the runner: no other
-        # upload, no other path, and no actions/cache, which stores files as well.
+        # cache of those texts are private too. So nothing else leaves the runner: no action but
+        # the few the recipe needs, no other upload or path, and nothing in the job summary.
         out = opts.get("--out", "")
         report = "${{ runner.temp }}" + out.removeprefix("$RUNNER_TEMP") + "/trigger.json"
-        stores = [s for s in steps if s.get("uses", "").startswith(STORES)]
-        if ([(s["uses"].split("@")[0], s.get("if"), s.get("with", {}).get("path")) for s in stores]
-                != [("actions/upload-artifact", "always()", report)]):
+        uploads = [s for s in steps if s.get("uses", "").startswith("actions/upload-artifact@")]
+        if ([(s.get("if"), s.get("with", {}).get("path")) for s in uploads] != [("always()", report)]
+                or any(action(s) not in ACTIONS for s in steps if "uses" in s and not s["uses"].startswith("."))
+                or any("GITHUB_STEP_SUMMARY" in s.get("run", "") for s in steps)):
             broken.add("artifact")
         if opts.get("--trusted-root") != "$GITHUB_WORKSPACE" or "working-directory" in step or dirs[0]:
             broken.add("trusted-root")
-        if opts.get("--host") == "copilot":
+        # The run is of the host the example is for, and compares the base checkout with the pull
+        # request's: for copilot each arm is a checkout's root, for hermes one skills directory.
+        if opts.get("--host") != host:
+            broken.add("host")
+        baseline, candidate = opts.get("--baseline", ""), opts.get("--candidate", "")
+        if not ((baseline, candidate) == ("base", "pr") if host == "copilot" else
+                baseline.startswith("base/") and candidate == "pr/" + baseline.removeprefix("base/")):
+            broken.add("arms")
+        if host == "copilot":
             copilot = opts.get("--copilot", "")
             # The copilot host needs no Hermes: neither its flags nor a step that fetches it.
             if (not copilot.startswith("$RUNNER_TEMP/") or {"--hermes-src", "--hermes-python"} & set(opts)
                     or any("hermes" in s.get("run", "").lower() for s in steps)):
                 broken.add("copilot")
-            if not copilot_fetched(steps, copilot):
+            if not copilot_fetched(workflow, job, copilot):
                 broken.add("copilot-fetch")
+            # The capture's namespaces, which the hosted runner blocks until a step lifts the block.
+            lift = [i for i, s in enumerate(steps) for c in commands(s.get("run", "")) if c == LIFT]
+            if not lift or lift[0] > steps.index(step):
+                broken.add("namespace")
             roots = COPILOT_ROOTS
         else:
             if not (opts.get("--hermes-src", "").startswith("$RUNNER_TEMP/")
@@ -244,7 +271,7 @@ def violations(workflow: dict) -> set[str]:
                 broken.add("hermes")
             if not hermes_deps_locked(steps, opts):
                 broken.add("hermes-deps")
-            roots = (opts.get("--baseline", "").removeprefix("base/"),)
+            roots = (baseline.removeprefix("base/"),)
         if not paths_cover(workflow, roots):
             broken.add("paths")
         if not opts.get("--requests", "").startswith("base/"):
@@ -261,10 +288,6 @@ def violations(workflow: dict) -> set[str]:
         if not isinstance(timeout, int) or (deadline.isdigit() and int(deadline) >= timeout * 60):
             broken.add("timeout")
     return broken
-
-
-def test_the_example_follows_the_recipe():
-    assert violations(load(EXAMPLE)) == set()
 
 
 def steps_of(workflow: dict) -> list[dict]:
@@ -393,6 +416,7 @@ MUTATIONS = {
     "two target branches": ("default-branch", edit_event("branches", ["main", "release"])),
     "branches-ignore": ("default-branch", also(edit_event("branches", None), edit_event("branches-ignore", ["dev"]))),
     "paths-ignore": ("paths", edit_event("paths-ignore", ["docs/**"])),
+    "a path excluded again": ("paths", lambda w: w[True]["pull_request_target"]["paths"].append("!.agents/skills/**")),
     "write permission": ("permissions", set_on("permissions", {"contents": "write"})),
     "job widens permissions": ("permissions", edit_job("permissions", "write-all")),
     "no environment": ("environment", edit_job("environment", None)),
@@ -428,6 +452,8 @@ MUTATIONS = {
     "no deadline": ("deadline", drop_flag("--deadline")),
     "no job timeout": ("timeout", edit_job("timeout-minutes", None)),
     "job timeout before the deadline": ("timeout", edit_job("timeout-minutes", 10)),
+    "another host": ("host", edit_run(EVAL, "eval trigger --host ", "eval trigger --host other-")),
+    "candidate is the base": ("arms", edit_run(EVAL, "--candidate pr", "--candidate base")),
 }
 
 RUN_DIR = "${{ runner.temp }}/trigger"
@@ -448,6 +474,10 @@ UPLOADS = {
         {"uses": UPLOAD_ACTION, "with": {"name": "cache", "path": "~/.cache/skillchecker"}}),
     "the cache kept by actions/cache": lambda w: steps_of(w).insert(1, {
         "uses": "actions/cache@" + "0" * 40, "with": {"path": "~/.cache/skillchecker", "key": "copilot"}}),
+    "an upload by another action": lambda w: steps_of(w).append(
+        {"uses": "someone/publish@" + "0" * 40, "with": {"files": RUN_DIR}}),
+    "the run directory in the job summary": add_step(
+        {"name": "Summary", "run": 'cat "$RUNNER_TEMP"/trigger/calls/* >> "$GITHUB_STEP_SUMMARY"\n'}),
 }
 
 HERMES_MUTATIONS = {
@@ -460,12 +490,14 @@ HERMES_MUTATIONS = {
     "Hermes lock re-resolved": ("hermes-deps", edit_run(HERMES_DEPS, "--frozen ", "")),
     "Hermes lock from the workspace": ("hermes-deps", edit_run(HERMES_DEPS, 'git -C "$RUNNER_TEMP/hermes" show pin:uv.lock', "cat base/uv.lock")),
     "Hermes deps after the PR checkout": ("install-before-pr", move_after_pr(HERMES_DEPS)),
+    "arms of two skill folders": ("arms", edit_run(EVAL, "--candidate pr/.agents/skills", "--candidate pr/.claude/skills")),
     "paths miss the arm": ("paths", edit_event("paths", [".github/skills/**"])),
 }
 
 FETCH = "Fetch the Copilot CLI that skillchecker pins, by integrity"
 CHECK = 'test "$found" = "$integrity"\n'
 TAR = 'tar -xzf "$RUNNER_TEMP/copilot.tgz" -C "$RUNNER_TEMP" package/copilot\n'
+NAMESPACE = "Allow an unprivileged network namespace"
 
 
 def swap_lines(name: str, first: str, second: str):
@@ -484,6 +516,13 @@ COPILOT_MUTATIONS = {
     "digest of another file": ("copilot-fetch", edit_run(FETCH, '-binary "$RUNNER_TEMP/copilot.tgz"', '-binary "$RUNNER_TEMP/other.tgz"')),
     "pins not from the installed skillchecker": ("copilot-fetch", edit_run(FETCH, '$("$RUNNER_TEMP/skillchecker/bin/python" -I', "$(python -I")),
     "CLI fetched after the PR checkout": ("copilot-fetch", move_after_pr(FETCH)),
+    # Without -e, a failed check does not stop the step before tar.
+    "fetch without bash -e": ("copilot-fetch", edit_step(FETCH, "shell", "bash {0}")),
+    "job runs without bash -e": ("copilot-fetch", edit_job("defaults", {"run": {"shell": "bash {0}"}})),
+    "pins never read": ("copilot-fetch", edit_run(FETCH, 'read -r tarball integrity <<< "$pins"\n', "")),
+    "tarball from another URL": ("copilot-fetch", edit_run(FETCH, '"$tarball"', "https://example.com/copilot.tgz")),
+    "no namespace step": ("namespace", lambda w: steps_of(w).remove(step_named(w, NAMESPACE))),
+    "namespace step after the run": ("namespace", lambda w: steps_of(w).append(steps_of(w).pop(steps_of(w).index(step_named(w, NAMESPACE))))),
     "a skill root without a run": ("paths", edit_event("paths", [".github/skills/**", ".agents/skills/**"])),
 }
 
@@ -492,7 +531,7 @@ EXAMPLES = {"hermes": (EXAMPLE, HERMES_MUTATIONS), "copilot": (COPILOT_EXAMPLE, 
 
 @pytest.mark.parametrize("host", EXAMPLES)
 def test_the_example_follows_the_recipe(host):
-    assert violations(load(EXAMPLES[host][0])) == set()
+    assert violations(load(EXAMPLES[host][0]), host) == set()
 
 
 @pytest.mark.parametrize("host, mutation", [(h, m) for h, (_, own) in EXAMPLES.items()
@@ -502,7 +541,7 @@ def test_each_rule_catches_its_violation(host, mutation):
     rules, mutate = {**MUTATIONS, **own}[mutation]
     workflow = load(path)
     mutate(workflow)
-    assert violations(workflow) == set(rules.split())
+    assert violations(workflow, host) == set(rules.split())
 
 
 @pytest.mark.parametrize("host, mutation", [(h, m) for h in EXAMPLES for m in UPLOADS])
@@ -512,7 +551,7 @@ def test_an_upload_of_anything_but_the_report_breaks_the_recipe(host, mutation):
     calls/, the --log file and the cache stay on the runner."""
     workflow = load(EXAMPLES[host][0])
     UPLOADS[mutation](workflow)
-    assert violations(workflow) == {"artifact"}
+    assert violations(workflow, host) == {"artifact"}
 
 
 SELF_TESTS = {"hermes": (EXAMPLE, SELF_TEST), "copilot": (COPILOT_EXAMPLE, COPILOT_SELF_TEST)}
@@ -525,8 +564,8 @@ def test_the_self_test_runs_the_example_commands(host):
     job = ci["jobs"][job_id]
     assert "pull_request" in triggers(ci) and "secrets." not in yaml.safe_dump(job)
     assert job["runs-on"] == "ubuntu-latest"
-    # The run directory stays on the runner here too.
-    assert [s["uses"] for s in job["steps"] if s.get("uses", "").startswith(STORES)] == []
+    # The run directory stays on the runner here too: no upload, and no other action.
+    assert {action(s) for s in job["steps"] if "uses" in s} <= ACTIONS - {"actions/upload-artifact"}
     ran = {s["name"]: s["run"] for s in job["steps"] if "run" in s}
     for step in steps_of(example):
         if "run" in step:
@@ -559,9 +598,12 @@ def test_the_copilot_self_test_log_is_checked_for_cli_text():
     job = load(CI)["jobs"][LOG_CHECK]
     assert job["needs"] == COPILOT_SELF_TEST and job["if"] == "always()"
     assert job["permissions"] == {"actions": "read", "contents": "read"}
+    assert {action(s) for s in job["steps"] if "uses" in s} <= ACTIONS - {"actions/upload-artifact"}
     runs = [c for s in job["steps"] for c in commands(s.get("run", ""))]
     [check] = [c for c in runs if c[:2] == ["python", "tests/copilot_log_check.py"]]
-    assert check[2:4] == ["--copilot", "$RUNNER_TEMP/copilot"]
+    # The log must show the recipe's own command, so a log of another job, or an error body
+    # in its place, fails.
+    assert check[2:6] == ["--copilot", "$RUNNER_TEMP/copilot", "--expect", "eval trigger --host copilot"]
 
 
 TEXTS = {"tool": "Use this tool to load a skill when the request matches it.",
@@ -574,14 +616,24 @@ def test_the_log_check_finds_a_run_of_24_characters_and_not_23():
     assert copilot_log_check.leaked(TEXTS, "x" + TEXTS["tool"][5:28] + "y") == []
 
 
-@pytest.mark.parametrize("shown", [
+# Every run of 24 characters of each holds a quote, which JSON escapes, and an accented letter or
+# a `#`.
+ACCENTED = 'Pick "\u00e9" or "\u00e8" or "\u00e0" or "\u00f9" or "\u00ea" or "\u00f4".'
+HASHED = 'Pick "#a" or "#b" or "#c" or "#d" or "#e".'
+
+
+@pytest.mark.parametrize("texts, shown", [
     # A line of the job log, behind the timestamp GitHub puts before each line.
-    "2026-12-10T08:00:00.0000000Z " + TEXTS["builtin"][:30],
-    # The text as a JSON string, its quotes escaped.
-    json.dumps({"text": TEXTS["builtin"]}),
+    (TEXTS, "2026-12-10T08:00:00.0000000Z " + TEXTS["builtin"][:30]),
+    # The text as a JSON string: as json.dumps writes it by default, with non-ASCII characters
+    # kept, and as skillchecker's own JSON writer does, `#` escaped too.
+    (TEXTS, json.dumps({"text": TEXTS["builtin"]})),
+    ({"builtin": ACCENTED}, json.dumps({"text": ACCENTED}, ensure_ascii=False)),
+    ({"builtin": ACCENTED}, json.dumps({"text": ACCENTED})),
+    ({"builtin": HASHED}, json.dumps({"text": HASHED}).replace("#", "\\u0023")),
 ])
-def test_the_log_check_finds_a_text_as_logged_or_as_json(shown):
-    assert copilot_log_check.leaked(TEXTS, shown) == ["builtin"]
+def test_the_log_check_finds_a_text_as_logged_or_as_json(texts, shown):
+    assert copilot_log_check.leaked(texts, shown) == ["builtin"]
 
 
 def test_the_log_check_ignores_the_timestamps_github_puts_before_each_line():
@@ -600,14 +652,17 @@ def test_the_log_check_ignores_terminal_colour_codes():
 
 @pytest.mark.parametrize("log, code, says", [
     ("2026-12-10T08:00:00.0000000Z verdict: pass\n", 0, "no run of 24 characters"),
-    ("prefix " + TEXTS["builtin"] + " suffix", 1, "builtin"),
+    ("verdict: pass\nprefix " + TEXTS["builtin"] + " suffix", 1, "builtin"),
     ("", 1, "is empty"),
+    # An error body in place of the log, or the log of another job.
+    ('{"message": "Not Found", "status": "404"}', 1, "does not show"),
 ])
 def test_the_log_check_exits_by_what_the_log_holds_and_shows_only_ids(
         tmp_path, monkeypatch, capsys, log, code, says):
     monkeypatch.setattr(copilot_log_check, "read_texts", lambda copilot, write_cache: TEXTS)
     (tmp_path / "job.log").write_text(log, encoding="utf-8")
-    assert copilot_log_check.main(["--copilot", "copilot", str(tmp_path / "job.log")]) == code
+    args = ["--copilot", "copilot", "--expect", "verdict:", str(tmp_path / "job.log")]
+    assert copilot_log_check.main(args) == code
     out = capsys.readouterr()
     shown = out.out + out.err
     assert says in shown and copilot_log_check.leaked(TEXTS, shown) == []

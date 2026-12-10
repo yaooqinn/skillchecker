@@ -1,11 +1,12 @@
 """Check that a CI job's log holds no run of the texts GitHub Copilot CLI writes, for CI's
 eval-trigger-copilot-log job.
 
-    python tests/copilot_log_check.py --copilot PATH LOG
+    python tests/copilot_log_check.py --copilot PATH --expect TEXT LOG
 
 Reads the CLI's texts as `eval trigger --host copilot` does, from the pinned executable PATH (a
 capture in a network namespace that holds only loopback, or the cache), and exits 1 when LOG is
-empty or holds a run of WINDOW characters of a text, as written or as a JSON string. GitHub puts
+empty, does not show TEXT (so it is not the job's log), or holds a run of WINDOW characters of a
+text, as written or as a JSON string. GitHub puts
 a timestamp before each line of a job log, and keeps the escape sequences that colour lines;
 both are dropped first, so a text split over lines or by a colour is found too. Messages name
 ids and counts, never a text or a line of the log.
@@ -32,20 +33,34 @@ def windows(text: str, size: int = WINDOW) -> set:
 
 
 def leaked(texts: Mapping[str, str], log: str) -> list:
-    """The ids of the texts a run of WINDOW characters of which is in `log`."""
+    """The ids of the texts a run of WINDOW characters of which is in `log`: as written, or as a
+    JSON string, from json.dumps with and without ensure_ascii, and from skillchecker's own JSON
+    writer, which also escapes `#`."""
     log = COLOUR.sub("", TIMESTAMP.sub("", log))
     return sorted(cli_id for cli_id, text in texts.items()
-                  if any(w in log for form in (text, json.dumps(text)[1:-1]) for w in windows(form)))
+                  if any(w in log for form in forms(text) for w in windows(form)))
+
+
+def forms(text: str) -> set:
+    escaped = json.dumps(text)[1:-1]
+    return {text, escaped, json.dumps(text, ensure_ascii=False)[1:-1], escaped.replace("#", "\\u0023")}
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Check a CI job's log for the CLI's texts.")
     parser.add_argument("--copilot", required=True, type=Path)
+    parser.add_argument("--expect", required=True,
+                        help="text the job's log shows, so a log of another job, or an error "
+                             "body in its place, fails")
     parser.add_argument("log", type=Path)
     args = parser.parse_args(argv)
     log = args.log.read_text(encoding="utf-8", errors="replace")
     if not log.strip():
         print(f"{args.log} is empty: there is no log to check", file=sys.stderr)
+        return 1
+    if args.expect not in COLOUR.sub("", log):
+        print(f"{args.log} does not show {args.expect!r}: it is not the log to check",
+              file=sys.stderr)
         return 1
     texts = read_texts(args.copilot, write_cache=False)
     found = leaked(texts, log)

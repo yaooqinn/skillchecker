@@ -220,11 +220,8 @@ jobs:
           EOF
 
   # Runs every command of docs/examples/eval-trigger-copilot.yml as written (tests/test_ci_recipe.py
-  # checks that they match): it fetches the pinned Copilot CLI by integrity, lifts the runner's
-  # block on unprivileged user namespaces, and runs `eval trigger --host copilot` against the
-  # stand-in router on 127.0.0.1 with a dummy key. The CLI runs only to capture its texts, offline,
-  # in a network namespace that holds only loopback. The job uploads nothing, and the
-  # eval-trigger-copilot-log job checks its log for the CLI's texts.
+  # checks that they match) against the stand-in router on 127.0.0.1 and with a dummy key. Its
+  # other steps stand in for the two checkouts and the hash-pinned release. It uploads nothing.
   eval-trigger-copilot-recipe:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -332,20 +329,26 @@ jobs:
           fi
           unshare -rn ip -brief link show
       # A finished job's log can take a few seconds to be served. It holds the escape sequences
-      # that colour its lines, which gh prints only when told to.
+      # that colour its lines, which gh prints only when told to. A failed download, whose error
+      # body gh also prints, is never kept as the log. `filter=latest` finds the recipe job when
+      # only this job is re-run.
       - name: Download the recipe job's log
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          job=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" --jq '.jobs[] | select(.name == "eval-trigger-copilot-recipe") | .id')
+          job=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" --jq '.jobs[] | select(.name == "eval-trigger-copilot-recipe") | .id')
           test -n "$job"
           for _ in $(seq 10); do
-            gh api --allow-escape-sequences "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" > "$RUNNER_TEMP/recipe.log" && test -s "$RUNNER_TEMP/recipe.log" && break
+            if gh api --allow-escape-sequences "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" > "$RUNNER_TEMP/recipe.part"; then
+              mv "$RUNNER_TEMP/recipe.part" "$RUNNER_TEMP/recipe.log"
+              break
+            fi
             sleep 6
           done
+          test -s "$RUNNER_TEMP/recipe.log"
           wc -c "$RUNNER_TEMP/recipe.log"
       - name: Check the log for the CLI's texts
-        run: python tests/copilot_log_check.py --copilot "$RUNNER_TEMP/copilot" "$RUNNER_TEMP/recipe.log"
+        run: python tests/copilot_log_check.py --copilot "$RUNNER_TEMP/copilot" --expect "eval trigger --host copilot" "$RUNNER_TEMP/recipe.log"
 
   action:
     name: action${{ matrix.os != 'ubuntu-latest' && format(' ({0})', matrix.os) || '' }}
