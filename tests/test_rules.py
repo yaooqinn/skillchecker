@@ -387,6 +387,14 @@ def test_links_exist_shows_only_the_path_of_a_target_outside_the_lint_root(tree)
         ("repo.link-outside-root", "info", f"{LEAVES}: '/x.md'")]
 
 
+def test_links_exist_numbers_reference_and_inline_links_on_a_line_together(tree):
+    # A reference link counts in the number a hidden target shows, as an inline link does.
+    root, _ = _skills_root(tree, "[ref] [x](../../a@b.md)\n\n[ref]: ../../c@d.md\n")
+    assert _link_findings(run(root, ["spec"])) == [
+        ("repo.link-outside-root", "info", f"{LEAVES}: link {n} on its line (target not shown)")
+        for n in (1, 2)]
+
+
 def test_links_exist_reports_each_link_outside_the_lint_root_once(tree):
     # Two rules read each link; the same target twice on a line is two links.
     root, _ = _skills_root(tree, "[x](../../outside.md) [y](../../outside.md)\n", rules=2)
@@ -690,6 +698,106 @@ def test_links_exist_reads_commonmark_link_and_code_forms(tree, body, files, exp
     root = _links_tree(tree, body, **{f".agents/skills/a/{name}": text for name, text in files.items()})
     assert [(f.line, f.message) for f in run(root, ["spec"])] == [
         (line, f"broken link: '{target}'") for line, target in expected]
+
+
+# Reference links and link reference definitions, CommonMark 0.31.2 sections 4.7 and 6.3. The
+# body starts at line 5; a finding is at the line of the ']' that closes the link text.
+@pytest.mark.parametrize("body, expected", [
+    pytest.param("[foo][bar]\n\n[bar]: missing.md \"title\"\n", [(5, "missing.md")],
+                 id="example 527: a full reference link"),
+    pytest.param("[foo][]\n\n[foo]: missing.md\n", [(5, "missing.md")],
+                 id="example 553: a collapsed reference link"),
+    pytest.param("[foo] bar\n\n[foo]: missing.md\n", [(5, "missing.md")],
+                 id="example 562: a shortcut reference link"),
+    pytest.param("![moon][ref]\n\n[ref]: moon.jpg\n", [(5, "moon.jpg")],
+                 id="6.4: an image takes a reference too"),
+    pytest.param("[foo][BaR]\n[\u1e9e]\n[Baz][Foo  bar]\n\n[bar]: missing-1.md\n[SS]: missing-2.md\n"
+                 "[Foo\n  bar]: missing-3.md\n",
+                 [(5, "missing-1.md"), (6, "missing-2.md"), (7, "missing-3.md")],
+                 id="examples 539-541: labels match by Unicode case fold and collapsed whitespace"),
+    pytest.param("[bar][foo]\n\n[foo]: missing-1.md\n\n[foo]: missing-2.md\n", [(5, "missing-1.md")],
+                 id="example 544: the first definition of a label wins"),
+    pytest.param("[foo]\n\n> [foo]: missing.md\n", [(5, "missing.md")],
+                 id="example 218: a definition counts anywhere in the document"),
+    pytest.param("[foo]: missing.md\n", [], id="example 207: a definition alone is no link"),
+    pytest.param("[foo]\n\n- [foo]: missing.md\n", [(5, "missing.md")],
+                 id="example 218: a definition in a list item counts too"),
+    pytest.param("[foo][bar]\n[baz]\n\n[foo]: missing.md\n", [],
+                 id="6.3: a full reference with an undefined label is no link, not even a shortcut"),
+    pytest.param("[bar][foo\\!]\n\n[foo!]: missing.md\n", [],
+                 id="example 545: labels compare before escapes are read"),
+    pytest.param("[foo][bar][baz]\n\n[baz]: missing-1.md\n[bar]: missing-2.md\n",
+                 [(5, "missing-1.md"), (5, "missing-2.md")],
+                 id="example 570: a reference link after another"),
+    pytest.param("[foo] [bar]\n\n[bar]: missing.md\n", [(5, "missing.md")],
+                 id="example 542: no space between the text and its label"),
+    pytest.param("[foo][ ]\n\n[foo]: missing.md\n", [(5, "missing.md")],
+                 id="6.3: a blank '[ ]' is no link label, so [foo] is a shortcut"),
+    pytest.param("[foo](other.md)\n[foo](not a link)\n\n[foo]: missing.md\n",
+                 [(5, "other.md"), (6, "missing.md")],
+                 id="examples 567, 568: an inline link comes first, then a reference"),
+    pytest.param("[foo [bar](SKILL.md)][ref]\n\n[ref]: missing.md\n", [(5, "missing.md")],
+                 id="example 532: a link holds no link, so [ref] is a shortcut"),
+    pytest.param("[link [foo [bar]]][ref]\n\n[ref]: missing.md\n", [(5, "missing.md")],
+                 id="example 528: link text holds brackets"),
+    pytest.param("[a [b] c]\n\n[a [b] c]: missing.md\n", [],
+                 id="example 548: a label holds no unescaped bracket"),
+    pytest.param("[foo][ref\\[]\n\n[ref\\[]: missing.md\n", [(5, "missing.md")],
+                 id="example 549: a label holds an escaped bracket"),
+    pytest.param("   [foo]: \n      missing.md  \n           'the title'  \n\n[foo]\n", [(9, "missing.md")],
+                 id="example 193: a definition spans three lines"),
+    pytest.param("[Foo*bar\\]]:missing_(url) 'title (with parens)'\n\n[Foo*bar\\]]\n",
+                 [(7, "missing_(url)")], id="example 194: a destination with parentheses"),
+    pytest.param("[Foo bar]:\n<missing url>\n'title'\n\n[Foo bar]\n", [(9, "missing url")],
+                 id="example 195: a destination in angle brackets on its own line"),
+    pytest.param("[foo]: missing.md \"title\" ok\n\n[foo]\n", [],
+                 id="example 209: text after the title makes no definition"),
+    pytest.param("[foo]: missing.md\n\"title\" ok\n\n[foo]\n", [(8, "missing.md")],
+                 id="example 210: a title on the next line followed by text is not part of it"),
+    pytest.param("[foo]: <missing.md>(baz)\n\n[foo]\n", [],
+                 id="example 201: a title needs space before it"),
+    pytest.param("Foo\n[bar]: missing.md\n\n[bar]\n", [],
+                 id="example 213: a definition cannot interrupt a paragraph"),
+    pytest.param("[foo]: missing.md\nbar\n===\n[foo]\n", [(8, "missing.md")],
+                 id="example 215: definitions before a setext heading's text"),
+    pytest.param("[foo]: missing-1.md \"foo\"\n[bar]: missing-2.md\n  \"bar\"\n[baz]: missing-3.md\n\n"
+                 "[foo],\n[bar],\n[baz]\n", [(10, "missing-1.md"), (11, "missing-2.md"), (12, "missing-3.md")],
+                 id="example 217: several definitions in a row"),
+    pytest.param("```\n[foo]: missing.md\n```\n\n[foo]\n`[bar]`\n\n[bar]: missing.md\n", [],
+                 id="example 212, 6.1: no definition in a fence, no link in a code span"),
+    pytest.param("    [foo]: missing.md\n\n[foo]\n", [],
+                 id="example 211: a line indented 4 spaces starts no definition"),
+    pytest.param("\t[foo]: missing.md\n\n[foo]\n", [],
+                 id="2.2: a tab indents a line as 4 spaces do"),
+    pytest.param("[a]: one.md\n===\n[b]: missing.md\n\n[b]\n", [],
+                 id="example 216: '===' after definitions alone is paragraph text, not a heading"),
+    pytest.param("word\n\u00a0\n[foo]: missing.md\n\n[foo]\n", [],
+                 id="2.1: a line of U+00A0 is not blank, so it ends no paragraph"),
+    pytest.param("[t][ab\n" + " " * 1000 + "cd]\n[ab\n" + " " * 1000 + "cd]\n\n[ab cd]: missing.md\n",
+                 [(5, "missing.md"), (8, "missing.md")],
+                 id="4.8: the indentation of a continuation line is not label text"),
+    pytest.param("[foo]: SKILL.md\n\n[foo] and [ok](SKILL.md)\n", [], id="a target that exists"),
+])
+def test_links_exist_reads_reference_links_as_commonmark_does(tree, body, expected):
+    root = _links_tree(tree, body)
+    assert [(f.line, f.message) for f in run(root, ["spec"])] == [
+        (line, f"broken link: '{target}'") for line, target in expected]
+
+
+@pytest.mark.parametrize("body", [
+    pytest.param("[a][b]" * 50_000 + "\n\n[b]: #top\n", id="full references"),
+    pytest.param("[x][" * 50_000 + "\n", id="labels, none closed"),
+    pytest.param(("[" + "a" * 998 + "] ") * 300 + "\n\n[" + "a" * 998 + "]: #top\n",
+                 id="long shortcut labels"),
+    pytest.param("[a]: #top\n" * 30_000 + "\n[a]\n", id="definitions"),
+    pytest.param("[a]: #" + "x" * 200_000 + "\n\n" + "[a] " * 40_000 + "\n",
+                 id="a long destination used many times"),
+])
+def test_links_exist_reads_reference_links_in_linear_time(tree, body):
+    root = _links_tree(tree, body)
+    start = time.perf_counter()
+    assert [f for f in run(root, ["spec"]) if f.id == "repo.links"] == []
+    assert time.perf_counter() - start < 2
 
 
 # Each would take time in the square of its length if a scan restarted at every opener.

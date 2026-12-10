@@ -71,6 +71,16 @@ by trying values.
   host then reports only its location for it. The two rules' messages name these folders; the
   fingerprints of findings for a skill outside the roots do not change. As before, `lint` does
   not walk `.git` folders, so a skill in one is not reported.
+- `links-exist` also checks reference links (`[text][label]`, `[label][]`, `[label]`, and the
+  same for images) against their link reference definitions (`[label]: target`), as
+  CommonMark 0.31.2 reads them: the first definition of a label wins, labels match without
+  case and with runs of spaces as one, and a definition is not paragraph text. A finding for
+  one is at the line of the `]` that closes its text. A reference link counts in the number
+  that a finding for a hidden target shows (`link 2 on its line`), so an inline link after one
+  on the same line gets a new number there, and a new fingerprint; an outside-root finding after
+  one on the same line no longer matches a 0.8.0 baseline entry, which hashes that number. A
+  broken reference link above a finding with the same detail also takes the fingerprint's `-N`
+  number of that finding, which moves down by one (README, "Baseline").
 
 ### Changed
 
