@@ -100,9 +100,10 @@ def _outputs(root, hosts: str, monkeypatch, capsys) -> dict[str, str]:
     monkeypatch.chdir(root)
     outputs = {}
     for fmt in EMITTERS:
-        main(["lint", ".", "--hosts", hosts, "--format", fmt, "--fail-on", "never"])
+        code = main(["lint", ".", "--hosts", hosts, "--format", fmt, "--fail-on", "never"])
         out, err = capsys.readouterr()
-        outputs[fmt] = out + err
+        assert (code, err) == (0, ""), fmt
+        outputs[fmt] = out
     return outputs
 
 
@@ -112,23 +113,26 @@ def test_changing_hidden_text_changes_no_byte_of_any_report(tmp_path, monkeypatc
                                                             hosts, files, config, rule,
                                                             old_entry):
     first, old_values = None, set()
+    hides = old_entry and rule != "repo.baseline-reason"
     for i, token in enumerate(TOKENS):
         root = tmp_path / str(i)
         _write(root, {**files(token), ".skillchecker.yaml": {"version": 1, **config}})
         found = [f for f in run(root, [hosts]) if f.id == rule]
         assert found, f"{rule} does not fire"
-        if old_entry and rule != "repo.baseline-reason":
+        if hides:
             # The finding hidden by an entry in the old shape: the baseline then holds the v1
             # value of this token's finding, and no report may print it or anything of it.
             old_values |= {f.v1 for f in found}
             _write(root, {".skillchecker.yaml": {"version": 1, **config,
                                                  "baseline": "baseline.yaml"},
                           "baseline.yaml": "entries:\n" + "".join(
-                              f"- fingerprint: {f.v1}\n  reason: reviewed\n" for f in found)})
+                              f"- fingerprint: '{f.v1}'\n  reason: reviewed\n" for f in found)})
         outputs = _outputs(root, hosts, monkeypatch, capsys)
         if first is None:
             first = outputs
-            assert old_entry or rule in outputs["json"]
+            ids = {f["id"] for f in json.loads(outputs["json"])["findings"]}
+            assert (rule in ids) != hides
+            assert not hides or "repo.baseline-old-fingerprint" in ids
         for fmt, out in outputs.items():
             assert out == first[fmt], (fmt, token)
     for out in first.values():
@@ -209,7 +213,6 @@ def test_lookalike_findings_are_numbered_by_line(tree):
     [(_, first), (_, second)] = _prints(_unknown_keys(tree, "aaaa", "bbbb"))
     digest = first[:16]
     assert (first, second) == (f"{digest}-1", f"{digest}-2")
-    # A third above them takes the number 1.
     assert [p for _, p in _prints(_unknown_keys(tree, "cccc", "aaaa", "bbbb"))] == [
         f"{digest}-1", f"{digest}-2", f"{digest}-3"]
 
@@ -306,7 +309,7 @@ def test_the_larger_size_of_a_v1_and_a_v2_entry_counts(tree):
     assert [f.id for f in run(root, ["spec"])] == ["repo.baseline-old-fingerprint"]
 
 
-def test_a_v1_entry_without_a_reason_hides_nothing(tree, capsys):
+def test_a_v1_entry_without_a_reason_hides_nothing(tree):
     finding = _size_finding(tree)
     root = _size_tree(tree, f"- fingerprint: {finding.v1}\n")
     assert sorted((f.id, f.line, f.message.rsplit(": ", 1)[-1]) for f in run(root, ["spec"])) == [
@@ -359,9 +362,10 @@ def test_keys_under_additional_properties_are_numbered_in_mapping_order(tree):
     rule = {**_RULE, "id": "repo.owners", "message": "owner",
             "check": {"type": "schema", "schema": {"properties": {"owners": {
                 "additionalProperties": {"type": "string"}}}}}}
-    files = {**_skill("owners: {k111111: 1, k731906: 2}"),
-             ".skillchecker.yaml": {"version": 1, "rules": [rule]}}
-    first = next(f for f in run(tree(files), ["spec"]) if f.id == "repo.owners").v1
+    line = "owners: {k731906: 1, k111111: 2}"
+    files = {**_skill(line), ".skillchecker.yaml": {"version": 1, "rules": [rule]}}
+    first = _v1("repo.owners", ".agents/skills/a/SKILL.md", "repo", line, "owners.k731906 (type)")
+    assert first in {f.v1 for f in run(tree(files), ["spec"])}
     root = tree({**files, ".skillchecker.yaml": {"version": 1, "rules": [rule],
                                                  "baseline": "b.yaml"},
                  "b.yaml": f"entries:\n- fingerprint: {first}\n  reason: r\n"})

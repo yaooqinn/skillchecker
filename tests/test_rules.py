@@ -873,10 +873,22 @@ def test_a_type_error_that_is_not_jsonschema_searching_a_key_is_raised(call):
 ])
 def test_a_schema_without_patterns_checks_a_key_that_is_not_a_string_as_before(tree, schema, line,
                                                                                found):
-    # The findings and v1 fingerprints of 0.7.0.
-    assert [(f.line, f.message, f.v1)
-            for f in run(_owners_rule(tree, schema, line), ["spec"])] == [
+    # The findings and v1 fingerprints of 0.7.0, and v2 over what each shows.
+    findings = run(_owners_rule(tree, schema, line), ["spec"])
+    assert [(f.line, f.message, f.v1) for f in findings] == [
         (n, f"owners: {detail}", fingerprint) for n, detail, fingerprint in found]
+    assert [f.fingerprint for f in findings] == _v2_of_shown(findings)
+
+
+def _v2_of_shown(findings) -> list[str]:
+    """Each finding's v2, written out from the detail its message shows, numbered in order."""
+    seen: dict[str, int] = {}
+    prints = []
+    for f in findings:
+        shown = f.message.split(": ", 1)[1]
+        seen[shown] = seen.get(shown, 0) + 1
+        prints.append(v2(f.id, f.path, f.host, shown, seen[shown]))
+    return prints
 
 
 def test_a_pattern_that_is_not_a_string_is_a_config_error(tree):
@@ -1116,4 +1128,6 @@ def test_a_key_that_is_not_a_string_alone_with_its_text_keeps_its_fingerprint(
         tree, schema, frontmatter, prints):
     root = tree({".agents/skills/a/SKILL.md": skill("a", frontmatter),
                  ".skillchecker.yaml": {"version": 1, "rules": [_schema_rule(schema)]}})
-    assert sorted(f.v1 for f in run(root, ["spec"]) if f.id == "repo.owners") == prints
+    found = [f for f in run(root, ["spec"]) if f.id == "repo.owners"]
+    assert sorted(f.v1 for f in found) == prints
+    assert [f.fingerprint for f in found] == _v2_of_shown(found)

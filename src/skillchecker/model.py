@@ -206,7 +206,7 @@ class Finding:
         line and the detail: a LineAnchor holds the unmasked detail it hashes."""
         old = anchor if anchor is not None else v1 if v1 is not None \
             else line_anchor(lines, line, detail)
-        shown = anchor if isinstance(anchor, str) else detail
+        shown = anchor if isinstance(anchor, str) else f"{detail}"  # as the message formats it
         digest = hashlib.sha256(_encode("\0".join(("v2", rule.id, path, rule.host, shown))))
         message = f"{rule.message}: {detail}" if detail else rule.message
         return Finding(rule.id, path, line, rule.host, rule.severity, rule.source, message,

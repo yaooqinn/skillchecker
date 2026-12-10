@@ -203,6 +203,9 @@ def test_a_line_anchor_hashes_as_the_joined_text_did(detail):
     assert Finding.make(rule, "a.md", 1, ["  x  "], detail).v1 == joined
     with model.hashing_lines_once():
         assert Finding.make(rule, "a.md", 1, ["  x  "], detail).v1 == joined
+    # v2 hashes the detail as the message shows it.
+    found = Finding.make(rule, "a.md", 1, ["  x  "], detail)
+    assert found.fingerprint + "-1" == v2("repo.x", "a.md", "repo", found.message[len("x: "):])
 
 
 class _Shouting(str):

@@ -143,8 +143,12 @@ def read(root: Path, path: Path, within: Path | None) -> Baseline:
     try:
         raw = yaml.load(text, Loader=PARSERS["pyyaml"])
     except yaml.YAMLError as exc:
+        # Both from the index: PyYAML's own line and column also break at U+2028 and NEL.
         mark = getattr(exc, "problem_mark", None) or getattr(exc, "context_mark", None)
-        at = f" at line {line_of(mark.index)}, column {mark.column + 1}" if mark else ""
+        index = mark.index if mark is not None else getattr(exc, "position", None)
+        column = None if index is None else \
+            index - max(text.rfind("\n", 0, index), text.rfind("\r", 0, index))
+        at = "" if index is None else f" at line {line_of(index)}, column {column}"
         raise ConfigError(f"{rel}: YAML error{at} (the text is not shown)") from None
     validate(raw, "baseline", rel, quote=False)
     for i, entry in enumerate(raw["entries"]):
