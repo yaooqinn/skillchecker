@@ -618,12 +618,13 @@ def test_links_exist_reads_a_title_in_parentheses_as_commonmark_does(tree):
     assert [(f.line, f.message) for f in run(root, ["spec"])] == [(6, "broken link: 'missing-2.md'")]
 
 
-# Each would take time in the square of its length if every opener scanned to the end of the line.
+# Each would take time in the square of its length if every opener scanned to the end of the
+# line, or if a scan restarted at every opener.
 @pytest.mark.parametrize("body", [
-    pytest.param("[" * 200_000, id="link texts, none closed"),
-    pytest.param("[](a (" * 40_000, id="titles in parentheses, none closed"),
+    pytest.param("[" * 200_000, id="6.3: link texts, none closed"),
+    pytest.param("[](a (" * 40_000, id="6.3: titles in parentheses, none closed"),
 ])
-def test_links_exist_scans_crafted_text_in_linear_time(tree, body):
+def test_links_exist_scans_unclosed_link_openers_in_linear_time(tree, body):
     root = _links_tree(tree, body + "\n")
     start = time.perf_counter()
     assert [f for f in run(root, ["spec"]) if f.id == "repo.links"] == []
@@ -695,11 +696,9 @@ def test_links_exist_reads_commonmark_link_and_code_forms(tree, body, files, exp
 @pytest.mark.parametrize("body", [
     pytest.param("".join("[" + "`" * k + "a" for k in range(1, 300)),
                  id="6.1: backtick strings of every length, none closed"),
-    pytest.param("[](a (" * 40_000, id="6.3: titles in parentheses, none closed"),
-    pytest.param("[" * 200_000, id="6.3: link texts, none closed"),
     pytest.param("`a` " * 50_000, id="6.1: code spans, one after another"),
 ])
-def test_links_exist_scans_crafted_text_in_linear_time(tree, body):
+def test_links_exist_scans_code_spans_in_linear_time(tree, body):
     root = _links_tree(tree, body + "\n")
     start = time.perf_counter()
     assert [f for f in run(root, ["spec"]) if f.id == "repo.links"] == []

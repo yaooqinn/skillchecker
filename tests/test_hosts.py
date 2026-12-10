@@ -6,10 +6,6 @@ from collections import Counter
 
 import pytest
 
-import pytest
-
-import pytest
-
 from helpers import link_chain, needs_symlinks, skill
 from skillchecker import engine
 from skillchecker.cli import run
