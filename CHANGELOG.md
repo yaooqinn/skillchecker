@@ -57,6 +57,9 @@ by trying values.
 
 - `tests/test_rules.py` defined one linear-time `links-exist` test twice, so pytest saw only the
   second; each now has its own name and cases (#178).
+- A lint root below a folder that the top-level `exclude` leaves out whole, such as `vendor/sub`
+  for `vendor/**`, is no longer walked, as `vendor` itself is not: a link in it to a directory
+  outside the root no longer gives `repo.not-checked` (#184).
 
 ## [0.8.0] - 2026-12-10
 

@@ -127,10 +127,11 @@ def kind_of(rel: str, above: tuple[str, ...], kinds: dict[str, KindGlobs],
 
 
 def whole_dirs(exclude: tuple[str, ...]) -> tuple[str, ...]:
-    """Globs of the directories the top-level `exclude` leaves out whole: `<g>` of each
-    `<g>/**`, since every path below a directory that `<g>` matches matches `<g>/**`. Other
+    """Globs of the directories the top-level `exclude` leaves out whole: for each `<g>/**`,
+    `<g>` for a directory that `<g>` matches, since every path below it matches `<g>/**`, and
+    `<g>/**` itself for a directory below one, such as a lint root two levels down. Other
     globs, such as `docs/*`, may leave out only some paths below a directory."""
-    return tuple(g[:-len("/**")] for g in exclude if g.endswith("/**"))
+    return tuple(d for g in exclude if g.endswith("/**") for d in (g[:-len("/**")], g))
 
 
 def _dir_paths(rel: str, above: tuple[str, ...]) -> list[str]:
