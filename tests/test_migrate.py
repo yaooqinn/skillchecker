@@ -167,6 +167,17 @@ def test_a_rewrite_over_1_mib_leaves_the_baseline_as_it_was(tree, capsys, monkey
     assert sorted(os.listdir(root)) == [".agents", ".skillchecker.yaml", "baseline.yaml"]
 
 
+def test_a_rewrite_that_grows_past_1_mib_by_its_values_is_refused(tree, capsys):
+    # No copies, so only the exact size of the new text, two bytes longer, is over.
+    found = _findings(tree, {".agents/skills/a/SKILL.md": _SKILL, ".skillchecker.yaml": _CONFIG})
+    entry = f"- fingerprint: {found['spec.unknown-key', 4].v1}\n  reason: r\n"
+    text = "entries:\n" + entry + "#" * (1024 * 1024 - len("entries:\n") - len(entry) - 1) + "\n"
+    root = tree({".skillchecker.yaml": _CONFIG, "baseline.yaml": text})
+    assert main(["baseline", "migrate", str(root), "--hosts", "spec"]) == 2
+    assert "over 1 MiB" in capsys.readouterr().err
+    assert (root / "baseline.yaml").read_text(encoding="utf-8") == text
+
+
 def test_migrate_takes_the_lint_arguments_and_fails_on_bad_input(tree, capsys):
     root = tree({".agents/skills/a/SKILL.md": skill("a")})
     assert main(["baseline", "migrate", str(root), "--hosts", "nope"]) == 2
