@@ -61,6 +61,10 @@
         {"properties": {"type": {"const": "max-bytes"}, "max": {"type": "integer", "minimum": 0},
                         "unless-sibling": {"$ref": "#/$defs/file-name"}},
          "required": ["max"], "additionalProperties": false},
+        {"properties": {"type": {"const": "chain-max-bytes"}, "max": {"type": "integer", "minimum": 0},
+                        "names": {"type": "array", "items": {"$ref": "#/$defs/file-name"}, "minItems": 1},
+                        "markers": {"type": "array", "items": {"$ref": "#/$defs/file-name"}, "minItems": 1}},
+         "required": ["max", "names", "markers"], "additionalProperties": false},
         {"properties": {"type": {"const": "sibling-absent"}, "file": {"$ref": "#/$defs/file-name"}},
          "required": ["file"], "additionalProperties": false}
       ]

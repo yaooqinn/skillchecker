@@ -157,6 +157,10 @@ class Context:
     # a manifest is read once per lint run, however many skills it loads.
     plugins: dict[str, "PluginSkills"]
     host_roots: tuple[str, ...]  # the config's more roots for the in-root rules being run
+    # The budget left after each folder by (id() of a chain-max-bytes check, folder from the
+    # root), filled as files need them: the files above a folder are counted once per lint run,
+    # not once per file below them.
+    chains: dict[tuple[int, str], "Chain"]
 
 
 # (line or None, detail), or (line, detail, anchor), and then the measured size of a size
@@ -585,10 +589,14 @@ RUST_WHITESPACE = ("\t\n\v\f\r \x85\xa0\u1680" + "".join(map(chr, range(0x2000, 
                    + "\u2028\u2029\u202f\u205f\u3000")
 
 
-def check_text_present(check: dict, ctx: Context) -> Iterator[Hit]:
+def _whitespace_only(doc: Document) -> bool:
     """An empty or whitespace-only file, as Rust's str::trim() sees it. Bytes that are not text
     have no lines but are not blank."""
-    if ctx.doc.error is None and not "".join(ctx.doc.lines).strip(RUST_WHITESPACE):
+    return doc.error is None and not "".join(doc.lines).strip(RUST_WHITESPACE)
+
+
+def check_text_present(check: dict, ctx: Context) -> Iterator[Hit]:
+    if _whitespace_only(ctx.doc):
         yield from _unless_sibling(check, ctx, (None, "empty or whitespace only"))
 
 
@@ -597,6 +605,111 @@ def check_max_bytes(check: dict, ctx: Context) -> Iterator[Hit]:
         # One per file: the anchor is empty, since the size moves with every edit.
         detail = f"{ctx.size:,} bytes, limit {check['max']:,}"
         yield from _unless_sibling(check, ctx, (None, detail, "", ctx.size))
+
+
+# Where a host is in its budget after a folder's file, on the way from the project root to a
+# working folder: (bytes left, whole bytes of the files it loaded there and above); None when
+# no folder at or above it holds a marker, so the host reads the working folder alone; or the
+# not-checked finding of a file it could not look up or read.
+Chain = tuple[int, int] | Finding | None
+
+
+def _first_file(check: dict, ctx: Context, folder: str) -> str | tuple[str, str] | None:
+    """The first of the check's `names` that is a regular file in `folder`, the one the host
+    reads there; None when there is none; or (its path, why) when one cannot be told inside
+    the root."""
+    for name in check["names"]:
+        path = posixpath.join(folder, name)
+        state = file_state(ctx.root / path, ctx.root)
+        if isinstance(state, str):
+            return path, state
+        if state:
+            return name
+    return None
+
+
+def _marked(folder: Path, markers: list[str]) -> bool:
+    # exists(): a dangling link is no marker, as its metadata is not found.
+    return any(os.path.exists(folder / marker) for marker in markers)
+
+
+def _read_into(check: dict, ctx: Context, folder: str, chain: Chain) -> Chain:
+    """The chain after the host reads `folder`'s file into the budget: it finds the file
+    first, skips it unread once nothing is left, cuts it to what is left, and loads it only if
+    the text it keeps is not blank."""
+    if chain is None or isinstance(chain, Finding):
+        return chain
+    first = _first_file(check, ctx, folder)
+    if first is None:
+        return chain
+    if isinstance(first, tuple):
+        # One finding per file: a file named as the one checked is linted itself, and read()
+        # gives the reason; another is reported as a sibling, with the lookup's reason.
+        path, why = first
+        if posixpath.basename(path) == posixpath.basename(ctx.path):
+            data = read(ctx.root / path, ctx.root)
+            why = data if isinstance(data, str) else why
+        return Finding.make(NOT_CHECKED, path, None, [], why)
+    left, total = chain
+    if left == 0:
+        return chain
+    path = posixpath.join(folder, first)
+    data = read(ctx.root / path, ctx.root)
+    if isinstance(data, str):
+        return Finding.make(NOT_CHECKED, path, None, [], data)
+    kept = data[:left]
+    if kept.decode("utf-8", "replace").strip(RUST_WHITESPACE):
+        # Whole, so the sum passes the budget whenever the file below does not fit.
+        return left - len(kept), total + len(data)
+    return chain
+
+
+def _chain_to(check: dict, ctx: Context, folder: str) -> Chain:
+    """The chain as the host comes to `folder`: it starts at the nearest folder at or above
+    `folder` that holds a marker. Folders above the lint root are not read, so a marker there
+    starts the chain at the root."""
+    full = (check["max"], 0)
+    needed = []  # the folders above `folder` to read, nearest first
+    while True:
+        if _marked(ctx.root / folder, check["markers"]):
+            chain: Chain = full
+            break
+        if not folder:
+            key = (id(check), "..")  # not a folder name: a path from the root has no '..'
+            if key not in ctx.chains:
+                ctx.chains[key] = full if any(_marked(directory, check["markers"]) for directory
+                                              in Path(os.path.abspath(ctx.root)).parents) else None
+            chain = ctx.chains[key]
+            break
+        folder = posixpath.dirname(folder)
+        if (id(check), folder) in ctx.chains:
+            chain = ctx.chains[(id(check), folder)]
+            break
+        needed.append(folder)
+    for above in reversed(needed):
+        chain = ctx.chains[(id(check), above)] = _read_into(check, ctx, above, chain)
+    return chain
+
+
+def check_chain_max_bytes(check: dict, ctx: Context) -> Iterator[Hit]:
+    """A file the host cuts or skips because the files it reads first, one per folder from the
+    project root down, leave less of the budget than the file's size. A file over the budget
+    alone is max-bytes's finding, and a blank one loses nothing."""
+    if ctx.size > check["max"] or _whitespace_only(ctx.doc):
+        return
+    folder, name = posixpath.split(ctx.path)
+    first = _first_file(check, ctx, folder)
+    if first != name:  # the host reads another file here, or none of the check's names
+        if isinstance(first, tuple):  # as the max-bytes check's unless-sibling reports it
+            yield Finding.make(NOT_CHECKED, first[0], None, [], first[1])
+        return
+    chain = _chain_to(check, ctx, folder)
+    if isinstance(chain, Finding):
+        yield chain
+    elif chain is not None and ctx.size > chain[0]:
+        total = chain[1] + ctx.size
+        # One per file: the anchor is empty, since the size moves with every edit.
+        yield None, f"{total:,} bytes from the project root, limit {check['max']:,}", "", total
 
 
 def check_sibling_absent(check: dict, ctx: Context) -> Iterator[Hit]:
@@ -976,6 +1089,7 @@ CHECKS: dict[str, Callable[[dict, Context], Iterator[Hit]]] = {
     "field-true": check_field_true,
     "text-present": check_text_present,
     "max-bytes": check_max_bytes,
+    "chain-max-bytes": check_chain_max_bytes,
     "sibling-absent": check_sibling_absent,
 }
 
@@ -1064,6 +1178,7 @@ def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile],
     findings = [Finding.make(NOT_CHECKED, rel, None, [], reason) for rel, reason in problems]
     reported: set[Finding] = set()
     contributions: dict[tuple[Path, str], frozenset[str]] = {}
+    chains: dict[tuple[int, str], Chain] = {}
     for rel, kind, path in files:
         forget_lines()  # the previous file's lines
         entries = [(p, name) for p in selected
@@ -1086,7 +1201,7 @@ def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile],
 
         def context(owner: Owner) -> Context:
             return Context(rel, docs[owner[3]], root, real_root, above, len(data), checks,
-                           contributions, plugins, owner[4])
+                           contributions, plugins, owner[4], chains)
 
         owners: list[Owner] = []
         for owner in by_host:
