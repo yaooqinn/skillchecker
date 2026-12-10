@@ -763,8 +763,9 @@ def test_codex_cuts_an_agents_md_once_the_files_from_the_project_root_pass_the_b
                  "fits/AGENTS.md": " \n", "fits/b/AGENTS.md": "x" * 12768})  # blank: not counted
     findings = run(root, ["codex"])
     got = [(f.id, f.path, f.severity.value, f.message) for f in findings]
-    message = ("Codex truncates or skips this AGENTS.md: with the AGENTS.md files from the project "
-               "root to it, the text passes project_doc_max_bytes, 32 KiB by default")
+    message = ("Codex truncates or skips this AGENTS.md: with the AGENTS.md or AGENTS.override.md "
+               "files from the project root to it, the text passes project_doc_max_bytes, 32 KiB "
+               "by default")
     assert got == [("host.codex.agents-md-empty", "fits/AGENTS.md", "warning",
                      "Codex skips an AGENTS.md that is empty or only whitespace: empty or "
                      "whitespace only"),
@@ -796,7 +797,34 @@ def test_codex_combined_budget_counts_the_file_codex_reads_in_each_folder(tree):
 def test_codex_reads_only_the_working_folder_outside_a_git_checkout(tree):
     # With no .git at or above the folder, Codex finds no project root and reads one file.
     root = tree({"AGENTS.md": "x" * 20000, "pkg/AGENTS.md": "x" * 20000})
+    if any(os.path.exists(folder / ".git") for folder in root.parents):
+        pytest.skip("the test folder is inside a Git checkout")
     assert run(root, ["codex"]) == []
+
+
+def test_codex_combined_budget_follows_what_codex_keeps_of_each_file(tree):
+    # Codex loads a cut file only when the text it keeps is not blank, and once nothing is
+    # left it skips the next files without reading them.
+    git = {".git/HEAD": "ref: refs/heads/main\n"}
+    lead = {**git, "AGENTS.md": "x" * 32767}
+    cases = {
+        # A kept space is blank: the byte left stays for the file below.
+        "space": {**lead, "a/AGENTS.md": " " + "x" * 10, "a/b/AGENTS.md": "x"},
+        # A cut U+00A0 keeps U+FFFD, which is not blank: it spends the last byte.
+        "nbsp": {**lead, "a/AGENTS.md": "\u00a0", "a/b/AGENTS.md": "x"},
+        # An override over the budget alone is skipped unread once nothing is left.
+        "spent": {**git, "AGENTS.md": "x" * 32768, "p/AGENTS.override.md": "x" * (1 << 20 | 1),
+                  "p/AGENTS.md": "x", "p/q/AGENTS.md": "x"},
+        # An override counts in the sum.
+        "override": {**git, "AGENTS.md": "x" * 20000, "p/AGENTS.override.md": "x" * 13000,
+                     "p/AGENTS.md": "x", "p/q/AGENTS.md": "x"},
+    }
+    base = tree({f"{name}/{rel}": text for name, files in cases.items()
+                 for rel, text in files.items()})
+    got = {name: [(f.path, f.size) for f in run(base / name, ["codex"]) if f.id == COMBINED]
+           for name in cases}
+    assert got == {"space": [("a/AGENTS.md", 32778)], "nbsp": [("a/b/AGENTS.md", 32770)],
+                   "spent": [("p/q/AGENTS.md", 32769)], "override": [("p/q/AGENTS.md", 33001)]}
 
 
 @needs_symlinks
@@ -809,6 +837,15 @@ def test_codex_combined_budget_reports_a_file_above_it_that_it_cannot_read(tree)
     got = [(f.id, f.path, f.message) for f in run(base / "repo", ["codex"])]
     assert got == [("repo.not-checked", "AGENTS.md",
                     "not checked: symlink to a file outside the lint root")]
+
+
+@needs_symlinks
+def test_codex_combined_budget_reports_an_override_it_cannot_look_up_once(tree):
+    base = tree({"shared.md": "x", "repo/.git/HEAD": "ref: refs/heads/main\n",
+                 "repo/p/AGENTS.md": "x", "repo/p/q/AGENTS.md": "x"})
+    os.symlink(os.path.normpath("../../shared.md"), base / "repo/p/AGENTS.override.md")
+    got = [(f.id, f.path) for f in run(base / "repo", ["codex"]) if f.id == "repo.not-checked"]
+    assert got == [("repo.not-checked", "p/AGENTS.override.md")]
 
 
 def test_codex_skips_an_empty_or_whitespace_only_agents_md(tree):

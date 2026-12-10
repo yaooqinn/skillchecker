@@ -57,10 +57,11 @@ by trying values.
   results do not change; a script that reads `text` output line by line gets one more line
   (#182).
 - `host.codex.agents-md-combined-max-bytes` (warning) reports an `AGENTS.md` that Codex
-  truncates or skips because the `AGENTS.md` files it reads before it, one per folder from the
-  project root (the nearest folder with `.git`) down, leave less than its size of the 32 KiB
-  budget. A file over the budget alone keeps its `host.codex.agents-md-max-bytes` finding and
-  fingerprint, and gets no second one. The new `chain-max-bytes` check type does the counting.
+  truncates or skips because the `AGENTS.md` or `AGENTS.override.md` files it reads before it,
+  one per folder from the project root (the nearest folder with `.git`) down, leave less than
+  its size of the 32 KiB budget. A file over the budget alone keeps its
+  `host.codex.agents-md-max-bytes` finding and fingerprint, and gets no second one. The new
+  `chain-max-bytes` check type does the counting.
 
 ### Changed
 

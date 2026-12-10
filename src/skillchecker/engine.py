@@ -158,7 +158,8 @@ class Context:
     plugins: dict[str, "PluginSkills"]
     host_roots: tuple[str, ...]  # the config's more roots for the in-root rules being run
     # The budget left after each folder by (id() of a chain-max-bytes check, folder from the
-    # root), filled as files need them: each folder's file is read once per lint run.
+    # root), filled as files need them: the files above a folder are counted once per lint run,
+    # not once per file below them.
     chains: dict[tuple[int, str], "Chain"]
 
 
@@ -607,9 +608,9 @@ def check_max_bytes(check: dict, ctx: Context) -> Iterator[Hit]:
 
 
 # Where a host is in its budget after a folder's file, on the way from the project root to a
-# working folder: (bytes left, bytes of the files it found there and above, blank ones left
-# out); None when no folder at or above it holds a marker, so the host reads the working folder
-# alone; or the not-checked finding of a file it could not look up or read.
+# working folder: (bytes left, whole bytes of the files it loaded there and above); None when
+# no folder at or above it holds a marker, so the host reads the working folder alone; or the
+# not-checked finding of a file it could not look up or read.
 Chain = tuple[int, int] | Finding | None
 
 
@@ -633,25 +634,34 @@ def _marked(folder: Path, markers: list[str]) -> bool:
 
 
 def _read_into(check: dict, ctx: Context, folder: str, chain: Chain) -> Chain:
-    """The chain after the host reads `folder`'s file into the budget: it cuts the file to
-    what is left, and counts it only if the text it keeps is not blank."""
+    """The chain after the host reads `folder`'s file into the budget: it finds the file
+    first, skips it unread once nothing is left, cuts it to what is left, and loads it only if
+    the text it keeps is not blank."""
     if chain is None or isinstance(chain, Finding):
         return chain
     first = _first_file(check, ctx, folder)
     if first is None:
         return chain
-    path = posixpath.join(folder, first) if isinstance(first, str) else first[0]
-    data = read(ctx.root / path, ctx.root)
-    if isinstance(first, tuple) or isinstance(data, str):
-        # read()'s reason, as the file's own not-checked finding gives it, when it has one.
-        return Finding.make(NOT_CHECKED, path, None, [],
-                            data if isinstance(data, str) else first[1])
+    if isinstance(first, tuple):
+        # One finding per file: a file named as the one checked is linted itself, and read()
+        # gives the reason; another is reported as a sibling, with the lookup's reason.
+        path, why = first
+        if posixpath.basename(path) == posixpath.basename(ctx.path):
+            data = read(ctx.root / path, ctx.root)
+            why = data if isinstance(data, str) else why
+        return Finding.make(NOT_CHECKED, path, None, [], why)
     left, total = chain
-    blank = not data.decode("utf-8", "replace").strip(RUST_WHITESPACE)
-    kept = data[:left]  # once nothing is left, the host skips the file
-    if kept and kept.decode("utf-8", "replace").strip(RUST_WHITESPACE):
-        left -= len(kept)
-    return left, total if blank else total + len(data)
+    if left == 0:
+        return chain
+    path = posixpath.join(folder, first)
+    data = read(ctx.root / path, ctx.root)
+    if isinstance(data, str):
+        return Finding.make(NOT_CHECKED, path, None, [], data)
+    kept = data[:left]
+    if kept.decode("utf-8", "replace").strip(RUST_WHITESPACE):
+        # Whole, so the sum passes the budget whenever the file below does not fit.
+        return left - len(kept), total + len(data)
+    return chain
 
 
 def _chain_to(check: dict, ctx: Context, folder: str) -> Chain:
