@@ -922,7 +922,8 @@ def test_a_schema_rule_builds_its_own_validator_with_the_formats():
         Rule("repo.x", "repo", Severity.ERROR, "https://example.test", "x", check,
              engine.Draft202012Validator(check["schema"]))
     other = {"type": "schema", "schema": {"required": ["owner"]}}
-    assert dataclasses.replace(rule, check=other).validator.schema is other["schema"]
+    replaced = dataclasses.replace(rule, check=other).validator
+    assert [replaced.is_valid(doc) for doc in ({}, {"owner": "x"})] == [False, True]
     assert dataclasses.replace(rule, check=None).validator is None
 
 

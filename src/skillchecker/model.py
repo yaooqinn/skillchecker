@@ -32,7 +32,7 @@ class Rule:
     validator: Validator | None = field(default=None, init=False, compare=False, repr=False)
 
     def __post_init__(self) -> None:
-        if self.check and self.check["type"] == "schema":  # built here, so with FORMATS
+        if self.check and self.check["type"] == "schema":
             object.__setattr__(self, "validator", Draft202012Validator(
                 self.check["schema"], format_checker=FORMATS))
 
