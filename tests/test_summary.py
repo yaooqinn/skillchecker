@@ -106,7 +106,6 @@ def test_a_kind_name_yaml_reads_as_a_date_or_a_number_is_shown_as_text(tree, cap
 
 
 def test_a_file_that_no_rule_checks_is_not_counted(tree, capsys):
-    # The host reads skills but has no rule and no schema for them.
     root = tree({"hosts/acme/profile.yaml": "host: acme\ntitle: Acme\nkinds:\n  skill:\n"
                                             "    rules: []\n",
                  ".skillchecker.yaml": {"version": 1, "host-dirs": ["hosts"], "hosts": ["acme"]},
