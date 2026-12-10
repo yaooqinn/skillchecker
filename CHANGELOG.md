@@ -6,6 +6,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-10
+
 ### Upgrading from 0.8.0
 
 Every fingerprint changes once, to a shape that holds no file text the report does not show
@@ -13,27 +15,57 @@ Every fingerprint changes once, to a shape that holds no file text the report do
 short value on that line, such as a 6-digit PIN, could be found from a report or a baseline
 by trying values.
 
+- Every 0.8.0 baseline entry still hides the findings it hid in 0.8.0, in this release only:
+  0.9.0 also matches each finding by its 0.8.0 fingerprint. The one exception is a
+  `links-exist` finding whose 0.8.0 fingerprint changes, below. Each 0.8.0 entry gives a
+  `repo.baseline-old-fingerprint` warning, which a default run does not fail on;
+  `--fail-on warning` does. The findings about such an entry name it by its position, such as
+  `entry 3`, not by its value.
+- Run `skillchecker baseline migrate <roots>` once, with the config and hosts that CI uses,
+  and commit the baseline. It rewrites only the entries whose new values hide exactly the same
+  findings, and lists the rest with what to do (delete, review, or write the printed values by
+  hand). It exits `1` while any 0.8.0 entry remains, and `0` when none does; a second run
+  changes nothing.
+- The next minor release no longer matches 0.8.0 values, so migrate with this one. Older
+  releases reject a baseline with new values (exit 2), so migrate a baseline that several
+  projects share once all of them run this release.
 - A fingerprint is now 16 hex digits and `-N`, such as `7a5bbaa4d6afe22f-1`. It hashes the
   rule id, the path, the host and the detail as the message shows it; `N` numbers the findings
   of a lint root that share those digits, by line. JSON shows the new value, and SARIF carries
   it as `partialFingerprints["skillchecker/v2"]`; no output shows a 0.8.0 value. On GitHub,
   code scanning tracks alerts by `primaryLocationLineHash`, so the new key reopens none.
-- A baseline entry with a 0.8.0 value still hides the finding it hid, for this release only.
-  Each such entry gets `repo.baseline-old-fingerprint` (warning), which a default run does not
-  fail on; `--fail-on warning` does. The findings about such an entry name it by its position,
-  such as `entry 3`, not by its value. Run `skillchecker baseline migrate` with the roots,
-  config and hosts that CI uses, and commit the baseline: it rewrites each old entry whose new
-  fingerprints hide exactly the same findings, and lists the rest with what to do. The next
-  minor release no longer reads old values, so migrate with this one.
-- `repo.baseline-old-fingerprint` is a built-in id, so a repository rule with that id is now
-  a config error (exit 2); rename the rule.
 - An entry binds to what the report shows: it still hides its finding when only hidden text
   changes, such as an unknown key renamed to another of the same length. Two identical copies
-  of a line now get two fingerprints, `-1` and `-2`, so each needs its own entry.
-- Older releases reject a baseline with new values, so migrate a baseline that several
-  projects share once all of them run this release.
+  of a line now get two fingerprints, `-1` and `-2`, so each needs its own entry; migrate
+  writes the second one.
 - Git history keeps old baselines and old reports. Rotate any secret that a baselined or
   reported line ever held.
+
+Findings whose message or count changes:
+
+- `host.codex.not-in-root` and `host.hermes.not-in-root`: every message gains `, or in a hidden
+  folder there` (Codex) or `, or in a folder it skips there` (Hermes) before the roots it
+  lists; a 0.8.0 entry still hides them. A skill in a hidden folder below a Codex root, or in a
+  folder Hermes skips, now gets the host's location finding, and that host's other findings
+  for it go away, so their entries become `repo.baseline-unused` (#198).
+- `host.codex.agents-md-combined-max-bytes` (warning) is new: an `AGENTS.md` that Codex cuts for
+  the files it reads before it. No 0.8.0 entry hides it; `--fail-on warning` fails on it
+  (#200).
+- `links-exist` reports broken reference links. A finding for a hidden target counts reference
+  links in its `link N on its line`, so an inline link after a reference link on its line gets
+  a new number, message and 0.8.0 fingerprint: a 0.8.0 entry no longer hides it (#203).
+- `repo.not-checked` is no longer reported for a link in a lint root below a folder that the
+  top-level `exclude` leaves out whole; its entry becomes `repo.baseline-unused` (#184).
+- A YAML escape past U+10FFFF, or a `%YAML` version past Python's integer digit limit, is a
+  finding at its line in frontmatter, where 0.8.0 stopped with a traceback, and a config error
+  (exit 2) in a config or a baseline (#191).
+- `repo.baseline-reason`, `repo.baseline-unused` and `repo.baseline-size` name a 0.8.0 entry by
+  its position, and add the entry's position, such as `(entry 2)`, where another entry on its
+  line has the same value (#185).
+- A config that 0.8.0 loaded is a config error (exit 2) where a repository rule has the id
+  `repo.baseline-old-fingerprint`, or a baseline `fingerprint` ends with a newline.
+- `lint` ends `text`, `github` and `azure` output with one summary line, so a script that reads
+  `text` output line by line gets one more line (#182). No finding changes.
 
 ### Added
 
@@ -42,7 +74,7 @@ by trying values.
   the reason, the size of a size-limit finding, and its rule id and path as notes. It does not
   replace a baseline that holds other text unless `--force` is given, leaves one that holds the
   same text as it is, writes nothing over 1 MiB, and puts every file back when `lint` with the
-  same arguments still reports a finding afterwards.
+  same arguments still reports a finding afterwards (#195).
 - `skillchecker baseline migrate PATH... [--hosts H] [--config FILE]` rewrites baseline entries
   with a 0.8.0 fingerprint to the new ones. It changes only the value's text, gives an entry
   that hid two copies of a line one entry per copy, lists aliases, anchors, tags, merge keys,
@@ -61,7 +93,7 @@ by trying values.
   one per folder from the project root (the nearest folder with `.git`) down, leave less than
   its size of the 32 KiB budget. A file over the budget alone keeps its
   `host.codex.agents-md-max-bytes` finding and fingerprint, and gets no second one. The new
-  `chain-max-bytes` check type does the counting.
+  `chain-max-bytes` check type does the counting (#200).
 - `in-root` checks take `skip-dirs`, folder names a host's scan skips below its root, and
   `support-dirs`, folders it skips directly inside a folder that holds a `SKILL.md`. With them,
   `host.codex.not-in-root` reports a skill in a hidden folder below `.agents/skills` or
@@ -69,8 +101,8 @@ by trying values.
   excluded folders, such as `node_modules` or `.archive`, or a `references/`, `templates/`,
   `scripts/` or `assets/` folder of another skill. As for any skill a host does not load, that
   host then reports only its location for it. The two rules' messages name these folders; the
-  fingerprints of findings for a skill outside the roots do not change. As before, `lint` does
-  not walk `.git` folders, so a skill in one is not reported.
+  new text changes no fingerprint, new or 0.8.0, of a finding for a skill outside the roots. As
+  before, `lint` does not walk `.git` folders, so a skill in one is not reported (#198).
 - `links-exist` also checks reference links (`[text][label]`, `[label][]`, `[label]`, and the
   same for images) against their link reference definitions (`[label]: target`), as
   CommonMark 0.31.2 reads them: the first definition of a label wins, labels match without
@@ -80,13 +112,14 @@ by trying values.
   on the same line gets a new number there, and a new fingerprint; an outside-root finding after
   one on the same line no longer matches a 0.8.0 baseline entry, which hashes that number. A
   broken reference link above a finding with the same detail also takes the fingerprint's `-N`
-  number of that finding, which moves down by one (README, "Baseline").
+  number of that finding, which moves down by one (README, "Baseline") (#203).
 
 ### Changed
 
 - The baseline's own findings (`repo.baseline-reason`, `repo.baseline-unused`,
   `repo.baseline-size`) hash the entry's value or position, not the baseline line, and are
-  numbered once per baseline (#132).
+  numbered once per baseline. A long baseline line that holds many entries is no longer hashed
+  once per entry (#132, #186).
 - A baseline `fingerprint` that ends with a newline, such as `"0123456789abcdef\n"`, is a
   config error (exit 2); 0.8.0 accepted it and it matched nothing (#132).
 - An error in the baseline file no longer quotes it: a YAML error shows its line and column,
@@ -692,7 +725,8 @@ First preview release.
 - A GitHub Action that prints findings as annotations and sets an `exit-code` output.
 - Runs on Linux and macOS with Python 3.10 or later. Windows is not supported.
 
-[Unreleased]: https://github.com/yaooqinn/skillchecker/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/yaooqinn/skillchecker/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/yaooqinn/skillchecker/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/yaooqinn/skillchecker/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/yaooqinn/skillchecker/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/yaooqinn/skillchecker/compare/v0.5.0...v0.6.0
