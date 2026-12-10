@@ -145,8 +145,10 @@ All notable changes to this project are listed here. The format follows
   error reports it once for the file, in place of that check's other findings. A
   `patternProperties` name that is not a string, such as an unquoted `1:` in a YAML schema, is a
   config error; lint crashed when it matched that name against a key (#123).
-- A `schema` rule builds its validator once, when its config or host profile loads. Each lint
-  run built it again, once for each kind the rule checks (#90).
+- A `schema` rule builds its validator once, when the rule is made from its config, host
+  profile or rule pack. Each lint run built it again, once for each kind the rule checks. A
+  `Rule` made in Python builds it too, with the `format` checks, and no longer takes one (#90,
+  #157).
 
 ## [0.7.0] - 2026-12-08
 

@@ -13,7 +13,6 @@ from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.exceptions import SchemaError, ValidationError
 
 from . import files
-from .engine import FORMATS
 from .frontmatter import PARSERS
 from .model import HostProfile, KindGlobs, KindProfile, RepoConfig, Rule, Severity
 
@@ -265,14 +264,13 @@ def _cited(source: str, base: Path, within: Path | None) -> str | None:
 
 
 def _rule(raw: dict, host: str, where: str) -> Rule:
-    """The rule, with the validator of a `schema` check: one per rule, however many kinds it
-    checks and however many runs use the config. `where` names the rule in a config error."""
-    check, validator = raw.get("check"), None
+    """The rule, which builds the validator of a `schema` check: one per rule, however many
+    kinds it checks and however many runs use the config. `where` names the rule in a config
+    error."""
+    check = raw.get("check")
     if check and check["type"] == "schema":
         check_schema(check["schema"], f"{where}rule {raw['id']}")
-        validator = Draft202012Validator(check["schema"], format_checker=FORMATS)
-    return Rule(raw["id"], host, Severity(raw["severity"]), raw["source"], raw["message"], check,
-                validator)
+    return Rule(raw["id"], host, Severity(raw["severity"]), raw["source"], raw["message"], check)
 
 
 def schema_rule_ids(node: object) -> set[str]:

@@ -13,9 +13,10 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from urllib.parse import unquote
 
 import yaml
-from jsonschema import Draft202012Validator, FormatChecker, ValidationError
+from jsonschema import Draft202012Validator, ValidationError
 
 from .files import discover, exists_inside, file_state, inside, read
+from .formats import FORMATS, strip_nfkc
 from .frontmatter import Document, parse_bytes
 from .model import (Finding, HostProfile, KindGlobs, LineAnchor, RepoConfig, Rule, Severity,
                     forget_lines, hashing_lines_once, line_anchor)
@@ -48,42 +49,6 @@ SCHEMA_UNCHECKED = Rule(
            "whose frontmatter checks could not run must not pass)",
     message="a schema pattern met a key that YAML read as another type than a string, such as "
             "1, true or null, so the schema check stopped; quote such keys", check=None)
-
-FORMATS = FormatChecker()
-
-
-def _strip_nfkc(value: object) -> object:
-    """A string stripped, then NFKC-normalized, as the Agent Skills reference validator reads a
-    name before its checks; any other value as is.
-    https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/validator.py#L37"""
-    return unicodedata.normalize("NFKC", value.strip()) if isinstance(value, str) else value
-
-
-@FORMATS.checks("agentskills-name")
-def _agentskills_name(value: object) -> bool:
-    """A name the Agent Skills reference validator accepts: after NFKC normalization, lowercase
-    letters and digits of any script and single inner hyphens.
-    https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/validator.py#L25-L58"""
-    if not isinstance(value, str):
-        return True  # a type rule reports it
-    name = _strip_nfkc(value)
-    return (bool(name) and name == name.lower() and not name.startswith("-")
-            and not name.endswith("-") and "--" not in name
-            and all(c.isalnum() or c == "-" for c in name))
-
-
-@FORMATS.checks("finite")
-def _finite(value: object) -> bool:
-    """Not NaN or an infinity, which YAML 1.1 reads from .nan and .inf; a parser that keeps
-    scalars as text, as VS Code's does, finds no number there."""
-    return not isinstance(value, float) or float("-inf") < value < float("inf")
-
-
-@FORMATS.checks("integer-literal")
-def _integer_literal(value: object) -> bool:
-    """Not a float: JSON Schema's integer type also takes 2.0, which an integer pattern on the
-    scalar's text, as in VS Code, rejects."""
-    return not isinstance(value, float)
 
 
 @lru_cache(maxsize=None)
@@ -649,7 +614,7 @@ COERCE: dict[str, Callable[[object], object]] = {
     "str": str,
     "str-strip": lambda v: str(v).strip(),
     "str-strip-quotes": lambda v: str(v).strip().strip("'\""),
-    "strip-nfkc": _strip_nfkc,
+    "strip-nfkc": strip_nfkc,
 }
 
 
