@@ -6,6 +6,50 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-10
+
+### Upgrading from 0.7.0
+
+Fingerprint changes. Only the findings below get a new fingerprint. A baseline entry that hid
+one of them no longer hides it: the finding is reported again, and the entry, if it has a
+reason, is reported as `repo.baseline-unused`. Replace the entry's fingerprint with the new one.
+
+- `repo.frontmatter-unchecked`, where it named a host that does not load the file together
+  with other hosts: it now names only the hosts that load the file, so its text and
+  fingerprint change. Where that host was the only one named, the finding is gone. A file
+  whose parse error only a rule of a host that does not load it reported, such as
+  `host.claude-code.agent-frontmatter-closed`, now gets `repo.frontmatter-unchecked` as a new
+  error naming the hosts that load it, which can fail a run that passed (#117).
+- `repo.baseline-reason`, in two cases: with `--config` in a directory other than the lint
+  root's, since the baseline's path is now hashed from the config's directory (#146); and for
+  an entry written as a YAML alias (`- *e`), since it is now reported, and hashed, at the
+  alias's line (#138). For a root's own config without aliases it does not change.
+- A schema finding whose path goes through, or ends at, a key that is not a string and shares
+  its text with another key of the same mapping, such as `1` next to `'1'`: the finding under
+  `1` changes, the one under `'1'` keeps its fingerprint. A `required` finding, and a finding
+  whose path goes through a mapping with a null key, do not change (#144).
+
+No other finding changes its fingerprint. Findings where 0.7.0 stopped with a traceback get a
+fingerprint for the first time: a frontmatter key or value that Python cannot encode or print
+(#148), `repo.schema-unchecked` (#123), and a `multipleOf` result for a number that
+jsonschema's float arithmetic could not check (#166).
+
+Behaviour changes that can change a run's result:
+
+- A host checks only the files it loads. A file that fails a host's `in-root` rule (its
+  location warning, such as `host.hermes.not-in-root`) gets that warning and no other finding
+  from that host, so findings such as `host.hermes.description-over-60` on a Copilot-only skill
+  go away, and baseline entries for them are reported as `repo.baseline-unused` (#117).
+- `repo.baseline-unused` (info) reports each baseline entry with a reason that matches no
+  finding (#122), and `repo.baseline-size` (info) each entry for a line or byte limit finding
+  that has no `size` (#124). Neither fails a default run; `--fail-on info` fails on both.
+- A top-level `exclude` key leaves paths out of every kind, the default kinds included. The
+  walk does not enter a folder that one of its globs ending in `/**` leaves out whole (#118,
+  #151).
+- A config that 0.7.0 loaded can be a config error (exit 2): a repository rule whose id is the
+  id of a built-in finding, such as `repo.not-checked` (#147, #149), a schema `multipleOf` of
+  `.inf` or `.nan` (#166), and a `patternProperties` name that is not a string (#123).
+
 ### Added
 
 - A CI recipe for `eval trigger --host copilot`, `docs/examples/eval-trigger-copilot.yml`: the
@@ -85,6 +129,8 @@ All notable changes to this project are listed here. The format follows
   a host that does not load the file no longer reports its parse error, a file whose only such
   report came from that host now gets a `repo.frontmatter-unchecked` error, which can fail a
   run that passed (#117).
+- The message of `host.copilot.agent-unknown-key` ends `the CLI warns and does not use it`, in
+  place of `ignored with a warning`. Its fingerprint does not change (#150).
 
 - `security --judge` stays a preview: the one test run of its acceptance configuration
   (`gpt-6.2-astra` through the GitHub Copilot API) on MaliciousSkillBench's held-out
@@ -161,9 +207,6 @@ All notable changes to this project are listed here. The format follows
   `--data`, and before any call derives the split its manifest names from the pinned files, as
   `score.py` does: a manifest that does not hold exactly those skills is refused, so a test
   manifest edited to name validation is not judged (#112).
-- With `--config` and several roots, one given as a relative path and another as an absolute
-  one, a baseline entry without a reason was reported once per root; a shared baseline's
-  entries are now reported once, with the path and fingerprint from the last root, as before.
 - A rule's findings on one long line hash the line once while lint checks that file, not once
   per finding. A flow sequence of 8,000 bad items on a 0.8 MB line took 6.8 s before this
   change. Only a line of 1,024 characters or more keeps its hash: a file with a finding on each
@@ -524,7 +567,8 @@ First preview release.
 - A GitHub Action that prints findings as annotations and sets an `exit-code` output.
 - Runs on Linux and macOS with Python 3.10 or later. Windows is not supported.
 
-[Unreleased]: https://github.com/yaooqinn/skillchecker/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/yaooqinn/skillchecker/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/yaooqinn/skillchecker/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/yaooqinn/skillchecker/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/yaooqinn/skillchecker/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/yaooqinn/skillchecker/compare/v0.4.0...v0.5.0

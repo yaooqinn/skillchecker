@@ -45,7 +45,7 @@ whatever names reach it (a link, or `pkg` and `PKG` on a case-insensitive volume
 Exit codes: `0` no finding at or above `--fail-on`; `1` at least one; `2` bad input, such as
 an unknown host, a malformed config or a path that is not a directory.
 
-`skillchecker --version` prints the installed version, such as `skillchecker 0.7.0`, and exits
+`skillchecker --version` prints the installed version, such as `skillchecker 0.8.0`, and exits
 `0`.
 
 A JSON finding looks like this (source shortened):
@@ -194,7 +194,7 @@ measurement are in [docs/security-judge.md](docs/security-judge.md).
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: yaooqinn/skillchecker@v0.7.0
+- uses: yaooqinn/skillchecker@v0.8.0
   with:
     paths: .
     hosts: spec,claude-code,copilot
@@ -239,7 +239,7 @@ resources:
     - repository: skillchecker
       type: github
       name: yaooqinn/skillchecker
-      ref: refs/tags/v0.7.0
+      ref: refs/tags/v0.8.0
       endpoint: github  # a GitHub service connection in your project
 
 steps:
@@ -256,7 +256,7 @@ steps:
 | `hosts` | empty | Comma-separated host profiles; empty means the hosts in the config. |
 | `config` | empty | Config file used for every path. |
 | `failOn` | `error` | Fail the step at this severity or higher: `error`, `warning`, `info` or `never`. |
-| `version` | `0.7.0` | The skillchecker version installed from PyPI. |
+| `version` | `0.8.0` | The skillchecker version installed from PyPI. |
 | `pythonVersion` | `3.13` | The Python version `UsePythonVersion@0` selects. |
 
 Each error or warning finding is a `task.logissue` command with the file, line, column and
@@ -288,7 +288,7 @@ its own error stays the one the build shows:
       set -e
       venv=$(mktemp -d "$AGENT_TEMPDIRECTORY/skillchecker-sarif.XXXXXX")
       python -I -m venv "$venv"
-      "$venv/bin/python" -I -m pip install --quiet "skillchecker==0.7.0"
+      "$venv/bin/python" -I -m pip install --quiet "skillchecker==0.8.0"
       mkdir -p "$AGENT_TEMPDIRECTORY/sarif"
       sarif=$(mktemp "$AGENT_TEMPDIRECTORY/skillchecker.sarif.XXXXXX")
       "$venv/bin/python" -I -m skillchecker lint --format sarif --fail-on never -- . > "$sarif"
