@@ -2,7 +2,7 @@ import contextvars
 import gc
 import hashlib
 import json
-import tracemalloc
+import weakref
 from types import SimpleNamespace
 
 import pytest
@@ -159,7 +159,8 @@ def test_a_line_is_stripped_once_and_never_compared(monkeypatch):
     monkeypatch.setattr(_CountingLine, "strips", 0)
     monkeypatch.setattr(_CountingLine, "compares", 0)
     rule = Rule("repo.x", "repo", Severity.ERROR, "https://example.test", "x", None)
-    lines = [_CountingLine("x" * 1000 + "  "), _CountingLine("x" * 1000 + "  ")]
+    text = "x" * model.LONG_LINE + "  "
+    lines = [_CountingLine(text), _CountingLine(text)]
     with model.hashing_lines_once():
         for i in range(100):
             for number in (1, 2):
@@ -176,6 +177,19 @@ def test_lint_holds_the_lines_of_one_file_at_a_time(tree, monkeypatch):
     root = _long_tools_line(tree, 1, 100_000, "b")
     assert len(run(root, ["vscode"])) == 2
     assert held == [0, 0]
+
+
+def test_only_a_long_line_keeps_its_hash():
+    # A file may have a finding on each of thousands of short lines, and the problems found
+    # before the first file have no line: hashing such a line again costs less than keeping it.
+    rule = Rule("repo.x", "repo", Severity.ERROR, "https://example.test", "x", None)
+    with model.hashing_lines_once():
+        for path in ("a.md", "b.md"):
+            Finding.make(rule, path, 1, ["x" * (model.LONG_LINE - 1)], "d")
+            Finding.make(rule, path, None, [], "not checked")
+        assert model._LINE_DIGESTS.get()[0] == {}
+        Finding.make(rule, "a.md", 1, ["x" * model.LONG_LINE], "d")
+        assert len(model._LINE_DIGESTS.get()[0]) == 1
 
 
 def _long_baseline_line(tree, padding: int):
@@ -219,12 +233,12 @@ def test_a_cached_line_hashes_as_the_joined_text_did():
         return hashlib.sha256(key.encode()).hexdigest()[:16]
     rules = {name: Rule(name, "repo", Severity.ERROR, "https://example.test", "x", None)
              for name in ("repo.x", "repo.y")}
-    lines = [_Shouting("x")]
+    lines = [_Shouting("x" * model.LONG_LINE)]
     with model.hashing_lines_once():
         for rule_id, path in [("repo.x", _Folded("A.md")), ("repo.x", _Folded("a.md")),
                               ("repo.y", "a.md")]:
             found = Finding.make(rules[rule_id], path, 1, lines, "d").fingerprint
-            assert found == joined(rule_id, str(path), "X"), (rule_id, path)
+            assert found == joined(rule_id, str(path), "X" * model.LONG_LINE), (rule_id, path)
 
 
 def _stop_once_a_line_is_hashed(real):
@@ -233,6 +247,24 @@ def _stop_once_a_line_is_hashed(real):
             raise RuntimeError("stopped")
         return real(rules, ctx, reported)
     return run_checks
+
+
+class _Line(str):
+    """A line that can be weakly referenced, unlike a str."""
+
+
+def _following_long_lines(monkeypatch, length: int) -> list[weakref.ref]:
+    """References to each line of at least `length` characters a run reads, as it reads it."""
+    followed = []
+    real = frontmatter.split_lines
+
+    def split_lines(text: str) -> list[str]:
+        lines: list[str] = [_Line(line) for line in real(text)]
+        followed.extend(weakref.ref(line) for line in lines if len(line) >= length)
+        return lines
+    monkeypatch.setattr(frontmatter, "split_lines", split_lines)
+    monkeypatch.setattr(baseline, "split_lines", split_lines)
+    return followed
 
 
 @pytest.mark.parametrize("make, hosts, mode", [
@@ -244,7 +276,6 @@ def _stop_once_a_line_is_hashed(real):
     (lambda tree, padding: _long_tools_line(tree, 1, padding), ["vscode"], "copied"),
 ], ids=["lint", "baseline", "lint-raises", "lint-copied"])
 def test_a_run_keeps_no_line_after_it_returns(tree, monkeypatch, make, hosts, mode):
-    run(make(tree, 10), hosts)  # what a first run loads and keeps
     root = make(tree, 500_000)
     copied = []
     if mode == "raises":
@@ -253,23 +284,14 @@ def test_a_run_keeps_no_line_after_it_returns(tree, monkeypatch, make, hosts, mo
         real = engine._run_checks
         monkeypatch.setattr(engine, "_run_checks", lambda *args: copied.append(
             contextvars.copy_context()) or real(*args))
-    tracing = tracemalloc.is_tracing()  # as PYTHONTRACEMALLOC starts it
-    if not tracing:
-        tracemalloc.start()
-    try:
-        gc.collect()
-        before, _ = tracemalloc.get_traced_memory()
-        if mode == "raises":
-            with pytest.raises(RuntimeError, match="stopped"):
-                run(root, hosts)
-        else:
-            assert len(run(root, hosts)) == 1
-        gc.collect()
-        kept = tracemalloc.get_traced_memory()[0] - before
-    finally:
-        if not tracing:
-            tracemalloc.stop()
-    assert kept < 250_000, kept
+    followed = _following_long_lines(monkeypatch, 500_000)
+    if mode == "raises":
+        with pytest.raises(RuntimeError, match="stopped"):
+            run(root, hosts)
+    else:
+        assert len(run(root, hosts)) == 1
+    gc.collect()
+    assert [ref() is None for ref in followed] == [True]
     assert model._LINE_DIGESTS.get() is None  # the caller's own binding is back
     if copied:  # and the copy no longer caches
         assert copied[0].run(model._LINE_DIGESTS.get) == [None]
@@ -277,9 +299,9 @@ def test_a_run_keeps_no_line_after_it_returns(tree, monkeypatch, make, hosts, mo
 
 def test_a_run_inside_an_open_cache_leaves_it_as_it_was(tree, monkeypatch):
     rule = Rule("repo.x", "repo", Severity.ERROR, "https://example.test", "x", None)
-    root = _long_tools_line(tree, 1, 10)
+    root = _long_tools_line(tree, 1, model.LONG_LINE)
     with model.hashing_lines_once():
-        Finding.make(rule, "a.md", 1, ["x" * 1000], "d")
+        Finding.make(rule, "a.md", 1, ["x" * model.LONG_LINE], "d")
         box = model._LINE_DIGESTS.get()
         entries = dict(box[0])
         run(root, ["vscode"])
