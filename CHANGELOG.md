@@ -6,6 +6,15 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A field that a repository schema rule names `propertyNames`, under `properties`,
+  `patternProperties` or `dependentSchemas`, is no longer taken for the `propertyNames`
+  keyword: a value it rejects is reported as the field and keyword, such as
+  `propertyNames (enum)`, not as the masked value, and a mapping or list value no longer
+  crashes the lint (#140). A 0.9.0 baseline entry for such a finding no longer matches it; no
+  built-in host schema has such a field.
+
 ## [0.9.0] - 2026-12-10
 
 ### Upgrading from 0.8.0

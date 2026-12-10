@@ -1160,6 +1160,33 @@ def _schema_rule(schema: dict) -> dict:
             "source": "https://example.test", "check": {"type": "schema", "schema": schema}}
 
 
+_ENUM_OK = {"enum": ["ok"]}
+
+
+@pytest.mark.parametrize("schema, frontmatter, found", [
+    # A field the schema names propertyNames is a field, whatever its value.
+    ({"properties": {"propertyNames": _ENUM_OK}}, "propertyNames: skc_FAKE_0123456789abcdefABCDEF",
+     [(4, "m: propertyNames (enum)")]),
+    ({"properties": {"propertyNames": _ENUM_OK}}, "propertyNames: {k: v}",
+     [(4, "m: propertyNames (enum)")]),
+    ({"properties": {"propertyNames": _ENUM_OK}}, "propertyNames: [1]",
+     [(4, "m: propertyNames (enum)")]),
+    ({"dependentSchemas": {"propertyNames": {"required": ["x"]}}}, "propertyNames: 1",
+     [(1, "m: 'x' is a required property")]),
+    # A field a pattern matches is the file's choice, so it is redacted.
+    ({"patternProperties": {"propertyNames": _ENUM_OK}}, "propertyNames: {k: v}",
+     [(4, "m: 'prop***' (13 characters) (enum)")]),
+    # The keyword still names the key it rejects, below a field of that name too.
+    ({"properties": {"propertyNames": {"propertyNames": _ENUM_OK}}}, "propertyNames: {k: v}",
+     [(4, "m: '***' (1 characters)")]),
+])
+def test_a_field_named_property_names_is_not_taken_for_the_keyword(tree, schema, frontmatter,
+                                                                   found):
+    root = tree({".agents/skills/a/SKILL.md": skill("a", frontmatter),
+                 ".skillchecker.yaml": {"version": 1, "rules": [_schema_rule(schema)]}})
+    assert [(f.line, f.message) for f in run(root, ["spec"]) if f.id == "repo.owners"] == found
+
+
 def test_keys_1_and_quoted_1_give_findings_with_two_fingerprints(tree):
     # PyYAML keeps the int key 1 and the string key '1' apart. The string key's finding and the
     # finding under the int key 2, which no key shares its text with, keep their fingerprints.

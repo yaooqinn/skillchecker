@@ -181,25 +181,33 @@ def redact(text: str) -> str:
     return f"{shown + '***'!r} ({len(text)} characters)"
 
 
+# The schema keywords followed, in an error's absolute schema path, by an entry that names
+# their subschema: a property name, a pattern or a position.
+_NAMED_BY = frozenset({"properties", "patternProperties", "dependentSchemas", "prefixItems",
+                       "allOf", "anyOf", "oneOf"})
 # The schema keywords that lead to a key or an array index of the frontmatter only through a
-# name the schema gives (`properties`) or an index (`items`, `prefixItems`), or lead to none,
-# with the count of entries after each in an error's absolute schema path that name its
-# subschema (a property name, a position). An error under `if` is never reported; one under
-# `then` or `else` has that keyword in its path, not `if`.
-_NAMING = {"properties": 1, "items": 0, "prefixItems": 1, "allOf": 1, "anyOf": 1, "oneOf": 1,
-           "then": 0, "else": 0, "dependentSchemas": 1, "$ref": 0, "$dynamicRef": 0}
+# name the schema gives (`properties`) or an index (`items`, `prefixItems`), or lead to none.
+# An error under `if` is never reported; one under `then` or `else` has that keyword in its
+# path, not `if`.
+_NAMING = frozenset({"properties", "items", "prefixItems", "allOf", "anyOf", "oneOf", "then",
+                     "else", "dependentSchemas", "$ref", "$dynamicRef"})
+
+
+def _keywords(err: ValidationError) -> list[str]:
+    """The keywords of the error's absolute schema path, without the entries that name a
+    subschema, so a property the schema calls `propertyNames` is not one; the last is
+    err.validator."""
+    schema_path, keywords, i = list(err.absolute_schema_path), [], 0
+    while i < len(schema_path):
+        keywords.append(schema_path[i])
+        i += 2 if schema_path[i] in _NAMED_BY else 1
+    return keywords
 
 
 def _named(err: ValidationError) -> bool:
     """Every key in the error's path is a name the schema gives under `properties` at that
     depth. A key reached any other way, as under `additionalProperties`, is one the file chose."""
-    schema_path = list(err.absolute_schema_path)[:-1]  # the last entry is err.validator
-    i = 0
-    while i < len(schema_path):
-        if schema_path[i] not in _NAMING:
-            return False
-        i += 1 + _NAMING[schema_path[i]]
-    return True
+    return all(keyword in _NAMING for keyword in _keywords(err)[:-1])
 
 
 def _holds(root: object, target: object) -> bool:
@@ -281,7 +289,7 @@ def _schema_errors(validator: Validator, doc: Document, allowed: frozenset[str],
     mappings: dict[int, tuple[dict, Counter]] = {}
     for err in errors:
         path = tuple(err.absolute_path)
-        if "propertyNames" in err.absolute_schema_path:
+        if "propertyNames" in _keywords(err):
             # propertyNames does not extend the path; the failing instance is the key itself.
             if not path and err.instance in allowed:
                 continue
