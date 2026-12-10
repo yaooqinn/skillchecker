@@ -406,14 +406,17 @@ copy of the pinned CLI:
    the `budget-over` tree, so it holds the names line. Each runs once, in a fresh private
    temporary base directory, removed on exit, with an empty `HOME`, `--no-auto-update`,
    `COPILOT_OFFLINE=true`, a stand-in provider on `127.0.0.1` that hands the request back in
-   memory, and a network namespace whose only interface is loopback (`unshare -rn`), so no
-   request can leave the machine. There is no capture without that namespace: when `unshare`,
-   `ip` or `git` is missing, or user namespaces are blocked, the run exits `2`; inside it, the
-   capture stops unless the namespace is a new one and loopback its only interface. The CLI's
-   environment holds nothing of the caller's but `PATH`, and every process it started is
-   killed when it ends. The arms are never shown to the CLI, and the CLI's output is not
-   read; a failed capture is reported by its probe, its stage and the CLI's exit status. The
-   probes are `one-skill` and `budget-over` in `skillchecker.llm.copilot_cli` (`PROBES`).
+   memory, and a network namespace whose only interface is loopback, so no request can leave
+   the machine (`unshare --user --map-root-user --net --pid --fork --kill-child`). There is no
+   capture without those namespaces: when `unshare`, `ip` or `git` is missing, or user
+   namespaces are blocked, the run exits `2`; inside them, the capture stops unless the network
+   namespace is a new one and loopback its only interface. The CLI's environment holds nothing
+   of the caller's but `PATH`, and the PID namespace ends with the capture, killing every
+   process the CLI started. The isolation is of the network: the CLI, the pinned binary, runs as
+   the user and can read what the user can. The arms are never shown to the CLI, and the CLI's
+   output is not read; a failed capture is reported by its probe, its stage and the CLI's exit
+   status. The probes are `one-skill` and `budget-over` in `skillchecker.llm.copilot_cli`
+   (`PROBES`).
 3. **The check.** The texts are taken from each request by structure, by the code
    `tests/copilot_golden.py` uses. The run exits `2` when a run sends other than one whole
    request, when any of the six pinned ids is not found in the two requests, when a text's
@@ -428,9 +431,10 @@ copy of the pinned CLI:
    must resolve outside the trusted root and `--out`, with no symbolic link on it, or the run
    exits `2`; it is checked again just before the write. The file is written to a temporary name
    with mode `0600` and renamed; a write failure exits `2`. A later run with the same executable
-   reads it and checks each text against its pin again; a file that is missing, unreadable,
-   malformed, not a regular file, not this user's, readable by others, or off its pins is
-   captured anew. `--dry-run` reads the cache or captures, but writes no cache.
+   reads it, on POSIX systems, where its privacy can be checked, and checks each text against
+   its pin again; a file that is missing, unreadable, malformed, larger than 1 MiB, not a
+   regular file, not this user's, readable by others, or off its pins is captured anew.
+   `--dry-run` reads the cache or captures, but writes no cache.
 5. **Outputs.** Besides the cache, only the requests sent to the routers hold the texts. Everything
    skillchecker writes or prints shows the placeholder `<cli-text id="..."/>` in place of a text:
    the run directory, the manifest, the report, the request bodies in `--log`, the prompt
@@ -500,10 +504,10 @@ The table is a report, not a gate: the verdict and the exit code do not change.
 - A description that the CLI derives from the body, and a monorepo whose sessions start in
   subfolders, exit `2` or are out of scope.
 - VS Code is not covered: it is a different host, and needs its own capture.
-- A run needs the pinned CLI's Linux x64 executable on the machine, and a capture needs an
-  unprivileged network namespace (`unshare -rn`). Any other build or version exits `2`, and so
-  does a capture where the namespace cannot be made; a run that finds a valid cache does not
-  capture.
+- A run needs the pinned CLI's Linux x64 executable on the machine, and a capture needs
+  unprivileged user, network and PID namespaces (`unshare`). Any other build or version exits
+  `2`, and so does a capture where the namespaces cannot be made; a run that finds a valid
+  cache does not capture.
 
 ## Delivery
 

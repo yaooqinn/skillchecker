@@ -234,6 +234,14 @@ def test_a_built_in_whose_name_is_not_a_name_is_refused_without_showing_it():
     no_text(str(stop.value))
 
 
+def test_a_built_in_name_longer_than_a_name_is_refused_without_showing_it():
+    long_name = "x" * 64 + "y"
+    doc = body(sections=[section().replace("<name>pr-stack</name>", f"<name>{long_name}</name>")])
+    with pytest.raises(CopilotCliError) as stop:
+        copilot_cli.texts_of_requests([request(doc)])
+    assert long_name not in str(stop.value)
+
+
 def test_a_built_in_listed_twice_is_refused():
     twice = entry("pr-stack", f"{SENTINEL} other", "builtin")
     prefix = STUB["names-line/prefix"]
@@ -330,7 +338,8 @@ def test_the_texts_are_cached_privately_and_read_on_the_next_run(tmp_path, monke
         assert path.stat().st_mode & 0o777 == 0o600
     assert sorted(p.name for p in path.parent.iterdir()) == [path.name]  # no temporary file
     assert dict(copilot_cli.read_texts(exe)) == STUB
-    assert len(captured) == 1
+    # Read where its privacy can be checked (POSIX), and captured anew elsewhere.
+    assert len(captured) == (1 if os.name == "posix" else 2)
     out = capfd.readouterr()
     no_text(out.out, out.err)
 
@@ -398,11 +407,46 @@ def test_a_warm_cache_does_not_pass_another_executable(tmp_path, monkeypatch, ca
     assert "is not the pinned Copilot CLI" in str(stop.value) and captured == []
 
 
+@pytest.mark.skipif(os.name != "posix", reason="the cache is read on POSIX systems only")
 def test_a_dry_run_reads_a_warm_cache(tmp_path, monkeypatch, captured):
     exe = stub_executable(tmp_path, monkeypatch)
     write_cache(tmp_path, good_cache())
     assert dict(copilot_cli.read_texts(exe, write_cache=False)) == STUB
     assert captured == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX owners")
+def test_a_cache_of_another_user_is_captured_anew(tmp_path, monkeypatch, captured):
+    exe = stub_executable(tmp_path, monkeypatch)
+    write_cache(tmp_path, good_cache())
+    monkeypatch.setattr(copilot_cli.os, "getuid", lambda: os.stat(tmp_path).st_uid + 1)
+    assert dict(copilot_cli.read_texts(exe, write_cache=False)) == STUB
+    assert len(captured) == 1
+
+
+def test_a_cache_too_large_to_be_one_is_captured_anew(tmp_path, monkeypatch, captured):
+    exe = stub_executable(tmp_path, monkeypatch)
+    write_cache(tmp_path, good_cache() + " " * copilot_cli.CACHE_LIMIT)
+    assert dict(copilot_cli.read_texts(exe, write_cache=False)) == STUB
+    assert len(captured) == 1
+
+
+@needs_symlinks
+def test_the_protected_folders_are_checked_again_before_the_write_even_from_a_generator(
+        tmp_path, monkeypatch):
+    # The trusted root becomes a link to the cache's folder while the capture runs.
+    exe = stub_executable(tmp_path, monkeypatch)
+    (tmp_path / "root").mkdir()
+
+    def capture(copilot):
+        (tmp_path / "root").rmdir()
+        (tmp_path / "root").symlink_to(tmp_path / "xdg-cache", target_is_directory=True)
+        return dict(STUB)
+    monkeypatch.setattr(copilot_cli, "capture", capture)
+    with pytest.raises(CopilotCliError) as stop:
+        copilot_cli.read_texts(exe, protected=(p for p in [tmp_path / "root"]))
+    assert f"inside {tmp_path / 'root'}" in str(stop.value)
+    assert not cache_path(tmp_path / "xdg-cache").exists()
 
 
 @needs_symlinks
@@ -500,7 +544,8 @@ def test_a_failed_write_leaves_the_cache_as_it_was(tmp_path, monkeypatch, captur
 
 # --- The capture: the namespace and the CLI ---
 
-NO_NAMESPACE = '#!/bin/sh\nshift\nexec "$@"\n'  # an `unshare` that makes no namespace
+# An `unshare` that makes no namespace: it drops its options and runs the command.
+NO_NAMESPACE = '#!/bin/sh\nwhile [ "${1#-}" != "$1" ]; do shift; done\nexec "$@"\n'
 DOES_NOTHING = "#!/bin/sh\nexit 0\n"
 
 
@@ -542,7 +587,7 @@ def test_no_capture_runs_when_the_namespace_cannot_be_made(tmp_path, monkeypatch
     monkeypatch.setenv("PATH", str(fake_tools(tmp_path, {"unshare": blocked})))
     with pytest.raises(CopilotCliError) as stop:
         copilot_cli.read_texts(exe)
-    assert "unshare -rn" in str(stop.value) and "blocked here" in str(stop.value)
+    assert "`unshare --user" in str(stop.value) and "blocked here" in str(stop.value)
     assert not (tmp_path / "runs").exists()
 
 
@@ -622,9 +667,13 @@ if not os.path.isdir(".git"):
 print(plan.get("say", ""), flush=True)
 print(plan.get("say", ""), file=sys.stderr, flush=True)
 if plan.get("linger"):
-    child = subprocess.Popen(["sleep", "300"])
-    with open({str(tmp_path / "lingering")!r}, "a") as f:
-        f.write(f"{{child.pid}}\\n")
+    # A process in its own session that outlives the stub; it records its pid as the host
+    # sees it (`/proc` is the host's).
+    subprocess.Popen([sys.executable, "-c", "import os, time; "
+                      "open({str(tmp_path / 'lingering')!r}, 'a').write("
+                      "os.readlink('/proc/self') + chr(10)); time.sleep(300)"],
+                     start_new_session=True)
+    time.sleep(1)
 time.sleep(plan.get("sleep", 0))
 base = os.environ["COPILOT_PROVIDER_BASE_URL"].rsplit("/v1", 1)[0]
 for r in plan.get("requests", []):
@@ -664,6 +713,52 @@ def test_the_run_is_of_a_private_copy_of_the_checked_bytes(tmp_path, monkeypatch
     exe.chmod(0o644)
     copilot_cli.read_texts(exe)
     assert runs(tmp_path) and all(Path(r) != exe.resolve() for r in runs(tmp_path))
+
+
+@needs_userns
+def test_an_executable_changed_after_its_check_is_not_run(tmp_path, monkeypatch):
+    exe = stub_cli(tmp_path, monkeypatch, {"requests": [request()]})
+    real_cache_file = copilot_cli.cache_file
+
+    def change_then_cache_file(protected):  # runs after the check, before the capture
+        exe.write_bytes(exe.read_bytes() + b"# changed\n")
+        return real_cache_file(protected)
+    monkeypatch.setattr(copilot_cli, "cache_file", change_then_cache_file)
+    with pytest.raises(CopilotCliError) as stop:
+        copilot_cli.read_texts(exe)
+    assert "is not the pinned Copilot CLI" in str(stop.value) and runs(tmp_path) == []
+
+
+@needs_userns
+def test_a_pinned_file_that_cannot_run_is_refused_by_its_error(tmp_path, monkeypatch):
+    exe = stub_executable(tmp_path, monkeypatch, b"\x7fELF not a program")
+    with pytest.raises(CopilotCliError) as stop:
+        copilot_cli.read_texts(exe)
+    assert "the Copilot CLI could not be started: Exec format error" in str(stop.value)
+
+
+@needs_userns
+def test_loopback_setup_that_hangs_is_stopped(tmp_path, monkeypatch):
+    monkeypatch.setattr(copilot_cli, "SETUP_TIMEOUT", 1)
+    exe = stub_executable(tmp_path, monkeypatch, ran(tmp_path))
+    hang = f"#!/bin/sh\nexec {shutil.which('sleep')} 30\n"
+    monkeypatch.setenv("PATH", str(fake_tools(tmp_path, {"ip": hang},
+                                              real=("unshare", "git"))))
+    start = time.monotonic()
+    with pytest.raises(CopilotCliError) as stop:
+        copilot_cli.read_texts(exe)
+    assert "loopback could not be brought up in the network namespace (ran past 1 seconds)" \
+        in str(stop.value)
+    assert time.monotonic() - start < 20 and runs(tmp_path) == []
+
+
+@needs_userns
+def test_tools_found_through_a_relative_path_entry_still_run(tmp_path, monkeypatch):
+    exe = stub_cli(tmp_path, monkeypatch, {"requests": [request()]})
+    fake_tools(tmp_path, {}, real=("unshare", "ip", "git"))
+    monkeypatch.setenv("PATH", f"bin{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.chdir(tmp_path)
+    assert dict(copilot_cli.read_texts(exe)) == STUB
 
 
 @needs_userns
@@ -754,17 +849,22 @@ def windows(text: str, size: int = 32) -> set:
 def test_the_pinned_cli_gives_its_texts_at_run_time(tmp_path, monkeypatch, capfd):
     from copilot_cases import CLI_TEXT
     monkeypatch.setattr(copilot_cli, "CLI_TEXT", CLI_TEXT)
-    texts = copilot_cli.read_texts(Path(REAL_CLI), protected=[ROOT])
-    assert pins(dict(texts)) == CLI_TEXT
-    # With them, the renderer gives each `render` case's section as the CLI sent it.
-    docs = {name: json.loads((FIXTURES / f"{name}.json").read_text("utf-8")) for name in CASES}
-    copilot_golden.check_render(docs, texts, CASES)
-    path = cache_path(tmp_path / "xdg-cache")
-    assert path.stat().st_mode & 0o777 == 0o600
-    monkeypatch.setattr(copilot_cli, "capture", lambda copilot: pytest.fail("not from the cache"))
-    assert copilot_cli.read_texts(Path(REAL_CLI), protected=[ROOT]) == texts
+    try:
+        texts = copilot_cli.read_texts(Path(REAL_CLI), protected=[ROOT])
+        assert pins(dict(texts)) == CLI_TEXT
+        # With them, the renderer gives each `render` case's section as the CLI sent it.
+        docs = {name: json.loads((FIXTURES / f"{name}.json").read_text("utf-8"))
+                for name in CASES}
+        copilot_golden.check_render(docs, texts, CASES)
+        path = cache_path(tmp_path / "xdg-cache")
+        assert path.stat().st_mode & 0o777 == 0o600
+        monkeypatch.setattr(copilot_cli, "capture",
+                            lambda copilot: pytest.fail("not from the cache"))
+        assert copilot_cli.read_texts(Path(REAL_CLI), protected=[ROOT]) == texts
+    finally:
+        # Taken before any failure is reported, so pytest has no output of the run to show.
+        shown = "".join(capfd.readouterr())
     # No text the CLI wrote is in the output or in any file of the repository.
-    shown = "".join(capfd.readouterr())
     tracked = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True,
                              check=True).stdout.decode().split("\0")
     contents = [(ROOT / p).read_bytes().decode("utf-8", "replace") for p in tracked

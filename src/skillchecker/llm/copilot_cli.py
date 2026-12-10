@@ -23,7 +23,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import socket
 import stat
 import subprocess
@@ -68,6 +67,13 @@ CLI_TEXT = {
 # Seconds a probe's CLI may run, and seconds each step around it (the namespace check, git) may.
 TIMEOUT = 300
 SETUP_TIMEOUT = 60
+# The namespaces the CLI runs in: a user namespace, to make the others unprivileged; a network
+# namespace, which has only loopback; and a PID namespace whose first process is the capture's,
+# so every process the CLI starts, in any session, is killed when that process ends, and that
+# process is killed when `unshare` is.
+UNSHARE = ("--user", "--map-root-user", "--net", "--pid", "--fork", "--kill-child")
+# Bytes a cache file may hold: the six texts are a few kilobytes.
+CACHE_LIMIT = 1 << 20
 
 
 class CopilotCliError(Exception):
@@ -115,9 +121,10 @@ PROBES = {
 
 SECTION = re.compile(r"<skill>\n<available_skills>.*?</available_skills>\n</skill>", re.S)
 HEAD, TAIL = "<skill>\n<available_skills>\n", "</available_skills>\n</skill>"
-# A listed name has no space (the CLI lists a name with a space with a '-'), so prose does not
-# pass for a name: a built-in skill's name becomes part of an id, which messages show.
-NAME = r"[A-Za-z0-9][A-Za-z0-9._:-]*"
+# A listed name has no space (the CLI lists a name with a space with a '-') and at most 64
+# characters, so prose does not pass for a name: a built-in skill's name becomes part of an id,
+# which messages show.
+NAME = r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}"
 # An entry. Probe text is XML-escaped in it, so holds no '<'.
 ENTRY = re.compile(rf"<skill>\n  <name>({NAME})</name>\n  <description>([^<]*)</description>\n"
                    r"  <location>(project|user|builtin)</location>\n</skill>\n")
@@ -261,8 +268,8 @@ def check_texts(texts: Mapping[str, str]) -> "CliTexts":
     opening, closing = (description.count(tag) for tag in INSTRUCTIONS)
     if not (opening == closing == 1
             and description.index(INSTRUCTIONS[0]) < description.index(INSTRUCTIONS[1])):
-        raise CopilotCliError("skill/description does not hold exactly one "
-                              "<skills_instructions> element")
+        raise CopilotCliError(f"skill/description does not hold exactly one "
+                              f"<skills_instructions> element: {digest(description)}")
     return CliTexts(texts)
 
 
@@ -292,7 +299,8 @@ def read_texts(copilot: Path, protected: Iterable[Path] = (), write_cache: bool 
     """The CLI's texts, from the cache or from a capture with the executable `copilot`.
     `protected` are the folders the cache must not be in (the trusted root, --out); with
     `write_cache` false (--dry-run), no cache is written."""
-    copilot = Path(os.path.abspath(copilot))  # the file checked, never one looked up on PATH
+    copilot = Path.cwd() / copilot  # the file meant, never one looked up on PATH; `..` kept
+    protected = tuple(protected)  # used again before the write
     check_executable(copilot)
     path = cache_file(protected)
     cached = _read_cache(path)
@@ -351,27 +359,29 @@ def capture(copilot: Path) -> dict:
     texts it wrote, by id, each the pinned one."""
     tools = {}
     for name in ("unshare", "ip", "git"):
-        tools[name] = shutil.which(name)
-        if tools[name] is None:
+        found = shutil.which(name)
+        if found is None:
             raise CopilotCliError(f"reading the Copilot CLI's texts needs `{name}`, which is not "
                                   f"on PATH: the CLI runs only in a network namespace with only "
                                   f"loopback")
+        tools[name] = os.path.abspath(found)  # a relative PATH entry, run from elsewhere
     try:
-        made = subprocess.run([tools["unshare"], "-rn", tools["ip"], "link", "set", "lo", "up"],
+        made = subprocess.run([tools["unshare"], *UNSHARE, sys.executable, "-I", "-c", ""],
                               env=_path_only(), stdin=subprocess.DEVNULL, capture_output=True,
                               text=True, errors="replace", timeout=SETUP_TIMEOUT)
     except subprocess.TimeoutExpired:
-        raise CopilotCliError(f"`unshare -rn` ran past {SETUP_TIMEOUT} seconds") from None
+        raise CopilotCliError(f"`unshare` ran past {SETUP_TIMEOUT} seconds") from None
     except OSError as exc:
-        raise CopilotCliError(f"`unshare -rn` could not be started: {exc.strerror}") from None
+        raise CopilotCliError(f"`unshare` could not be started: {exc.strerror}") from None
     if made.returncode != 0:
         said = made.stderr.strip()[-500:] or f"exit {made.returncode}"
-        raise CopilotCliError(f"no network namespace with only loopback could be made "
-                              f"(`unshare -rn`), and the Copilot CLI runs only in one: {said}")
+        raise CopilotCliError(f"no user, network and PID namespace could be made "
+                              f"(`unshare {' '.join(UNSHARE)}`), and the Copilot CLI runs only "
+                              f"in one: {said}")
     texts = {}
     try:
         with tempfile.TemporaryDirectory(prefix="skillchecker-copilot-") as tmp:
-            private = Path(tmp) / "copilot"  # the bytes run are the bytes checked
+            private = Path(tmp) / "copilot"
             _copy_checked(copilot, private)
             cli_cache = Path(tmp) / "cli-cache"  # the CLI unpacks itself here, once
             for probe, files in PROBES.items():
@@ -426,7 +436,7 @@ def _own_netns() -> str:
 
 # What the process inside the namespace reports, by stage.
 _STAGES = {"namespace": "the capture is not in a new network namespace",
-           "loopback": "loopback could not be brought up in the network namespace (exit {status})",
+           "loopback": "loopback could not be brought up in the network namespace ({status})",
            "interfaces": "the network namespace holds an interface other than loopback",
            "start": "the Copilot CLI could not be started: {status}",
            "timeout": "the Copilot CLI ran past {timeout} seconds"}
@@ -447,12 +457,14 @@ def _run_probe(base: Path, files: dict, copilot: Path, cli_cache: Path, tools: d
     except subprocess.TimeoutExpired:
         raise CopilotCliError(f"git ran past {SETUP_TIMEOUT} seconds") from None
     config = {"ip": tools["ip"], "copilot": str(copilot), "start": str(base / "repo"),
-              "env": cli_env(base, cli_cache, ""), "timeout": TIMEOUT, "outside": _own_netns()}
+              "env": cli_env(base, cli_cache, ""), "timeout": TIMEOUT,
+              "setup_timeout": SETUP_TIMEOUT, "outside": _own_netns()}
     # The process inside reads its configuration from stdin and writes its report to stdout,
     # requests included: they stay in memory. Its stderr is not read, as it may quote a request.
     try:
-        # The process inside stops the CLI after TIMEOUT seconds; this bounds the rest.
-        run = subprocess.run([tools["unshare"], "-rn", sys.executable, "-I",
+        # The process inside stops the CLI after TIMEOUT seconds; this bounds the rest, and
+        # killing `unshare` kills every process inside.
+        run = subprocess.run([tools["unshare"], *UNSHARE, sys.executable, "-I",
                               str(Path(__file__).resolve()), "--inside"],
                              input=json.dumps(config), env=_path_only(), cwd=base,
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
@@ -540,10 +552,11 @@ def provider(record: Callable[[int, dict], None]) -> type:
 
 
 def _in_namespace() -> None:
-    """The process inside the namespace: check that it is a new one, bring loopback up, check
-    that it is the only interface, serve the stand-in provider on 127.0.0.1, run the CLI with
-    its output discarded, and report the stage reached, the CLI's exit status and the requests
-    on stdout. Every process the CLI started is killed when it ends."""
+    """The process inside the namespaces, the first of its PID namespace: check that the network
+    namespace is a new one, bring loopback up, check that it is the only interface, serve the
+    stand-in provider on 127.0.0.1, run the CLI with its output discarded, and report the stage
+    reached, the CLI's exit status and the requests on stdout. When it exits, the kernel kills
+    every other process of the PID namespace: whatever the CLI started, in any session."""
     config = json.loads(sys.stdin.read())
 
     def report(stage: str, status: int | str | None = None,
@@ -554,10 +567,14 @@ def _in_namespace() -> None:
 
     if _own_netns() == config["outside"]:
         report("namespace")
-    up = subprocess.run([config["ip"], "link", "set", "lo", "up"], stdin=subprocess.DEVNULL,
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        up = subprocess.run([config["ip"], "link", "set", "lo", "up"], stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            timeout=config["setup_timeout"])
+    except subprocess.TimeoutExpired:
+        report("loopback", f"ran past {config['setup_timeout']} seconds")
     if up.returncode != 0:
-        report("loopback", up.returncode)
+        report("loopback", f"exit {up.returncode}")
     if [name for _, name in socket.if_nameindex()] != ["lo"]:
         report("interfaces")
     recorded: dict = {}
@@ -568,22 +585,12 @@ def _in_namespace() -> None:
     try:
         cli = subprocess.Popen([config["copilot"], "--no-auto-update", "-p", "Say hello."],
                                cwd=config["start"], env=env, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               start_new_session=True)
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError as exc:
         report("start", exc.strerror)
     try:
         status = cli.wait(timeout=config["timeout"])
     except subprocess.TimeoutExpired:
-        status = None
-    finally:
-        try:
-            os.killpg(cli.pid, signal.SIGKILL)  # the CLI, if still running, and its children
-        except ProcessLookupError:
-            pass
-        cli.wait()
-    server.shutdown()
-    if status is None:
         report("timeout")
     report("done", status, (recorded[n] for n in sorted(recorded)))
 
@@ -626,17 +633,23 @@ def _contains(folder: str, path: str) -> bool:
 
 
 def _read_cache(path: Path) -> CliTexts | None:
-    """The cached texts, or None when the file is missing, unreadable, malformed, not a regular
-    file private to this user, or off its pins: they are captured anew."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    """The cached texts, or None when the file is missing, unreadable, malformed, too large, not
+    a regular file private to this user, or off its pins: they are captured anew. Only POSIX
+    systems read it, where its privacy can be checked; the capture runs on Linux only."""
+    if os.name != "posix":
+        return None
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     try:
         with open(os.open(path, flags), "rb") as f:
             info = os.fstat(f.fileno())
-            if not stat.S_ISREG(info.st_mode) or (
-                    os.name == "posix" and (info.st_uid != os.getuid() or info.st_mode & 0o077)):
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() \
+                    or info.st_mode & 0o077:
                 return None
-            data = json.loads(f.read().decode("utf-8"))
-    except (OSError, ValueError):
+            raw = f.read(CACHE_LIMIT + 1)
+        if len(raw) > CACHE_LIMIT:
+            return None
+        data = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(data, dict) or data.get("cli_sha256") != CLI_SHA256:
         return None

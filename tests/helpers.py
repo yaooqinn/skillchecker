@@ -54,14 +54,22 @@ def skill(name: str, *extra: str, body: str = "# Skill\n") -> str:
 
 
 def userns() -> bool:
-    """Whether a network namespace with only loopback can be made here (`unshare -rn`)."""
-    if not (sys.platform.startswith("linux") and shutil.which("unshare") and shutil.which("ip")):
+    """Whether the namespaces the run-time capture runs the CLI in can be made here, with the
+    same `unshare` arguments, and the capture's other tools are on PATH."""
+    from skillchecker.llm.copilot_cli import UNSHARE
+    if not (sys.platform.startswith("linux")
+            and all(shutil.which(tool) for tool in ("unshare", "ip", "git"))):
         return False
-    return subprocess.run(["unshare", "-rn", "true"], capture_output=True).returncode == 0
+    try:
+        return subprocess.run(["unshare", *UNSHARE, "true"], capture_output=True,
+                              timeout=30).returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
 
 
-# CI's copilot-capture job makes the namespace possible and tells the tests so: there a blocked
-# namespace fails them.
+# CI's copilot-capture job makes the namespaces possible and tells the tests so: there a
+# blocked namespace fails them instead of skipping them.
 REQUIRE_USERNS = "SKILLCHECKER_REQUIRE_USERNS"
 needs_userns = pytest.mark.skipif(not userns() and os.environ.get(REQUIRE_USERNS) != "1",
-                                  reason="needs `unshare -rn` and `ip` (Linux)")
+                                  reason="needs unprivileged namespaces (`unshare`), `ip` and "
+                                         "`git` (Linux)")
