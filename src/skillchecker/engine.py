@@ -872,8 +872,9 @@ _TITLE_TEXT = (r"""(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'"""
 _TITLE = re.compile(r"(?:\s+" + _TITLE_TEXT + r")?\s*\)")
 _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:")
 # A link label (4.7): '[', text with no unescaped bracket, ']'. It holds at most 999
-# characters, at least one of them not a space, tab or line ending; callers check both.
-_LABEL = re.compile(r"\[((?:[^\\\[\]]|\\[\s\S])*)\]")
+# characters, at least one of them not a space, tab or line ending; callers check both. The
+# bound keeps the match from holding a longer run, which is no label.
+_LABEL = re.compile(r"\[((?:[^\\\[\]]|\\[\s\S]){0,999})\]")
 _MAX_LABEL = 999
 # A link reference definition (4.7): spaces, tabs and at most one line ending between its
 # parts, and nothing but spaces or tabs after it on its last line.
@@ -971,8 +972,10 @@ def _paragraphs(doc: Document) -> Iterator[list[tuple[int, str]]]:
         if match and not (match.group(1)[0] == "`" and "`" in match.group(2)):
             yield from paragraph()
             fence, depth = match.group(1), len(containers)
-        elif not text.strip() or _BREAK.match(text) or (run and _SETEXT.match(text)):
+        elif not text.strip(" \t") or _BREAK.match(text):  # blank: spaces and tabs only (2.1)
             yield from paragraph()
+        elif run and _SETEXT.match(text) and _definitions(run)[1] < len(run):
+            yield from paragraph()  # a heading; after definitions alone, the line is text (4.7)
         elif _ATX.match(text):
             yield from paragraph()
             yield [(number, text)]
@@ -1054,9 +1057,14 @@ def _definition(text: str, i: int) -> tuple[str, str, int] | None:
 def _definitions(paragraph: list[tuple[int, str]]) -> tuple[list[tuple[str, str]], int]:
     """([(label key, destination)] of the link reference definitions a paragraph starts with,
     how many of its lines they take) (4.7). Its lines are read without the spaces and tabs
-    they start with (4.8), but a first line indented 4 spaces is indented code (4.4)."""
-    first = paragraph[0][1]
-    if first[:4] == "    ":
+    they start with (4.8), but a first line indented 4 columns is indented code (4.4), a tab
+    taking it to the next multiple of 4 (2.2)."""
+    first, column = paragraph[0][1], 0
+    for char in first[:4]:
+        if char not in " \t":
+            break
+        column += 1 if char == " " else 4 - column % 4
+    if column >= 4:
         return [], 0
     text = "\n".join(line.lstrip(" \t") for _, line in paragraph)
     found: list[tuple[str, str]] = []
@@ -1072,7 +1080,8 @@ def _reference(text: str, i: int, start: int, bracketed: bool,
     """(destination, where its link text closes, end) of the reference link whose text,
     text[start:i - 1], closes at text[i - 1], or None (6.3). A link label right after it
     makes a full reference link; else '[]' after it makes a collapsed one, and nothing a
-    shortcut one, both labelled by the link text, which then holds no bracket (`bracketed`).
+    shortcut one, both labelled by the link text, which then holds no unescaped '['
+    (`bracketed`).
     A full one whose label no definition has is no link, not even a shortcut."""
     match = _LABEL.match(text, i)
     if match and (key := _label_key(match.group(1))):
@@ -1095,6 +1104,8 @@ def _links(paragraph: list[tuple[int, str]],
     openers before it (6.3, 6.4).
 
     A reference link is reported at the line of the ']' that closes its text."""
+    # A line's leading spaces and tabs are not paragraph text (4.8).
+    paragraph = [(number, row.lstrip(" \t")) for number, row in paragraph]
     text = "\n".join(line for _, line in paragraph)
     # The start of each backtick string, by its length: a code span's closer is the first one
     # as long after its opener, and openers come in order, so each list is read once.
@@ -1163,14 +1174,32 @@ def _shown_link(target: str, path: str, ordinal: int) -> str:
     return f"link {ordinal} on its line (target not shown)"
 
 
+def _lookup(target: str, real_root: str,
+            folder: tuple[str, ...]) -> tuple[str, bool | None] | None:
+    """(the path a link's `target` names, whether it exists inside the root or None when it
+    leaves it), or None for an anchor, a URL or an empty path, which name no file."""
+    href = _ESCAPE.sub(r"\1", target)
+    if href.startswith("#") or _SCHEME.match(href):
+        return None
+    path = unquote(href.split("#", 1)[0].split("?", 1)[0])
+    if not path:
+        return None
+    # Rooted by the rules of either OS ('/x', '\x', 'c:x'), even once decoded, so every
+    # machine gives the same findings. Not os.path.isabs: on Windows, Python 3.13 and later
+    # count '/x' as relative.
+    rooted = PurePosixPath(path).anchor or PureWindowsPath(path).anchor
+    # From the root, through the file's own folder: a link in the root on the way to it is
+    # resolved as the OS resolves it, so '..' goes to the parent of its target.
+    return path, None if rooted else exists_inside(real_root, [*folder, *path.split("/")])
+
+
 def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
     """Relative markdown link targets in the body, outside code, must exist on disk. A target
     that leaves the lint root is not looked up: it gets one LINK_OUTSIDE_ROOT finding."""
     folder = PurePosixPath(ctx.path).parent.parts
     links: dict[int, int] = {}  # line number -> links read on it so far
     digests: dict[int, str] = {}  # line number -> the digest of its text, hashed once
-    # Definitions count wherever they are, the first one of a label wins (4.7), and they are
-    # not paragraph text.
+    # Definitions count wherever they are and are not paragraph text (4.7).
     paragraphs = list(_paragraphs(ctx.doc))
     definitions: dict[str, str] = {}
     for k, paragraph in enumerate(paragraphs):
@@ -1178,22 +1207,17 @@ def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
         for key, target in found:
             definitions.setdefault(key, target)
         paragraphs[k] = paragraph[taken:]
+    # Each target looked up once: a definition's can be used any number of times.
+    lookups: dict[str, tuple[str, bool | None] | None] = {}
     for paragraph in filter(None, paragraphs):
         for number, target in _links(paragraph, definitions):
             links[number] = links.get(number, 0) + 1
-            href = _ESCAPE.sub(r"\1", target)
-            if href.startswith("#") or _SCHEME.match(href):
-                continue  # an anchor or a URL: not a file link
-            path = unquote(href.split("#", 1)[0].split("?", 1)[0])
-            if not path:
+            if target not in lookups:
+                lookups[target] = _lookup(target, ctx.real_root, folder)
+            lookup = lookups[target]
+            if lookup is None:
                 continue
-            # Rooted by the rules of either OS ('/x', '\x', 'c:x'), even once decoded, so every
-            # machine gives the same findings. Not os.path.isabs: on Windows, Python 3.13 and
-            # later count '/x' as relative.
-            rooted = PurePosixPath(path).anchor or PureWindowsPath(path).anchor
-            # From the root, through the file's own folder: a link in the root on the way to
-            # it is resolved as the OS resolves it, so '..' goes to the parent of its target.
-            found = None if rooted else exists_inside(ctx.real_root, [*folder, *path.split("/")])
+            path, found = lookup
             if found is None:
                 if number not in digests:
                     text = ctx.doc.lines[number - 1].strip()

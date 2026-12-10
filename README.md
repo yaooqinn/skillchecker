@@ -538,7 +538,7 @@ Check types:
 | `frontmatter-closed` | Frontmatter with no closing `---`. |
 | `frontmatter-parses` | Frontmatter that is not a valid YAML mapping. With `redact: true`, the finding leaves out the parser's message, which can quote a field value. |
 | `duplicate-keys` | A frontmatter key that appears twice in one mapping. |
-| `links-exist` | Relative Markdown links in the body, outside fenced code and inline code, whose target inside the lint root does not exist. Inline links (`[text](target)`) and reference links (`[text][label]`, `[label][]`, `[label]`) count, and images too; a reference link takes the target of the first link reference definition (`[label]: target`) with its label anywhere in the file, labels compared as CommonMark 0.31.2 compares them (case-folded, runs of spaces as one), and is reported at the line of the `]` that closes its text. A target outside the root is not looked up and gets one `repo.link-outside-root` finding (info) per link: one that leaves the root by `..` or through a link in the root, or that is rooted on Linux, macOS or Windows (`/x`, `\x`, `c:x`, `\\server\share`), even once decoded. |
+| `links-exist` | Relative Markdown links in the body, outside fenced code and inline code, whose target inside the lint root does not exist. Inline links (`[text](target)`) and reference links (`[text][label]`, `[label][]`, `[label]`) count, and images too; a reference link takes the target of the first link reference definition (`[label]: target`) with its label anywhere in the body, labels compared as CommonMark 0.31.2 compares them (case-folded, runs of spaces as one), and is reported at the line of the `]` that closes its text. A target outside the root is not looked up and gets one `repo.link-outside-root` finding (info) per link: one that leaves the root by `..` or through a link in the root, or that is rooted on Linux, macOS or Windows (`/x`, `\x`, `c:x`, `\\server\share`), even once decoded. |
 | `bom` | A file that starts with a UTF-8 byte order mark. |
 | `symlink` | A file that is itself a symbolic link (a linked folder on its path does not count). |
 | `body-present` | Closed frontmatter with nothing but whitespace after it. |
@@ -878,10 +878,12 @@ it.
   manifest that fails it on another field still loads its skills.
 - `links-exist` skips fenced code, also in block quotes and list items, and code spans, but
   still reads indented code blocks as text (but reads no link reference definition in one, nor
-  in a paragraph right after one), and HTML and autolinks too. It ends a block quote or list
-  item at a line without its marker or indent (CommonMark continues a paragraph on such a lazy
-  line, where a link reference definition cannot start), reads block quotes and list items
-  nested more than 32 deep as text, and does not expand tabs.
+  in a paragraph right after one), and HTML and autolinks too. It decodes no entity or numeric
+  character reference in a target (`&amp;`), so such a target is looked up as written. It ends
+  a block quote or list item at a line without its marker or indent (CommonMark continues a
+  paragraph on such a lazy line, where a link reference definition cannot start), reads block
+  quotes and list items nested more than 32 deep as text, and expands a tab only at the start
+  of a paragraph, to tell a link reference definition from indented code.
 - `links-exist` resolves a link one name at a time from the lint root, as Linux and macOS do on
   every OS: `..` goes to the parent of the folder reached so far, which a link in the root may
   have moved, and a name after a file fails. A target that goes above the root and back in

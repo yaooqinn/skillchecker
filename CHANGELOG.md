@@ -77,7 +77,9 @@ by trying values.
   case and with runs of spaces as one, and a definition is not paragraph text. A finding for
   one is at the line of the `]` that closes its text. A reference link counts in the number
   that a finding for a hidden target shows (`link 2 on its line`), so an inline link after one
-  on the same line gets a new number there, and a new fingerprint.
+  on the same line gets a new number there, and a new fingerprint. A broken reference link
+  above a finding with the same detail also takes the fingerprint's `-N` number of that
+  finding, which moves down by one (README, "Baseline").
 
 ### Changed
 
