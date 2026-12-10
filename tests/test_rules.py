@@ -1004,6 +1004,18 @@ def test_a_pattern_that_is_not_a_string_is_a_config_error(tree):
         run(root, ["spec"])
 
 
+@pytest.mark.parametrize("schema, lines", [
+    ({"dependentSchemas": {None: {"properties": {"propertyNames": {"enum": ["ok"]}}}}},
+     ["  null: 1", "  propertyNames: {k: v}"]),
+    ({"properties": {None: {"patternProperties": {"patternProperties": {"enum": ["ok"]}}}}},
+     ["  null: {private-patternProperties-key: bad}"]),
+])
+def test_a_null_name_is_a_config_error(tree, schema, lines):
+    root = _owners_rule(tree, schema, *lines)
+    with pytest.raises(ConfigError, match="a null name is not supported"):
+        run(root, ["spec"])
+
+
 _ALL_F = "0x" + "f" * 300  # 2**1200 - 1, past the float range and a multiple of 3
 _HUGE = int(_ALL_F, 16)
 _DIALECT = "https://json-schema.org/draft/2020-12/schema"
@@ -1164,7 +1176,6 @@ _ENUM_OK = {"enum": ["ok"]}
 
 
 @pytest.mark.parametrize("schema, frontmatter, found", [
-    # A field the schema names propertyNames is a field, whatever its value.
     ({"properties": {"propertyNames": _ENUM_OK}}, "propertyNames: skc_FAKE_0123456789abcdefABCDEF",
      [(4, "m: propertyNames (enum)")]),
     ({"properties": {"propertyNames": _ENUM_OK}}, "propertyNames: {k: v}",
