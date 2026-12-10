@@ -58,8 +58,8 @@ A JSON finding looks like this (source shortened):
  "host": "spec",
  "severity": "error",
  "source": "https://github.com/agentskills/agentskills/blob/83021e2.../docs/specification.mdx#L25-L32 (field table); ...",
- "message": "key not in the specification field table: 'platforms'",
- "fingerprint": "c2c6b2fea0204d5c"
+ "message": "key not in the specification field table: '***' (9 characters)",
+ "fingerprint": "7a5bbaa4d6afe22f-1"
 }
 ```
 
@@ -410,7 +410,8 @@ the text. A YAML error is shown only when its message is one that holds no text 
 but a single character or one of PyYAML's names, such as `found character '\t' that cannot
 start any token` or `expected ',' or ']', but got '<stream end>'`. Any other, such as an
 undefined alias, an unknown tag or a value Python cannot convert, shows only where it is, such
-as `YAML error at line 4, column 10`. Masking does not change a finding's fingerprint.
+as `YAML error at line 4, column 10`. A finding's fingerprint hashes its text as masked
+([Baseline](#baseline)).
 
 A schema finding does not quote the value it rejects: it names the field and the keyword, such
 as `license (enum)`, or a key masked as above. A link finding (`links-exist`,
@@ -691,33 +692,42 @@ A baseline hides findings you have reviewed. Each entry needs a reason.
 ```yaml
 # lint/baseline.yaml
 entries:
-  - fingerprint: c2c6b2fea0204d5c
+  - fingerprint: 7a5bbaa4d6afe22f-1
     reason: the legacy skill keeps this key until the next release
 ```
 
 An entry may also hold `id` and `path` as notes for readers; only the fingerprint is matched
 (and a `size`, below), and it already covers the rule id and the path.
 
-Take the fingerprint from the JSON or SARIF output. It hashes the rule id, the path, the host,
-the text of the line and the finding's detail, such as the missing key, but not the line
-number. So an entry still matches after edits above it, and does not hide a different finding
-on the same line. A masked detail is hashed as it was before masking, so masking keeps
-entries. A line-limit finding hashes neither, so it survives edits to the file. A key that is
-not a string and shares its text with another key of its mapping, such as YAML's `1` next to
-`'1'`, is hashed with its type, so two schema findings that name the two keys get two
-fingerprints. An entry
-without a reason is an error (`repo.baseline-reason`) and hides nothing.
+Take the fingerprint from the JSON or SARIF output. It is 16 hex digits of a SHA-256 over the
+rule id, the path, the host and the finding's detail as the message shows it, such as the
+missing key, then `-N`: the finding is the `N`th in its lint root with those 16 digits, counted
+by line and, on one line, in the order the checks find them. It hashes no file text the report
+does not show (a masked key or value is hashed as masked), and not the line number. So it
+tells a reader nothing the report does not, an entry still matches after edits above it, and
+it does not hide a finding with another detail on the same line. A line or byte limit hashes
+no detail, since its count moves, so it survives edits to the file.
 
-The findings about the baseline itself (`repo.baseline-reason` and the two below) hash its
-path from the directory of the config that names it, not from the lint root. So with
-`--config` and several roots, their fingerprints do not depend on the roots or their order.
+The entry binds to what the report shows. It still hides its finding when hidden text changes
+but the shown detail does not, such as an unknown key renamed to another of the same length. A
+finding that shows the same detail added above a reviewed one takes the number 1: the entry
+then hides the new finding, and the reviewed one is reported with the number 2. Two copies of a
+line give two numbers, so each needs its own entry. With `--config` and several roots, an entry
+also hides the finding with the same rule, path, host, detail and number in another root.
+
+An entry without a reason is an error (`repo.baseline-reason`) and hides nothing.
+
+The findings about the baseline itself (`repo.baseline-reason` and the three below) hash its
+path from the directory of the config that names it, not from the lint root, and the entry's
+fingerprint, not its line; they are numbered once per baseline. So with `--config` and several
+roots, their fingerprints do not depend on the roots or their order.
 
 A line or byte limit finding (`max-lines`, `max-bytes`) keeps its fingerprint as the file
 grows, so give its entry the size it accepts: the count in the finding's message, without
 thousands separators.
 
 ```yaml
-  - fingerprint: 8d1f0c3b5a7e9d21
+  - fingerprint: 8d1f0c3b5a7e9d21-1
     reason: the guide is split in the next release
     size: 648
 ```
@@ -736,6 +746,23 @@ hashes the entry's fingerprint, not the line, so editing the reason keeps it. A 
 run still passes; `--fail-on info` makes a stale entry fail it. With `--config` and several
 roots, an entry is unused only if it matches a finding in none of them. A run with `--hosts`
 reports the entries for the hosts it leaves out as unused too.
+
+### Fingerprints of 0.8.0 and before
+
+Up to 0.8.0 a fingerprint was 16 hex digits without `-N`, and it hashed the text of the
+finding's line and the detail before masking. Anyone with such a fingerprint could find a
+short value on that line, such as a 6-digit PIN, by trying values when the rest of the line
+could be guessed ([design](docs/fingerprints.md)). No output prints one any more, SARIF
+included: its `partialFingerprints` key is now `skillchecker/v2`.
+
+For this release, an entry with an old value still matches the finding it matched, as does an
+entry with the finding's new value; with both, the rules above apply to the two together. Each
+old entry is reported as `repo.baseline-old-fingerprint` (warning) at its line, and the
+findings about it name it by its position, such as `entry 3`, not by its value. A default run
+still passes, so an upgrade does not fail CI; `--fail-on warning` fails until the baseline is
+migrated. The next minor release reads only the new shape. Older releases reject an entry in
+the new shape, so migrate a baseline that several projects share once all of them run this
+release.
 
 ## Limitations
 
@@ -773,9 +800,12 @@ reports the entries for the hosts it leaves out as unused too.
   linter cannot tell a legacy description from a new one, so it reports both; put a legacy
   one in the baseline.
 - A rule's source URL is not fetched, so a dead link is not found.
-- A fingerprint is 16 hex digits of a SHA-256 over the text of the finding's line, among
-  others. If that line holds a short credential and the rest of the line can be guessed, the
-  credential can be found by trying values against a fingerprint in a report.
+- When a SARIF file is uploaded with GitHub's `upload-sarif` action, the action adds its own
+  `primaryLocationLineHash` to each result: a hash of the first 100 characters of the file
+  from the start of the finding's line, not counting spaces and tabs, which can run into the
+  lines below. GitHub tracks alerts by it, and skillchecker cannot stop the action from
+  computing it. Like the fingerprints of 0.8.0, it can confirm a guess of a short value on
+  those lines ([design](docs/fingerprints.md#a-channel-outside-skillchecker)).
 - On Windows, a baseline on another drive than the lint root has no path relative to the root,
   so its findings carry its absolute path. The tests of FIFOs and unreadable directories, and
   of links through a missing directory, are skipped on Windows; the other symlink tests are

@@ -134,9 +134,6 @@ def main(argv: list[str] | None = None) -> int:
         baselines: dict[tuple, tuple[Path, baseline.Baseline, dict[str, int | None]]] = {}
         for root in args.paths:
             found, cfg = _lint(root, hosts, args.config)
-            # A host named twice gives each of its findings twice: report it once. Not baseline
-            # reports: two entries can be alike.
-            found = list(dict.fromkeys(found))
             if cfg.baseline is not None:
                 key = (os.path.abspath(cfg.baseline), cfg.data_root)
                 if key not in baselines:

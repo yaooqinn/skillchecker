@@ -1,9 +1,10 @@
 """Domain types: rules, host profiles, the repository config and findings."""
 import hashlib
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -77,9 +78,9 @@ class RepoConfig:
 
 
 class LineAnchor(NamedTuple):
-    """The fingerprint anchor of a finding by default: its line, which the fingerprint hashes
-    stripped, and its detail. They are not joined, so that the findings of one rule on one long
-    line hash the line once (see Finding.make)."""
+    """What a v1 fingerprint hashes by default: the finding's line, stripped, and its detail,
+    unmasked. They are not joined, so that the findings of one rule on one long line hash the
+    line once (see _v1). The v2 fingerprint hashes neither: it hashes the detail as shown."""
     line: str
     detail: str
 
@@ -147,6 +148,32 @@ def _line_digest(rule_id: str, path: str, host: str, line: str) -> Any:  # a has
     return state.copy()
 
 
+def _encode(text: str) -> bytes:
+    """`text` as the fingerprints hash it. surrogateescape: a POSIX file name may hold bytes
+    that are not UTF-8. A YAML escape can give a lone surrogate surrogateescape does not cover,
+    such as "\\uD800"; only then, surrogatepass encodes it. Its bytes can equal another text's
+    (ED A0 80 is also "\\uDCED\\uDCA0\\uDC80" escaped), so they follow 0xFF, which never starts
+    the other branch's: the text starts with a rule id or "v2", which are ASCII."""
+    try:
+        return text.encode("utf-8", "surrogateescape")
+    except UnicodeEncodeError:
+        return b"\xff" + text.encode("utf-8", "surrogatepass")
+
+
+def _v1(rule: Rule, path: str, anchor: str | LineAnchor) -> str:
+    """The fingerprint of 0.8.0 and before, which hashes file text the message may not show."""
+    if isinstance(anchor, LineAnchor):  # the same key as the text and detail joined by \0
+        try:
+            state = _line_digest(rule.id, path, rule.host, anchor.line)
+            state.update(f"{anchor.detail}".encode("utf-8", "surrogateescape"))  # as joined
+        except UnicodeEncodeError:
+            state = hashlib.sha256(_encode("\0".join((rule.id, path, rule.host,
+                                                      anchor.line.strip(), anchor.detail))))
+    else:
+        state = hashlib.sha256(_encode("\0".join((rule.id, path, rule.host, anchor))))
+    return state.hexdigest()[:16]
+
+
 @dataclass(frozen=True)
 class Finding:
     id: str
@@ -156,41 +183,38 @@ class Finding:
     severity: Severity
     source: str
     message: str
+    # 16 hex digits, then `-N` once `number` has numbered the findings of its lint root.
     fingerprint: str
     # A size limit's measured size, in the limit's unit (lines, bytes): a baseline entry with a
     # size accepts the finding up to it. Not hashed, so an entry survives edits to the file.
     size: int | None = None
+    # The 0.8.0 fingerprint, kept in memory only to match baseline entries in that shape. It
+    # hashes file text the message may not show, so it is never printed.
+    v1: str = field(default="", compare=False, repr=False)
+    # What tells apart two findings that show the same message, such as the unmasked detail;
+    # two findings equal in it and every other field are one. Never printed, and not in the
+    # fingerprint.
+    key: str = field(default="", repr=False)
 
     @staticmethod
     def make(rule: Rule, path: str, line: int | None, lines: list[str], detail: str = "",
-             anchor: str | LineAnchor | None = None, size: int | None = None) -> "Finding":
-        """`anchor` is what the fingerprint hashes besides the rule, path and host; by default
-        the text of the line and the detail. Not the line number, so a baseline entry survives
-        edits above the finding; the detail, so two findings on one line stay apart."""
-        if anchor is None:
-            anchor = line_anchor(lines, line, detail)
-        # surrogateescape: a POSIX file name may hold bytes that are not UTF-8.
-        try:
-            if isinstance(anchor, LineAnchor):  # the same key as the text and detail joined by \0
-                state = _line_digest(rule.id, path, rule.host, anchor.line)
-                state.update(f"{anchor.detail}".encode("utf-8", "surrogateescape"))  # as joined
-            else:
-                state = hashlib.sha256("\0".join((rule.id, path, rule.host, anchor))
-                                       .encode("utf-8", "surrogateescape"))
-        except UnicodeEncodeError:
-            # A YAML escape can give a lone surrogate surrogateescape does not cover, such as
-            # "\uD800"; only then, surrogatepass encodes the key, so no fingerprint that could
-            # be computed before changes. Its bytes can equal another key's (ED A0 80 is also
-            # "\uDCED\uDCA0\uDC80" escaped), so they follow 0xFF, which never starts the other
-            # branch's: a rule id is ASCII.
-            parts = ((anchor.line.strip(), anchor.detail) if isinstance(anchor, LineAnchor)
-                     else (anchor,))
-            state = hashlib.sha256(b"\xff" + "\0".join((rule.id, path, rule.host, *parts))
-                                   .encode("utf-8", "surrogatepass"))
-        digest = state.hexdigest()
+             anchor: str | LineAnchor | None = None, size: int | None = None, *,
+             v1: str | None = None) -> "Finding":
+        """The fingerprint hashes the rule, the path, the host and the detail as the message
+        shows it, or `anchor` when it is a string: a fixed text for a detail that moves with
+        edits that leave the finding the same. Never file text the message does not show, nor
+        the line number, so a baseline entry survives edits above the finding.
+
+        The v1 fingerprint hashes `anchor` when given, `v1` when given, or else the text of the
+        line and the detail: a LineAnchor holds the unmasked detail it hashes."""
+        old = anchor if anchor is not None else v1 if v1 is not None \
+            else line_anchor(lines, line, detail)
+        shown = anchor if isinstance(anchor, str) else detail
+        digest = hashlib.sha256(_encode("\0".join(("v2", rule.id, path, rule.host, shown))))
         message = f"{rule.message}: {detail}" if detail else rule.message
         return Finding(rule.id, path, line, rule.host, rule.severity, rule.source, message,
-                       digest[:16], size)
+                       digest.hexdigest()[:16], size, _v1(rule, path, old),
+                       old.detail if isinstance(old, LineAnchor) else old)
 
     def to_dict(self) -> dict:
         return {"id": self.id, "path": self.path, "line": self.line, "host": self.host,
@@ -199,3 +223,16 @@ class Finding:
 
     def sort_key(self) -> tuple:
         return (self.path, self.line or 0, self.host, self.id, self.message)
+
+
+def number(findings: list[Finding]) -> list[Finding]:
+    """`findings`, each fingerprint followed by `-N`: the finding is the Nth in the list with
+    those 16 hex digits. Such findings share the rule, path and host, so a list in the order of
+    Finding.sort_key, sorted from the order the checks yield them, numbers them by line and then
+    in that order. Run once per lint root, and once per baseline for its own findings."""
+    seen: Counter[str] = Counter()
+    numbered = []
+    for f in findings:
+        seen[f.fingerprint] += 1
+        numbered.append(replace(f, fingerprint=f"{f.fingerprint}-{seen[f.fingerprint]}"))
+    return numbered

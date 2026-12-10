@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from helpers import skill
+from helpers import skill, v2
 from skillchecker import baseline, engine, frontmatter, model
 from skillchecker.cli import main, run
 from skillchecker.model import Finding, Rule, Severity
@@ -69,14 +69,15 @@ def test_findings_on_one_line_have_distinct_fingerprints(tree):
     assert findings[0].fingerprint != findings[1].fingerprint
 
 
-def test_a_key_the_file_chose_is_masked_in_the_message_but_not_the_fingerprint(tree):
+def test_a_key_the_file_chose_is_masked_in_the_message_and_its_v2_fingerprint(tree):
     # efa648545a5bf9f4 is the fingerprint this finding had while its message quoted the key, so
-    # a baseline entry written then still matches.
+    # a v1 entry written then still matches. v2 hashes the key as the message shows it.
     root = tree({".claude/agents/a.md": "---\nname: a\ndescription: Reviews.\nmcpServers:\n"
                                         "  - sk-canary: 5\n---\nx\n"})
     [finding] = run(root, ["claude-code"])
-    assert finding.message.endswith(": 'mcpS***' (22 characters) (type)") \
-        and finding.fingerprint == "efa648545a5bf9f4"
+    shown = "'mcpS***' (22 characters) (type)"
+    assert finding.message.endswith(f": {shown}") and finding.v1 == "efa648545a5bf9f4"
+    assert finding.fingerprint == v2(finding.id, ".claude/agents/a.md", "claude-code", shown)
 
 
 def test_findings_under_one_map_on_one_line_have_distinct_fingerprints(tree):
@@ -121,23 +122,24 @@ def test_findings_on_one_long_line_hash_the_line_once(tree, monkeypatch):
         findings = run(root, ["vscode"])
         assert len(findings) == items
         assert padding < counted[0] < 2 * padding, (items, counted[0])
-    # The fingerprints the findings had when each whole key was hashed at once, so baselines
-    # match: the first, which hashes the line, and two that reuse its hash.
-    assert [findings[i].fingerprint for i in (0, 1, -1)] == [
+    # The v1 fingerprints the findings had when each whole key was hashed at once, so v1
+    # entries match: the first, which hashes the line, and two that reuse its hash.
+    assert [findings[i].v1 for i in (0, 1, -1)] == [
         "94a5b3593ed4404f", "d1c7f882149d9dfa", "aad8ee05a2dc3bfe"]
 
 
-def test_reasonless_entries_on_one_long_baseline_line_hash_it_once(tree, monkeypatch):
+def test_reasonless_entries_on_one_long_baseline_line_never_hash_it(tree, monkeypatch):
     counted = [0]
     monkeypatch.setattr(model, "hashlib", SimpleNamespace(
         sha256=lambda data=b"": _CountingSha256(counted, data)))
     padding = 100_000
-    entries = ", ".join(f"{{fingerprint: '{i:016x}'}}" for i in range(100))
+    entries = ", ".join(f"{{fingerprint: '{i:016x}{suffix}'}}" for i in range(100)
+                        for suffix in ("", "-1"))
     root = tree({".agents/skills/a/SKILL.md": skill("a"),
                  ".skillchecker.yaml": {"version": 1, "baseline": "baseline.yaml"},
                  "baseline.yaml": f"entries: [{entries}] # {'x' * padding}\n"})
-    assert [f.line for f in run(root, ["spec"])] == [1] * 100
-    assert padding < counted[0] < 2 * padding, counted[0]
+    assert [f.line for f in run(root, ["spec"])] == [1] * 300
+    assert counted[0] < padding, counted[0]
 
 
 class _CountingLine(str):
@@ -195,7 +197,7 @@ def test_only_a_long_line_keeps_its_hash():
 def _long_baseline_line(tree, padding: int):
     return tree({".agents/skills/a/SKILL.md": skill("a"),
                  ".skillchecker.yaml": {"version": 1, "baseline": "baseline.yaml"},
-                 "baseline.yaml": "entries:\n  - {fingerprint: 0123456789abcdef} # "
+                 "baseline.yaml": "entries:\n  - {fingerprint: 0123456789abcdef-1} # "
                                   + "x" * padding + "\n"})
 
 
@@ -205,9 +207,9 @@ def test_a_line_anchor_hashes_as_the_joined_text_did(detail):
     rule = Rule("repo.x", "repo", Severity.ERROR, "https://example.test", "x", None)
     key = "\0".join(("repo.x", "a.md", "repo", f"x\0{detail}"))
     joined = hashlib.sha256(key.encode()).hexdigest()[:16]
-    assert Finding.make(rule, "a.md", 1, ["  x  "], detail).fingerprint == joined
+    assert Finding.make(rule, "a.md", 1, ["  x  "], detail).v1 == joined
     with model.hashing_lines_once():
-        assert Finding.make(rule, "a.md", 1, ["  x  "], detail).fingerprint == joined
+        assert Finding.make(rule, "a.md", 1, ["  x  "], detail).v1 == joined
 
 
 class _Shouting(str):
@@ -237,7 +239,7 @@ def test_a_cached_line_hashes_as_the_joined_text_did():
     with model.hashing_lines_once():
         for rule_id, path in [("repo.x", _Folded("A.md")), ("repo.x", _Folded("a.md")),
                               ("repo.y", "a.md")]:
-            found = Finding.make(rules[rule_id], path, 1, lines, "d").fingerprint
+            found = Finding.make(rules[rule_id], path, 1, lines, "d").v1
             assert found == joined(rule_id, str(path), "X" * model.LONG_LINE), (rule_id, path)
 
 
@@ -322,7 +324,7 @@ def test_a_line_limit_fingerprint_survives_edits_to_the_text(tree):
 
 def test_a_large_baseline_applies(tree):
     fp = _fingerprint(tree)
-    entries = "".join(f"  - fingerprint: '{i:016x}'\n    reason: r\n" for i in range(4000))
+    entries = "".join(f"  - fingerprint: '{i:016x}-1'\n    reason: r\n" for i in range(4000))
     root = _tree_with_baseline(tree, entries + f"  - fingerprint: {fp}\n    reason: r\n")
     assert [(f.id, f.line) for f in run(root, ["spec"])] == [
         ("repo.baseline-unused", line) for line in range(2, 8002, 2)]
@@ -330,14 +332,15 @@ def test_a_large_baseline_applies(tree):
 
 @pytest.mark.parametrize("text, line", [
     ("<<: {entries: []}\n", None),
-    ("<<:\n  entries:\n    - fingerprint: 0123456789abcdef\n", 3),
+    ("<<:\n  entries:\n    - fingerprint: 0123456789abcdef-1\n", 3),
     # YAML keeps the last of two keys: its entries are the ones that count and get reported.
-    ("entries: []\nentries:\n  - fingerprint: 0123456789abcdef\n", 3),
-    ("entries:\n  - fingerprint: 0123456789abcdef\nentries:\n  - fingerprint: 0123456789abcdef\n", 4),
+    ("entries: []\nentries:\n  - fingerprint: 0123456789abcdef-1\n", 3),
+    ("entries:\n  - fingerprint: 0123456789abcdef-1\nentries:\n  - fingerprint: 0123456789abcdef-1\n",
+     4),
     # An entry that starts a line belongs to that line, not to the one before.
-    ("entries: [\n{fingerprint: 0123456789abcdef}]\n", 2),
+    ("entries: [\n{fingerprint: 0123456789abcdef-1}]\n", 2),
     # An alias counts where it is written, not where its anchor is.
-    ("entries: [&e {fingerprint: 0123456789abcdef}]\nentries:\n - *e\n", 3),
+    ("entries: [&e {fingerprint: 0123456789abcdef-1}]\nentries:\n - *e\n", 3),
 ])
 def test_entries_are_read_and_reported_as_yaml_builds_them(tree, text, line):
     root = tree({".agents/skills/a/SKILL.md": skill("a"),
@@ -372,9 +375,10 @@ class _CountingPattern:
 def test_entry_lines_are_found_in_time_linear_in_the_baseline(tmp_path, monkeypatch):
     counted = []
     for size in (500, 1000):
-        entries = "".join(f"  - fingerprint: '{i:016x}'\n    reason: r\n" for i in range(size))
+        entries = "".join(f"  - fingerprint: '{i:016x}-1'\n    reason: r\n" for i in range(size))
         path = tmp_path / f"{size}.yaml"
-        path.write_text(f"entries:\n{entries}  - fingerprint: 0123456789abcdef\n", encoding="utf-8")
+        path.write_text(f"entries:\n{entries}  - fingerprint: 0123456789abcdef-1\n",
+                        encoding="utf-8")
         pattern = _CountingPattern(frontmatter._LINE_BREAK)
         monkeypatch.setattr(frontmatter, "_LINE_BREAK", pattern)
         *unused, finding = baseline.apply([], tmp_path, tmp_path, path, tmp_path)
@@ -388,11 +392,12 @@ def test_entry_lines_are_found_in_time_linear_in_the_baseline(tmp_path, monkeypa
 def test_an_entry_that_matches_no_finding_is_reported_at_its_line(tree):
     fp = _fingerprint(tree)
     root = _tree_with_baseline(tree, f"  - fingerprint: {fp}\n    reason: r\n"
-                                     "  - fingerprint: 0123456789abcdef\n    reason: file deleted\n")
+                                     "  - fingerprint: 0123456789abcdef-1\n"
+                                     "    reason: file deleted\n")
     [finding] = run(root, ["spec"])
     assert (finding.id, finding.path, finding.line, finding.severity.value) == (
         "repo.baseline-unused", "baseline.yaml", 4, "info")
-    assert "0123456789abcdef" in finding.message
+    assert "0123456789abcdef-1" in finding.message
     assert main(["lint", str(root), "--hosts", "spec"]) == 0
     assert main(["lint", str(root), "--hosts", "spec", "--fail-on", "info"]) == 1
 
@@ -401,7 +406,7 @@ def test_stale_entries_on_one_line_are_reported_in_time_linear_in_the_line(tmp_p
                                                                           monkeypatch):
     hashed = []
     for size in (100, 200):
-        entries = ", ".join(f"{{fingerprint: '{i:016x}', reason: r}}" for i in range(size))
+        entries = ", ".join(f"{{fingerprint: '{i:016x}-1', reason: r}}" for i in range(size))
         path = tmp_path / f"{size}.yaml"
         path.write_text(f"entries: [{entries}]\n", encoding="utf-8")
         counted = [0]
@@ -428,79 +433,103 @@ def _long_skill(tree, lines: int, entries_yaml: str = "", folder: str = ""):
     return tree(files)
 
 
-# The fingerprints these findings had before entries took a size: existing entries hold them.
+# The v1 fingerprints these findings had before entries took a size: existing entries hold them.
 SKILL_MD_LINES, AGENTS_MD_BYTES = "06c2ed87a3b48dac", "e927248a0298e51b"
+# Their v2 fingerprints: a size limit hashes no detail, since its count moves.
+SKILL_MD_LINES_V2 = v2("spec.skill-md-max-lines", ".agents/skills/a/SKILL.md", "spec", "")
+AGENTS_MD_BYTES_V2 = v2("host.codex.agents-md-max-bytes", "AGENTS.md", "codex", "")
+# An entry for the line limit in either shape, and how the baseline's findings name it.
+LINE_LIMIT_ENTRIES = pytest.mark.parametrize("value, name", [
+    (SKILL_MD_LINES, "entry 1"), (SKILL_MD_LINES_V2, SKILL_MD_LINES_V2)], ids=["v1", "v2"])
 
 
-def test_an_entry_with_a_size_accepts_a_line_limit_finding_only_up_to_that_size(tree):
+def _run(root, hosts):
+    """The findings of `root`, without the warning that a v1 entry gets (see test_fingerprint)."""
+    return [f for f in run(root, hosts) if f.id != "repo.baseline-old-fingerprint"]
+
+
+def test_a_line_limit_finding_has_a_fingerprint_of_each_shape(tree):
     [finding] = run(_long_skill(tree, 648), ["spec"])
-    assert (finding.message, finding.fingerprint) == (
-        "SKILL.md is not under 500 lines: 648 lines, limit 499", SKILL_MD_LINES)
-    entry = f"  - fingerprint: {SKILL_MD_LINES}\n    reason: r\n    size: 648\n"
+    assert (finding.message, finding.fingerprint, finding.v1) == (
+        "SKILL.md is not under 500 lines: 648 lines, limit 499", SKILL_MD_LINES_V2,
+        SKILL_MD_LINES)
+
+
+@LINE_LIMIT_ENTRIES
+def test_an_entry_with_a_size_accepts_a_line_limit_finding_only_up_to_that_size(tree, value,
+                                                                               name):
+    entry = f"  - fingerprint: {value}\n    reason: r\n    size: 648\n"
     for lines in (648, 600):
-        assert run(_long_skill(tree, lines, entry), ["spec"]) == []
-    [grown] = run(_long_skill(tree, 948, entry), ["spec"])
+        assert _run(_long_skill(tree, lines, entry), ["spec"]) == []
+    [grown] = _run(_long_skill(tree, 948, entry), ["spec"])
     assert (grown.id, grown.fingerprint, grown.message) == (
-        "spec.skill-md-max-lines", SKILL_MD_LINES,
+        "spec.skill-md-max-lines", SKILL_MD_LINES_V2,
         "SKILL.md is not under 500 lines: 948 lines, limit 499 (baseline size 648)")
 
 
-def test_an_entry_with_a_size_accepts_a_byte_limit_finding_only_up_to_that_size(tree):
+@pytest.mark.parametrize("value", [AGENTS_MD_BYTES, AGENTS_MD_BYTES_V2], ids=["v1", "v2"])
+def test_an_entry_with_a_size_accepts_a_byte_limit_finding_only_up_to_that_size(tree, value):
     def agents_md(size: int, entries_yaml: str = ""):
         files = {"AGENTS.md": "x" * size}
         if entries_yaml:
             files.update({".skillchecker.yaml": {"version": 1, "baseline": "baseline.yaml"},
                           "baseline.yaml": "entries:\n" + entries_yaml})
-        return run(tree(files), ["codex"])
+        return _run(tree(files), ["codex"])
 
     [finding] = agents_md(40000)
-    assert finding.fingerprint == AGENTS_MD_BYTES
-    entry = f"  - fingerprint: {AGENTS_MD_BYTES}\n    reason: r\n    size: 40000\n"
+    assert (finding.fingerprint, finding.v1) == (AGENTS_MD_BYTES_V2, AGENTS_MD_BYTES)
+    entry = f"  - fingerprint: {value}\n    reason: r\n    size: 40000\n"
     assert agents_md(40000, entry) == []
     [grown] = agents_md(40001, entry)
-    assert grown.fingerprint == AGENTS_MD_BYTES
+    assert grown.fingerprint == AGENTS_MD_BYTES_V2
 
 
-def test_an_entry_without_a_size_still_hides_a_size_finding_and_asks_for_its_size(tree):
+@LINE_LIMIT_ENTRIES
+def test_an_entry_without_a_size_still_hides_a_size_finding_and_asks_for_its_size(tree, value,
+                                                                                 name):
     asks = []
     for lines in (648, 948):
-        root = _long_skill(tree, lines, f"  - fingerprint: {SKILL_MD_LINES}\n    reason: r\n")
-        [ask] = run(root, ["spec"])
+        root = _long_skill(tree, lines, f"  - fingerprint: {value}\n    reason: r\n")
+        [ask] = _run(root, ["spec"])
         assert (ask.id, ask.path, ask.line, ask.severity.value) == (
             "repo.baseline-size", "baseline.yaml", 2, "info")
-        assert ask.message.endswith(f": {SKILL_MD_LINES}; add 'size: {lines}'")
+        assert ask.message.endswith(f": {name}; add 'size: {lines}'")
         asks.append(ask.fingerprint)
         assert main(["lint", str(root), "--hosts", "spec"]) == 0
     assert asks[0] == asks[1]
 
 
-def test_of_several_entries_for_one_finding_the_largest_size_or_none_counts(tree):
+@LINE_LIMIT_ENTRIES
+def test_of_several_entries_for_one_finding_the_largest_size_or_none_counts(tree, value, name):
     def entries(*sizes):
-        return "".join(f"  - fingerprint: {SKILL_MD_LINES}\n    reason: r\n"
+        return "".join(f"  - fingerprint: {value}\n    reason: r\n"
                        + ("" if size is None else f"    size: {size}\n") for size in sizes)
 
     for order in (1, -1):
-        assert run(_long_skill(tree, 948, entries(*[600, 948][::order])), ["spec"]) == []
-        [grown] = run(_long_skill(tree, 948, entries(*[600, 947][::order])), ["spec"])
+        assert _run(_long_skill(tree, 948, entries(*[600, 948][::order])), ["spec"]) == []
+        [grown] = _run(_long_skill(tree, 948, entries(*[600, 947][::order])), ["spec"])
         assert grown.message.endswith(" (baseline size 947)")
-        [ask] = run(_long_skill(tree, 948, entries(*[600, None][::order])), ["spec"])
+        [ask] = _run(_long_skill(tree, 948, entries(*[600, None][::order])), ["spec"])
         assert ask.id == "repo.baseline-size"
 
 
-def test_a_shared_entry_without_a_size_asks_once_for_the_largest_size(tree, capsys, monkeypatch):
+@LINE_LIMIT_ENTRIES
+def test_a_shared_entry_without_a_size_asks_once_for_the_largest_size(tree, capsys, monkeypatch,
+                                                                     value, name):
     for folder, lines in (("one/", 948), ("two/", 648)):
         _long_skill(tree, lines, folder=folder)
     base = tree({"ci/.skillchecker.yaml": "version: 1\nbaseline: baseline.yaml\n",
-                 "ci/baseline.yaml": f"entries:\n  - fingerprint: {SKILL_MD_LINES}\n"
+                 "ci/baseline.yaml": f"entries:\n  - fingerprint: {value}\n"
                                      "    reason: r\n"})
     monkeypatch.chdir(base)
     prints = set()
     for roots in (["one", "two"], ["two", "one"]):
         assert main(["lint", *roots, "--config", "ci/.skillchecker.yaml", "--hosts", "spec",
                      "--format", "json"]) == 0
-        [ask] = json.loads(capsys.readouterr().out)["findings"]
+        [ask] = [f for f in json.loads(capsys.readouterr().out)["findings"]
+                 if f["id"] != "repo.baseline-old-fingerprint"]
         assert (ask["id"], ask["path"], ask["line"]) == ("repo.baseline-size", "ci/baseline.yaml", 2)
-        assert ask["message"].endswith("add 'size: 948'")
+        assert ask["message"].endswith(f"{name}; add 'size: 948'")
         prints.add(ask["fingerprint"])
     assert len(prints) == 1
 

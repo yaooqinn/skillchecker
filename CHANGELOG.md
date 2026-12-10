@@ -6,6 +6,39 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Upgrading from 0.8.0
+
+Every fingerprint changes once, to a shape that holds no file text the report does not show
+(#132). A 0.8.0 fingerprint hashed the finding's line and its detail before masking, so a
+short value on that line, such as a 6-digit PIN, could be found from a report or a baseline
+by trying values.
+
+- A fingerprint is now 16 hex digits and `-N`, such as `7a5bbaa4d6afe22f-1`. It hashes the
+  rule id, the path, the host and the detail as the message shows it; `N` numbers the findings
+  of a lint root that share those digits, by line. JSON shows the new value, and SARIF carries
+  it as `partialFingerprints["skillchecker/v2"]`; no output shows a 0.8.0 value. On GitHub,
+  code scanning tracks alerts by `primaryLocationLineHash`, so the new key reopens none.
+- A baseline entry with a 0.8.0 value still hides the finding it hid, for this release only.
+  Each such entry gets `repo.baseline-old-fingerprint` (warning), which a default run does not
+  fail on; `--fail-on warning` does. The findings about such an entry name it by its position,
+  such as `entry 3`, not by its value. Replace each old value with the fingerprint the JSON or
+  SARIF output shows for its finding. The next minor release no longer reads old values.
+- An entry binds to what the report shows: it still hides its finding when only hidden text
+  changes, such as an unknown key renamed to another of the same length. Two identical copies
+  of a line now get two fingerprints, `-1` and `-2`, so each needs its own entry.
+- Older releases reject a baseline with new values, so migrate a baseline that several
+  projects share once all of them run this release.
+- Git history keeps old baselines and old reports. Rotate any secret that a baselined or
+  reported line ever held.
+
+### Changed
+
+- The baseline's own findings (`repo.baseline-reason`, `repo.baseline-unused`,
+  `repo.baseline-size`) hash the entry's value or position, not the baseline line, and are
+  numbered once per baseline (#132).
+- A baseline `fingerprint` that ends with a newline, such as `"0123456789abcdef\n"`, is a
+  config error (exit 2); 0.8.0 accepted it and it matched nothing (#132).
+
 ## [0.8.0] - 2026-12-10
 
 ### Upgrading from 0.7.0

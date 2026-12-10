@@ -21,6 +21,7 @@ from .formats import FORMATS, SchemaValidator, strip_nfkc
 from .frontmatter import Document, parse_bytes
 from .model import (Finding, HostProfile, KindGlobs, LineAnchor, RepoConfig, Rule, Severity,
                     forget_lines, hashing_lines_once, line_anchor)
+from .model import number as number_findings
 
 # Check types that read the parsed frontmatter mapping; they cannot run when it does not parse.
 MAPPING_CHECKS = frozenset({"schema", "name-matches-dir", "duplicate-keys", "field-pattern",
@@ -157,10 +158,11 @@ class Context:
     host_roots: tuple[str, ...]  # the config's more roots for the in-root rules being run
 
 
-# (line or None, detail), or (line, detail, fingerprint anchor) when the line text and the
-# detail would change with edits that do not change the finding (see Finding.make), and then
-# the measured size of a size limit. A check may also yield a finding of its own, such as a
-# file it needed but could not check.
+# (line or None, detail), or (line, detail, anchor), and then the measured size of a size
+# limit. The anchor is a LineAnchor that holds the unmasked detail a v1 fingerprint hashes, or a
+# fixed text that both fingerprints hash, for a detail that moves with edits that do not change
+# the finding (see Finding.make). A check may also yield a finding of its own, such as a file
+# it needed but could not check.
 Hit = (tuple[int | None, str] | tuple[int | None, str, str | LineAnchor]
        | tuple[int | None, str, str | LineAnchor, int] | Finding)
 
@@ -228,11 +230,12 @@ def _searched_a_key(exc: TypeError, frontmatter: object) -> bool:
 
 def _typed_path(frontmatter: object, path: tuple, mappings: dict[int, tuple[dict, Counter]]
                 ) -> str | None:
-    """`path` as JSON pairs of each key's type and text, for the anchor of a finding whose path
-    holds a key that is not a string and shares its text with another key of its mapping, as
-    YAML's 1 does with '1'. None for any other path, whose anchor keeps the plain text that
-    baselines pin, and for a path through a mapping with a null key, which the validator leaves
-    out of paths. `mappings` holds each mapping's keys and key texts, by id."""
+    """`path` as JSON pairs of each key's type and text, for the v1 anchor and the key (see
+    Finding) of a finding whose path holds a key that is not a string and shares its text with
+    another key of its mapping, as YAML's 1 does with '1'. None for any other path, whose v1
+    anchor keeps the plain text that v1 entries pin, and for a path through a mapping with a
+    null key, which the validator leaves out of paths. `mappings` holds each mapping's keys and
+    key texts, by id."""
     steps, node, typed = [], frontmatter, False
     for key in path:
         if isinstance(node, dict):
@@ -254,8 +257,8 @@ def _typed_path(frontmatter: object, path: tuple, mappings: dict[int, tuple[dict
 
 def _schema_errors(validator: Validator, doc: Document, allowed: frozenset[str],
                    rel: str) -> Iterator[tuple[ValidationError, int, str, LineAnchor] | Finding]:
-    """(error, line, detail, fingerprint anchor). A key that the schema does not name is
-    redacted in the detail, but not in the anchor, so baselines keep matching.
+    """(error, line, detail, v1 anchor). A key that the schema does not name is redacted in
+    the detail, but not in the v1 anchor, so v1 baseline entries keep matching.
 
     jsonschema matches the patterns of patternProperties with `re`, which raises a TypeError on
     a key that is not a string, such as YAML's 1 or true. Then the check reports only a
@@ -540,7 +543,7 @@ def check_text_absent(check: dict, ctx: Context) -> Iterator[Hit]:
         if match:
             found = match.group(0)
             if check.get("redact", False):
-                # Hashed as if unredacted: the hashed line text already holds the match anyway.
+                # v1 hashes it as if unredacted: the hashed line text holds the match anyway.
                 yield number, redact(found), line_anchor(ctx.doc.lines, number, repr(found))
             else:
                 # repr(): an invisible match (a zero-width space, a tab) shows as an escape.
@@ -937,12 +940,12 @@ def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
                     text = ctx.doc.lines[number - 1].strip()
                     digests[number] = hashlib.sha256(
                         text.encode("utf-8", "surrogateescape")).hexdigest()
-                # The anchor is the line and the link's place on it.
+                # The v1 anchor is the line and the link's place on it.
                 yield Finding.make(LINK_OUTSIDE_ROOT, ctx.path, number, ctx.doc.lines,
                                    _shown_link(target, path, links[number]),
-                                   f"{digests[number]}\0{links[number]}")
+                                   v1=f"{digests[number]}\0{links[number]}")
             elif not found:
-                # Hashed with the whole target, as before it was cut, so baselines keep matching.
+                # v1 hashes the whole target, as before it was cut, so v1 entries keep matching.
                 yield (number, _shown_link(target, path, links[number]),
                        line_anchor(ctx.doc.lines, number, f"'{target}'"))
 
@@ -1029,8 +1032,11 @@ def _entry(profile: HostProfile, kind: str, rel: str, above: tuple[str, ...]) ->
 
 
 def lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> list[Finding]:
+    """The findings of `root`, numbered (see model.number). A host named twice gives each of
+    its findings twice: they are one."""
     with hashing_lines_once():
-        return _lint(root, config, profiles)
+        found = _lint(root, config, profiles)
+    return number_findings(sorted(dict.fromkeys(found), key=Finding.sort_key))
 
 
 def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> list[Finding]:
@@ -1110,4 +1116,4 @@ def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile]) -> l
                     findings.append(Finding.make(by_id[_x_rule(err)], rel, line, doc.lines, detail,
                                                  anchor))
             findings.extend(_run_checks(rules, context(owner), reported))
-    return sorted(findings, key=Finding.sort_key)
+    return findings
