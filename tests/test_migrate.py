@@ -202,6 +202,22 @@ def test_migrate_copies_an_entry_on_the_last_line_without_a_line_break(tree, cap
         f"- fingerprint: {todo2.fingerprint}\n  reason: r")
 
 
+def test_migrate_copies_comments_after_an_entry_dash_and_its_last_field(tree, capsys):
+    found = _findings(tree, {".agents/skills/a/SKILL.md": _SKILL, ".skillchecker.yaml": _CONFIG})
+    todo1, todo2, alpha = found["repo.todo", 10], found["repo.todo", 11], found[
+        "spec.unknown-key", 4]
+    # Comments indented under the entry belong to it, blank lines between them too; one at the
+    # dash's column heads the next.
+    entry = (f"  - # two copies\n    # of one line\n    fingerprint: {todo1.v1}\n    reason: r\n"
+             "    # reviewed with the owner\n\n    # in 2026\n")
+    rest = f"\n  # the next entry\n  - fingerprint: {alpha.v1}\n    reason: r\n"
+    root = tree({".skillchecker.yaml": _CONFIG, "baseline.yaml": "entries:\n" + entry + rest})
+    assert _migrate(root, capsys)[0] == 0
+    assert (root / "baseline.yaml").read_text(encoding="utf-8") == (
+        "entries:\n" + entry.replace(todo1.v1, todo1.fingerprint)
+        + entry.replace(todo1.v1, todo2.fingerprint) + rest.replace(alpha.v1, alpha.fingerprint))
+
+
 @pytest.mark.parametrize("broken, error", [
     (lambda text: re.sub(r"  reason: r\r?\n", "", text, count=1), "would hide other findings"),
     (lambda text: re.sub(r"-1(\r?\n)", r"-01\1", text, count=1), "does not meet pattern"),
@@ -240,15 +256,18 @@ def _todo_tree(tree, text: str):
     return found["repo.todo", 10], tree({".skillchecker.yaml": _CONFIG, "baseline.yaml": text})
 
 
-def test_migrate_lists_every_entry_of_a_file_with_a_lone_cr(tree, capsys):
+@pytest.mark.parametrize("brk", ["\r", "\x85", "\u2028", "\u2029"])
+def test_migrate_lists_every_entry_of_a_file_with_a_line_break_other_than_lf(tree, capsys, brk):
     todo, _ = _todo_tree(tree, "entries: []\n")
-    text = f"entries:\n- fingerprint: {todo.v1}\r  reason: r\r- fingerprint: 0123456789abcdef\n"
+    # YAML breaks a line at each of them, in a comment too; the rewrite finds only LF.
+    text = (f"entries:\n- fingerprint: {todo.v1}{brk}  reason: r\n  # c{brk}"
+            "- fingerprint: 0123456789abcdef\n")
     _, root = _todo_tree(tree, "entries: []\n")
     (root / "baseline.yaml").write_bytes(text.encode())  # as written, line breaks included
     code, out = _migrate(root, capsys)
     assert code == 1 and (root / "baseline.yaml").read_bytes() == text.encode()
     assert [line.split(": ", 1)[1] for line in out] == [
-        "entry 1: not rewritten: the file has a line break that is a lone CR; write "
+        "entry 1: not rewritten: the file has a line break other than LF or CRLF; write "
         f"{todo.fingerprint[:-2]}-1, {todo.fingerprint[:-2]}-2 by hand",
         "entry 2: not rewritten: it matches no finding; delete it"]
 
@@ -261,6 +280,28 @@ def test_migrate_lists_an_entry_to_copy_that_holds_an_anchor(tree, capsys):
     code, out = _migrate(root, capsys)
     assert code == 1 and (root / "baseline.yaml").read_text(encoding="utf-8") == text
     assert "entry 1: not rewritten: it holds an anchor, an alias or a tag; write" in out[0]
+
+
+def test_migrate_lists_an_entry_to_copy_whose_last_field_is_an_alias_on_its_own_line(
+        tree, capsys):
+    # The alias's node is its anchor's, which ends in another entry.
+    todo, _ = _todo_tree(tree, "entries: []\n")
+    text = (f"entries:\n- fingerprint: 0123456789abcdef\n  reason: &r reviewed\n"
+            f"- fingerprint: {todo.v1}\n  reason:\n    *r\n")
+    _, root = _todo_tree(tree, text)
+    code, out = _migrate(root, capsys)
+    assert code == 1 and (root / "baseline.yaml").read_text(encoding="utf-8") == text
+    assert "entry 2: not rewritten: it holds an anchor, an alias or a tag; write" in out[1]
+
+
+def test_migrate_writes_nothing_when_a_copy_would_change_another_field(tree, capsys):
+    # A line break after the copied entry ends its block scalar with a newline.
+    todo, _ = _todo_tree(tree, "entries: []\n")
+    text = f"entries:\n- fingerprint: {todo.v1}\n  reason: |\n    exact"
+    _, root = _todo_tree(tree, text)
+    assert main(["baseline", "migrate", str(root), "--hosts", "spec"]) == 2
+    assert "would change a field other than a fingerprint" in capsys.readouterr().err
+    assert (root / "baseline.yaml").read_text(encoding="utf-8") == text
 
 
 def test_an_entry_without_a_reason_is_rewritten_though_its_value_matches_a_lookalike(

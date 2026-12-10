@@ -1,6 +1,7 @@
 """Baseline: suppress reviewed findings by fingerprint; every entry must say why."""
 import os
 import re
+from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -97,23 +98,26 @@ class Baseline:
         that names the baseline: a baseline several roots share gives each report one
         fingerprint whatever the roots. They are numbered once per baseline."""
         rel, key = _relative(self.path, root), _relative(self.path, home)
+        # Entries with one value on one line, such as an anchor and its alias in a flow
+        # sequence, are told apart by their position in the message, which is not hashed.
+        alike = Counter((e.line, e.name) for e in self.entries)
 
-        def report(rule: Rule, e: Entry, detail: str) -> Finding:
+        def report(rule: Rule, e: Entry, detail: str = "") -> Finding:
             # They hash the entry's name, not its line, which may hold every entry, nor the
             # size, which moves as the file grows.
-            return replace(Finding.make(rule, key, e.line, [], detail, e.name), path=rel)
+            shown = e.name if alike[e.line, e.name] == 1 else f"{e.name} (entry {e.position})"
+            return replace(Finding.make(rule, key, e.line, [], shown + detail, e.name), path=rel)
 
         reports = []
         for e in self.entries:
             if e.v1:
-                reports.append(report(OLD_FINGERPRINT, e, e.name))
+                reports.append(report(OLD_FINGERPRINT, e))
             if not e.reviewed:
-                reports.append(report(MISSING_REASON, e, e.name))
+                reports.append(report(MISSING_REASON, e))
             elif e.fingerprint not in found:
-                reports.append(report(UNUSED, e, e.name))
+                reports.append(report(UNUSED, e))
             elif e.size is None and found[e.fingerprint] is not None:
-                reports.append(report(NO_SIZE, e, f"{e.name}; add 'size: "
-                                                  f"{found[e.fingerprint]}'"))
+                reports.append(report(NO_SIZE, e, f"; add 'size: {found[e.fingerprint]}'"))
         return number(sorted(reports, key=lambda f: f.line))  # stable: in entry order
 
 

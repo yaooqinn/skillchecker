@@ -142,6 +142,41 @@ def test_reasonless_entries_on_one_long_baseline_line_never_hash_it(tree, monkey
     assert counted[0] < padding, counted[0]
 
 
+def test_unused_and_sizeless_entries_on_one_long_baseline_line_never_hash_it(tree,
+                                                                            monkeypatch):
+    root = _long_skill(tree, 600)
+    fp = run(root, ["spec"])[0].fingerprint
+    counted = [0]
+    monkeypatch.setattr(model, "hashlib", SimpleNamespace(
+        sha256=lambda data=b"": _CountingSha256(counted, data)))
+    padding = 100_000
+    entries = ", ".join([f"{{fingerprint: '{i:016x}-1', reason: r}}" for i in range(100)]
+                        + [f"{{fingerprint: {fp}, reason: r{i}}}" for i in range(100)])
+    (root / ".skillchecker.yaml").write_text("version: 1\nbaseline: baseline.yaml\n",
+                                             encoding="utf-8")
+    (root / "baseline.yaml").write_text(f"entries: [{entries}] # {'x' * padding}\n",
+                                        encoding="utf-8")
+    counted[0] = 0
+    assert sorted({(f.id, f.line) for f in run(root, ["spec"])}) == [
+        ("repo.baseline-size", 1), ("repo.baseline-unused", 1)]
+    assert counted[0] < padding, counted[0]
+
+
+@pytest.mark.parametrize("text", [
+    "entries: [&e {fingerprint: 0123456789abcdef-1}, *e]\n",
+    "entries: [{fingerprint: 0123456789abcdef-1}, {fingerprint: 0123456789abcdef-1}]\n",
+    "entries: [&e {fingerprint: 0123456789abcdef-1, reason: r}, *e]\n",
+], ids=["alias", "copy", "unused-alias"])
+def test_entries_with_one_value_on_one_line_are_reported_apart(tree, text):
+    root = tree({".agents/skills/a/SKILL.md": skill("a"),
+                 ".skillchecker.yaml": {"version": 1, "baseline": "baseline.yaml"},
+                 "baseline.yaml": text})
+    rule = baseline.UNUSED if "reason" in text else baseline.MISSING_REASON
+    assert [(f.id, f.line, f.message, f.fingerprint) for f in run(root, ["spec"])] == [
+        (rule.id, 1, f"{rule.message}: 0123456789abcdef-1 (entry {n})",
+         v2(rule.id, "baseline.yaml", "repo", "0123456789abcdef-1", n)) for n in (1, 2)]
+
+
 class _CountingLine(str):
     """A line that counts the times it is stripped or compared."""
     strips = compares = 0

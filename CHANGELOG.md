@@ -105,6 +105,16 @@ by trying values.
   for an escape such as `"\UFFFFFFFF"`, the same holds, and a Codex `agents/openai.yaml` or a
   skill that `eval trigger --host hermes` reads with such an escape no longer crashes either.
   A `%YAML` version number past Python's integer digit limit is a YAML error the same way.
+- Baseline entries with one value on one line, such as a YAML anchor and its alias in a flow
+  sequence, gave `repo.baseline-reason`, `repo.baseline-unused` or `repo.baseline-size`
+  reports that read the same; each now shows the entry's position, such as `(entry 2)`. Their
+  fingerprints do not change (#185).
+- `skillchecker baseline migrate` rewrites an entry with a comment after its `-`, copies the
+  comment lines indented under an entry, and blank lines between them, along with it when it
+  becomes one entry per copy, and lists an entry to copy whose last field is an alias on a line
+  of its own (#192). It lists every entry of a file with a NEL, U+2028 or U+2029 line break, as
+  it does for a lone CR, and writes nothing when a copy would change a field other than a
+  fingerprint.
 
 ## [0.8.0] - 2026-12-10
 

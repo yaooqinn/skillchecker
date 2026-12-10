@@ -1,6 +1,7 @@
 """skillchecker baseline migrate: rewrite each baseline entry that holds a v1 fingerprint to the
 v2 fingerprints of the findings it hides, when those hide exactly the same findings, and list
 the rest (#132). It goes with v1 matching in the next minor release."""
+import bisect
 import os
 import re
 from dataclasses import dataclass, replace
@@ -15,7 +16,8 @@ from .frontmatter import PARSERS
 from .model import Finding
 from .writer import replace_file
 
-_LONE_CR = re.compile(r"\r(?!\n)")
+# YAML also breaks a line at a lone CR, NEL, U+2028 and U+2029.
+_OTHER_BREAK = re.compile("\r(?!\n)|[\x85\u2028\u2029]")
 
 
 @dataclass(frozen=True)
@@ -62,8 +64,8 @@ def _places(text: str, count: int) -> list[Place | str]:
     written, or why migrate leaves it to a person: only a plain or quoted fingerprint, written
     in the entry's own block mapping in a block sequence, with no anchor, tag, alias or merge
     key, is safe to replace without changing another entry."""
-    if _LONE_CR.search(text):  # the reader breaks lines there; the rewrite finds only '\n'
-        return ["the file has a line break that is a lone CR"] * count
+    if _OTHER_BREAK.search(text):  # the reader breaks lines there; the rewrite finds only '\n'
+        return ["the file has a line break other than LF or CRLF"] * count
     loader = _Events(text)
     try:
         root = loader.get_single_node()
@@ -87,11 +89,16 @@ def _places(text: str, count: int) -> list[Place | str]:
     marked = [event.start_mark.index for event in yaml.parse(text, Loader=PARSERS["pyyaml"])
               if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None)
               or isinstance(getattr(event, "tag", None), str)]
-    return [_place(text, loader.events, items, i, marked) for i in range(len(items.value))]
+    # Where each '-' of a block sequence is written. Comments are not tokens, so the last one
+    # before an entry is its own, also with a comment after it.
+    dashes = [token.start_mark.index for token in yaml.scan(text, Loader=PARSERS["pyyaml"])
+              if isinstance(token, yaml.BlockEntryToken)]
+    return [_place(text, loader.events, items, i, marked, dashes)
+            for i in range(len(items.value))]
 
 
 def _place(text: str, events: dict, items: yaml.SequenceNode, i: int,
-           marked: list[int]) -> Place | str:
+           marked: list[int], dashes: list[int]) -> Place | str:
     item, event = items.value[i], events[id(items), i]
     if isinstance(event, yaml.AliasEvent):
         return "an alias"
@@ -117,15 +124,27 @@ def _place(text: str, events: dict, items: yaml.SequenceNode, i: int,
         return "its fingerprint has a tag"
     if value_event.style not in (None, "'", '"'):
         return "its fingerprint is not a plain or quoted scalar"
-    # The '-' before the mapping, with only spaces before it on its line.
-    dash = item.start_mark.index - 1
-    while dash >= 0 and text[dash] in " \t\r\n":
-        dash -= 1
+    # The entry's '-', with only spaces before it on its line.
+    before = bisect.bisect_left(dashes, item.start_mark.index)
+    dash = dashes[before - 1] if before else -1
     start = text.rfind("\n", 0, dash) + 1
-    if dash < 0 or text[dash] != "-" or text[start:dash].strip(" "):
+    if dash < 0 or text[start:dash].strip(" "):
         return "it is not written as '- key: value' lines"
-    last = max(n.end_mark.index for pair in item.value for n in pair)
+    # An alias's node is its anchor's, which ends where the anchor is: take the alias's event.
+    last = max(max(k.end_mark.index, v.end_mark.index, events[id(item), id(k)].end_mark.index)
+               for k, v in item.value)
     end = last if text[last - 1] == "\n" else text.find("\n", last) + 1 or len(text)
+    # Comment lines indented past the '-', and blank lines between them, belong to the entry;
+    # a comment at its column or less may head the next entry, so it stays where it is.
+    scan = end
+    while scan < len(text):
+        after = text.find("\n", scan) + 1 or len(text)
+        line = text[scan:after].lstrip(" ")
+        if line.startswith("#") and after - scan - len(line) > dash - start:
+            end = after
+        elif line.strip():
+            break
+        scan = after
     uncopied = "it holds an anchor, an alias or a tag" \
         if any(start <= index < end for index in marked) else None
     return Place(start, end, (value.start_mark.index, value.end_mark.index), uncopied)
@@ -218,6 +237,15 @@ def migrate(root: Path, path: Path, within: Path | None,
         if migrated.hide(findings) != base.hide(findings):
             raise ConfigError(f"{rel}: the rewritten baseline would hide other findings; left "
                               "as it was")
+    # Every other field reads as before, in each copy too: a block scalar that ends the file
+    # without a line break, for one, gains one when a copy follows it.
+    values = {n: v for n, _, v in edits}
+    expected = []
+    for n, entry in enumerate(yaml.load(text, Loader=PARSERS["pyyaml"])["entries"]):
+        expected += [{**entry, "fingerprint": v} for v in values[n]] if n in values else [entry]
+    if yaml.load(new, Loader=PARSERS["pyyaml"])["entries"] != expected:
+        raise ConfigError(f"{rel}: the rewritten baseline would change a field other than a "
+                          "fingerprint; left as it was")
     # Name each entry as the new file has it: the copies before it move it down.
     copies = {n: len(values) - 1 for n, _, values in edits}
     outcomes = [replace(o, entry=migrated.entries[n + sum(k for m, k in copies.items() if m < n)])
