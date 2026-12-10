@@ -62,7 +62,8 @@ def test_write_replaces_a_baseline_only_when_asked(tree, capsys):
     root = tree({".agents/skills/a/SKILL.md": _SKILL, ".skillchecker.yaml": _CONFIG,
                  "baseline.yaml": old})
     code, out, err = _write(root, capsys, "--reason", "r")
-    assert (code, out) == (2, "") and "exists; pass --force to replace it" in err
+    shown = (root / "baseline.yaml").as_posix()  # as the output names it
+    assert (code, out) == (2, "") and f"{shown}: exists; pass --force to replace it" in err
     assert (root / "baseline.yaml").read_text(encoding="utf-8") == old
     assert _write(root, capsys, "--reason", "r", "--force")[0] == 0
     assert _lint(root, capsys) == (0, [])
@@ -136,8 +137,10 @@ _LINKS_RULE = {"id": "repo.links", "kinds": ["skill"], "severity": "error", "mes
     ({".skillchecker.yaml": "version: 1\nbaseline: .skillchecker.yaml\n"},
      "lint fails: "),
     # The OS needs `missing` to open it, though its real path does not.
-    ({".skillchecker.yaml": {"version": 1, "baseline": "missing/../b.yaml"},
-      ".agents/skills/a/SKILL.md": _SKILL}, "lint fails: "),
+    pytest.param({".skillchecker.yaml": {"version": 1, "baseline": "missing/../b.yaml"},
+                  ".agents/skills/a/SKILL.md": _SKILL}, "lint fails: ",
+                 marks=pytest.mark.skipif(os.name == "nt", reason="Windows drops 'missing/..' "
+                                          "from a path before it opens it")),
 ], ids=["linted", "linked", "config", "dot-dot"])
 def test_write_puts_back_a_baseline_that_lint_then_reads_differently(tree, capsys, files,
                                                                     error):

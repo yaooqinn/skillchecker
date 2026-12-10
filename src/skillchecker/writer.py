@@ -19,7 +19,7 @@ from .model import Finding
 class Plan:
     """The text to write to a baseline, for `write` and `undo`."""
     real: Path  # the file to write, its links resolved once
-    rel: str  # how errors name it
+    rel: str  # how the output names it, from the working directory
     new: bytes
     count: int  # its entries
     old: bytes | None  # the file's bytes when the plan was made; None: there was no file
@@ -29,15 +29,14 @@ class Plan:
         return self.old == self.new
 
 
-def plan(root: Path, path: Path, within: Path | None, runs: list[tuple[Path, list[Finding]]],
+def plan(rel: str, path: Path, within: Path | None, runs: list[tuple[Path, list[Finding]]],
          reason: str, force: bool) -> Plan:
     """The baseline at `path` for `runs`, the findings before the baseline of each root that
     reads it, with paths relative to that root. Each finding gets an entry with its v2
-    fingerprint, `reason`, its size if it has one, and its rule id and path as notes. `root`
+    fingerprint, `reason`, its size if it has one, and its rule id and path as notes. `rel`
     names the baseline in errors; `within` as for config.read_text. Raises ConfigError when
     the baseline is outside `within`, its directory is missing, it is not a regular file, it
     holds other text and `force` is false, or the new text would be over 1 MiB."""
-    rel = baseline._relative(path, root)
     if within is not None and not (
             inside(os.path.abspath(path), os.path.abspath(within))
             and inside(os.path.realpath(path), os.path.realpath(within))):

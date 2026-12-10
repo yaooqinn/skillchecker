@@ -163,11 +163,11 @@ def _write(paths: list[Path], hosts: list[str] | None, config: Path | None, reas
 
     if not reason.strip():
         raise ConfigError("--reason is blank; say why the findings are accepted")
-    plans = [(root, path, writer.plan(root, path, within, runs, reason, force))
+    plans = [writer.plan(_shown(root, path), path, within, runs, reason, force)
              for root, path, within, runs in _by_baseline(paths, hosts, config, need=True)]
     done = []
     try:
-        for _, _, plan in plans:
+        for plan in plans:
             try:
                 writer.write(plan)
             except OSError as exc:
@@ -193,10 +193,9 @@ def _write(paths: list[Path], hosts: list[str] | None, config: Path | None, reas
                 raise ConfigError(f"{exc}; and {plan.rel} cannot be put back "
                                   f"({undone.strerror or type(undone).__name__})") from None
         raise ConfigError(f"{exc}; nothing written" if done else str(exc)) from None
-    for root, path, plan in plans:
+    for plan in plans:
         count = f"{plan.count} entr{'y' if plan.count == 1 else 'ies'}"
-        print(plain(f"{_shown(root, path)}: {'unchanged, ' if plan.unchanged else 'wrote '}"
-                    f"{count}"))
+        print(plain(f"{plan.rel}: {'unchanged, ' if plan.unchanged else 'wrote '}{count}"))
     return 0
 
 
