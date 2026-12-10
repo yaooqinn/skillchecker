@@ -10,45 +10,57 @@ All notable changes to this project are listed here. The format follows
 
 ### Upgrading from 0.7.0
 
-Fingerprint changes. Only the findings below get a new fingerprint. A baseline entry that hid
-one of them no longer hides it: the finding is reported again, and the entry, if it has a
-reason, is reported as `repo.baseline-unused`. Replace the entry's fingerprint with the new one.
+Fingerprint changes. Only the findings below can get a new fingerprint. A baseline entry for
+the old fingerprint no longer hides such a finding: review the finding again and add an entry
+for its new fingerprint. An old entry that then matches no finding is reported as
+`repo.baseline-unused`; remove it.
 
-- `repo.frontmatter-unchecked`, where it named a host that does not load the file together
-  with other hosts: it now names only the hosts that load the file, so its text and
-  fingerprint change. Where that host was the only one named, the finding is gone. A file
-  whose parse error only a rule of a host that does not load it reported, such as
-  `host.claude-code.agent-frontmatter-closed`, now gets `repo.frontmatter-unchecked` as a new
-  error naming the hosts that load it, which can fail a run that passed (#117).
-- `repo.baseline-reason`, in two cases: with `--config` in a directory other than the lint
-  root's, since the baseline's path is now hashed from the config's directory (#146); and for
-  an entry written as a YAML alias (`- *e`), since it is now reported, and hashed, at the
-  alias's line (#138). For a root's own config without aliases it does not change.
+- `repo.frontmatter-unchecked` names only the selected hosts that load the file. Where it also
+  named a host that does not load the file, its text and fingerprint change, and where none of
+  the hosts it named loads the file, the finding is gone (#117).
+- `repo.baseline-reason` hashes the baseline's path from the directory of the config that
+  names the baseline, not from the lint root (#146). Its fingerprint changes where those two
+  paths differ, as with a `--config` in a subdirectory of the root. An entry written as a YAML
+  alias (`- *e`) is now reported at the alias's line, not at its anchor's, so its fingerprint
+  changes unless the two lines read the same (#138). A baseline cannot hide this finding, so the
+  change shows only where fingerprints track findings, such as code scanning alerts from SARIF.
 - A schema finding whose path goes through, or ends at, a key that is not a string and shares
-  its text with another key of the same mapping, such as `1` next to `'1'`: the finding under
-  `1` changes, the one under `'1'` keeps its fingerprint. A `required` finding, and a finding
-  whose path goes through a mapping with a null key, do not change (#144).
+  its text with another key of the same mapping, such as `1` next to `'1'`. The finding under
+  `1` changes, and the one under `'1'` keeps its 0.7.0 fingerprint. On one line, as in a flow
+  mapping, both findings had that fingerprint in 0.7.0, so an old entry for it now hides only
+  the `'1'` finding. A `required` finding, and a finding whose path goes through a mapping with
+  a null key, do not change (#144).
 
-No other finding changes its fingerprint. Findings where 0.7.0 stopped with a traceback get a
-fingerprint for the first time: a frontmatter key or value that Python cannot encode or print
-(#148), `repo.schema-unchecked` (#123), and a `multipleOf` result for a number that
-jsonschema's float arithmetic could not check (#166).
+No other finding changes its fingerprint. Where 0.7.0 stopped with a traceback, 0.8.0 reports
+findings with new fingerprints: for a frontmatter key or value that Python cannot encode or
+print (#148), `repo.schema-unchecked`, an error (#123), and the result of a `multipleOf` check
+on a number that jsonschema's float arithmetic could not check (#166).
 
 Behaviour changes that can change a run's result:
 
 - A host checks only the files it loads. A file that fails a host's `in-root` rule (its
   location warning, such as `host.hermes.not-in-root`) gets that warning and no other finding
   from that host, so findings such as `host.hermes.description-over-60` on a Copilot-only skill
-  go away, and baseline entries for them are reported as `repo.baseline-unused` (#117).
+  go away, and baseline entries for them are reported as `repo.baseline-unused`. A file whose
+  parse error only such a host reported, such as with `host.claude-code.agent-frontmatter-closed`,
+  now gets a `repo.frontmatter-unchecked` error when a selected host that loads the file, or a
+  repository rule, needs its frontmatter. This can fail a run that passed (#117).
 - `repo.baseline-unused` (info) reports each baseline entry with a reason that matches no
-  finding (#122), and `repo.baseline-size` (info) each entry for a line or byte limit finding
-  that has no `size` (#124). Neither fails a default run; `--fail-on info` fails on both.
+  finding (#122), and `repo.baseline-size` (info) each entry with a reason, without a `size`,
+  whose finding is a line or byte limit (#124). Neither fails a default run; `--fail-on info`
+  fails on both.
+- `lint` prints each of two findings on one line that show the same message; 0.7.0 printed one
+  of them. A run can show more findings, and fails where a finding it dropped was at or above
+  `--fail-on` (#133).
 - A top-level `exclude` key leaves paths out of every kind, the default kinds included. The
   walk does not enter a folder that one of its globs ending in `/**` leaves out whole (#118,
   #151).
 - A config that 0.7.0 loaded can be a config error (exit 2): a repository rule whose id is the
   id of a built-in finding, such as `repo.not-checked` (#147, #149), a schema `multipleOf` of
   `.inf` or `.nan` (#166), and a `patternProperties` name that is not a string (#123).
+- `eval trigger` and `security --judge` resume only a run directory that the same skillchecker
+  version started, so finish a 0.7.0 run with 0.7.0 or start a new one. The `security --judge`
+  report and manifest are format 2 (#113).
 
 ### Added
 
@@ -62,8 +74,9 @@ Behaviour changes that can change a run's result:
 - `eval trigger --host copilot` compares the skill list that GitHub Copilot CLI 1.0.123 gives
   its model, for a session at the root of each arm's repository: the skills of `.github/skills`,
   `.agents/skills` and `.claude/skills`, then the CLI's built-in skills. `--copilot` names the
-  pinned CLI executable, from which each run reads the texts the CLI writes into the list and
-  its skill instructions (skillchecker ships none of them); they reach only the requests sent
+  pinned CLI executable. A run reads from it the texts the CLI writes into the list and its
+  skill instructions (skillchecker ships none of them), or takes them from the private cache of
+  an earlier read; they reach only the requests sent
   to the routers and the private cache, and every output, run file and error shows a
   placeholder or a digest instead, except a router's reply, which the run directory keeps as
   received. A skill the baseline lists that fails to load in the
@@ -77,13 +90,14 @@ Behaviour changes that can change a run's result:
   answered calls, the hits, the calls that returned no skill but always-on ones, and, for each
   other name returned, the calls that returned it without the expected skill (substitute) and
   with it (co-load); for no-skill requests, the calls that returned each name. Always-on skills
-  have no row; names the index does not list count in one bucket, `null` in JSON. The report
+  have no row; names the index does not list count in one bucket, `null` in JSON. The text
+  report shows only the rows with a count other than calls and hits. The report
   stays format 1: no existing field changes, and the verdict does not use the table (#119).
 - A top-level `exclude` config key leaves paths out of every kind, the default kinds included,
   so a repository no longer copies the whole `kinds` map to leave out files such as those
   under `.venv/`. Its globs are written and matched as a kind's `exclude`; a glob that is
   absolute, names a drive or has a `..` name is a config error, as in `host-roots`. The walk
-  does not enter a folder that a glob ending in `/**` leaves out whole, nor a lint root inside
+  does not enter a folder that a glob ending in `/**` leaves out whole, nor a lint root that is
   one, so a link there to a directory outside the root is not reported as `repo.not-checked`
   (#118, #151).
 - A baseline entry takes an optional `size`: for a line or byte limit finding (such as
@@ -99,13 +113,13 @@ Behaviour changes that can change a run's result:
 
 ### Changed
 
-- The findings about a baseline (`repo.baseline-reason`, `repo.baseline-unused`,
-  `repo.baseline-size`) hash the baseline's path from the directory of the config that names
-  it, not from the lint root. With `--config` and several roots their fingerprints took the
-  path from the last root, so reordering roots at different depths changed them; now they do
-  not depend on the roots. The fingerprint of `repo.baseline-reason` changes for a run whose
-  `--config` is not in the lint root's directory; for a root's own config it does not change
-  (#146).
+- The findings about a baseline (`repo.baseline-reason`, and the new `repo.baseline-unused`
+  and `repo.baseline-size`) hash the baseline's path from the directory of the config that
+  names it, not from the lint root. With `--config` and several roots, a path from the last
+  root made reordering roots at different depths change them; now they do not depend on the
+  roots. The fingerprint of `repo.baseline-reason` changes where the baseline's path from the
+  config's directory differs from its path from the lint root; for a root's own config it does
+  not change (#146).
 - On the `openai-chat` wire, a reply whose `choices` is an empty list, that names its model and
   whose `object`, if any, is `chat.completion`, is `no answer: refusal`, kept with the reply's
   model and usage, and the run goes on; it was a protocol error that stopped `eval trigger` and
@@ -129,8 +143,10 @@ Behaviour changes that can change a run's result:
   a host that does not load the file no longer reports its parse error, a file whose only such
   report came from that host now gets a `repo.frontmatter-unchecked` error, which can fail a
   run that passed (#117).
-- The message of `host.copilot.agent-unknown-key` ends `the CLI warns and does not use it`, in
-  place of `ignored with a warning`. Its fingerprint does not change (#150).
+- The message of `host.copilot.agent-unknown-key` reads `key not in the Copilot CLI agent
+  fields; the CLI warns and does not use it`, in place of `...; ignored with a warning`, before
+  the key it names. The `source` of that rule and of `host.copilot.not-in-root` is reworded.
+  Neither text is hashed, so the new texts change no fingerprint (#150).
 
 - `security --judge` stays a preview: the one test run of its acceptance configuration
   (`gpt-6.2-astra` through the GitHub Copilot API) on MaliciousSkillBench's held-out
@@ -138,7 +154,7 @@ Behaviour changes that can change a run's result:
   charged false-positive rate is 108/545 = 19.8%, above 15.4%. `docs/security-judge.md` records
   the result, per source, and what it means for users: the judge stays advisory, and no rubric
   iteration is planned. It also fills the cross-model references on validation for Claude Opus
-  5.5 and Gemini 4, with their caveats (#121).
+  5.5 and Gemini 4, with their caveats (#125).
 - CI runs the judge measurement tests that read Parquet, which skip without `pyarrow`, in a
   `bench-judge` job that installs `pyarrow` pinned by hash; there no test skips for want of it,
   so the job cannot pass without it (#114).
@@ -203,7 +219,7 @@ Behaviour changes that can change a run's result:
   replaced by a file of its text, though the repository's `core.fileMode=false` or
   `core.symlinks=false` hid the change from `git status`. On Windows, whose file systems record
   no executable bit, Git's configured handling is unchanged (#120).
-- The judge measurement's `measure.py` (`bench/judge`, not part of the package) takes
+- The judge measurement's `measure.py` (`bench/judge`, not part of the package) requires
   `--data`, and before any call derives the split its manifest names from the pinned files, as
   `score.py` does: a manifest that does not hold exactly those skills is refused, so a test
   manifest edited to name validation is not judged (#112).
@@ -219,8 +235,7 @@ Behaviour changes that can change a run's result:
   config error; lint crashed when it matched that name against a key (#123).
 - A `schema` rule builds its validator once, when the rule is made from its config, host
   profile or rule pack. Each lint run built it again, once for each kind the rule checks. A
-  `Rule` made in Python builds it too, with the `format` checks, and no longer takes one (#90,
-  #157).
+  `Rule` made in Python builds it too, with the `format` checks (#90, #157).
 
 ## [0.7.0] - 2026-12-08
 
