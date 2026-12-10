@@ -219,6 +219,138 @@ jobs:
           assert report["complete"] is True and report["verdict"] == "pass", report
           EOF
 
+  # Runs every command of docs/examples/eval-trigger-copilot.yml as written (tests/test_ci_recipe.py
+  # checks that they match) against the stand-in router on 127.0.0.1 and with a dummy key. Its
+  # other steps stand in for the two checkouts and the hash-pinned release. It uploads nothing.
+  eval-trigger-copilot-recipe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Lay out the base and pull-request checkouts from the fixture
+        run: |
+          cp -R tests/fixtures/eval-trigger/base base
+          cp -R tests/fixtures/eval-trigger/pr pr
+      # The build uses the hash-pinned setuptools and fetches nothing.
+      - name: Pin this commit's skillchecker and its dependencies by hash
+        run: |
+          python -m pip install -q --require-hashes --only-binary=:all: -r tests/ci-requirements.txt
+          python -m pip wheel -q --no-index --no-build-isolation --no-deps --wheel-dir "$RUNNER_TEMP/wheels" .
+          wheel=$(echo "$RUNNER_TEMP"/wheels/skillchecker-*.whl)
+          mkdir -p base/.github
+          { cat tests/ci-requirements.txt; echo "$wheel --hash=sha256:$(sha256sum "$wheel" | cut -d' ' -f1)"; } > base/.github/skillchecker-requirements.txt
+          cat base/.github/skillchecker-requirements.txt
+      - name: Install skillchecker
+        run: |
+          python -m venv "$RUNNER_TEMP/skillchecker"
+          "$RUNNER_TEMP/skillchecker/bin/python" -m pip install -q --require-hashes --only-binary=:all: -r base/.github/skillchecker-requirements.txt
+      - name: Fetch the Copilot CLI that skillchecker pins, by integrity
+        run: |
+          pins=$("$RUNNER_TEMP/skillchecker/bin/python" -I -c 'from skillchecker.llm.copilot_cli import CLI_INTEGRITY, CLI_TARBALL; print(CLI_TARBALL, CLI_INTEGRITY)')
+          read -r tarball integrity <<< "$pins"
+          curl -fsS --retry 2 --retry-all-errors --max-time 180 -o "$RUNNER_TEMP/copilot.tgz" "$tarball"
+          found="sha512-$(openssl dgst -sha512 -binary "$RUNNER_TEMP/copilot.tgz" | base64 -w0)"
+          test "$found" = "$integrity" || exit 1
+          tar -xzf "$RUNNER_TEMP/copilot.tgz" -C "$RUNNER_TEMP" package/copilot
+      - name: Allow an unprivileged network namespace
+        run: |
+          if ! unshare -rn true; then
+            echo "unprivileged user namespaces are restricted; lifting the restriction with sudo"
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          unshare -rn ip -brief link show
+      - name: Start the stand-in router
+        run: |
+          python tests/ci_router.py "$RUNNER_TEMP/router-url" &
+          for _ in $(seq 50); do test -s "$RUNNER_TEMP/router-url" && break; sleep 0.2; done
+          test -s "$RUNNER_TEMP/router-url"
+          echo "ROUTER_URL=$(cat "$RUNNER_TEMP/router-url")" >> "$GITHUB_ENV"
+      - name: Run eval trigger
+        id: eval
+        continue-on-error: true
+        env:
+          OPENAI_API_KEY: dummy-key-for-the-stand-in-router
+        run: |
+          "$RUNNER_TEMP/skillchecker/bin/skillchecker" eval trigger --host copilot \
+            --copilot "$RUNNER_TEMP/package/copilot" \
+            --trusted-root "$GITHUB_WORKSPACE" \
+            --baseline base --candidate pr \
+            --requests base/eval/requests.jsonl \
+            --router openai:gpt-example \
+            --endpoint "openai=openai-responses,$ROUTER_URL,key=OPENAI_API_KEY" \
+            --repeats 3 --max-requests 2400 --deadline 3000 \
+            --out "$RUNNER_TEMP/trigger"
+      - name: Check the exit code and the verdict
+        env:
+          OUTCOME: ${{ steps.eval.outcome }}
+        run: |
+          echo "eval trigger outcome: $OUTCOME"
+          test "$OUTCOME" = success
+          python - "$RUNNER_TEMP/trigger/trigger.json" <<'EOF'
+          import json, sys
+          report = json.load(open(sys.argv[1], encoding="utf-8"))
+          print("verdict:", report["verdict"], "complete:", report["complete"])
+          assert report["complete"] is True and report["verdict"] == "pass", report
+          EOF
+
+  # Reads the log of the eval-trigger-copilot-recipe job of this run and fails if it holds a run
+  # of 24 characters of a text the CLI writes. It reads the texts itself, as the run does, from
+  # the CLI fetched by integrity, and prints ids and counts only.
+  eval-trigger-copilot-log:
+    needs: eval-trigger-copilot-recipe
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Install skillchecker's dependencies by hash
+        run: |
+          python -m pip install -q --require-hashes --only-binary=:all: -r tests/ci-requirements.txt
+      - name: Fetch the pinned Copilot CLI by integrity
+        run: python tests/copilot_fetch.py "$RUNNER_TEMP/copilot"
+      - name: Allow an unprivileged network namespace
+        run: |
+          if ! unshare -rn true; then
+            echo "unprivileged user namespaces are restricted; lifting the restriction with sudo"
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          unshare -rn ip -brief link show
+      # A finished job's log can take a few seconds to be served. It holds the escape sequences
+      # that colour its lines, which gh prints only when told to. A failed download, whose error
+      # body gh also prints, is never kept as the log. `filter=latest` finds the recipe job when
+      # only this job is re-run.
+      - name: Download the recipe job's log
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          job=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" --jq '.jobs[] | select(.name == "eval-trigger-copilot-recipe") | .id')
+          test -n "$job"
+          for _ in $(seq 10); do
+            if gh api --allow-escape-sequences "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" > "$RUNNER_TEMP/recipe.part"; then
+              mv "$RUNNER_TEMP/recipe.part" "$RUNNER_TEMP/recipe.log"
+              break
+            fi
+            sleep 6
+          done
+          test -s "$RUNNER_TEMP/recipe.log"
+          wc -c "$RUNNER_TEMP/recipe.log"
+      - name: Check the log for the CLI's texts
+        run: |
+          python tests/copilot_log_check.py --copilot "$RUNNER_TEMP/copilot" --expect "Copilot CLI: @github/copilot-linux-x64@" "$RUNNER_TEMP/recipe.log"
+
   action:
     name: action${{ matrix.os != 'ubuntu-latest' && format(' ({0})', matrix.os) || '' }}
     runs-on: ${{ matrix.os }}

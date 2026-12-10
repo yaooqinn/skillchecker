@@ -1070,7 +1070,10 @@ so on an older Python the export installs nothing.
 
 [`docs/examples/eval-trigger.yml`](examples/eval-trigger.yml) is a workflow that follows these
 rules. `tests/test_ci_recipe.py` checks each rule on it, and the `eval-trigger-recipe` job in
-CI runs its commands against a local server.
+CI runs its commands against a local server. For `--host copilot`,
+[`docs/examples/eval-trigger-copilot.yml`](examples/eval-trigger-copilot.yml) follows the same
+rules with the pinned Copilot CLI in place of Hermes; see
+[CI recipe](eval-trigger-copilot.md#ci-recipe).
 
 ## Tests
 
@@ -1126,7 +1129,8 @@ CI runs its commands against a local server.
   runner, with the pinned Hermes, a local server as the router and a dummy key, and checks the
   verdict and the exit code. One fixture skill has a script that reads `OPENAI_API_KEY`, so the
   scan imports Hermes's own modules and their dependencies. The job pins every action by commit
-  and every package it fetches by hash, as a wheel.
+  and every package it fetches by hash, as a wheel. The copilot example is checked and run the
+  same way ([CI recipe](eval-trigger-copilot.md#ci-recipe)).
 
 ## Later
 

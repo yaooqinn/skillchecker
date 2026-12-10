@@ -6,8 +6,9 @@ Status: implemented (issue #119): the [renderer](#renderer) and its golden test
 which regenerates the captures and checks the `render` cases' `section_digest` with the real
 texts, the [run-time capture of the CLI's texts](#cli-text-at-run-time)
 (`src/skillchecker/llm/copilot_cli.py`), and `eval trigger --host copilot`
-(`src/skillchecker/llm/trigger.py`, `tests/test_eval_trigger_copilot.py`). A CI recipe for
-`--host copilot` is not written yet ([Delivery](#delivery), step 7).
+(`src/skillchecker/llm/trigger.py`, `tests/test_eval_trigger_copilot.py`), and the
+[CI recipe](#ci-recipe) (`docs/examples/eval-trigger-copilot.yml`, `tests/test_ci_recipe.py`):
+all seven steps of [Delivery](#delivery) are delivered; the [Later](#later) items are not.
 It extends [llm-layer.md](llm-layer.md), which stays
 the contract for the call layer, the trust rules, the request file, the run directory and the
 gate. The captures below were recorded on 2026-12-09 with GitHub Copilot CLI 1.0.123. The CLI is
@@ -443,13 +444,19 @@ copy of the pinned CLI:
    its pin again; a file that is missing, unreadable, malformed, larger than 1 MiB, not a
    regular file, not this user's, readable by others, or off its pins is captured anew.
    `--dry-run` reads the cache or captures, but writes no cache.
-5. **Outputs.** Besides the cache, only the requests sent to the routers hold the texts. Everything
-   skillchecker writes or prints shows the placeholder `<cli-text id="..."/>` in place of a text:
-   the run directory, the manifest, the report, the request bodies in `--log`, the prompt
-   `--dry-run` prints, and error messages; a built-in skill's row in the manifest and the report
-   holds its id and digest. The manifest also records the CLI version and the executable's SHA-256,
-   so a resume with another CLI exits `2`. A router's reply is stored as received, as for every
-   host.
+5. **Outputs.** Besides the cache, only the requests sent to the routers, and the replies a
+   router sends back if it quotes them, hold the texts. Everything skillchecker writes or prints
+   from its own inputs shows the placeholder `<cli-text id="..."/>` in place of a text: the
+   manifest, the report and the run directory's other records, the request bodies in
+   `--log`, the prompt `--dry-run` prints, and error messages; a built-in skill's row in the
+   manifest and the report holds its id and digest. The manifest also records the CLI version
+   and the executable's SHA-256, so a resume with another CLI exits `2`. A router's reply is
+   stored as received, as for every host, and kept for audit, unless it holds a loaded key,
+   when only its outcome and a reason are stored: a router that quotes its system
+   text puts the CLI's texts in the run directory (the reply in `calls/`, and a quoted text
+   returned as a skill name), which is private, mode `0700` with files of mode `0600`. The
+   report and the messages hold no reply's text, and the [CI recipe](#ci-recipe) uploads
+   `trigger.json` alone.
 
 ## The command and its report
 
@@ -501,6 +508,48 @@ option, then the reason, then a path:
 | a name listed in one arm and absent in the other | `the arms do not list the same skills: ...` |
 | a request that expects a name neither arm lists | `--requests line N: expected '...' is not a skill either arm lists` |
 | an arm whose list is empty | `--candidate: no skill to list: .` |
+
+## CI recipe
+
+[`docs/examples/eval-trigger-copilot.yml`](examples/eval-trigger-copilot.yml) follows every rule
+of the [CI recipe](llm-layer.md#ci-recipe) for the hermes host: `pull_request_target` into the
+default branch, an environment with required reviewers, the same hash-pinned, wheel-only install
+of skillchecker before the pull-request checkout, the key in the eval step alone, `--out` under
+`$RUNNER_TEMP`, a request ceiling, a deadline and a longer job timeout. It differs in these:
+
+1. **Paths.** It runs for a pull request that changes a file below any of the three project
+   roots, or the entry of a root, or of `.agents` or `.claude`, that is a link. A root or a
+   skill that links to another folder of the repository needs that folder in `paths` too.
+2. **No Hermes.** No Hermes fetch, lock or interpreter. In their place, before the pull-request
+   checkout, a step reads `CLI_TARBALL` and `CLI_INTEGRITY` from the installed skillchecker
+   (`skillchecker.llm.copilot_cli`), downloads the tarball, exits unless its SHA-512 is that
+   integrity (`|| exit 1`, whatever the shell's options), and only then unpacks
+   `package/copilot` into `$RUNNER_TEMP`, which the run gets as `--copilot`. The run checks the
+   executable's SHA-256 against `CLI_SHA256` before it runs it
+   ([CLI text at run time](#cli-text-at-run-time)).
+3. **The namespaces.** The capture needs unprivileged user namespaces, which the hosted
+   `ubuntu-latest` runner blocks through `kernel.apparmor_restrict_unprivileged_userns`; a step
+   sets it to `0` with `sudo` when `unshare -rn true` fails, as the `copilot-capture` job does.
+4. **The arms** are the two checkouts' roots: `--baseline base --candidate pr`.
+5. **The upload** is `trigger.json` alone, after the run, with `if: always()`, and the workflow
+   stores no other file: it runs no action but checkout, setup-python and upload-artifact (no
+   local action), none of them with a cache, has one upload of one path, and writes nothing to
+   the job summary. The run directory and its `calls/` hold each reply as received (item 5 of
+   [CLI text at run time](#cli-text-at-run-time)), and the cache, under
+   `~/.cache/skillchecker` on the runner, holds the CLI's texts; a `--log` file stays on the
+   runner too.
+
+`tests/test_ci_recipe.py` checks each rule on both examples, that a copy that breaks rules fails
+exactly the rules it breaks, and that each way of uploading more than `trigger.json` (the run
+directory, `calls/`, the report with `calls/`, a glob, a second upload of the log or the cache,
+`actions/cache`, a cache of setup-python, another action, a local action, the job summary, an
+upload before the run) breaks the recipe. The `eval-trigger-copilot-recipe` job in CI runs the
+example's commands as written, with the CLI fetched from npm, against the stand-in router on
+`127.0.0.1` with a dummy key, and fails unless the run exits `0` with the verdict `pass`; it
+uploads nothing. The `eval-trigger-copilot-log` job then downloads that job's log through the
+GitHub API, reads the CLI's texts the way the run does, and fails if the log holds a run of 24
+characters of one, as written or as a JSON string, or does not show the run's report
+(`tests/copilot_log_check.py`).
 
 ## Routing call
 
@@ -594,7 +643,9 @@ Each step works and is tested on its own:
    arms, the system text, the manifest and report fields, end-to-end tests against the local
    server; README.
 7. A CI recipe for `--host copilot`: the example workflow and its test. It fetches the pinned
-   CLI by integrity and passes it as `--copilot`; it needs no Hermes checkout.
+   CLI by integrity and passes it as `--copilot`; it needs no Hermes checkout. It uploads
+   `trigger.json` alone, which a test enforces; a CI job runs its commands against a local
+   router, and another checks that job's log for the CLI's texts.
 
 ## Later
 

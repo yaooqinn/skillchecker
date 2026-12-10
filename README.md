@@ -131,7 +131,9 @@ readable by you alone, at `$XDG_CACHE_HOME/skillchecker/copilot/` (or
 `~/.cache/skillchecker/copilot/`), outside `--trusted-root` and `--out`. Besides that cache,
 only the requests sent to the routers hold them: the report, the run directory, `--log`,
 `--dry-run` and error messages show `<cli-text id="..."/>` in their
-place, and the manifest and the report give their digests. A skill the baseline lists that
+place, and the manifest and the report give their digests. The one exception is a router's
+reply, which the run directory keeps as received, so a reply that quotes its prompt holds them.
+A skill the baseline lists that
 fails to load in the candidate, which Copilot would stop listing, is a regression before
 any call; input the list cannot be rendered from exactly, such as a skill without a
 `description` key, exits `2`. The decision order, what the run refuses and the report's fields
@@ -146,6 +148,21 @@ come from that branch, and reads the pull request's skills as data only. Its hea
 to set up first: an environment with required reviewers that holds the key, a hash-pinned
 requirements file and a request file. Each rule it follows, and why, is in the
 [CI recipe](docs/llm-layer.md#ci-recipe).
+
+### Run eval trigger for Copilot CLI in CI
+
+For `--host copilot`, copy
+[docs/examples/eval-trigger-copilot.yml](docs/examples/eval-trigger-copilot.yml) instead. It
+needs skillchecker 0.8.0 or later: 0.8.0 is the first release with `eval trigger --host copilot`.
+It follows the same rules and takes the same setup, and needs no Hermes Agent: it fetches the
+Copilot CLI that the installed skillchecker pins from npm, checks the tarball against the pinned
+integrity before it unpacks it, and passes its `package/copilot` as `--copilot`. The run reads
+the CLI's texts by running it offline in a network namespace that holds only loopback; the hosted
+`ubuntu-latest` runner blocks the unprivileged user namespace this needs, so a step lifts the
+block with `sudo` when it is on. A router's reply is kept as received in the run directory and
+can quote the CLI's texts, so the workflow uploads `trigger.json` alone: never upload the run
+directory, its `calls/`, a `--log` file or the cache. See
+[CI recipe](docs/eval-trigger-copilot.md#ci-recipe).
 
 ## Judge skills with a model (preview)
 
