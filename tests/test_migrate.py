@@ -2,6 +2,7 @@
 findings, and list the rest (#132)."""
 import json
 import os
+import re
 
 import pytest
 
@@ -68,7 +69,7 @@ def test_migrate_rewrites_what_it_can_and_lists_the_rest(tree, capsys):
         .replace(entries[8], todo_entry + todo_entry.replace(todo1.fingerprint,
                                                               todo2.fingerprint))
     assert (root / "baseline.yaml").read_text(encoding="utf-8") == expected
-    path = str(root / "baseline.yaml")
+    path = (root / "baseline.yaml").as_posix()
     # Lines and positions in the file as the command leaves it: entry 8 became two.
     assert out == [
         f"{path}:3: entry 1: rewritten as {alpha.fingerprint}",
@@ -103,8 +104,8 @@ def test_migrate_leaves_a_flow_sequence_and_exits_1(tree, capsys):
     root = tree({".skillchecker.yaml": _CONFIG, "baseline.yaml": text})
     code, out = _migrate(root, capsys)
     assert code == 1 and (root / "baseline.yaml").read_text(encoding="utf-8") == text
-    assert out == [f"{root / 'baseline.yaml'}:1: entry 1: not rewritten: in a flow sequence; "
-                   f"write {alpha.fingerprint} by hand"]
+    assert out == [f"{(root / 'baseline.yaml').as_posix()}:1: entry 1: not rewritten: in a flow "
+                   f"sequence; write {alpha.fingerprint} by hand"]
 
 
 def test_migrate_keeps_line_ends_and_mode_and_exits_0_when_no_v1_entry_is_left(tree, capsys):
@@ -202,8 +203,8 @@ def test_migrate_copies_an_entry_on_the_last_line_without_a_line_break(tree, cap
 
 
 @pytest.mark.parametrize("broken, error", [
-    (lambda text: text.replace("  reason: r\n", "", 1), "would hide other findings"),
-    (lambda text: text.replace("-1\n", "-01\n", 1), "does not meet pattern"),
+    (lambda text: re.sub(r"  reason: r\r?\n", "", text, count=1), "would hide other findings"),
+    (lambda text: re.sub(r"-1(\r?\n)", r"-01\1", text, count=1), "does not meet pattern"),
 ], ids=["hides-other-findings", "not-a-baseline"])
 def test_migrate_writes_nothing_unless_the_new_text_reads_and_hides_the_same(
         tree, capsys, monkeypatch, broken, error):
@@ -242,7 +243,8 @@ def _todo_tree(tree, text: str):
 def test_migrate_lists_every_entry_of_a_file_with_a_lone_cr(tree, capsys):
     todo, _ = _todo_tree(tree, "entries: []\n")
     text = f"entries:\n- fingerprint: {todo.v1}\r  reason: r\r- fingerprint: 0123456789abcdef\n"
-    _, root = _todo_tree(tree, text)
+    _, root = _todo_tree(tree, "entries: []\n")
+    (root / "baseline.yaml").write_bytes(text.encode())  # as written, line breaks included
     code, out = _migrate(root, capsys)
     assert code == 1 and (root / "baseline.yaml").read_bytes() == text.encode()
     assert [line.split(": ", 1)[1] for line in out] == [
