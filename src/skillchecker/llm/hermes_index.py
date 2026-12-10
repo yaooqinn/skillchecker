@@ -329,7 +329,7 @@ def _frontmatter(text: str) -> dict:
             loader.dispose()
     except yaml.YAMLError as exc:
         raise HermesIndexError(f"frontmatter is not valid YAML: {getattr(exc, 'problem', None) or exc}") from None
-    except ValueError as exc:  # frontmatter.Unwalkable
+    except (ValueError, OverflowError) as exc:  # frontmatter.Unwalkable, or chr() of an escape
         raise HermesIndexError(f"frontmatter is not valid YAML: {exc}") from None
     if not isinstance(value, dict):
         raise HermesIndexError("frontmatter is not a YAML mapping")

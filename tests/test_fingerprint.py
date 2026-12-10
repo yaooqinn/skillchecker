@@ -395,7 +395,7 @@ def test_findings_that_share_a_fingerprint_on_one_line_are_numbered_in_check_ord
     'entries:\n- fingerprint: "0123456789abcdef\\n"\n  reason: r\n',
     "entries: {fingerprint: 0123456789abcdef}\n",
     "entries:\n- fingerprint: 0123456789abcdef\n  notes: 0123456789abcdef\n",
-    'entries:\n- fingerprint: 0123456789abcdef\n  reason: "\\U00110000"\n',
+    'entries:\n- fingerprint: 0123456789abcdef\n  reason: "\\UFFFFFFFF"\n',
 ], ids=["yaml-error", "yaml-error-after", "int", "final-newline", "not-a-list", "unknown-key",
         "escape-past-the-last-code-point"])
 @pytest.mark.parametrize("fmt", list(EMITTERS))
@@ -405,6 +405,7 @@ def test_a_baseline_error_quotes_no_value(tree, capsys, fmt, text):
     out, err = capsys.readouterr()
     assert "b.yaml" in err and "not shown" in err
     assert "0123456789abcdef" not in out + err and "1234567890123456" not in out + err
+    assert "FFFFFFFF" not in out + err
 
 
 def test_an_old_entry_warns_but_does_not_fail_a_default_run(tree, capsys):

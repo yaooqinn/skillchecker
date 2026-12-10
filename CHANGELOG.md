@@ -69,8 +69,11 @@ by trying values.
   for `vendor/**`, is no longer walked, as `vendor` itself is not: a link in it to a directory
   outside the root no longer gives `repo.not-checked` (#184).
 - A YAML escape past U+10FFFF, such as `"\U00110000"`, is a YAML error at its line, not a
-  traceback: in frontmatter it gives the host's YAML finding, and in a config or a baseline it
-  is a config error (exit 2) (#191).
+  traceback: in frontmatter it gives a finding at that line, and in a config or a baseline it
+  is a config error (exit 2) (#191). On Python 3.10, where `chr()` raises an `OverflowError`
+  for an escape such as `"\UFFFFFFFF"`, the same holds, and a Codex `agents/openai.yaml` or a
+  skill that `eval trigger --host hermes` reads with such an escape no longer crashes either.
+  A `%YAML` version number past Python's integer digit limit is a YAML error the same way.
 
 ## [0.8.0] - 2026-12-10
 

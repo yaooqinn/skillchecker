@@ -3,6 +3,7 @@ import time
 import pytest
 import strictyaml
 
+from conftest import HAS_DIGIT_LIMIT
 from skillchecker.frontmatter import PARSERS, parse, parse_bytes
 
 TEXT = """---
@@ -86,11 +87,18 @@ def test_yaml_that_pyyaml_cannot_construct_is_an_error_not_a_crash():
         assert doc.error is not None and doc.error[1] == line, label
 
 
+@pytest.mark.parametrize("escape", ["\\U00110000", "\\UFFFFFFFF"])
 @pytest.mark.parametrize("parser", list(PARSERS))
-def test_an_escape_past_the_last_code_point_is_an_error_at_its_line(parser):
-    # PyYAML's scanner calls chr() on the escape, which raises a ValueError past U+10FFFF.
-    doc = parse('---\nname: a\ndescription: "\\U00110000"\n---\n', parser)
+def test_an_escape_past_the_last_code_point_is_an_error_at_its_line(parser, escape):
+    doc = parse(f'---\nname: a\ndescription: "{escape}"\n---\n', parser)
     assert (doc.frontmatter, doc.error) == ({}, ("YAML error at line 3, column 17", 3))
+
+
+@pytest.mark.skipif(not HAS_DIGIT_LIMIT, reason="no digit limit")
+@pytest.mark.parametrize("parser", list(PARSERS))
+def test_a_yaml_version_past_the_digit_limit_is_an_error_at_its_line(parser):
+    doc = parse("---\n%YAML 1." + "0" * 4301 + "\n---\n", parser)
+    assert (doc.frontmatter, doc.error) == ({}, ("YAML error at line 2, column 9", 2))
 
 
 def test_an_alias_bomb_is_an_error():
