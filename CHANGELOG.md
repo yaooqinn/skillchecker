@@ -24,6 +24,19 @@ All notable changes to this project are listed here. The format follows
   inside another root, or a path the OS cannot open whose `..` names `os.path.realpath` folds
   to another root, was reported as `<a> and <b> overlap`. The exit code was 2 either way. No
   fingerprint changes; no new failure mode.
+- A file is now read by resolving its path one name at a time from the lint root, as a
+  checkout's `baseline` path is checked, so no name outside the root is looked up (#239).
+  Before, the path was resolved in full and only then refused when it was outside the root:
+  a `field-true` rule's `unless.file` with `..` names looked up names above the root, and a
+  link in the checkout to a network path made a network lookup on Windows, for a linted file, a
+  companion file, a plugin manifest or a config or host profile file in the checkout. Some
+  files that were read are now not, which is a `repo.not-checked` finding for a linted file
+  and a config error (exit 2) for a config file: a link whose absolute target names the root
+  by another path, such as through a link above the root, is `symlink to a file outside the
+  lint root`; and a chain of more than 40 links, which the OS does not follow, is `broken
+  symlink`. On Windows, a name that ends in a dot or a space, which the OS does not read as
+  written, is not read either (`symlink to a file outside the lint root`). No fingerprint
+  changes.
 
 ## [0.9.2] - 2026-12-11
 

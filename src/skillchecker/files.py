@@ -1,8 +1,9 @@
 """Find the files under a lint root and read them without leaving it."""
+import errno
 import os
 import stat
 from collections.abc import Callable, Iterator
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 SKIP_DIRS = frozenset({".git"})
 MAX_BYTES = 1 << 20  # larger files are not read; skill text files are far smaller
@@ -53,18 +54,34 @@ def _after_root(drive: str, names: list[str], root: str) -> list[str] | None:
     return names[i:]
 
 
-def exists_inside(root: str, names: list[str]) -> bool | None:
-    """Whether the path `names` from `root`, a real path, exists as the OS resolves it, or None
-    when resolving it leaves `root` or meets a name that is not one entry of a folder. Each
-    name is looked up with lstat in the folder resolved so far, '..' goes to that folder's
+def _names(path: Path, root: Path) -> list[str]:
+    """The names of `path` after `root`, as the OS reads them: Windows folds '..' by name
+    before it follows a link, POSIX after, so there 'link/..' is the parent of the link's
+    target."""
+    if os.name != "nt":
+        try:
+            return list(PurePath(path).relative_to(root).parts)
+        except ValueError:
+            pass  # not spelled from `root`, as an absolute path to a file in it is
+    return os.path.relpath(path, root).split(os.sep)
+
+
+def _resolve_inside(root: str, names: list[str]) -> list[str] | None:
+    """The names below `root`, a real path, of the path `names` from it as the OS resolves it,
+    or None when resolving it leaves `root` or meets a name that is not one entry of a folder.
+    Each name is looked up with lstat in the folder resolved so far, '..' goes to that folder's
     parent, and a link's target is read and resolved in its place, so nothing outside `root`
-    is looked up. The file system must not change while it runs."""
+    is looked up. A name that cannot be looked up raises the OSError of the lookup, or its
+    ValueError for a name longer than Windows allows; a name after a file raises ENOTDIR, and
+    one more link than MAX_LINKS ELOOP, as the OS fails. The file system must not change while
+    it runs."""
     pending, below = names[::-1], []  # names left, last first; the folders resolved so far
     is_dir, links = True, 0
     while pending:
         name = pending.pop()
         if not is_dir:
-            return False  # a name after a file, as the OS fails with ENOTDIR
+            raise NotADirectoryError(errno.ENOTDIR, os.strerror(errno.ENOTDIR),
+                                     os.path.join(root, *below))
         if name in ("", os.curdir):
             continue
         if name == os.pardir:
@@ -75,18 +92,15 @@ def exists_inside(root: str, names: list[str]) -> bool | None:
         if not _entry(name):
             return None
         path = os.path.join(root, *below, name)
-        try:
-            st = os.lstat(path)
-            if not _redirects(st):
-                below.append(name)
-                is_dir = stat.S_ISDIR(st.st_mode)
-                continue
-            target = os.readlink(path)
-        except (OSError, ValueError):  # ValueError: a name longer than Windows allows
-            return False
+        st = os.lstat(path)
+        if not _redirects(st):
+            below.append(name)
+            is_dir = stat.S_ISDIR(st.st_mode)
+            continue
+        target = os.readlink(path)
         links += 1
         if links > MAX_LINKS:
-            return False
+            raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), path)
         if target.startswith("\\\\?\\") and target[5:6] == ":":
             target = target[4:]  # a junction's target on Windows: \\?\C:\...
         drive, rest = os.path.splitdrive(target)
@@ -100,7 +114,17 @@ def exists_inside(root: str, names: list[str]) -> bool | None:
                 return None
             below = []
         pending.extend(parts[::-1])
-    return True
+    return below
+
+
+def exists_inside(root: str, names: list[str]) -> bool | None:
+    """Whether the path `names` from `root`, a real path, exists as the OS resolves it, or None
+    when resolving it leaves `root` or meets a name that is not one entry of a folder; looked up
+    as _resolve_inside does."""
+    try:
+        return None if _resolve_inside(root, names) is None else True
+    except (OSError, ValueError):
+        return False
 
 
 def stays_inside(root: str, path: str) -> bool:
@@ -204,15 +228,20 @@ def file_state(path: Path, root: Path) -> bool | str:
 
 
 def read(path: Path, root: Path) -> bytes | str:
-    """The bytes of a regular file inside `root`, or why it was not read."""
+    """The bytes of a regular file inside `root`, or why it was not read. The path is resolved
+    name by name from the root, so no name outside the root is looked up: on Windows a link to
+    a network path would make that lookup a network request."""
+    real_root = os.path.realpath(root)
     try:
-        real = os.path.realpath(path, strict=True)
+        below = _resolve_inside(real_root, _names(path, root))
     except OSError:
+        # islink looks up only names _resolve_inside looked up first, all inside the root.
         return "broken symlink" if os.path.islink(path) else "file not found"
     except ValueError as exc:
         return unresolvable(exc)
-    if not inside(real, os.path.realpath(root)):
+    if below is None:
         return "symlink to a file outside the lint root"
+    real = os.path.join(real_root, *below)
     try:
         if not stat.S_ISREG(os.stat(real).st_mode):
             return "not a regular file"  # a FIFO or a device may never reach end of file
