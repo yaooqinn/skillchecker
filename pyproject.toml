@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "skillchecker"
-version = "0.9.1"
+version = "0.9.2"
 description = "A data-driven linter for agent skill files (SKILL.md) and agent context files."
 readme = "README.md"
 license = "Apache-2.0"
