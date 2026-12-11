@@ -89,14 +89,16 @@ All notable changes to this project are listed here. The format follows
   network lookup on Windows, for a linted file, a companion file, a plugin manifest, or a
   config, baseline or host profile file in the checkout.
 - `skillchecker security` and `skillchecker eval trigger` now open `--log` for appending,
-  creating it, before they write the run directory, and exit 2 with `--log: cannot open
-  (<reason>): <path>` when the OS cannot open it, such as one in a folder that does not exist,
-  a folder, or a name too long for the OS (#252). It was first opened for the first call, after
-  the run directory was written, and the error named the model, not `--log`, and said to
-  continue with `--resume`, which could not help. A dry run still does not open it. No
-  fingerprint changes. New failure mode: a run that sends no call, such as a `--resume` of a
-  run whose calls are all stored, now exits 2 with such a `--log`, and otherwise leaves an
-  empty `--log`.
+  creating it if missing, once they hold the run directory and before they write anything
+  there, and exit 2 with `--log: cannot open (<reason>): <path>` when the OS cannot open it,
+  such as one in a folder that does not exist, a folder, or a name too long for the OS (#252).
+  It was first opened for the first call, after the run directory was written, and the error
+  named the model, not `--log`, and said to continue with `--resume`, which could not help.
+  `--out` is left as an empty folder. A FIFO or a device, such as `/dev/stdout`, is still first
+  opened by the first call, and a dry run does not open `--log`. No fingerprint changes. New
+  failure mode: a run that sends no call, such as a `--resume` of a run whose calls are all
+  stored, now exits 2 with such a `--log`; a usable one is created if missing, and nothing is
+  written to it.
 
 ## [0.9.2] - 2026-12-11
 

@@ -1,11 +1,17 @@
 """The run machinery shared by the commands that call models: sending a run's calls."""
 import errno
 import json
+import os
+import threading
 from dataclasses import dataclass
 
+import pytest
+
+from helpers import needs_fifo
 from llm_server import Server
 from skillchecker.llm.client import Client, Endpoint
-from skillchecker.llm.run import Exchange, Model, RunFiles, accounting, send
+from skillchecker.llm.run import (LOCK, Exchange, Model, RunError, RunFiles, accounting,
+                                  send)
 from skillchecker.llm.transport import Attempts, BaseURL, Keyring
 from skillchecker.llm.wire import Wire
 from test_eval_trigger import chat
@@ -79,3 +85,26 @@ def test_the_accounting_counts_each_models_own_calls(tmp_path):
              r["usage_unknown"], r["returned_model"]) for r in rows] == [
         ("local:a", 2, 1, 1, 10, 0, {"matched": 0, "changed": 1, "missing": 0}),
         ("local:b", 1, 1, 0, 0, 1, {"matched": 0, "changed": 0, "missing": 1})]
+
+
+def test_a_run_held_by_another_invocation_is_reported_before_the_log_is_opened(tmp_path):
+    (tmp_path / "run").mkdir()
+    (tmp_path / "run" / LOCK).touch()
+    log = tmp_path / "absent" / "calls.jsonl"
+    with pytest.raises(RunError, match="another invocation is using this run"):
+        with RunFiles(tmp_path / "run", Keyring(), None, log).lock(fresh=False):
+            pass
+
+
+@needs_fifo
+def test_a_fifo_log_is_not_opened_before_its_first_call(tmp_path):
+    # An open and a close would end the stream for its reader; without one, the open waits.
+    os.mkfifo(tmp_path / "log")
+    taken = threading.Event()
+
+    def take():
+        with RunFiles(tmp_path / "run", Keyring(), None, tmp_path / "log").lock(fresh=True):
+            taken.set()
+
+    threading.Thread(target=take, daemon=True).start()
+    assert taken.wait(10)

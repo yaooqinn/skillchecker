@@ -295,7 +295,7 @@ def test_a_log_in_a_folder_that_does_not_exist_exits_2_with_zero_calls(world, ca
     assert code == 2, err
     assert err.splitlines()[-1].startswith("skillchecker: --log: cannot open ("), err
     assert server.requests == []
-    assert not world.out.exists()
+    assert list(world.out.iterdir()) == []
 
 
 def test_a_non_empty_out_without_resume_exits_2(world, capsys):
