@@ -393,10 +393,10 @@ def test_a_baseline_path_with_a_nul_exits_2_and_names_the_key(tree, capsys, comm
     assert ": $.baseline: " in capsys.readouterr().err
 
 
-# Names a path no OS opens: one name over 255 characters, or a path over the 32,767 characters
-# of a Windows path, in short names.
+# Names the OS cannot look up: one name over 255 characters, one over the 32,767 characters of
+# a Windows path, and a path over that length in short names.
 TOO_LONG = [pytest.param("b" * 300, id="long-name"),
-            pytest.param("a/" * 150 + "b", id="over-260"),
+            pytest.param("b" * 33000, id="very-long-name"),
             pytest.param("a/" * 17000 + "b", id="long-path")]
 
 
@@ -425,6 +425,16 @@ def test_a_baseline_path_too_long_to_open_exits_2(tree, capsys, command, name, n
 def test_a_host_dir_too_long_to_open_exits_2(tree, capsys, name, named):
     assert _run_with_config(tree, ["lint"], {"version": 1, "host-dirs": [name]}, named) == 2
     assert "host-dirs: " in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", TOO_LONG[:2])
+def test_a_sibling_name_too_long_to_look_up_is_not_checked(tree, capsys, name):
+    config = {"version": 1, "rules": [_rule({"type": "sibling-absent", "file": name})]}
+    root = tree({".agents/skills/a/SKILL.md": skill("a"), ".skillchecker.yaml": config})
+    assert main(["lint", str(root), "--hosts", "spec", "--format", "json"]) == 1
+    findings = json.loads(capsys.readouterr().out)["findings"]
+    assert [f["id"] for f in findings] == ["repo.not-checked"]
+    assert findings[0]["path"].endswith(f".agents/skills/a/{name}")
 
 
 def test_a_host_checks_each_file_with_the_first_entry_of_its_kind_whose_paths_match(tree):
