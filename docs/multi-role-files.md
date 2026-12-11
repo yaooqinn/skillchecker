@@ -133,8 +133,9 @@ codex,vscode` and `--hosts vscode,codex` gave one finding two fingerprints) and 
 roots, which decide which hosts load the file and which a release corrects. A location
 finding's roots are hashed as a fixed text for the same reason
 ([fingerprints](fingerprints.md#fingerprint-v2)), and 0.10.0 already changes fingerprints once.
-So a file that gains a kind, and with it an owner whose parser fails as another's does, keeps
-its entry; an owner whose parser fails differently adds a finding that can take its number.
+So when a file gains a kind and an owner, a finding of this rule that is still reported keeps
+its 16 hex digits. The new owner can still remove it, with a rule of its own that reports the
+error, or add a second one, when its parser fails differently, which can take its number.
 
 ## Options
 
@@ -194,8 +195,8 @@ Each test uses the default kinds unless it says otherwise, and names its hosts.
 - A repository rule that names both kinds of `skills/x/AGENTS.md`, with a `text-absent` check,
   on a file with two matching lines: two findings, one per line, from one run of the check.
 - A baseline entry for a finding on `skills/x/AGENTS.md` still hides it after the change, and
-  from 0.10.0 so does a `repo.frontmatter-unchecked` entry on a file that gains an owner whose
-  parser fails as before ([Baselines](#baselines)).
+  from 0.10.0 a `repo.frontmatter-unchecked` finding on a file that gains an owner keeps its 16
+  hex digits while it is reported ([Baselines](#baselines)).
 
 ## Delivery
 

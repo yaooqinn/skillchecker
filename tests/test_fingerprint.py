@@ -329,11 +329,11 @@ def test_the_order_of_the_hosts_moves_no_unchecked_fingerprint(tree):
         "repo.frontmatter-unchecked", path, "repo", "frontmatter not checked")
 
 
-def _parsers(tree, path: str, frontmatter: str, **config):
+def _parsers(tree, path: str, frontmatter: str):
     """`path` with `frontmatter`, and two hosts that run only a schema on it: acme reads it
     with the `text` parser, strict with `strictyaml`."""
     files = {path: f"---\n{frontmatter}\n---\n# A\n",
-             ".skillchecker.yaml": {"version": 1, "host-dirs": ["hosts"], **config}}
+             ".skillchecker.yaml": {"version": 1, "host-dirs": ["hosts"]}}
     for host, parser in (("acme", "text"), ("strict", "strictyaml")):
         files[f"hosts/{host}/profile.yaml"] = (
             f"host: {host}\ntitle: {host}\nyaml: {parser}\n"
@@ -360,7 +360,8 @@ def test_two_unchecked_parse_errors_on_one_line_are_numbered_alike_in_any_host_o
 
 
 def test_a_host_that_joins_an_unchecked_parse_error_renumbers_nothing(tree):
-    # Codex, given a root, fails as acme does: its finding gains a host, and keeps its number.
+    # Given a root, Codex fails as acme does. Its parser, pyyaml, sorts before strict's and
+    # acme's, so an order by parser alone would put acme's error first once Codex joins it.
     path = ".claude/skills/a/SKILL.md"
     root = _parsers(tree, path, "{[a]: b}")
     before = _numbered(root, ["strict", "acme", "codex"])
