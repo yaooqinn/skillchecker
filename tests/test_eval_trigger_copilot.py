@@ -17,9 +17,10 @@ from pathlib import Path
 
 import pytest
 
+import helpers
 import test_copilot_cli
 from hermes_cases import skill
-from helpers import needs_userns
+from helpers import needs_symlinks, needs_userns
 from skillchecker.cli import main
 from skillchecker.llm import copilot_cli, copilot_index, trigger
 from llm_server import Reply
@@ -201,6 +202,46 @@ def test_a_relative_copilot_path_is_taken_from_the_current_directory(world, caps
     assert code == 0, err
     [given] = world.captures
     assert given.is_absolute() and given.samefile(world.copilot)
+
+
+@pytest.mark.parametrize("name", [p for p in helpers.TOO_LONG if p.id != "long-path"])
+@pytest.mark.parametrize("option", ["--copilot", "--requests"])
+def test_a_path_too_long_to_look_up_exits_2_with_zero_calls(world, capsys, tmp_path, option,
+                                                            name):
+    with router(wins) as server:
+        code, err = exit_code(capsys, world.argv(server.url, option, str(tmp_path / name)))
+    assert code == 2, err
+    assert server.requests == []
+    # Python, not the OS, refuses a path over 32,767 characters on Windows.
+    shown = option if os.name == "nt" and len(name) > 32767 else ""
+    assert err.splitlines()[-1].startswith(f"skillchecker: {shown}"), err[:300]
+
+
+def test_a_copilot_path_too_long_from_the_current_directory_exits_2(world, capsys, monkeypatch,
+                                                                    tmp_path):
+    # It fits as given, but not joined to the working directory, which is how it is opened.
+    monkeypatch.chdir(tmp_path)
+    given = "../" * 10913 + "copilot"
+    assert len(given) <= 32767 < len(str(Path.cwd() / given))
+    with router(wins) as server:
+        code, err = exit_code(capsys, world.argv(server.url, "--copilot", given))
+    assert code == 2, err
+    assert err.startswith("skillchecker: --copilot"), err[:300]
+    assert server.requests == []
+
+
+@needs_symlinks
+def test_a_copilot_path_through_more_links_than_python_follows_exits_2(world, capsys,
+                                                                       monkeypatch, tmp_path):
+    # Over Python's recursion limit: the executable is opened as given, not resolved first.
+    monkeypatch.chdir(tmp_path)
+    for i in range(1100):
+        (tmp_path / f"f{i}").symlink_to(f"f{i + 1}")
+    with router(wins) as server:
+        code, err = exit_code(capsys, world.argv(server.url, "--copilot", "f0"))
+    assert code == 2, err
+    assert err.startswith("skillchecker: --copilot"), err[:300]
+    assert server.requests == []
 
 
 # -- the decision order -----------------------------------------------------------------------

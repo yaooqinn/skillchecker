@@ -185,9 +185,38 @@ def inside(path: str, root: str) -> bool:
         return False
 
 
+def resolve(option: str, path: Path) -> str:
+    """os.path.realpath of the path `option` names, which must be one Python can pass to the
+    OS (see check_passable)."""
+    try:
+        real = os.path.realpath(path)  # Python 3.10 raises the ValueError here
+    except ValueError as exc:
+        raise _unpassable(option, path, exc) from None
+    check_passable(option, path, real)
+    return real
+
+
+def check_passable(option: str, path: Path, *also: str | Path) -> None:
+    """Refuse a path Python cannot pass to the OS, as on Windows one over 32,767 characters,
+    for which Python raises ValueError, not OSError, from the first call that uses it. `also`
+    are other spellings of the path that will be used."""
+    for name in (path, *also):
+        try:
+            os.lstat(name)
+        except OSError:  # such as a missing path: reported where it is used
+            pass
+        except ValueError as exc:
+            raise _unpassable(option, path, exc) from None
+
+
+def _unpassable(option: str, path: Path, exc: ValueError) -> RunError:
+    # The reason before the path: an error message is cut to 300 characters.
+    return RunError(f"{option}: cannot resolve ({exc}): {path}")
+
+
 def trusted_root(given: Path | None) -> str:
     if given is not None:
-        return os.path.realpath(given)
+        return resolve("--trusted-root", given)
     # The same minimal git as the Hermes export: no key, no user or system config.
     top = hermes_source._git(Path.cwd(), "rev-parse", "--show-toplevel",
                              failure="the current directory is not in a git repository; pass "
@@ -213,10 +242,13 @@ def check_run_files(out: Path, log: Path | None, resume: bool, root: str) -> Non
     """Before anything is read: the run files resolve outside the trusted root, --log outside
     --out, where it could be or replace a run file, and --out holds a run exactly when the run
     resumes."""
+    real = {}
     for option, path in (("--out", out), ("--log", log)):
-        if path is not None and inside(os.path.realpath(path), root):
-            raise RunError(f"{option} {path} must be outside the trusted root {root}")
-    if log is not None and inside(os.path.realpath(log), os.path.realpath(out)):
+        if path is not None:
+            real[option] = resolve(option, path)
+            if inside(real[option], root):
+                raise RunError(f"{option} {path} must be outside the trusted root {root}")
+    if log is not None and inside(real["--log"], real["--out"]):
         raise RunError(f"--log {log} must be outside --out {out}")
     try:
         held = out.exists() and any(out.iterdir())

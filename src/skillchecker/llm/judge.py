@@ -22,8 +22,8 @@ from ..files import is_link
 from . import run
 from .client import Client
 from .run import (Exchange, Model, RunError, RunFiles, add_call_options, call_policy,
-                  check_run_files, endpoints, holds_key, inside, link_below, read_models, say,
-                  send, serialize, trusted_root, write)
+                  check_run_files, endpoints, holds_key, inside, link_below, read_models,
+                  resolve, say, send, serialize, trusted_root, write)
 from .transport import Keyring, LLMError, ProtocolError, TransportError
 from .wire import Kind, json_reply
 
@@ -114,7 +114,7 @@ def _parser() -> argparse.ArgumentParser:
 def _check_paths(path: Path, args, root: str) -> None:
     """Before anything is read: PATH is a path below the trusted root without links, and the
     run files resolve outside the trusted root."""
-    if not inside(os.path.realpath(path), root):
+    if not inside(resolve("PATH", path), root):
         raise JudgeError(f"PATH {path} resolves outside the trusted root {root}")
     link = link_below(path, root)
     if link is not None:
