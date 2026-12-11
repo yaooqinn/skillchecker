@@ -10,7 +10,7 @@ import sys
 import pytest
 import yaml
 
-from helpers import skill
+from helpers import skill, v2
 from skillchecker import cli, config
 from skillchecker.cli import main, run
 from skillchecker.emit import EMITTERS
@@ -282,6 +282,33 @@ def test_a_finding_holds_no_text_its_message_hides(tree):
     found = [f for f in run(root, ["spec"]) if f.id == "repo.links"]
     assert len(found) == 20
     assert not [f for f in found for value in vars(f).values() if hidden[:100] in str(value)]
+
+
+def _length_finding(tree, limit: int):
+    rule = {**_RULE, "id": "repo.length", "message": "too long",
+            "check": {"type": "field-max-length", "field": "description", "max": limit}}
+    root = tree({**_skill(), ".skillchecker.yaml": {"version": 1, "rules": [rule]}})
+    [found] = [f for f in run(root, ["spec"]) if f.id == "repo.length"]
+    return found
+
+
+def test_a_length_finding_shows_the_limit_but_its_fingerprint_does_not_hash_it(tree):
+    # The limit is the rule's, which a release changes as a host changes (#235); the length
+    # comes from the file.
+    one, other = _length_finding(tree, 5), _length_finding(tree, 6)
+    assert (one.message, other.message) == ("too long: 24 characters, limit 5",
+                                            "too long: 24 characters, limit 6")
+    assert one.fingerprint == other.fingerprint == v2(
+        "repo.length", ".agents/skills/a/SKILL.md", "repo", "24 characters")
+
+
+def test_a_shipped_length_finding_does_not_hash_the_profiles_limit(tree):
+    path = ".hermes/skills/a/SKILL.md"
+    root = tree({path: f"---\nname: a\ndescription: {'d' * 61}\n---\n# A\n"})
+    [found] = [f for f in run(root, ["hermes"]) if f.id == "host.hermes.description-over-60"]
+    assert found.message.endswith(": 61 characters, limit 60")
+    assert found.fingerprint == v2("host.hermes.description-over-60", path, "hermes",
+                                   "61 characters")
 
 
 @pytest.mark.parametrize("hosts", ["spec,spec", "hermes,hermes"])
