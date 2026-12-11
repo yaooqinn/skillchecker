@@ -21,23 +21,23 @@ host profile that 0.9.1 loaded is now a config error (exit 2) when it has
 
 ### Fixed
 
-- `skillchecker baseline write`, when lint after the write fails, tries to put back every
-  baseline it wrote, as `baseline migrate` does (#222). It stopped at the first one it could not
-  write back, so the others were left written, and the error named only that one. A baseline
-  that changed since `baseline write` wrote it is now kept, not overwritten or deleted, and is
-  named in the error with those that cannot be put back. An interrupt, such as Ctrl+C, after a
-  write and before lint after it passes now puts the baselines back too, in `baseline write`,
-  and in both commands each one that cannot be put back is named on stderr.
+- `skillchecker baseline write`, when a later write or the lint after the writes fails, tries
+  to put back every baseline it wrote, as `baseline migrate` does (#222). It stopped at the
+  first one it could not write back, so the others were left written, and the error named only
+  that one. A baseline that changed since `baseline write` wrote it is now kept, not overwritten
+  or deleted, and is named in the error with those that cannot be put back. An interrupt, such
+  as Ctrl+C, after a write and before lint after it passes now puts the baselines back too, in
+  `baseline write`, and in both commands each one that cannot be put back is named on stderr.
 - A `baseline` or `host-dirs` path too long for the OS is now a config error (exit 2), not a
   traceback, and a sibling file name in a rule (`file`, `unless-sibling`, or the `names` of
   `chain-max-bytes` or a budget) too long for the OS is reported as `repo.not-checked` (#225).
-  On Linux with Python 3.13 or older, `Path.is_dir` raised `OSError: [Errno 36] File name too
-  long` for the baseline's folder in `baseline write` and for a `host-dirs` entry in `lint`,
+  On Linux and macOS with Python 3.13 or older, `Path.is_dir` raised `OSError` (`File name too
+  long`) for the baseline's folder in `baseline write` and for a `host-dirs` entry in `lint`,
   `baseline migrate` and `baseline write`. On Windows, Python raises a `ValueError` (such as
   `lstat: path too long for Windows`) for a path over 32,767 characters: a single name that long
   in a `baseline` (with the config in the checkout) or a sibling name crashed those three
-  commands, and with Python 3.10 so did a `baseline` path that long in short names, and a
-  `field-true` rule's `unless.file` that long, which now counts as a missing file.
+  commands, and with Python 3.10, or 3.11 before 3.11.5, so did any `baseline` path that long,
+  and a `field-true` rule's `unless.file` that long, which now counts as a missing file.
 - A `field-true` rule's `unless.file` that starts with `/` or holds a `\` or a `:` is now a
   config error that names the key (exit 2), as a local rule `source` is (#226). Such a value is
   rooted (`/x.yaml`, `//server/share/x.yaml`), names a drive (`D:x.yaml`) or a stream, or
@@ -52,14 +52,14 @@ host profile that 0.9.1 loaded is now a config error (exit 2) when it has
   file; with the Pythons that drop it so did `"\0doc"`, and `"\x01https://..."` loaded as that
   URL.
 - A lint root argument too long for the OS now exits 2 with `not a directory`, not a
-  traceback, in `lint`, `baseline migrate` and `baseline write` (#242). On Linux with Python
-  3.13 or older, `Path.is_dir` raised `OSError: [Errno 36] File name too long`; on Windows, a
+  traceback, in `lint`, `baseline migrate` and `baseline write` (#242). On Linux and macOS with
+  Python 3.13 or older, `Path.is_dir` raised `OSError` (`File name too long`); on Windows, a
   root over 32,767 characters raised a `ValueError` (such as `stat: path too long for Windows`)
   where the roots are compared; and comparing a root thousands of names deep built every folder
   above it first, which could run out of memory. A Claude Code plugin manifest that lists a
   `skills` or `agents` path over 32,767 characters no longer crashes those three commands on
-  Windows with Python 3.10: such a path, which Python cannot resolve, is dropped as one that
-  leaves the plugin.
+  Windows with Python 3.10, or 3.11 before 3.11.5: such a path, which Python cannot resolve, is
+  dropped as one that leaves the plugin.
 
 ## [0.9.1] - 2026-12-11
 
