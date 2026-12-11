@@ -914,9 +914,13 @@ it.
   every OS: `..` goes to the parent of the folder reached so far, which a link in the root may
   have moved, and a name after a file fails. A target that goes above the root and back in
   gets the info finding, as does a name that is not one entry of a folder on that OS (with a
-  NUL; on Windows with `\`, a drive or a trailing dot or space). A link in the root to an
-  absolute path is inside only if that path starts with the root's real path, without case on
-  Windows only; another spelling of it on a case-insensitive volume gets the info finding.
+  NUL; on Windows with `\`, a drive or a trailing dot or space). A link in the root is followed
+  as the OS follows it: on Windows `.` and `..` in its target are folded by name first, and a
+  `/` in a relative target names no file. A link to an absolute path is inside only if that
+  path starts with the root's real path, in the same case on every OS (a Windows drive or share
+  in any case); another spelling of it, such as on a case-insensitive volume, gets the info
+  finding. A Windows reparse point that stands for another name but is neither a symlink nor
+  a junction, such as a WSL symlink, gets the info finding too.
   The check assumes the checkout does not change while it runs: a link swapped in during the
   run can send a lookup outside the root.
 - Hermes keeps a legacy description over 60 characters when an edit leaves it unchanged. The

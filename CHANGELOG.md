@@ -12,19 +12,21 @@ All notable changes to this project are listed here. The format follows
   `../../../../missing.md`, now gets `repo.not-checked` with `symlink to a file outside the lint
   root`, not `broken symlink`, so its fingerprint changes (#239): whether such a target exists
   cannot be told without looking it up outside the root. Likewise a path through more than 40
-  links, which 0.9.2 resolved wherever the chain led, is now `broken symlink` when its last
-  name is a link and `file not found` otherwise. A 0.9.2 baseline entry for such a finding
-  becomes `repo.baseline-unused` and the finding shows; `baseline migrate` does not rewrite it:
-  replace its value with the one the JSON or SARIF report prints, after review.
+  links, which 0.9.2 resolved wherever the chain led, is now `broken symlink` or `file not
+  found`. A 0.9.2 baseline entry for such a finding becomes `repo.baseline-unused` and the
+  finding shows; `baseline migrate` does not rewrite it: replace its value with the one the
+  JSON or SARIF report prints, after review.
 - Some files that 0.9.2 read are no longer read (#239): a linted file gets `repo.not-checked`,
   a config, baseline or host profile file in the checkout is a config error (exit 2), and a
   `field-true` rule's companion file counts as missing. These are a link whose relative target
   goes above the root by `..`, even when it comes back in; a link whose absolute target names
   the root by another path, such as through a link above the root or, on Windows, in another
-  case; a path through more than 40 links; on Windows, a name that ends in a dot or a space,
-  which the OS does not read as written; and, with Python 3.10 outside Windows, a link target
-  such as `f/`, `f/.` or `f/../g` where `f` is a file, which the OS does not open there
-  (`broken symlink`).
+  case (`links-exist` now reports a Markdown link through such a link as
+  `repo.link-outside-root`); a path through more than 40 links; on Windows, a link target with
+  a name that ends in a dot or a space, and a reparse point that stands for another name but
+  is neither a symlink nor a junction, such as a WSL symlink; and, with Python 3.10 to 3.12
+  outside Windows, a link target such as `f/`, `f/.` or `f/../g` where `f` is a file, which
+  the OS does not open there (`broken symlink`).
 
 ### Fixed
 

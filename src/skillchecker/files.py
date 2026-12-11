@@ -25,6 +25,17 @@ def _redirects(st: os.stat_result) -> bool:
         os.name == "nt" and st.st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT)
 
 
+NAME_SURROGATE = 0x20000000  # the bit of a Windows reparse tag that stands for another name
+
+
+def _other_surrogate(st: os.stat_result) -> bool:
+    """On Windows, a reparse point other than a symlink or a junction that stands for another
+    named entity, such as a WSL symlink, by its lstat: the OS may follow it, and where it leads
+    is not read."""
+    return (os.name == "nt" and not _redirects(st)
+            and bool(getattr(st, "st_reparse_tag", 0) & NAME_SURROGATE))
+
+
 MAX_LINKS = 40  # links one read follows, as Linux does; macOS follows fewer, Windows more
 
 
@@ -36,12 +47,23 @@ def _entry(name: str) -> bool:
             and not (os.name == "nt" and name[-1] in ". "))
 
 
+def _plain(path: str) -> str:
+    """`path` without the prefix of a Windows extended-length or substitute name: \\\\?\\C:\\x
+    is C:\\x and \\\\?\\UNC\\host\\share\\x is \\\\host\\share\\x. Elsewhere `path` itself."""
+    if os.name == "nt":
+        if path.startswith("\\\\?\\UNC\\"):
+            return "\\" + path[7:]
+        if path.startswith("\\\\?\\") and path[5:6] == ":":
+            return path[4:]
+    return path
+
+
 def _after_root(drive: str, names: list[str], root: str) -> list[str] | None:
     """The names after `root` in the absolute path `drive` + `names`, or None when the path does
     not start with the root's own names. The drive compares without case on Windows; the names
     compare exactly, as a case-sensitive folder reads them, so another spelling of the root is
     outside."""
-    root_drive, rest = os.path.splitdrive(root)
+    root_drive, rest = os.path.splitdrive(_plain(root))
     if os.path.normcase(drive) != os.path.normcase(root_drive):
         return None
     i = 0
@@ -61,25 +83,22 @@ def _names(path: Path, root: Path, real_root: str) -> list[str] | None:
     keep it; Windows folds '..' by name first, and so does os.path.abspath there."""
     if os.name == "nt":
         path, root = Path(os.path.abspath(path)), Path(os.path.abspath(root))
-    else:
-        path, root = Path.cwd() / path, Path.cwd() / root  # a Path keeps '..'
+    else:  # a Path keeps '..'
+        path, root = (p if p.is_absolute() else Path.cwd() / p for p in (Path(path), Path(root)))
     parts, top = PurePath(path).parts, PurePath(root).parts
     if os.path.normcase(parts[0]) == os.path.normcase(top[0]) and parts[1:len(top)] == top[1:]:
         return list(parts[len(top):])
-    return _after_root(os.path.splitdrive(path)[0], list(parts[1:]), real_root)
+    return _after_root(os.path.splitdrive(_plain(str(path)))[0], list(parts[1:]), real_root)
 
 
 def _target(target: str) -> tuple[str, list[str]]:
     """The drive and names of a link's `target`, as os.readlink returns it, read as the OS reads
-    it. On Windows readlink gives a substitute name, \\\\?\\C:\\x or \\\\?\\UNC\\host\\share\\x,
-    for C:\\x or \\\\host\\share\\x, and the OS folds '.' and '..' in the target by name before it
-    follows a link."""
-    if os.name == "nt":
-        if target.startswith("\\\\?\\UNC\\"):
-            target = "\\" + target[7:]
-        elif target.startswith("\\\\?\\") and target[5:6] == ":":
-            target = target[4:]
-    drive, rest = os.path.splitdrive(target)
+    it. On Windows readlink gives a substitute name (see _plain); there the OS folds '.' and
+    '..' in a target by name before it follows the link, and only '\\\\' separates the names
+    of a relative target: a '/' in one names no file, so it raises FileNotFoundError."""
+    drive, rest = os.path.splitdrive(_plain(target))
+    if os.name == "nt" and os.altsep in rest and rest[:1] not in (os.sep, os.altsep) and not drive:
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), target)
     parts = rest.replace(os.altsep or os.sep, os.sep).split(os.sep)
     if os.name == "nt":
         absolute, folded = not parts[0], []
@@ -90,9 +109,11 @@ def _target(target: str) -> tuple[str, list[str]]:
                 continue  # the top folder's parent is itself
             elif part not in ("", os.curdir):
                 folded.append(part)
+        if not (absolute or folded):
+            folded.append(os.curdir)  # the link's own folder
         if len(parts) > 1 and not parts[-1]:
             folded.append("")  # a trailing separator: the target must be a folder
-        parts = [""] * absolute + (folded or [os.curdir])
+        parts = [""] * absolute + folded
     return drive, parts
 
 
@@ -123,6 +144,8 @@ def _resolve_inside(root: str, names: list[str]) -> list[str] | None:
             return None
         path = os.path.join(root, *below, name)
         st = os.lstat(path)
+        if _other_surrogate(st):
+            return None
         if not _redirects(st):
             below.append(name)
             is_dir = stat.S_ISDIR(st.st_mode)
@@ -268,8 +291,9 @@ def read(path: Path, root: Path) -> bytes | str:
     """The bytes of a regular file inside `root`, or why it was not read. The path is resolved
     name by name from the root, so no name outside the root is looked up: on Windows a link to
     a network path would make that lookup a network request."""
-    real_root, names = os.path.realpath(root), None
+    real_root, names = "", None
     try:
+        real_root = os.path.realpath(root, strict=True)
         names = _names(path, root, real_root)
         below = None if names is None else _resolve_inside(real_root, names)
     except OSError:
