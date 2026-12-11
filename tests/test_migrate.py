@@ -294,6 +294,30 @@ def test_migrate_puts_back_every_baseline_it_can_and_keeps_an_edit_made_meanwhil
                                  "migrate wrote it)"), err
     assert (one / "AGENTS.md").read_bytes() == data
     assert (two / "AGENTS.md").read_bytes() == edited_bytes["two"]
+_LINKS_CONFIG = {"version": 1, "baseline": "baseline.yaml", "rules": [
+    {"id": "repo.links", "kinds": ["skill"], "severity": "error", "message": "link",
+     "source": "https://example.test", "check": {"type": "links-exist"}}]}
+
+
+@pytest.mark.parametrize("body, old, link, reference", [
+    # 0.8.0 read no reference link, so it numbered '/original.md' link 1 on its line.
+    ("[r] [z](/original.md)\n\n[r]: /ref.md\n", "ace194137af3aea2", "'/original.md'",
+     "'/ref.md'"),
+    # Both links name one missing file, which their findings do not show.
+    ("[a](x@y.md) [r]\n\n[r]: x@y.md\n", "dc942c8d369f3198", "link 1 on its line",
+     "link 2 on its line"),
+], ids=["outside the root", "missing"])
+def test_a_v1_entry_for_a_link_keeps_hiding_that_link_beside_a_reference_link(
+        tree, capsys, body, old, link, reference):
+    # `old` is what skillchecker 0.8.0 gives the inline link's finding in this tree.
+    root = tree({".skillchecker.yaml": _LINKS_CONFIG, "baseline.yaml": "entries: []\n",
+                 ".agents/skills/a/SKILL.md": skill("a", body=body)})
+    original, ref = (next(f for f in run(root, ["spec"]) if text in f.message)
+                     for text in (link, reference))
+    tree({"baseline.yaml": f"entries:\n- fingerprint: {old}\n  reason: r\n"})
+    assert [f[3] for f in _shown(root)] == [ref.message]
+    assert _migrate(root, capsys) == (0, [f"{root.as_posix()}/baseline.yaml:2: entry 1: "
+                                          f"rewritten as {original.fingerprint}"])
 
 
 def _todo_tree(tree, text: str):
