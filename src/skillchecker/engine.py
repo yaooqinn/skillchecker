@@ -441,8 +441,17 @@ def _plugin_skills(plugin: Path, root: Path) -> PluginSkills:
     # Containment is checked on the resolved path: a listed link out of the plugin is dropped.
     real = os.path.realpath(plugin)
     folders = frozenset(folder for folder in map(posixpath.normpath, listed)
-                        if inside(os.path.realpath(plugin / folder), real))
+                        if _resolves_inside(plugin / folder, real))
     return PluginSkills(folders, folders)
+
+
+def _resolves_inside(path: Path, real: str) -> bool:
+    """Whether `path` resolves inside the real path `real`: not when Python cannot resolve it,
+    as on Windows a path longer than it allows."""
+    try:
+        return inside(os.path.realpath(path), real)
+    except ValueError:
+        return False
 
 
 def _plugin_skill(ctx: Context) -> bool:
@@ -487,7 +496,7 @@ def _plugin_agents(plugin: Path, root: Path) -> PluginAgents:
     real = os.path.realpath(plugin)
     return PluginAgents(False, frozenset(
         path for path in map(posixpath.normpath, listed)
-        if inside(os.path.realpath(plugin / path), real)))
+        if _resolves_inside(plugin / path, real)))
 
 
 class Plugins:

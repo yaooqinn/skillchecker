@@ -56,7 +56,8 @@ def _lint(root: Path, hosts: list[str] | None,
           config: Path | None) -> tuple[list[Finding], RepoConfig, Counter[str]]:
     """Lint `root` as run() does, before the baseline; the config it applied; and the files of
     each kind it checked."""
-    if not root.is_dir():
+    # Not Path.is_dir, which before Python 3.14 raises for a name too long for the OS.
+    if not os.path.isdir(root):
         raise ConfigError(f"{root}: not a directory")
     cfg = load_config(root, config)
     if hosts:
@@ -79,10 +80,15 @@ def _identities(path: Path) -> list[tuple[int, int]]:
     """(device, inode) of the directory and of each directory above it; empty if it cannot be
     read, which run() reports. Not path strings: on a case-insensitive volume pkg and PKG are
     one directory."""
-    real = Path(os.path.realpath(path))
     try:
-        return [(st.st_dev, st.st_ino) for st in map(os.stat, [real, *real.parents])]
-    except OSError:
+        real = Path(os.path.realpath(path))
+    except ValueError:  # a path longer than Windows allows
+        return []
+    try:
+        # One at a time: for a path too deep for the OS the root's own lookup fails first.
+        stats = map(os.stat, itertools.chain((real,), real.parents))
+        return [(st.st_dev, st.st_ino) for st in stats]
+    except (OSError, ValueError):
         return []
 
 

@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from conftest import HAS_DIGIT_LIMIT
-from helpers import needs_symlinks, skill, v2
+from helpers import TOO_LONG, needs_symlinks, skill, v2
 from skillchecker.cli import main, run
 from skillchecker.emit import EMITTERS
 
@@ -41,6 +41,33 @@ def test_a_path_that_is_not_a_directory_exits_2(tree, capsys):
     assert main(["lint", str(root / "file.txt"), "--hosts", "spec"]) == 2
     assert main(["lint", str(root / "missing"), "--hosts", "spec"]) == 2
     assert "not a directory" in capsys.readouterr().err
+
+
+# Alone, or with a root that is a directory: lint compares the roots before it lints either.
+@pytest.mark.parametrize("name", TOO_LONG)
+@pytest.mark.parametrize("command", [["lint"], ["baseline", "migrate"],
+                                     ["baseline", "write", "--reason", "r"]],
+                         ids=["lint", "migrate", "write"])
+def test_a_path_too_long_to_look_up_exits_2(tree, capsys, command, name):
+    root = tree({"a/.agents/skills/a/SKILL.md": skill("a")})
+    assert main([*command, str(root / name), "--hosts", "spec"]) == 2
+    assert f"{root / name}: not a directory" in capsys.readouterr().err
+    assert main([*command, str(root / name), str(root / "a"), "--hosts", "spec"]) == 2
+    assert f"{root / name}: not a directory" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="RLIMIT_AS bounds memory on Linux only")
+def test_a_root_too_deep_to_look_up_exits_2_in_bounded_memory(tmp_path):
+    # Comparing roots must look the root up before it builds each folder above it: a path
+    # 17,000 names deep has 17,000 of them.
+    root = str(tmp_path / ("a/" * 17000 + "b"))
+    code = ("import resource, sys\nfrom skillchecker.cli import main\n"
+            "resource.setrlimit(resource.RLIMIT_AS, (512 << 20, 512 << 20))\n"
+            f"sys.exit(main(['lint', {root!r}, '--hosts', 'spec']))\n")
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                          timeout=120)
+    assert proc.returncode == 2, proc.stderr[-300:]
+    assert ": not a directory" in proc.stderr
 
 
 def test_version_prints_the_installed_version_and_exits_0(capsys, monkeypatch):
