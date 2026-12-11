@@ -66,6 +66,36 @@ def skill(name: str, *extra: str, body: str = "# Skill\n") -> str:
     return "---\n" + "\n".join(head) + "\n---\n" + body
 
 
+# On Windows Python refuses a path over this many characters, with ValueError, not OSError.
+WINDOWS_PATH_MAX = 32767
+needs_windows = pytest.mark.skipif(os.name != "nt",
+                                   reason="only Windows limits a path's length in Python")
+
+
+def long_folder(base: Path, length: int) -> Path:
+    """A new folder below `base` whose path is `length` characters long, made through the
+    \\\\?\\ prefix, which lifts Windows' 260-character limit."""
+    path = str(base)
+    while length - len(path) - 1 > 255:
+        path += "\\" + "d" * 200
+    path += "\\" + "e" * (length - len(path) - 1)
+    os.makedirs("\\\\?\\" + path)
+    return Path(path)
+
+
+def short_spelling(path: Path) -> str:
+    """`path` in its 8.3 names, with the \\\\?\\ prefix: a file can be made through it whose
+    path in long names is longer than WINDOWS_PATH_MAX. Skips the test where the volume makes
+    no 8.3 names."""
+    import ctypes
+    buf = ctypes.create_unicode_buffer(WINDOWS_PATH_MAX + 1)
+    if not ctypes.windll.kernel32.GetShortPathNameW("\\\\?\\" + str(path), buf, len(buf)):
+        raise ctypes.WinError()
+    if len(buf.value) > len(str(path)) // 2:
+        pytest.skip("the volume makes no 8.3 names")
+    return buf.value
+
+
 def userns() -> bool:
     """Whether the namespaces the run-time capture runs the CLI in can be made here, with the
     same `unshare` arguments, and the capture's other tools are on PATH."""
