@@ -6,7 +6,7 @@ import posixpath
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -1169,8 +1169,8 @@ def _reference(text: str, i: int, start: int, bracketed: bool,
 
 def _links(paragraph: list[tuple[int, str]],
            definitions: dict[str, str]) -> Iterator[tuple[int, str, int | None]]:
-    """(line number, destination, where an inline link's destination starts in the paragraph,
-    or None for a reference link) of the links and images ('![alt](...)') in a paragraph,
+    """(line number, destination, the column of an inline link's destination on its line, or
+    None for a reference link) of the links and images ('![alt](...)') in a paragraph,
     inline ones and those that reference `definitions`, read left to right (6). A code span
     starts at a backtick string and ends at the next one as long (6.1). A ']' closes the
     nearest open '[' or '![' before it, and a link holds no link: one deactivates the '['
@@ -1220,21 +1220,24 @@ def _links(paragraph: list[tuple[int, str]],
                 while start >= offset:
                     line += 1
                     offset += ends[line] + 1
-                yield paragraph[line][0], target, start if inline else None
+                column = start - (offset - ends[line] - 1)
+                yield paragraph[line][0], target, column if inline else None
                 if not image:
                     inactive = len(openers)
 
 
-def _legacy_places(paragraph: list[tuple[int, str]]) -> dict[int, int]:
-    """{where an inline link's destination starts in the paragraph: its number on its line} as
-    0.8.0 read the paragraph, which knew no reference link: one can take the brackets of what
-    0.8.0 read as an inline link, as `[a][r](x.md)` does."""
+def _legacy_links(links: Iterable[tuple[int, str, int | None]]
+                  ) -> tuple[dict[tuple[int, int], int], set[tuple[int, str]]]:
+    """Of `links`, as _links yields them, the inline links, the only links 0.8.0 read:
+    ({(line, column of the destination): its number on its line}, {(line, destination)})."""
     count: Counter[int] = Counter()
-    places = {}
-    for number, _, start in _links(paragraph, {}):
-        count[number] += 1
-        places[start] = count[number]
-    return places
+    places, targets = {}, set()
+    for number, target, column in links:
+        if column is not None:
+            count[number] += 1
+            places[number, column] = count[number]
+            targets.add((number, target))
+    return places, targets
 
 
 # A link target a finding shows, as written and as the lookup reads it: printable text with an
@@ -1284,22 +1287,24 @@ def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
     links: dict[int, int] = {}  # line number -> links read on it so far
     digests: dict[int, str] = {}  # line number -> the digest of its text, hashed once
     # Definitions count wherever they are and are not paragraph text (4.7).
-    paragraphs = list(_paragraphs(ctx.doc))
+    whole = list(_paragraphs(ctx.doc))
+    paragraphs = []
     definitions: dict[str, str] = {}
-    for k, paragraph in enumerate(paragraphs):
+    for paragraph in whole:
         found, taken = _definitions(paragraph)
         for key, target in found:
             definitions.setdefault(key, target)
-        paragraphs[k] = paragraph[taken:]
+        paragraphs.append(paragraph[taken:])
     # Each target looked up once: a definition's can be used any number of times.
     lookups: dict[str, tuple[str, bool | None] | None] = {}
-    for paragraph in filter(None, paragraphs):
+    for full, paragraph in zip(whole, paragraphs):
+        if not paragraph:
+            continue
         read = list(_links(paragraph, definitions))
-        # The v1 anchor of a link outside the root holds its number among the links on its line
-        # as 0.8.0 read them: inline links only. Without a reference link they read the same.
-        legacy = _legacy_places(paragraph) if any(s is None for *_, s in read) else None
-        inline_targets = {(number, target) for number, target, start in read if start is not None}
-        for number, target, start in read:
+        # The v1 anchors hold what 0.8.0 read: inline links only, in the whole paragraph. With
+        # no definition in the file, that is what the scan above read.
+        places, legacy = _legacy_links(_links(full, {}) if definitions else read)
+        for number, target, column in read:
             links[number] = links.get(number, 0) + 1
             if target not in lookups:
                 lookups[target] = _lookup(target, ctx.real_root, folder)
@@ -1307,27 +1312,25 @@ def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
             if lookup is None:
                 continue
             path, found = lookup
-            shown = _shown_link(target, path, links[number])
             if found is None:
                 if number not in digests:
                     text = ctx.doc.lines[number - 1].strip()
                     digests[number] = hashlib.sha256(
                         text.encode("utf-8", "surrogateescape")).hexdigest()
-                place = None if start is None else \
-                    links[number] if legacy is None else legacy.get(start)
-                # A link 0.8.0 did not read gets an anchor no 0.8.0 entry holds, so an entry
-                # keeps hiding the link it was made for.
+                # The line and the link's number on it. A link 0.8.0 did not read gets an
+                # anchor no 0.8.0 entry holds, so an entry keeps hiding the link it was made for.
+                place = None if column is None else places.get((number, column))
                 old = f"{digests[number]}\0{place}" if place is not None \
                     else f"{digests[number]}\0new {links[number]}"
-                yield Finding.make(LINK_OUTSIDE_ROOT, ctx.path, number, ctx.doc.lines, shown,
-                                   v1=old)
+                yield Finding.make(LINK_OUTSIDE_ROOT, ctx.path, number, ctx.doc.lines,
+                                   _shown_link(target, path, links[number]), v1=old)
             elif not found:
-                # v1 hashes the whole target, as before it was cut, so v1 entries keep matching.
-                # A reference link gets it only when it is one finding with an inline link to
-                # the same target on its line, which 0.8.0 read: the finding shows the target.
-                # Else its anchor is one no 0.8.0 entry holds.
-                same = start is not None or shown.startswith("'") \
-                    and (number, target) in inline_targets
+                shown = _shown_link(target, path, links[number])
+                # v1 hashes the whole target, as before it was cut, so v1 entries keep matching,
+                # when 0.8.0 read a link to it on the line. A reference link gets it only when
+                # its finding shows the target, so it is one finding with that link's; else it
+                # gets an anchor no 0.8.0 entry holds.
+                same = (number, target) in legacy and (column is not None or shown[0] == "'")
                 old = f"'{target}'" if same else f"'{target}'\0new"
                 yield number, shown, line_anchor(ctx.doc.lines, number, old)
 

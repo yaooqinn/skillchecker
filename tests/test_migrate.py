@@ -307,15 +307,22 @@ _LINKS_CONFIG = {"version": 1, "baseline": "baseline.yaml", "rules": [
      "'/second.md'"),
     # Both links name one missing file, which their findings do not show.
     ("[a](x@y.md) [r]\n\n[r]: x@y.md\n", "dc942c8d369f3198", 5, "link 1 on its line"),
-    # The reference link on line 8 is alone on its line, which reads as line 6 does.
+    # A reference link alone on its line, whose text is that of the inline link's line.
     ("[a](\nmissing.md) [r]\n\nmissing.md) [r]\n\n[r]: missing.md\n", "3dd58757a5e89cad", 6,
      "'missing.md'"),
-], ids=["outside the root", "taken brackets", "missing", "a line alike"])
+    # 0.8.0 read the definition's line as paragraph text, where '[skip' opens a link.
+    ("[r]: [skip\n](/first) [last](/last) [r]\n", "006eb70254a70194", 6, "'/last'"),
+    # 0.8.0 read '[r](ok.md)', which keeps the outer brackets from making a link.
+    ("[a](\nmissing.md) [s]\n\n[![alt][r](ok.md)](\nmissing.md) [s]\n\n[r]: ok.md\n"
+     "[s]: missing.md\n", "ff1cbd63afcc000b", 6, "'missing.md'"),
+], ids=["outside the root", "taken brackets", "missing", "a line alike", "definition line",
+        "inner link"])
 def test_a_v1_entry_for_a_link_keeps_hiding_that_link_beside_a_reference_link(
         tree, capsys, body, old, line, text):
     # `old` is what skillchecker 0.8.0 gives the finding at `line` with `text` in this tree.
     root = tree({".skillchecker.yaml": _LINKS_CONFIG, "baseline.yaml": "entries: []\n",
-                 ".agents/skills/a/SKILL.md": skill("a", body=body)})
+                 ".agents/skills/a/SKILL.md": skill("a", body=body),
+                 ".agents/skills/a/ok.md": "# OK\n"})
     found = run(root, ["spec"])
     [entry] = [f for f in found if f.line == line and text in f.message]
     tree({"baseline.yaml": f"entries:\n- fingerprint: {old}\n  reason: r\n"})
