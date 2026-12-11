@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from helpers import needs_fifo, needs_symlinks, skill
+from helpers import link_chain, needs_fifo, needs_symlinks, skill
 from skillchecker import engine, files
 from skillchecker.cli import main, run
 
@@ -48,12 +48,61 @@ def test_a_dangling_symlink_is_reported_not_a_crash(tree):
 
 
 @needs_symlinks
+def test_a_symlink_through_more_links_than_the_os_follows_is_broken(tree):
+    root = tree({".agents/skills/a/real.md": skill("a")})
+    link_chain(root / ".agents/skills/a/SKILL.md", "real.md")
+    assert found(run(root, ["spec"])) == [
+        ("repo.not-checked", ".agents/skills/a/SKILL.md", None, "not checked: broken symlink")]
+
+
+@needs_symlinks
 def test_a_symlink_inside_the_root_is_read(tree):
     root = tree({"shared/a.md": skill("a", "platforms: linux")})
     (root / ".agents/skills/a").mkdir(parents=True)
     # normpath: Windows follows a relative link only with its own separators.
     os.symlink(os.path.normpath("../../../shared/a.md"), root / ".agents/skills/a/SKILL.md")
     assert [f.id for f in run(root, ["spec"])] == ["spec.unknown-key"]
+
+
+def _dot_dot(root, base):
+    # As a field-true rule reads an `unless.file` of '../../../../outside/x.yaml'.
+    return root / ".agents/skills/a" / "../../../../outside/x.yaml"
+
+
+def _absolute_link(root, base):
+    os.symlink(base / "outside/x.yaml", root / "x.yaml")
+    return root / "x.yaml"
+
+
+def _relative_link(root, base):
+    os.symlink(os.path.normpath("../../../../outside/x.yaml"), root / ".agents/skills/a/x.yaml")
+    return root / ".agents/skills/a/x.yaml"
+
+
+def _folder_link(root, base):
+    os.symlink(base / "outside", root / "shared", target_is_directory=True)
+    return root / "shared/x.yaml"
+
+
+@pytest.mark.parametrize("make", [
+    _dot_dot, pytest.param(_absolute_link, marks=needs_symlinks),
+    pytest.param(_relative_link, marks=needs_symlinks),
+    pytest.param(_folder_link, marks=needs_symlinks)])
+def test_a_read_looks_up_no_name_outside_the_root(tree, monkeypatch, make):
+    # On Windows a link to a network path would make such a lookup a network request.
+    base = tree({"outside/x.yaml": "a: 1\n", "root/.agents/skills/a/SKILL.md": skill("a")})
+    root = base / "root"
+    path = make(root, base)
+    looked = []
+    for name in ("lstat", "stat", "readlink", "open", "scandir"):
+        real = getattr(os, name)
+        monkeypatch.setattr(os, name, lambda p, *a, real=real, **k: looked.append(p) or real(p, *a, **k))
+    assert files.read(path, root) == "symlink to a file outside the lint root"
+    monkeypatch.undo()
+    # The root's own resolution looks up the folders above it.
+    real_root = os.path.realpath(root)
+    assert [p for p in map(os.path.normpath, filter(lambda p: isinstance(p, str), looked))
+            if not files.inside(p, real_root) and not files.inside(real_root, p)] == []
 
 
 def _lint_in_subprocess(root, hosts="spec"):
