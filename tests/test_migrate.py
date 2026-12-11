@@ -299,25 +299,29 @@ _LINKS_CONFIG = {"version": 1, "baseline": "baseline.yaml", "rules": [
      "source": "https://example.test", "check": {"type": "links-exist"}}]}
 
 
-@pytest.mark.parametrize("body, old, link, reference", [
+@pytest.mark.parametrize("body, old, line, text", [
     # 0.8.0 read no reference link, so it numbered '/original.md' link 1 on its line.
-    ("[r] [z](/original.md)\n\n[r]: /ref.md\n", "ace194137af3aea2", "'/original.md'",
-     "'/ref.md'"),
+    ("[r] [z](/original.md)\n\n[r]: /ref.md\n", "ace194137af3aea2", 5, "'/original.md'"),
+    # 0.8.0 read '[r](/first.md)' as an inline link, link 1, and '/second.md' as link 2.
+    ("[a][r](/first.md) [b](/second.md)\n\n[r]: ok.md\n", "4fa910086bd3eb02", 5,
+     "'/second.md'"),
     # Both links name one missing file, which their findings do not show.
-    ("[a](x@y.md) [r]\n\n[r]: x@y.md\n", "dc942c8d369f3198", "link 1 on its line",
-     "link 2 on its line"),
-], ids=["outside the root", "missing"])
+    ("[a](x@y.md) [r]\n\n[r]: x@y.md\n", "dc942c8d369f3198", 5, "link 1 on its line"),
+    # The reference link on line 8 is alone on its line, which reads as line 6 does.
+    ("[a](\nmissing.md) [r]\n\nmissing.md) [r]\n\n[r]: missing.md\n", "3dd58757a5e89cad", 6,
+     "'missing.md'"),
+], ids=["outside the root", "taken brackets", "missing", "a line alike"])
 def test_a_v1_entry_for_a_link_keeps_hiding_that_link_beside_a_reference_link(
-        tree, capsys, body, old, link, reference):
-    # `old` is what skillchecker 0.8.0 gives the inline link's finding in this tree.
+        tree, capsys, body, old, line, text):
+    # `old` is what skillchecker 0.8.0 gives the finding at `line` with `text` in this tree.
     root = tree({".skillchecker.yaml": _LINKS_CONFIG, "baseline.yaml": "entries: []\n",
                  ".agents/skills/a/SKILL.md": skill("a", body=body)})
-    original, ref = (next(f for f in run(root, ["spec"]) if text in f.message)
-                     for text in (link, reference))
+    found = run(root, ["spec"])
+    [entry] = [f for f in found if f.line == line and text in f.message]
     tree({"baseline.yaml": f"entries:\n- fingerprint: {old}\n  reason: r\n"})
-    assert [f[3] for f in _shown(root)] == [ref.message]
+    assert [f[2:4] for f in _shown(root)] == [(f.line, f.message) for f in found if f != entry]
     assert _migrate(root, capsys) == (0, [f"{root.as_posix()}/baseline.yaml:2: entry 1: "
-                                          f"rewritten as {original.fingerprint}"])
+                                          f"rewritten as {entry.fingerprint}"])
 
 
 def _todo_tree(tree, text: str):

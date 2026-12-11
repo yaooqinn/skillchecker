@@ -43,14 +43,11 @@ All notable changes to this project are listed here. The format follows
   under Codex's 32 KiB limit, was rewritten, and the next lint reported a finding the migrate
   run never saw (#214). A baseline written before a later one failed is now put back too; one
   that changed since migrate wrote it, or that cannot be written back, is kept and named.
-- A 0.8.0 baseline entry for a link's finding on a line that also holds a reference link hides
-  that link's finding again, not the reference link's (#215). 0.8.0 read no reference link,
-  but 0.9.0 counted reference links in the place on its line that the 0.8.0 fingerprint of a
-  `repo.link-outside-root` hashes; and a missing target that the finding does not show, such
-  as `x@y.md`, gave an inline and a reference link to it the same 0.8.0 fingerprint. A
-  reference link's finding now has a 0.8.0 fingerprint that no 0.8.0 entry holds, unless it is
-  the same finding as an inline link's on its line, so `baseline migrate` rewrites such an
-  entry to the value of the link it was written for.
+- A 0.8.0 baseline entry for a link's finding hides that link again when a reference link is on
+  its line, not the reference link's finding (#215). 0.9.0 numbered and hashed such links with
+  the reference links, which 0.8.0 did not read, so `baseline migrate` could rewrite the entry
+  to the reference link's value. If 0.9.0 migrated such an entry, take the 0.8.0 entry from
+  version control and migrate it again with this release.
 
 ## [0.9.0] - 2026-12-10
 
