@@ -38,10 +38,11 @@ All notable changes to this project are listed here. The format follows
   when it is over the budget alone. `text-present` takes an optional `budget`, the keys of
   `chain-max-bytes`, for this (#209).
 - `skillchecker baseline migrate` runs lint again after it writes, as `baseline write` does,
-  and puts every baseline back as it was (exit 2) when lint then reports other findings. A
+  and puts back every baseline it wrote (exit 2) when lint then reports other findings. A
   baseline that lint reads as a file without a finding, such as one named `AGENTS.md` just
   under Codex's 32 KiB limit, was rewritten, and the next lint reported a finding the migrate
-  run never saw (#214). A baseline written before a later one failed is now put back too.
+  run never saw (#214). A baseline written before a later one failed is now put back too; one
+  that changed since migrate wrote it is kept and named.
 
 ## [0.9.0] - 2026-12-10
 

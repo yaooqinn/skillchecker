@@ -139,7 +139,7 @@ def _migrate(paths: list[Path], hosts: list[str] | None, config: Path | None) ->
     plans = [(root, path, *migrate.migrate(root, path, within, [
                  [_under(r, f) for f in found] for r, found in runs]))
              for root, path, within, runs in before]
-    done = []
+    done: list[tuple[str, migrate.Plan]] = []  # each written plan, named as the output names it
     try:
         for root, path, _, plan in plans:
             if plan is not None:
@@ -148,23 +148,35 @@ def _migrate(paths: list[Path], hosts: list[str] | None, config: Path | None) ->
                 except OSError as exc:
                     raise ConfigError(f"{baseline._relative(path, root)}: cannot write it "
                                       f"({exc.strerror or type(exc).__name__})") from None
-                done.append(plan)
+                done.append((_shown(root, path), plan))
         if done:
             try:
                 after = _by_baseline(paths, hosts, config, need=False)
             except ConfigError as exc:
                 raise ConfigError(f"with the rewritten baseline, lint fails: {exc}") from None
-            if [runs for *_, runs in after] != [runs for *_, runs in before]:
-                raise ConfigError("with the rewritten baseline, lint reports other findings: "
-                                  "a linted file, a link or the config reads the baseline; "
-                                  "migrate it by hand")
-    except ConfigError as exc:
-        for plan in reversed(done):
+            old, new = (Counter((r, f) for *_, runs in run for r, found in runs for f in found)
+                        for run in (before, after))
+            if old != new:
+                root, f = next(iter((new - old) + (old - new)))
+                f = _under(root, f)
+                where = f"{f.path}:{f.line}" if f.line is not None else f.path
+                raise ConfigError(f"with the rewritten baseline, lint reports other findings, "
+                                  f"such as {f.id} at {where}: a linted file, a link or the "
+                                  "config reads the baseline, or the tree changed while "
+                                  "migrate ran")
+    except BaseException as exc:
+        kept = []
+        for shown, plan in reversed(done):
             try:
                 migrate.undo(plan)
-            except OSError as undone:
-                raise ConfigError(f"{exc}; and {plan.real.name} cannot be put back "
-                                  f"({undone.strerror or type(undone).__name__})") from None
+            except (ConfigError, OSError) as undone:
+                why = undone if isinstance(undone, ConfigError) else \
+                    undone.strerror or type(undone).__name__
+                kept.append(f"{shown} ({why})")
+        if not isinstance(exc, ConfigError):
+            raise
+        if kept:
+            raise ConfigError(f"{exc}; and not put back: {', '.join(kept)}") from None
         raise ConfigError(f"{exc}; left as it was") from None
     left = False
     for root, path, outcomes, plan in plans:
