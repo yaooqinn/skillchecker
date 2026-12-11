@@ -67,8 +67,7 @@ def test_a_root_that_is_not_a_directory_is_named_before_roots_are_compared(tree,
                                                                            command, name):
     root = tree({"a/.agents/skills/a/SKILL.md": skill("a")})
     assert main([*command, str(root / "a"), str(root / name), "--hosts", "spec"]) == 2
-    err = capsys.readouterr().err
-    assert f"{root / name}: not a directory" in err and "overlap" not in err
+    assert capsys.readouterr().err == f"skillchecker: {root / name}: not a directory\n"
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="RLIMIT_AS bounds memory on Linux only")

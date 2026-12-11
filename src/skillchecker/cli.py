@@ -82,8 +82,8 @@ def _check_directory(root: Path) -> None:
 
 def _identities(path: Path) -> list[tuple[int, int]]:
     """(device, inode) of the directory and of each directory above it; empty if it cannot be
-    read, which run() reports. Not path strings: on a case-insensitive volume pkg and PKG are
-    one directory."""
+    read, as when a root changes after _no_overlap checked it. Not path strings: on a
+    case-insensitive volume pkg and PKG are one directory."""
     try:
         real = Path(os.path.realpath(path))
     except ValueError:  # a path longer than Windows allows
