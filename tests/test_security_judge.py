@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from helpers import TOO_LONG, needs_symlinks, skill
+from helpers import (TOO_LONG, WINDOWS_PATH_MAX, long_folder, needs_symlinks, needs_windows,
+                     skill)
 from llm_server import Reply, Server
 from skillchecker.cli import main
 from skillchecker.llm import judge
@@ -359,6 +360,17 @@ def test_a_dry_run_does_not_open_the_log(ws, capsys, tmp_path, monkeypatch):
     assert server.requests == []
     assert log not in opened and str(log) not in opened
     assert not log.exists() and not ws.out.exists()
+
+
+@needs_windows
+def test_an_out_too_long_for_its_run_files_exits_2_before_any_call(ws, capsys, tmp_path):
+    # --out fits, and calls\<64 hex digits>.json.tmp below it does not, by one character.
+    ws.out = long_folder(tmp_path, WINDOWS_PATH_MAX - 79)
+    with judge_server() as server:
+        code, _, err = run(capsys, ws.argv(server.url))
+    assert code == 2, err
+    assert server.requests == []
+    assert err.splitlines()[-1].startswith("skillchecker: --out"), err[-300:]
 
 
 # The run's own files, and any other path in the run directory.

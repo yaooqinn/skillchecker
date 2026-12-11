@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from hermes_cases import skill
-from helpers import TOO_LONG, needs_symlinks
+from helpers import TOO_LONG, WINDOWS_PATH_MAX, long_folder, needs_symlinks, needs_windows
 from llm_server import Reply, Server
 from skillchecker.cli import main
 from skillchecker.llm import hermes_index, run as llm_run, trigger
@@ -323,6 +323,17 @@ def test_a_path_too_long_to_look_up_exits_2_with_zero_calls(world, capsys, tmp_p
     # checkout or interpreter is named by what it is.
     named = os.name == "nt" and len(name) > 32767 and not option.startswith("--hermes")
     assert err.splitlines()[-1].startswith(f"skillchecker: {option if named else ''}"), err[:300]
+
+
+@needs_windows
+def test_an_out_too_long_for_its_run_files_exits_2_with_zero_calls(world, capsys, tmp_path):
+    # --out fits, and calls\<64 hex digits>.json.tmp below it does not, by one character.
+    world.out = long_folder(tmp_path, WINDOWS_PATH_MAX - 79)
+    with router(wins) as server:
+        code, err = exit_code(capsys, world.argv(server.url))
+    assert code == 2, err
+    assert server.requests == []
+    assert err.splitlines()[-1].startswith("skillchecker: --out"), err[-300:]
 
 
 # -- the Hermes scan --------------------------------------------------------------------------

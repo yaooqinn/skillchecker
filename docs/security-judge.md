@@ -182,7 +182,8 @@ written, one component at a time. Each of these exits `2`, and nothing is read o
 
 - more than one `PATH`;
 - a `PATH`, `--trusted-root`, `--out` or `--log` that Python cannot pass to the OS, as on
-  Windows one over 32,767 characters; the error names the option;
+  Windows one over 32,767 characters, or an `--out` below which a stored call's temporary
+  file, `calls\<64 hex digits>.json.tmp`, would be; the error names the option;
 - a `PATH` that resolves outside the trusted root;
 - a `PATH` with a symlink at any component from the trusted root down: below it, or the
   component that reaches it, such as an alias of the trusted root outside it;

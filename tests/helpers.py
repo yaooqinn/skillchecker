@@ -66,6 +66,26 @@ def skill(name: str, *extra: str, body: str = "# Skill\n") -> str:
     return "---\n" + "\n".join(head) + "\n---\n" + body
 
 
+# On Windows Python refuses a path over this many characters, with ValueError, not OSError.
+WINDOWS_PATH_MAX = 32767
+needs_windows = pytest.mark.skipif(os.name != "nt",
+                                   reason="only Windows limits a path's length in Python")
+
+
+def long_folder(base: Path, length: int) -> Path:
+    """A new folder below `base` whose path is `length` UTF-16 units long, as Windows and
+    Python's limit count them, made through the \\\\?\\ prefix, which lifts Windows'
+    260-character limit."""
+    path = str(base)
+    units = len(path.encode("utf-16-le")) // 2
+    while length - units - 1 > 255:
+        path += "\\" + "d" * 200
+        units += 201
+    path += "\\" + "e" * (length - units - 1)
+    os.makedirs("\\\\?\\" + path)
+    return Path(path)
+
+
 def userns() -> bool:
     """Whether the namespaces the run-time capture runs the CLI in can be made here, with the
     same `unshare` arguments, and the capture's other tools are on PATH."""
