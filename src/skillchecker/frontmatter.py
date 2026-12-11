@@ -50,8 +50,8 @@ class Document:
     present: bool = False  # line 1 is '---' (after an optional UTF-8 BOM)
     unclosed: bool = False  # present, but no closing '---'
     body_line: int = 1  # first line after the frontmatter (1 when there is none)
-    # The parser's own message when `error` shows another: it may quote the file, so it is
-    # hashed into fingerprints, as before it was hidden, but never shown.
+    # The parser's own message when `error` shows another: it may quote the file, so it only
+    # tells findings apart (see model.Unmasked) and is never shown.
     error_text: str | None = None
 
     def line_of(self, path: tuple) -> int:

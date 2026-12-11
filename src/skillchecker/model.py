@@ -1,13 +1,10 @@
 """Domain types: rules, host profiles, the repository config and findings."""
 import hashlib
 from collections import Counter
-from collections.abc import Iterator
-from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 from jsonschema.protocols import Validator
 
@@ -87,75 +84,18 @@ class Summary:
     accepted: int  # findings a baseline hid
 
 
-class LineAnchor(NamedTuple):
-    """What a v1 fingerprint hashes by default: the finding's line, stripped, and its detail,
-    unmasked. They are not joined, so that the findings of one rule on one long line hash the
-    line once (see _v1). The v2 fingerprint hashes neither: it hashes the detail as shown."""
-    line: str
-    detail: str
+class Unmasked(NamedTuple):
+    """The detail of a finding whose message masks it, before masking: it tells apart findings
+    that show alike (#133), such as two masked keys of one length on one line. Only its digest
+    is kept (see Finding.identity); no report holds either."""
+    text: str
 
 
-def line_anchor(lines: list[str], line: int | None, detail: str) -> LineAnchor:
-    return LineAnchor(lines[line - 1] if line is not None and line <= len(lines) else "", detail)
-
-
-class _Same:
-    """A key equal only to a key for the same object, so a line of up to 1 MiB is found without
-    reading it, and two equal lines are not compared."""
-    __slots__ = ("value",)
-
-    def __init__(self, value: str) -> None:
-        self.value = value
-
-    def __hash__(self) -> int:
-        return id(self.value)
-
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, _Same) and other.value is self.value
-
-
-# [(rule id, path, host, line) -> the hash of the fingerprint key up to the detail, copied for
-# each finding and never updated] inside hashing_lines_once; [None] after it, as a context
-# copied inside it sees; None outside it.
-_LINE_DIGESTS: ContextVar[list | None] = ContextVar("line_digests", default=None)
-
-
-@contextmanager
-def hashing_lines_once() -> Iterator[None]:
-    """Inside, a rule's findings on one long line hash the line once, as a line may hold
-    thousands of findings. The lines stay referenced until forget_lines or the end of the
-    block."""
-    box: list = [{}]
-    token = _LINE_DIGESTS.set(box)
-    try:
-        yield
-    finally:
-        box[0] = None  # closed for a context copied inside the block too
-        _LINE_DIGESTS.reset(token)
-
-
-def forget_lines() -> None:
-    """Drop the hashes and the lines they hold, as when the next file starts."""
-    if (box := _LINE_DIGESTS.get()) is not None and box[0] is not None:
-        box[0].clear()
-
-
-# The shortest line whose hash hashing_lines_once keeps. Hashing a shorter line again costs
-# about as much as looking its hash up, and a file may have a finding on each of thousands of
-# such lines, or many findings with no line, whose line is empty.
-LONG_LINE = 1024  # characters
-
-
-def _line_digest(rule_id: str, path: str, host: str, line: str) -> Any:  # a hashlib state
-    box = _LINE_DIGESTS.get()
-    digests = None if box is None or len(line) < LONG_LINE else box[0]
-    key = (str(rule_id), str(path), str(host), _Same(line))  # by text, as joined
-    if digests is None or (state := digests.get(key)) is None:
-        state = hashlib.sha256("\0".join((rule_id, path, host, f"{line.strip()}", ""))
-                               .encode("utf-8", "surrogateescape"))
-        if digests is not None:
-            digests[key] = state
-    return state.copy()
+def _identity(text: str) -> bytes:
+    """What a finding keeps of its detail before masking. A digest, so a finding holds no copy
+    of a detail its message hides, such as a link target that many reference links share.
+    surrogatepass gives distinct texts distinct bytes, which surrogateescape does not."""
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).digest()
 
 
 def _encode(text: str) -> bytes:
@@ -163,25 +103,11 @@ def _encode(text: str) -> bytes:
     that are not UTF-8. A YAML escape can give a lone surrogate surrogateescape does not cover,
     such as "\\uD800"; only then, surrogatepass encodes it. Its bytes can equal another text's
     (ED A0 80 is also "\\uDCED\\uDCA0\\uDC80" escaped), so they follow 0xFF, which never starts
-    the other branch's: the text starts with a rule id or "v2", which are ASCII."""
+    the other branch's: the text starts with "v2", which is ASCII."""
     try:
         return text.encode("utf-8", "surrogateescape")
     except UnicodeEncodeError:
         return b"\xff" + text.encode("utf-8", "surrogatepass")
-
-
-def _v1(rule: Rule, path: str, anchor: str | LineAnchor) -> str:
-    """The fingerprint of 0.8.0 and before, which hashes file text the message may not show."""
-    if isinstance(anchor, LineAnchor):  # the same key as the text and detail joined by \0
-        try:
-            state = _line_digest(rule.id, path, rule.host, anchor.line)
-            state.update(f"{anchor.detail}".encode("utf-8", "surrogateescape"))  # as joined
-        except UnicodeEncodeError:
-            state = hashlib.sha256(_encode("\0".join((rule.id, path, rule.host,
-                                                      anchor.line.strip(), anchor.detail))))
-    else:
-        state = hashlib.sha256(_encode("\0".join((rule.id, path, rule.host, anchor))))
-    return state.hexdigest()[:16]
 
 
 @dataclass(frozen=True)
@@ -198,30 +124,25 @@ class Finding:
     # A size limit's measured size, in the limit's unit (lines, bytes): a baseline entry with a
     # size accepts the finding up to it. Not hashed, so an entry survives edits to the file.
     size: int | None = None
-    # The 0.8.0 fingerprint, kept in memory to match baseline entries in that shape. It hashes
-    # the line and the unmasked detail, so it also tells apart two findings that show the same
-    # message: two findings equal in it and every other field are one. Never printed.
-    v1: str = field(default="", repr=False)
+    # A digest of the detail before masking (see Unmasked), else of the detail as shown: two
+    # findings equal in it and every other field are one. In memory only; never printed.
+    identity: bytes = field(default=b"", repr=False)
 
     @staticmethod
-    def make(rule: Rule, path: str, line: int | None, lines: list[str], detail: str = "",
-             anchor: str | LineAnchor | None = None, size: int | None = None, *,
-             v1: str | LineAnchor | None = None) -> "Finding":
+    def make(rule: Rule, path: str, line: int | None, detail: str = "",
+             anchor: str | Unmasked | None = None, size: int | None = None) -> "Finding":
         """The fingerprint hashes the rule, the path, the host and the detail as the message
         shows it, or `anchor` when it is a string: a fixed text for a detail that moves with
         edits that leave the finding the same, or that lists data the tool owns, such as a
         host's roots. Never file text the message does not show, nor the line number, so a
-        baseline entry survives edits above the finding.
-
-        The v1 fingerprint hashes `v1` when given, `anchor` when given, or else the text of the
-        line and the detail: a LineAnchor holds the unmasked detail it hashes."""
-        old = v1 if v1 is not None else anchor if anchor is not None \
-            else line_anchor(lines, line, detail)
+        baseline entry survives edits above the finding. An Unmasked `anchor` goes into the
+        identity only."""
         shown = anchor if isinstance(anchor, str) else f"{detail}"  # as the message formats it
         digest = hashlib.sha256(_encode("\0".join(("v2", rule.id, path, rule.host, shown))))
         message = f"{rule.message}: {detail}" if detail else rule.message
         return Finding(rule.id, path, line, rule.host, rule.severity, rule.source, message,
-                       digest.hexdigest()[:16], size, _v1(rule, path, old))
+                       digest.hexdigest()[:16], size,
+                       _identity(anchor.text if isinstance(anchor, Unmasked) else f"{detail}"))
 
     def to_dict(self) -> dict:
         return {"id": self.id, "path": self.path, "line": self.line, "host": self.host,

@@ -10,7 +10,7 @@ import sys
 import pytest
 import yaml
 
-from helpers import skill, v2
+from helpers import skill
 from skillchecker import cli, config
 from skillchecker.cli import main, run
 from skillchecker.emit import EMITTERS
@@ -18,7 +18,6 @@ from skillchecker.emit import EMITTERS
 # 21 six-digit tokens. The first is the value of the #132 example.
 TOKENS = ["731906", *(str(100000 + i * 41771 % 900000) for i in range(1, 21))]
 assert len(set(TOKENS)) == 21 and all(len(t) == 6 for t in TOKENS)
-V1 = re.compile(r"\b[0-9a-f]{16}\b(?!-)")
 V2 = re.compile(r"^[0-9a-f]{16}-[1-9][0-9]*$")
 
 _RULE = {"kinds": ["skill"], "severity": "error", "source": "https://example.test"}
@@ -66,7 +65,7 @@ ROWS = [
      {"rules": [_LINK_RULE]}, "repo.link-outside-root"),
     ("baseline-reason", "spec", lambda t: {
         "baseline.yaml": f"entries:\n- fingerprint: 0123456789abcdef-1  # pin {t}\n"
-                         f"- fingerprint: 0123456789abcdef  # pin {t}\n"},
+                         f"- fingerprint: fedcba9876543210-1  # pin {t}\n"},
      {"baseline": "baseline.yaml"}, "repo.baseline-reason"),
 ]
 
@@ -108,40 +107,31 @@ def _outputs(root, hosts: str, monkeypatch, capsys) -> dict[str, str]:
     return outputs
 
 
-@pytest.mark.parametrize("old_entry", [False, True], ids=["no-baseline", "v1-entry"])
+@pytest.mark.parametrize("entry", [False, True], ids=["no-baseline", "entry"])
 @pytest.mark.parametrize("_, hosts, files, config, rule", ROWS, ids=[r[0] for r in ROWS])
 def test_changing_hidden_text_changes_no_byte_of_any_report(tmp_path, monkeypatch, capsys, _,
-                                                            hosts, files, config, rule,
-                                                            old_entry):
-    first, old_values = None, set()
-    hides = old_entry and rule != "repo.baseline-reason"
+                                                            hosts, files, config, rule, entry):
+    first = None
+    hides = entry and rule != "repo.baseline-reason"
     for i, token in enumerate(TOKENS):
         root = tmp_path / str(i)
         _write(root, {**files(token), ".skillchecker.yaml": {"version": 1, **config}})
         found = [f for f in run(root, [hosts]) if f.id == rule]
         assert found, f"{rule} does not fire"
         if hides:
-            # The finding hidden by an entry in the old shape: the baseline then holds the v1
-            # value of this token's finding, and no report may print it or anything of it.
-            old_values |= {f.v1 for f in found}
+            # The finding hidden by an entry for this token's finding.
             _write(root, {".skillchecker.yaml": {"version": 1, **config,
                                                  "baseline": "baseline.yaml"},
                           "baseline.yaml": "entries:\n" + "".join(
-                              f"- fingerprint: '{f.v1}'\n  reason: reviewed\n" for f in found)})
+                              f"- fingerprint: '{f.fingerprint}'\n  reason: reviewed\n"
+                              for f in found)})
         outputs = _outputs(root, hosts, monkeypatch, capsys)
         if first is None:
             first = outputs
             ids = {f["id"] for f in json.loads(outputs["json"])["findings"]}
             assert (rule in ids) != hides
-            assert not hides or "repo.baseline-old-fingerprint" in ids
         for fmt, out in outputs.items():
             assert out == first[fmt], (fmt, token)
-    for out in first.values():
-        assert not old_values & set(V1.findall(out))
-
-
-def _v1(rule: str, path: str, host: str, line: str, detail: str) -> str:
-    return hashlib.sha256("\0".join((rule, path, host, line, detail)).encode()).hexdigest()[:16]
 
 
 def test_a_short_value_cannot_be_recovered_from_any_report(tmp_path, monkeypatch, capsys):
@@ -180,9 +170,6 @@ def test_reports_carry_only_v2_fingerprints(tree, capsys, fmt):
         assert [list(p) for p in partial] == [["skillchecker/v2"]]
         prints = [p["skillchecker/v2"] for p in partial]
     assert len(prints) == 1 and V2.match(prints[0])
-    [finding] = run(root, ["spec"])
-    assert finding.v1 == _v1("spec.unknown-key", ".agents/skills/a/SKILL.md", "spec",
-                             "platforms: linux", "'platforms'")
 
 
 def test_a_shown_lone_surrogate_gets_a_v2_fingerprint(tree, capsys):
@@ -266,6 +253,37 @@ def test_masked_keys_of_one_length_on_one_line_are_two_findings(tree):
     assert [p[-2:] for _, p in prints] == ["-1", "-2"]
 
 
+def test_masked_keys_whose_bytes_are_alike_with_surrogateescape_are_two_findings(tree):
+    # Both keys are c3 a9 c3 a9 in UTF-8 with surrogateescape, which 0.9.2 compared.
+    root = tree({".claude/skills/a/SKILL.md": '---\n{name: a, description: d, '
+                                              '"\\u00e9\\udcc3\\udca9": x, '
+                                              '"\\udcc3\\udca9\\u00e9": y}\n---\n# A\n'})
+    prints = _prints(root, *_CLAUDE_KEY)
+    assert [p[-2:] for _, p in prints] == ["-1", "-2"]
+
+
+@pytest.mark.parametrize("pattern, body, found", [
+    ("missing", "[a](missing)\n[a](missing?ref=x)\n", [(5, "-1"), (6, "-2"), (6, "-3")]),
+    (r"(?<=\[)missing(?=\])", "[missing][r]\n\n[r]: missing\n", [(5, "-1")]),
+], ids=["inline", "reference"])
+def test_two_checks_of_one_rule_that_show_one_finding_give_it_once(tree, pattern, body, found):
+    # A rule id may name two checks. Findings equal in every field, the detail before masking
+    # included, are one, whichever check gave them.
+    rules = [{**_RULE, "id": "repo.x", "message": "link", "check": check}
+             for check in ({"type": "links-exist"}, {"type": "text-absent", "pattern": pattern})]
+    root = tree({**_skill(body=body), ".skillchecker.yaml": {"version": 1, "rules": rules}})
+    assert [(line, p[-2:]) for line, p in _prints(root, "repo.x")] == found
+
+
+def test_a_finding_holds_no_text_its_message_hides(tree):
+    hidden = "x" * 3000
+    root = tree({**_skill(body="[a][r]\n" * 20 + f"\n[r]: missing?{hidden}\n"),
+                 ".skillchecker.yaml": {"version": 1, "rules": [_LINK_RULE]}})
+    found = [f for f in run(root, ["spec"]) if f.id == "repo.links"]
+    assert len(found) == 20
+    assert not [f for f in found for value in vars(f).values() if hidden[:100] in str(value)]
+
+
 @pytest.mark.parametrize("hosts", ["spec,spec", "hermes,hermes"])
 def test_a_host_named_twice_gives_each_finding_once(tree, capsys, hosts):
     root = tree(_skill("platforms: linux", name="b"))
@@ -278,95 +296,21 @@ def test_a_host_named_twice_gives_each_finding_once(tree, capsys, hosts):
     assert capsys.readouterr().out == once
 
 
-def _size_tree(tree, entries: str):
-    return tree({".agents/skills/a/SKILL.md": skill("a", body="x\n" * 600),
-                 ".skillchecker.yaml": {"version": 1, "baseline": "b.yaml"},
-                 "b.yaml": "entries:\n" + entries})
-
-
-def _size_finding(tree):
-    root = tree({".agents/skills/a/SKILL.md": skill("a", body="x\n" * 600)})
-    [finding] = run(root, ["spec"])
-    assert finding.id == "spec.skill-md-max-lines"
-    return finding
-
-
-def test_a_v1_entry_without_a_size_and_a_v2_entry_with_one_hide_at_any_size(tree):
-    finding = _size_finding(tree)
-    root = _size_tree(tree, f"- fingerprint: {finding.v1}\n  reason: r\n"
-                            f"- fingerprint: {finding.fingerprint}\n  reason: r\n  size: 10\n")
-    assert [(f.id, f.message) for f in run(root, ["spec"])] == [
-        ("repo.baseline-old-fingerprint", "baseline entry uses a fingerprint that hashes file "
-         "text; run `skillchecker baseline migrate`: entry 1"),
-        ("repo.baseline-size", "baseline entry accepts its size-limit finding at any size: "
-         f"entry 1; add 'size: {finding.size}'")]
-
-
-def test_the_larger_size_of_a_v1_and_a_v2_entry_counts(tree):
-    finding = _size_finding(tree)
-    lines = finding.size
-    root = _size_tree(tree, f"- fingerprint: {finding.v1}\n  reason: r\n  size: {lines - 1}\n"
-                            f"- fingerprint: {finding.fingerprint}\n  reason: r\n  size: {lines}\n")
-    assert [f.id for f in run(root, ["spec"])] == ["repo.baseline-old-fingerprint"]
-
-
-def test_a_v1_entry_without_a_reason_hides_nothing(tree):
-    finding = _size_finding(tree)
-    root = _size_tree(tree, f"- fingerprint: {finding.v1}\n")
-    assert sorted((f.id, f.line, f.message.rsplit(": ", 1)[-1]) for f in run(root, ["spec"])) == [
-        ("repo.baseline-old-fingerprint", 2, "entry 1"),
-        ("repo.baseline-reason", 2, "entry 1"),
-        ("spec.skill-md-max-lines", finding.line, finding.message.rsplit(": ", 1)[-1])]
-
-
-@pytest.mark.parametrize("fmt", list(EMITTERS))
-def test_no_output_holds_a_v1_value(tree, capsys, fmt):
-    finding = _size_finding(tree)
-    unused = "0123456789abcdef"
-    root = _size_tree(tree, f"- fingerprint: {finding.v1}\n  reason: r\n"
-                            f"- fingerprint: {unused}\n  reason: r\n"
-                            f"- fingerprint: {unused}\n")
-    assert main(["lint", str(root), "--hosts", "spec", "--format", fmt]) == 1
-    out = capsys.readouterr().out
-    assert finding.v1 not in out and unused not in out
-    for entry, line in ((1, 2), (2, 4), (3, 6)):
-        assert f"entry {entry}" in out and str(line) in out
-
-
-def test_baseline_findings_about_v1_entries_hash_their_position(tree):
-    finding = _size_finding(tree)
-    unused = "0123456789abcdef"
-    root = _size_tree(tree, f"- fingerprint: {finding.v1}\n  reason: r\n"
-                            f"- fingerprint: {unused}\n  reason: r\n"
-                            f"- fingerprint: {unused}\n")
-    found = [(f.id, f.line, f.fingerprint) for f in run(root, ["spec"])
-             if f.path == "b.yaml"]
-
-    def at(rule, position, n=1):
-        return v2(rule, "b.yaml", "repo", f"entry {position}", n)
-
-    old, size = "repo.baseline-old-fingerprint", "repo.baseline-size"
-    assert sorted(found) == sorted([
-        (old, 2, at(old, 1)), (size, 2, at(size, 1)),
-        (old, 4, at(old, 2)), ("repo.baseline-unused", 4, at("repo.baseline-unused", 2)),
-        (old, 6, at(old, 3)), ("repo.baseline-reason", 6, at("repo.baseline-reason", 3))])
-
-
 _REPEAT_RULES = [{**_RULE, "id": "repo.repeat", "message": message,
                   "check": {"type": "max-bytes", "max": 8}} for message in ("Z", "A")]
 
 
-def test_keys_under_additional_properties_are_numbered_in_mapping_order(tree):
+def test_keys_under_additional_properties_report_alike_whatever_the_hash_seed(tree):
     # jsonschema checks such keys in a set's order, which follows the hash of their hidden text
-    # and changes with the hash seed. Once a v1 entry hides the first, the number of the second
-    # would show that order.
+    # and changes with the hash seed. The report must not depend on it. Which of two keys that
+    # show alike on one line gets -1 shows in no report.
     rule = {**_RULE, "id": "repo.owners", "message": "owner",
             "check": {"type": "schema", "schema": {"properties": {"owners": {
                 "additionalProperties": {"type": "string"}}}}}}
     line = "owners: {k731906: 1, k111111: 2}"
     files = {**_skill(line), ".skillchecker.yaml": {"version": 1, "rules": [rule]}}
-    first = _v1("repo.owners", ".agents/skills/a/SKILL.md", "repo", line, "owners.k731906 (type)")
-    assert first in {f.v1 for f in run(tree(files), ["spec"])}
+    first = min(f.fingerprint for f in run(tree(files), ["spec"]) if f.id == "repo.owners")
+    assert first.endswith("-1")
     root = tree({**files, ".skillchecker.yaml": {"version": 1, "rules": [rule],
                                                  "baseline": "b.yaml"},
                  "b.yaml": f"entries:\n- fingerprint: {first}\n  reason: r\n"})
@@ -409,15 +353,6 @@ def test_a_baseline_error_quotes_no_value(tree, capsys, fmt, text):
     assert "FFFFFFFF" not in out + err
 
 
-def test_an_old_entry_warns_but_does_not_fail_a_default_run(tree, capsys):
-    finding = _size_finding(tree)
-    root = _size_tree(tree, f"- fingerprint: {finding.v1}\n  reason: r\n")
-    assert main(["lint", str(root), "--hosts", "spec"]) == 0
-    out = capsys.readouterr().out
-    assert "warning repo.baseline-old-fingerprint" in out and "entry 1" in out
-    assert main(["lint", str(root), "--hosts", "spec", "--fail-on", "warning"]) == 1
-
-
 def test_baseline_findings_about_v2_entries_show_and_hash_the_value(tree):
     value = "0123456789abcdef-1"
     root = tree({".skillchecker.yaml": {"version": 1, "baseline": "b.yaml"},
@@ -453,7 +388,7 @@ def _located(root) -> dict:
 def test_a_change_to_a_profiles_roots_moves_no_location_fingerprint(tree, tmp_path_factory,
                                                                     monkeypatch):
     # The roots are the profile's, which a release corrects as it learns how a host loads
-    # skills (#232): the message lists them, but neither fingerprint may move with them.
+    # skills (#232): the message lists them, but the fingerprint may not move with them.
     root = tree(_ELSEWHERE)
     before = _located(root)
     data = tmp_path_factory.mktemp("data") / "data"
@@ -471,53 +406,45 @@ def test_a_change_to_a_profiles_roots_moves_no_location_fingerprint(tree, tmp_pa
     assert sorted(after) == sorted(before) == [f"host.{h}.not-in-root" for h in _HOSTS]
     for rule_id, finding in after.items():
         assert ".more/skills/*/SKILL.md" in finding.message
-        assert (finding.fingerprint, finding.v1) == (before[rule_id].fingerprint,
-                                                     before[rule_id].v1), rule_id
+        assert finding.fingerprint == before[rule_id].fingerprint, rule_id
 
 
-# The fingerprint `skillchecker lint --format json` 0.8.0 printed for each shipped in-root
-# rule's finding of _ELSEWHERE and these files. The Codex and Hermes roots changed since (#232).
-_V1_LOCATION = [
-    ("host.claude-code.agent-not-in-root", "806a8badc71a61a6"),
-    ("host.copilot.agent-not-in-root", "ad1b547059d01090"),
-    ("host.vscode.agent-not-in-root", "4ac18d97d25ba3bb"),
-    ("host.vscode.instructions-not-in-root", "d45a56b025a662a9"),
-    ("host.claude-code.not-in-root", "0e40513bd3450d7c"),
-    ("host.codex.not-in-root", "0fbb1a55762fdd6e"),
-    ("host.copilot.not-in-root", "38fc949477d9acfa"),
-    ("host.hermes.not-in-root", "db6a374dd3628bdb"),
-    ("host.vscode.not-in-root", "173a0eb803e3ae72")]
+@pytest.mark.parametrize("value", ["0123456789abcdef", "'0123456789abcdef'"],
+                         ids=["plain", "quoted"])
+@pytest.mark.parametrize("fmt", list(EMITTERS))
+def test_a_0_8_0_entry_is_an_error_that_names_the_last_release_that_migrates_it(tree, capsys,
+                                                                                fmt, value):
+    # Entries in the 0.8.0 shape match nothing now: 0.9.2 is the last release that rewrites
+    # them. The error never quotes the value, which tests guesses of the text it hashes.
+    root = tree({".skillchecker.yaml": {"version": 1, "baseline": "b.yaml"},
+                 "b.yaml": f"entries:\n- fingerprint: fedcba9876543210-1\n  reason: r\n"
+                           f"- fingerprint: {value}\n  reason: r\n"})
+    assert main(["lint", str(root), "--hosts", "spec", "--format", fmt]) == 2
+    out, err = capsys.readouterr()
+    assert "b.yaml: $.entries[1].fingerprint: a fingerprint of 0.8.0" in err
+    assert "skillchecker 0.9.2" in err and "baseline migrate" in err
+    assert "0123456789abcdef" not in out + err
 
 
-def test_0_8_0_location_entries_hide_their_findings_after_the_roots_changed(tree, capsys):
-    root = tree({**_ELSEWHERE, "other/a.agent.md": "---\nname: a\ndescription: d\n---\nbody\n",
-                 "other/b.instructions.md": "---\napplyTo: \"**\"\n---\nbody\n",
+def test_baseline_migrate_is_no_longer_a_command(tree, capsys):
+    root = tree({".agents/skills/a/SKILL.md": skill("a"),
                  ".skillchecker.yaml": {"version": 1, "baseline": "b.yaml"},
-                 "b.yaml": "entries:\n" + "".join(f"- fingerprint: {value}\n  reason: {rule}\n"
-                                                  for rule, value in _V1_LOCATION)})
-    assert [(f.id, f.line) for f in run(root, _HOSTS)] == [
-        ("repo.baseline-old-fingerprint", line) for line in range(2, 19, 2)]
-    assert main(["baseline", "migrate", str(root), "--hosts", ",".join(_HOSTS)]) == 0
-    capsys.readouterr()
-    assert run(root, _HOSTS) == []
+                 "b.yaml": "entries: []\n"})
+    with pytest.raises(SystemExit) as stop:
+        main(["baseline", "migrate", str(root), "--hosts", "spec"])
+    assert stop.value.code == 2
+    assert "invalid choice: 'migrate'" in capsys.readouterr().err
 
 
-def test_a_0_8_0_location_entry_does_not_hide_a_skill_0_8_0_loaded(tree, capsys):
-    # 0.8.0 skipped no folder, so it loaded a skill in a hidden folder below a Codex root. Its
-    # finding now has the relative path of one outside every root in another lint root that
-    # shares the baseline, whose 0.8.0 value (from 0.8.0's JSON output) is the entry.
-    root = tree({"other/x/SKILL.md": _ELSEWHERE["other/x/SKILL.md"],
-                 ".agents/skills/.hidden/x/SKILL.md": _ELSEWHERE["other/x/SKILL.md"],
-                 "cfg.yaml": {"version": 1, "baseline": "b.yaml"},
-                 "b.yaml": "entries:\n- fingerprint: 4207a8bb9b1d2eed\n  reason: r\n"})
-    args = [str(root / "other"), str(root / ".agents/skills/.hidden"), "--config",
-            str(root / "cfg.yaml"), "--hosts", "codex"]
-    assert main(["lint", *args, "--format", "json"]) == 0
-    found = json.loads(capsys.readouterr().out)["findings"]
-    assert [(f["id"], f["path"].endswith(".hidden/x/SKILL.md")) for f in found] == [
-        ("host.codex.not-in-root", True), ("repo.baseline-old-fingerprint", False)]
-    # Its new value would hide both findings, so migrate leaves it for a person to decide.
-    assert main(["baseline", "migrate", *args]) == 1
+def test_baseline_write_force_replaces_a_baseline_with_a_0_8_0_entry(tree, capsys):
+    root = tree({**_skill("platforms: linux"),
+                 ".skillchecker.yaml": {"version": 1, "baseline": "b.yaml"},
+                 "b.yaml": "entries:\n- fingerprint: 0123456789abcdef\n  reason: r\n"})
+    assert main(["lint", str(root), "--hosts", "spec"]) == 2
+    assert main(["baseline", "write", str(root), "--hosts", "spec", "--reason", "r",
+                 "--force"]) == 0
+    assert "0123456789abcdef" not in (root / "b.yaml").read_text(encoding="utf-8")
+    assert main(["lint", str(root), "--hosts", "spec"]) == 0
 
 
 @pytest.mark.parametrize("value", ['"0123456789abcdef-1\\n"', '"0123456789abcdef\\n"',

@@ -383,8 +383,7 @@ def test_a_baseline_whose_name_is_not_utf8_is_read(tree):
     assert main(["lint", str(root), "--hosts", "spec"]) == 0
 
 
-@pytest.mark.parametrize("command", [["lint"], ["baseline", "migrate"],
-                                     ["baseline", "write", "--reason", "r"]])
+@pytest.mark.parametrize("command", [["lint"], ["baseline", "write", "--reason", "r"]])
 def test_a_baseline_path_with_a_nul_exits_2_and_names_the_key(tree, capsys, command):
     root = tree({".agents/skills/a/SKILL.md": skill("a")})
     (root / ".skillchecker.yaml").write_text('version: 1\nbaseline: "b\\0.yaml"\n',
@@ -405,8 +404,7 @@ def _run_with_config(tree, command, config, named):
 
 @pytest.mark.parametrize("named", [False, True], ids=["in-root", "named"])
 @pytest.mark.parametrize("name", TOO_LONG)
-@pytest.mark.parametrize("command", [["lint"], ["baseline", "migrate"],
-                                     ["baseline", "write", "--reason", "r"]])
+@pytest.mark.parametrize("command", [["lint"], ["baseline", "write", "--reason", "r"]])
 def test_a_baseline_path_too_long_to_open_exits_2(tree, capsys, command, name, named):
     config = {"version": 1, "baseline": name + ".yaml"}
     assert _run_with_config(tree, command, config, named) == 2
@@ -431,16 +429,14 @@ def test_a_sibling_name_too_long_to_look_up_is_not_checked(tree, capsys, name):
     assert re.fullmatch(r"not checked: not resolvable \([^()]+\)", findings[0]["message"])
 
 
-# migrate compares each finding's path with the baseline's; write puts the finding in it.
+# write puts the finding in the baseline.
 @pytest.mark.parametrize("name", TOO_LONG[:2])
-@pytest.mark.parametrize("command", [["baseline", "migrate"],
-                                     ["baseline", "write", "--reason", "r", "--force"]])
-def test_a_baseline_command_takes_a_sibling_name_too_long_to_look_up(tree, capsys, command,
-                                                                     name):
+def test_baseline_write_takes_a_sibling_name_too_long_to_look_up(tree, capsys, name):
     config = {"version": 1, "baseline": "baseline.yaml",
               "rules": [_rule({"type": "sibling-absent", "file": name})]}
     root = tree({".agents/skills/a/SKILL.md": skill("a"), ".skillchecker.yaml": config,
                  "baseline.yaml": "entries: []\n"})
+    command = ["baseline", "write", "--reason", "r", "--force"]
     assert main([*command, str(root), "--hosts", "spec"]) == 0, capsys.readouterr().err
 
 
@@ -692,8 +688,7 @@ def test_a_host_rule_source_is_a_url_or_a_path_from_its_profile(tree, source, er
 
 @pytest.mark.parametrize("rule_id", [
     "repo.not-checked", "repo.frontmatter-unchecked", "repo.link-outside-root",
-    "repo.baseline-reason", "repo.baseline-unused", "repo.baseline-size", "repo.schema-unchecked",
-    "repo.baseline-old-fingerprint"])
+    "repo.baseline-reason", "repo.baseline-unused", "repo.baseline-size", "repo.schema-unchecked"])
 def test_a_repository_rule_cannot_take_the_id_of_a_built_in_rule(tree, capsys, rule_id):
     # Findings of one id share one SARIF rule descriptor, so the built-in's would be lost.
     rule = {"id": rule_id, "kinds": ["skill"], "severity": "warning", "message": "m",

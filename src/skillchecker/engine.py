@@ -1,5 +1,4 @@
 """Walk the tree, classify files by kind and run the data-defined rules on each file."""
-import hashlib
 import json
 import os
 import posixpath
@@ -19,8 +18,7 @@ from jsonschema.protocols import Validator
 from .files import discover, exists_inside, file_state, inside, read
 from .formats import FORMATS, SchemaValidator, strip_nfkc
 from .frontmatter import Document, parse_bytes
-from .model import (Finding, HostProfile, KindGlobs, LineAnchor, RepoConfig, Rule, Severity,
-                    forget_lines, hashing_lines_once, line_anchor)
+from .model import (Finding, HostProfile, KindGlobs, RepoConfig, Rule, Severity, Unmasked)
 from .model import number as number_findings
 
 # Check types that read the parsed frontmatter mapping; they cannot run when it does not parse.
@@ -169,12 +167,12 @@ class Context:
 
 
 # (line or None, detail), or (line, detail, anchor), and then the measured size of a size
-# limit. The anchor is a LineAnchor that holds the unmasked detail a v1 fingerprint hashes, or a
-# fixed text that both fingerprints hash, for a detail that moves with edits that do not change
-# the finding (see Finding.make). A check may also yield a finding of its own, such as a file
-# it needed but could not check.
-Hit = (tuple[int | None, str] | tuple[int | None, str, str | LineAnchor]
-       | tuple[int | None, str, str | LineAnchor, int] | Finding)
+# limit. The anchor is the detail before masking, kept to tell findings apart, or a fixed text
+# the fingerprint hashes, for a detail that moves with edits that do not change the finding
+# (see Finding.make). A check may also yield a finding of its own, such as a file it needed
+# but could not check.
+Hit = (tuple[int | None, str] | tuple[int | None, str, str | Unmasked]
+       | tuple[int | None, str, str | Unmasked, int] | Finding)
 
 
 def redact(text: str) -> str:
@@ -248,11 +246,11 @@ def _searched_a_key(exc: TypeError, frontmatter: object) -> bool:
 
 def _typed_path(frontmatter: object, path: tuple, mappings: dict[int, tuple[dict, Counter]]
                 ) -> str | None:
-    """`path` as JSON pairs of each key's type and text, for the v1 anchor (see Finding.v1) of a
-    finding whose path holds a key that is not a string and shares its text with another key of
-    its mapping, as YAML's 1 does with '1'. None for any other path, whose v1 anchor keeps the
-    plain text that v1 entries pin, and for a path through a mapping with a null key, which the
-    validator leaves out of paths. `mappings` holds each mapping's keys and key texts, by id."""
+    """`path` as JSON pairs of each key's type and text, to tell apart (see Unmasked) the
+    findings of a path that holds a key that is not a string and shares its text with another
+    key of its mapping, as YAML's 1 does with '1'. None for any other path, whose plain text
+    tells it apart, and for a path through a mapping with a null key, which the validator
+    leaves out of paths. `mappings` holds each mapping's keys and key texts, by id."""
     steps, node, typed = [], frontmatter, False
     for key in path:
         if isinstance(node, dict):
@@ -273,9 +271,9 @@ def _typed_path(frontmatter: object, path: tuple, mappings: dict[int, tuple[dict
 
 
 def _schema_errors(validator: Validator, doc: Document, allowed: frozenset[str],
-                   rel: str) -> Iterator[tuple[ValidationError, int, str, LineAnchor] | Finding]:
-    """(error, line, detail, v1 anchor). A key that the schema does not name is redacted in
-    the detail, but not in the v1 anchor, so v1 baseline entries keep matching.
+                   rel: str) -> Iterator[tuple[ValidationError, int, str, Unmasked] | Finding]:
+    """(error, line, detail, the detail before masking). A key that the schema does not name is
+    masked in the detail.
 
     jsonschema matches the patterns of patternProperties with `re`, which raises a TypeError on
     a key that is not a string, such as YAML's 1 or true. Then the check reports only a
@@ -288,7 +286,7 @@ def _schema_errors(validator: Validator, doc: Document, allowed: frozenset[str],
     except TypeError as exc:
         if not _searched_a_key(exc, doc.frontmatter):
             raise
-        yield Finding.make(SCHEMA_UNCHECKED, rel, None, doc.lines)
+        yield Finding.make(SCHEMA_UNCHECKED, rel, None)
         return
     mappings: dict[int, tuple[dict, Counter]] = {}
     for err in errors:
@@ -310,7 +308,7 @@ def _schema_errors(validator: Validator, doc: Document, allowed: frozenset[str],
                 else f"{typed} ({err.validator})\0"
             shown = f"{field if _named(err) else redact(field)} ({err.validator})"
         line = doc.line_of(path)
-        yield err, line, shown, line_anchor(doc.lines, line, detail)
+        yield err, line, shown, Unmasked(detail)
 
 
 def _x_rule(err: ValidationError) -> str:
@@ -322,7 +320,7 @@ def check_frontmatter_parses(check: dict, ctx: Context) -> Iterator[Hit]:
     if ctx.doc.error and not ctx.doc.unclosed:  # frontmatter-closed reports the unclosed case
         message, line = ctx.doc.error
         yield (line, "" if check.get("redact", False) else message,  # it can quote a value
-               line_anchor(ctx.doc.lines, line, ctx.doc.error_text or message))
+               Unmasked(ctx.doc.error_text or message))
 
 
 def check_frontmatter_closed(check: dict, ctx: Context) -> Iterator[Hit]:
@@ -621,35 +619,6 @@ def _roots_detail(roots: Iterable[str]) -> str:
 # What an in-root finding's v2 fingerprint hashes for its detail (see check_in_root).
 NOT_IN_ROOT = "not in a root"
 
-# The roots of each shipped in-root rule in 0.8.0, whose fingerprint hashed its message's
-# detail, "roots " and these, with no line. Goes with v1 (see Finding.v1).
-_ROOTS_0_8_0 = {
-    "host.claude-code.not-in-root": ("**/.claude/skills/*/SKILL.md",),
-    "host.claude-code.agent-not-in-root": ("**/.claude/agents/**",),
-    # Folders 1 to 6 deep below each root.
-    "host.codex.not-in-root": tuple(f".{name}/skills/{'*/' * depth}SKILL.md"
-                                    for name in ("agents", "codex") for depth in range(1, 7)),
-    "host.copilot.not-in-root": ("**/.github/skills/*/SKILL.md", "**/.agents/skills/*/SKILL.md",
-                                 "**/.claude/skills/*/SKILL.md"),
-    "host.copilot.agent-not-in-root": ("**/.github/agents/**", "**/.claude/agents/**"),
-    "host.hermes.not-in-root": (".hermes/skills/*/**/SKILL.md", ".agents/skills/*/**/SKILL.md"),
-    "host.vscode.not-in-root": ("**/.github/skills/*/SKILL.md", "**/.claude/skills/*/SKILL.md",
-                                "**/.agents/skills/*/SKILL.md"),
-    "host.vscode.agent-not-in-root": ("**/.github/agents/**",),
-    "host.vscode.instructions-not-in-root": ("**/.github/instructions/**/*.instructions.md",),
-}
-
-
-def _v1_in_root(rule_id: str, check: dict, detail: str) -> LineAnchor:
-    """What the v1 fingerprint of an in-root finding with `detail` hashes. 0.8.0 printed the
-    rule's roots for every finding, so one that lists the roots hashes those of 0.8.0 for a
-    shipped rule, and a 0.8.0 entry keeps matching whatever the roots are now. 0.8.0 skipped no
-    folder, so it did not report a file in a skipped one: its v1 hashes the detail, which no
-    0.8.0 entry matches."""
-    if detail == _roots_detail(check["roots"]):
-        detail = _roots_detail(_ROOTS_0_8_0.get(rule_id, check["roots"]))
-    return line_anchor([], None, detail)
-
 
 def check_symlink(check: dict, ctx: Context) -> Iterator[Hit]:
     # The file itself, not a linked folder on its way: hosts treat the two differently.
@@ -671,8 +640,7 @@ def check_text_absent(check: dict, ctx: Context) -> Iterator[Hit]:
         if match:
             found = match.group(0)
             if check.get("redact", False):
-                # v1 hashes it as if unredacted: the hashed line text holds the match anyway.
-                yield number, redact(found), line_anchor(ctx.doc.lines, number, repr(found))
+                yield number, redact(found), Unmasked(repr(found))
             else:
                 # repr(): an invisible match (a zero-width space, a tab) shows as an escape.
                 yield number, repr(found)
@@ -692,7 +660,7 @@ def _sibling(ctx: Context, name: str) -> bool | Finding:
     state = file_state((ctx.root / ctx.path).parent / name, ctx.root)
     if isinstance(state, str):
         return Finding.make(NOT_CHECKED, posixpath.join(posixpath.dirname(ctx.path), name),
-                            None, [], state)
+                            None, state)
     return state
 
 
@@ -758,7 +726,7 @@ def _loaded_cut(budget: dict, ctx: Context) -> bool | Finding:
     folder, name = posixpath.split(ctx.path)
     first = _first_file(budget, ctx, folder)
     if isinstance(first, tuple):
-        return Finding.make(NOT_CHECKED, first[0], None, [], first[1])
+        return Finding.make(NOT_CHECKED, first[0], None, first[1])
     if first != name:
         return False
     chain = _chain_to(budget, ctx, folder)
@@ -817,14 +785,14 @@ def _read_into(check: dict, ctx: Context, folder: str, chain: Chain) -> Chain:
         if posixpath.basename(path) == posixpath.basename(ctx.path):
             data = read(ctx.root / path, ctx.root)
             why = data if isinstance(data, str) else why
-        return Finding.make(NOT_CHECKED, path, None, [], why)
+        return Finding.make(NOT_CHECKED, path, None, why)
     left, total = chain
     if left == 0:
         return chain
     path = posixpath.join(folder, first)
     data = read(ctx.root / path, ctx.root)
     if isinstance(data, str):
-        return Finding.make(NOT_CHECKED, path, None, [], data)
+        return Finding.make(NOT_CHECKED, path, None, data)
     if _loads(data, left):
         # Whole, so the sum passes the budget whenever the file below does not fit.
         return left - min(left, len(data)), total + len(data)
@@ -870,7 +838,7 @@ def check_chain_max_bytes(check: dict, ctx: Context) -> Iterator[Hit]:
     first = _first_file(check, ctx, folder)
     if first != name:  # the host reads another file here, or none of the check's names
         if isinstance(first, tuple):  # as the max-bytes check's unless-sibling reports it
-            yield Finding.make(NOT_CHECKED, first[0], None, [], first[1])
+            yield Finding.make(NOT_CHECKED, first[0], None, first[1])
         return
     chain = _chain_to(check, ctx, folder)
     if isinstance(chain, Finding):
@@ -924,14 +892,14 @@ def check_name_matches_dir(check: dict, ctx: Context) -> Iterator[Hit]:
     if value != directory:
         line = ctx.doc.line_of((check.get("field", "name"),))
         yield (line, f"{redact(value)} vs directory '{directory}'",
-               line_anchor(ctx.doc.lines, line, f"'{value}' vs directory '{directory}'"))
+               Unmasked(f"'{value}' vs directory '{directory}'"))
 
 
 def check_field_pattern(check: dict, ctx: Context) -> Iterator[Hit]:
     present, value = _field(check, ctx)
     if present and isinstance(value, str) and not re.search(check["pattern"], value):
         line = ctx.doc.line_of((check["field"],))
-        yield line, redact(value), line_anchor(ctx.doc.lines, line, repr(value))
+        yield line, redact(value), Unmasked(repr(value))
 
 
 def check_field_max_length(check: dict, ctx: Context) -> Iterator[Hit]:
@@ -975,7 +943,7 @@ def check_field_true(check: dict, ctx: Context) -> Iterator[Hit]:
 def check_duplicate_keys(check: dict, ctx: Context) -> Iterator[Hit]:
     for path, line in ctx.doc.duplicate_keys:
         key = ".".join(map(str, path))
-        yield line, f"{redact(key)} repeated", line_anchor(ctx.doc.lines, line, f"'{key}' repeated")
+        yield line, f"{redact(key)} repeated", Unmasked(f"'{key}' repeated")
 
 
 # Markdown as CommonMark 0.31.2 reads it, for links-exist; section numbers are the spec's.
@@ -1216,9 +1184,8 @@ def _reference(text: str, i: int, start: int, bracketed: bool,
 
 
 def _links(paragraph: list[tuple[int, str]],
-           definitions: dict[str, str]) -> Iterator[tuple[int, str, int | None]]:
-    """(line number, destination, the column of an inline link's destination on its line, or
-    None for a reference link) of the links and images ('![alt](...)') in a paragraph,
+           definitions: dict[str, str]) -> Iterator[tuple[int, str]]:
+    """(line number, destination) of the links and images ('![alt](...)') in a paragraph,
     inline ones and those that reference `definitions`, read left to right (6). A code span
     starts at a backtick string and ends at the next one as long (6.1). A ']' closes the
     nearest open '[' or '![' before it, and a link holds no link: one deactivates the '['
@@ -1260,7 +1227,6 @@ def _links(paragraph: list[tuple[int, str]],
             active = image or len(openers) >= inactive
             inactive = min(inactive, len(openers))
             link = _destination(text, i) if active else None
-            inline = link is not None
             if link is None and active and definitions:
                 link = _reference(text, i, start, bracketed, definitions)
             if link:
@@ -1268,24 +1234,9 @@ def _links(paragraph: list[tuple[int, str]],
                 while start >= offset:
                     line += 1
                     offset += ends[line] + 1
-                column = start - (offset - ends[line] - 1)
-                yield paragraph[line][0], target, column if inline else None
+                yield paragraph[line][0], target
                 if not image:
                     inactive = len(openers)
-
-
-def _legacy_links(links: Iterable[tuple[int, str, int | None]]
-                  ) -> tuple[dict[tuple[int, int], int], set[tuple[int, str]]]:
-    """Of `links`, as _links yields them, the inline links, the only links 0.8.0 read:
-    ({(line, column of the destination): its number on its line}, {(line, destination)})."""
-    count: Counter[int] = Counter()
-    places, targets = {}, set()
-    for number, target, column in links:
-        if column is not None:
-            count[number] += 1
-            places[number, column] = count[number]
-            targets.add((number, target))
-    return places, targets
 
 
 # A link target a finding shows, as written and as the lookup reads it: printable text with an
@@ -1333,26 +1284,18 @@ def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
     that leaves the lint root is not looked up: it gets one LINK_OUTSIDE_ROOT finding."""
     folder = PurePosixPath(ctx.path).parent.parts
     links: dict[int, int] = {}  # line number -> links read on it so far
-    digests: dict[int, str] = {}  # line number -> the digest of its text, hashed once
     # Definitions count wherever they are and are not paragraph text (4.7).
-    whole = list(_paragraphs(ctx.doc))
-    paragraphs = []
+    paragraphs = list(_paragraphs(ctx.doc))
     definitions: dict[str, str] = {}
-    for paragraph in whole:
+    for k, paragraph in enumerate(paragraphs):
         found, taken = _definitions(paragraph)
         for key, target in found:
             definitions.setdefault(key, target)
-        paragraphs.append(paragraph[taken:])
+        paragraphs[k] = paragraph[taken:]
     # Each target looked up once: a definition's can be used any number of times.
     lookups: dict[str, tuple[str, bool | None] | None] = {}
-    for full, paragraph in zip(whole, paragraphs):
-        if not paragraph:
-            continue
-        read = list(_links(paragraph, definitions))
-        # The v1 anchors hold what 0.8.0 read: inline links only, in the whole paragraph. With
-        # no definition in the file, that is what the scan above read.
-        places, legacy = _legacy_links(_links(full, {}) if definitions else read)
-        for number, target, column in read:
+    for paragraph in filter(None, paragraphs):
+        for number, target in _links(paragraph, definitions):
             links[number] = links.get(number, 0) + 1
             if target not in lookups:
                 lookups[target] = _lookup(target, ctx.real_root, folder)
@@ -1361,27 +1304,14 @@ def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
                 continue
             path, found = lookup
             if found is None:
-                if number not in digests:
-                    text = ctx.doc.lines[number - 1].strip()
-                    digests[number] = hashlib.sha256(
-                        text.encode("utf-8", "surrogateescape")).hexdigest()
-                # The line and the link's number on it. A link 0.8.0 did not read gets an
-                # anchor no 0.8.0 entry holds, so an entry keeps hiding the link it was made for.
-                place = None if column is None else places.get((number, column))
-                old = f"{digests[number]}\0{place}" if place is not None \
-                    else f"{digests[number]}\0new {links[number]}"
-                yield Finding.make(LINK_OUTSIDE_ROOT, ctx.path, number, ctx.doc.lines,
-                                   _shown_link(target, path, links[number]), v1=old)
+                # Each link outside the root is a finding of its own, told apart by its
+                # number on its line.
+                yield Finding.make(LINK_OUTSIDE_ROOT, ctx.path, number,
+                                   _shown_link(target, path, links[number]),
+                                   Unmasked(str(links[number])))
             elif not found:
-                shown = _shown_link(target, path, links[number])
-                # v1 hashes the whole target, as before it was cut, so v1 entries keep matching,
-                # for a link 0.8.0 read. Another link to that target on the line gets it only
-                # when its finding shows the target, so it is one finding with that link's; else
-                # it gets an anchor no 0.8.0 entry holds.
-                same = (number, target) in legacy and (
-                    shown[0] == "'" or column is not None and (number, column) in places)
-                old = f"'{target}'" if same else f"'{target}'\0new"
-                yield number, shown, line_anchor(ctx.doc.lines, number, old)
+                # Links to one target on one line are one finding.
+                yield number, _shown_link(target, path, links[number]), Unmasked(f"'{target}'")
 
 
 def check_schema(check: dict, ctx: Context) -> Iterator[Hit]:
@@ -1420,11 +1350,9 @@ def _run_checks(rules: tuple[Rule, ...], ctx: Context, reported: set[Finding]) -
     since several checks may report the same sibling as not checked."""
     for rule in rules:
         if rule.check is not None:
-            in_root = rule.check["type"] == "in-root"
             for hit in CHECKS[rule.check["type"]](rule.check, ctx):
                 if not isinstance(hit, Finding):
-                    v1 = _v1_in_root(rule.id, rule.check, hit[1]) if in_root else None
-                    yield Finding.make(rule, ctx.path, hit[0], ctx.doc.lines, *hit[1:], v1=v1)
+                    yield Finding.make(rule, ctx.path, *hit)
                 elif hit not in reported:
                     reported.add(hit)
                     yield hit
@@ -1474,8 +1402,7 @@ def lint(root: Path, config: RepoConfig,
     kind that a selected rule or schema checked. A host named twice gives each of its findings
     twice: they are one."""
     checked: Counter[str] = Counter()
-    with hashing_lines_once():
-        found = _lint(root, config, profiles, checked)
+    found = _lint(root, config, profiles, checked)
     by_line = sorted(dict.fromkeys(found), key=lambda f: f.line or 0)  # stable: yield order
     return sorted(number_findings(by_line), key=Finding.sort_key), checked
 
@@ -1498,12 +1425,11 @@ def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile],
     files, problems = discover(
         root, lambda rel: kind_of(rel, above, config.kinds, claude_plugins),
         lambda rel: bool(pruned) and any(matches(d, pruned) for d in _dir_paths(rel, above)))
-    findings = [Finding.make(NOT_CHECKED, rel, None, [], reason) for rel, reason in problems]
+    findings = [Finding.make(NOT_CHECKED, rel, None, reason) for rel, reason in problems]
     reported: set[Finding] = set()
     contributions: dict[tuple[Path, str], frozenset[str]] = {}
     chains: dict[tuple[int, str], Chain] = {}
     for rel, kind, path in files:
-        forget_lines()  # the previous file's lines
         entries = [(p, name) for p in selected
                    if (name := _entry(p, kind, rel, above)) is not None]
         by_host: list[Owner] = [
@@ -1516,7 +1442,7 @@ def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile],
             continue  # no selected rule reads this file, so it is never opened
         data = read(path, root)
         if isinstance(data, str):
-            findings.append(Finding.make(NOT_CHECKED, rel, None, [], data))
+            findings.append(Finding.make(NOT_CHECKED, rel, None, data))
             continue
         if any(rules or schema for _, rules, schema, _, _ in by_host + repo):
             checked[kind] += 1  # a host may load the kind with no rule or schema for it
@@ -1540,9 +1466,8 @@ def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile],
         for doc, lost in _unchecked(docs, owners):
             (message, line), hosts = doc.error, ", ".join(lost)
             text = doc.error_text or message
-            findings.append(Finding.make(FRONTMATTER_UNCHECKED, rel, line, doc.lines,
-                                         f"{message} ({hosts})",
-                                         line_anchor(doc.lines, line, f"{text} ({hosts})")))
+            findings.append(Finding.make(FRONTMATTER_UNCHECKED, rel, line,
+                                         f"{message} ({hosts})", Unmasked(f"{text} ({hosts})")))
         for owner in owners:
             _, rules, schema, parser, _ = owner
             doc = docs[parser]
@@ -1557,8 +1482,8 @@ def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile],
                             reported.add(hit)
                             findings.append(hit)
                         continue
-                    err, line, detail, anchor = hit
-                    findings.append(Finding.make(by_id[_x_rule(err)], rel, line, doc.lines, detail,
-                                                 anchor))
+                    err, line, detail, unmasked = hit
+                    findings.append(Finding.make(by_id[_x_rule(err)], rel, line, detail,
+                                                 unmasked))
             findings.extend(_run_checks(rules, context(owner), reported))
     return findings

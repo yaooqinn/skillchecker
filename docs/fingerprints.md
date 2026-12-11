@@ -1,8 +1,8 @@
 # Fingerprints that do not reveal a short secret: design
 
 Status: accepted (option 8). [Delivery](#delivery) steps 1 and 2, v2 fingerprints with v1
-matching and `skillchecker baseline migrate`, are implemented; step 3 is not. Tracks issue
-#132. The commands below were run with
+matching and `skillchecker baseline migrate`, shipped in 0.9.0 to 0.9.2; step 3, which drops
+them, is implemented for 0.10.0. Tracks issue #132. The commands below were run with
 skillchecker at `a15059a` on 2026-12-10, and the external pages were fetched that day.
 
 ## Problem
@@ -361,10 +361,11 @@ to keep its fingerprint.
 - **Path:** the path v1 hashes: from the lint root, and for the baseline's own findings from
   the config's directory (#146). The printed path has the root in front.
 - **De-duplication:** as today, two findings equal in every field are one. The comparison uses
-  the unmasked detail, kept in memory and never printed or hashed. So `[x](missing.md)
-  [x](missing.md)` on one line stays one finding, as it is on `main`; a host named twice, in
-  `--hosts` or in `hosts:`, still gives each finding once, with the same message; and two
-  masked keys of one length on one line stay two (#133).
+  the unmasked detail, kept in memory and never printed or put into a fingerprint (from 0.10.0
+  as a SHA-256 digest, so a finding holds no copy of a detail its message hides). So
+  `[x](missing.md) [x](missing.md)` on one line stays one finding, as it is on `main`; a host
+  named twice, in `--hosts` or in `hosts:`, still gives each finding once, with the same
+  message; and two masked keys of one length on one line stay two (#133).
 - **Number:** after de-duplication and before a baseline hides anything, the findings of one
   root are grouped by their 16 hex digits. Members of a group share the rule, path and host, so
   each group is numbered from 1 by line, and by the order the checks yield them on one line.
@@ -374,9 +375,10 @@ to keep its fingerprint.
   `74074073407407361` for it. It returns a string for `1234567890123456-1` and
   `0000000000000000-1`. (A v1 fingerprint of 16 decimal digits, written without quotes, is
   read as an integer today.)
-- **Schema:** `"pattern": "^[0-9a-f]{16}(-[1-9][0-9]*)?$"`. The shape tells v1 from v2, so no
-  version key is needed. Python's `re` lets `$` match before a final newline, so the reader
-  also rejects a value that ends with one.
+- **Schema:** `"pattern": "^[0-9a-f]{16}-[1-9][0-9]*$"` from 0.10.0. 0.9.0 to 0.9.2 accepted
+  `^[0-9a-f]{16}(-[1-9][0-9]*)?$`, where the shape told v1 from v2, so no version key is
+  needed. Python's `re` lets `$` match before a final newline, so the reader also rejects a
+  value that ends with one.
 - **SARIF:** `partialFingerprints` holds `skillchecker/v2` only. SARIF's Appendix B advises
   against partial fingerprints that a consumer could deduce from the rest of the file, which v2
   mostly is. It stays because it is the value users copy into a baseline; GitHub uses only
@@ -519,7 +521,8 @@ Each step works and is tested on its own; steps 1 and 2 ship in one release.
    CHANGELOG entry tells users to run it.
 3. **Next minor release: drop v1.** Remove v1 matching, the warning, the command and the code
    that only builds hashed text. A v1 entry is a schema error that names the command's last
-   release.
+   release. De-duplication still needs the unmasked detail, so `_typed_path` and
+   `Document.error_text` stay; a finding keeps a digest of that detail as `Finding.identity`.
 
 ## Later
 
