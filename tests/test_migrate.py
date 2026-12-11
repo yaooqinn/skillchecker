@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from helpers import skill
+from helpers import needs_fifo, skill
 from skillchecker import migrate
 from skillchecker.cli import main, run
 
@@ -449,3 +449,14 @@ def test_migrate_leaves_the_file_when_it_cannot_write_it_or_it_changed(tree, cap
             else "changed while migrate ran") in err
     assert path.read_text(encoding="utf-8") == text + ("# edited\n" if fail == "changed" else "")
     assert sorted(os.listdir(root)) == [".agents", ".skillchecker.yaml", "baseline.yaml"]
+
+
+@needs_fifo
+def test_migrate_refuses_a_linted_baseline_before_it_reads_it(tree, capsys):
+    # A config named with --config reads its baseline as named: a FIFO would block the read.
+    base = tree({"c.yaml": {"version": 1, "baseline": "r/.agents/skills/a/SKILL.md"}})
+    (base / "r/.agents/skills/a").mkdir(parents=True)
+    os.mkfifo(base / "r/.agents/skills/a/SKILL.md")
+    assert main(["baseline", "migrate", str(base / "r"), "--hosts", "spec",
+                 "--config", str(base / "c.yaml")]) == 2
+    assert "the baseline is itself linted" in capsys.readouterr().err

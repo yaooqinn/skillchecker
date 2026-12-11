@@ -11,7 +11,7 @@ import yaml
 
 from . import baseline
 from .config import ConfigError, read_text
-from .files import MAX_BYTES
+from .files import MAX_BYTES, unresolvable
 from .frontmatter import PARSERS
 from .model import Finding
 from .writer import replace_file
@@ -216,12 +216,14 @@ def migrate(root: Path, path: Path, within: Path | None,
     or when the new text would be over 1 MiB, would not be read as a baseline, or would not
     hide the same findings."""
     rel = baseline._relative(path, root)
-    # Read first: a name the OS cannot look up, such as one too long, is a config error there.
-    text = read_text(path, within)
-    real = Path(os.path.realpath(path))
+    try:
+        real = Path(os.path.realpath(path))
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"{rel}: {unresolvable(exc)}") from None
     if any(os.path.realpath(f.path) == str(real) for findings in runs for f in findings):
         raise ConfigError(f"{rel}: the baseline is itself linted, so a rewrite could change "
                           "its own findings; migrate it by hand")
+    text = read_text(path, within)
     base = baseline.parse(path, rel, text)
     planned, edits = _plan(base, _places(text, len(base.entries)), runs)
     if not edits:

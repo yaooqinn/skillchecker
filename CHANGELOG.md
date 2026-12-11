@@ -30,11 +30,14 @@ All notable changes to this project are listed here. The format follows
   `doc` was a file, and `"\x01https://..."` loaded as that URL. This can fail a config that
   0.9.1 loaded.
 - A `baseline` or `host-dirs` path too long for the OS is now a config error (exit 2), not a
-  traceback (#225). On Linux with Python 3.13 or older, `baseline write` (for a `baseline`) and
-  `lint` (for a `host-dirs` entry) raised `OSError: File name too long`; on Windows with Python
-  3.10, a `baseline` over 32,767 characters made `baseline migrate`, `baseline write` and, with
-  the config in the checkout, `lint` raise `ValueError: path too long for Windows`. No
-  fingerprint changes.
+  traceback, and a sibling file name in a rule (`file`, `unless-sibling` or a budget's `names`)
+  too long for the OS is reported as `repo.not-checked` (#225). On Linux with Python 3.13 or
+  older, `Path.is_dir` raised `OSError: File name too long` for the baseline's folder in
+  `baseline write` and for a `host-dirs` entry in every command. On Windows, Python raises
+  `ValueError: path too long for Windows` for a path over 32,767 characters: a single name that
+  long in a `baseline` (with the config in the checkout) or a sibling name crashed `lint`,
+  `baseline migrate` and `baseline write`, and with Python 3.10 also a longer `baseline` path.
+  No fingerprint changes.
 
 ## [0.9.1] - 2026-12-11
 

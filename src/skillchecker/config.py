@@ -408,7 +408,7 @@ def load_profiles(extra_dirs: list[Path], within: Path | None = None) -> dict[st
         # Where a link leads, before listing it: a listing reads the directory.
         try:
             real = os.path.realpath(extra)
-        except ValueError as exc:  # such as a NUL in the path
+        except (OSError, ValueError) as exc:  # ValueError: a NUL, or a path too long for Windows
             raise ConfigError(f"host-dirs: {extra!r}: {exc}") from exc
         if within is not None and not files.inside(real, os.path.realpath(within)):
             raise ConfigError(f"host-dirs: {extra} is outside the lint root")

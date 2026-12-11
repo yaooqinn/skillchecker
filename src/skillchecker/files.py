@@ -82,7 +82,7 @@ def exists_inside(root: str, names: list[str]) -> bool | None:
                 is_dir = stat.S_ISDIR(st.st_mode)
                 continue
             target = os.readlink(path)
-        except OSError:
+        except (OSError, ValueError):  # ValueError: a name longer than Windows allows
             return False
         links += 1
         if links > MAX_LINKS:
@@ -179,6 +179,12 @@ def discover(root: Path, kind_of: Callable[[str], str | None],
     return files, problems
 
 
+def unresolvable(exc: Exception) -> str:
+    """Why a lookup failed: an OSError, or the ValueError Python raises before it asks the OS,
+    such as for a path longer than Windows allows."""
+    return f"not resolvable ({exc.strerror if isinstance(exc, OSError) else exc})"
+
+
 def file_state(path: Path, root: Path) -> bool | str:
     """Whether `path` is a regular file, as a host that follows links sees it: False when it
     does not exist (a dangling link included) or is not a file, or why it cannot be told inside
@@ -188,8 +194,8 @@ def file_state(path: Path, root: Path) -> bool | str:
         mode = os.stat(path).st_mode
     except FileNotFoundError:
         return False
-    except OSError as exc:
-        return f"not resolvable ({exc.strerror})"
+    except (OSError, ValueError) as exc:
+        return unresolvable(exc)
     if not stat.S_ISREG(mode):
         return False
     if not inside(os.path.realpath(path), os.path.realpath(root)):
@@ -201,8 +207,10 @@ def read(path: Path, root: Path) -> bytes | str:
     """The bytes of a regular file inside `root`, or why it was not read."""
     try:
         real = os.path.realpath(path, strict=True)
-    except (OSError, ValueError):  # ValueError: on Windows, a path too long for the OS
+    except OSError:
         return "broken symlink" if os.path.islink(path) else "file not found"
+    except ValueError as exc:
+        return unresolvable(exc)
     if not inside(real, os.path.realpath(root)):
         return "symlink to a file outside the lint root"
     try:
