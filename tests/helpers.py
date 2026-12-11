@@ -73,12 +73,15 @@ needs_windows = pytest.mark.skipif(os.name != "nt",
 
 
 def long_folder(base: Path, length: int) -> Path:
-    """A new folder below `base` whose path is `length` characters long, made through the
-    \\\\?\\ prefix, which lifts Windows' 260-character limit."""
+    """A new folder below `base` whose path is `length` UTF-16 units long, as Windows and
+    Python's limit count them, made through the \\\\?\\ prefix, which lifts Windows'
+    260-character limit."""
     path = str(base)
-    while length - len(path) - 1 > 255:
+    units = len(path.encode("utf-16-le")) // 2
+    while length - units - 1 > 255:
         path += "\\" + "d" * 200
-    path += "\\" + "e" * (length - len(path) - 1)
+        units += 201
+    path += "\\" + "e" * (length - units - 1)
     os.makedirs("\\\\?\\" + path)
     return Path(path)
 

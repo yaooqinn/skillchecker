@@ -101,12 +101,13 @@ All notable changes to this project are listed here. The format follows
   written to it.
 - On Windows, `skillchecker security` and `skillchecker eval trigger` now exit 2 with
   `--out: cannot resolve (<reason>): <path>` before anything is read when `--out` fits but a
-  stored call's file below it, `calls\<64 hex digits>.json.tmp`, would be over 32,767
+  stored call's temporary file below it, `calls\<64 hex digits>.json.tmp`, would be over 32,767
   characters (#253). The run sent its calls and then ended with a traceback (`ValueError:
   unlink: path too long for Windows`) when it stored the first, with Python 3.10 and 3.13. No
-  fingerprint changes. New failure mode: a `--dry-run` with such an `--out`, which a dry run
-  does not write, exits 2; it passed. A file below `PATH` or an arm root whose path is that
-  long was not found to occur: Windows did not create one, through 8.3 names either.
+  fingerprint changes. New failure mode: every run with such an `--out` exits 2, also one that
+  would store no call, such as a `--dry-run` or an `eval trigger` run with no visible change.
+  Not changed: a file below `PATH` or an arm root with a path that long, which a test on
+  Windows could not create, through 8.3 names either.
 
 ## [0.9.2] - 2026-12-11
 

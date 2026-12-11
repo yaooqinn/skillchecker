@@ -251,8 +251,9 @@ def check_run_files(out: Path, log: Path | None, resume: bool, root: str) -> Non
                 raise RunError(f"{option} {path} must be outside the trusted root {root}")
     if log is not None and inside(real["--log"], real["--out"]):
         raise RunError(f"--log {log} must be outside --out {out}")
-    # The longest path the run writes below --out, which can be too long where --out is not.
-    check_passable("--out", out / "calls" / ("0" * 64 + ".json.tmp"))
+    # As long as the longest path the run writes below --out, calls/<64 hex digits>.json.tmp,
+    # which can be too long where --out is not; one name, so no folder below --out is looked up.
+    check_passable("--out", out / ("0" * len(os.path.join("calls", "0" * 64 + ".json.tmp"))))
     try:
         held = out.exists() and any(out.iterdir())
     except OSError as exc:
