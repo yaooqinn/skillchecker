@@ -8,6 +8,14 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- A lint root argument too long for the OS now exits 2 with `not a directory`, not a
+  traceback, in `lint`, `baseline migrate` and `baseline write` (#242). On Linux with Python
+  3.13 or older, `Path.is_dir` raised `OSError: File name too long`; on Windows, a root over
+  32,767 characters raised `ValueError: path too long for Windows` where the roots are compared.
+  A Claude Code plugin manifest that lists a `skills` or `agents` path over 32,767 characters no
+  longer crashes `lint` on Windows with Python 3.10: such a path, which Python cannot resolve,
+  is dropped as one that leaves the plugin. No fingerprint changes.
+
 - A `field-true` rule's `unless.file` that starts with `/` or holds a `\` or a `:` is now a
   config error that names the key (exit 2), as a local rule `source` is (#226). Such a value is
   rooted (`/x.yaml`, `//server/share/x.yaml`), names a drive (`D:x.yaml`) or a stream, or
