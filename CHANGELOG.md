@@ -43,6 +43,9 @@ All notable changes to this project are listed here. The format follows
   under Codex's 32 KiB limit, was rewritten, and the next lint reported a finding the migrate
   run never saw (#214). A baseline written before a later one failed is now put back too; one
   that changed since migrate wrote it, or that cannot be written back, is kept and named.
+- An empty frontmatter (`---` then `---`) in a file read with the `text` YAML parser, such as a
+  VS Code instructions file, no longer crashes the lint with a traceback; as in VS Code, it has
+  no fields (#204).
 
 ## [0.9.0] - 2026-12-10
 
