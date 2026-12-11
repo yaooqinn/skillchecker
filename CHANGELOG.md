@@ -20,7 +20,9 @@ All notable changes to this project are listed here. The format follows
   write back, so the others were left written, and the error named only that one. A baseline
   that changed since `baseline write` wrote it is now kept, not overwritten or deleted, and is
   named in the error with those that cannot be put back. The baselines are also put back when
-  the run is interrupted after a write, such as by Ctrl+C.
+  the run is interrupted, such as by Ctrl+C, after a write and before lint after it passes.
+  When an interrupt stops `baseline write` or `baseline migrate`, each baseline that cannot be
+  put back is now named on stderr.
 
 ## [0.9.1] - 2026-12-11
 

@@ -9,7 +9,9 @@ import os
 import posixpath
 import sys
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from importlib import metadata
 from pathlib import Path
 
@@ -128,6 +130,27 @@ def _shown(root: Path, path: Path) -> str:
     return posixpath.normpath((root / baseline._relative(path, root)).as_posix())
 
 
+def _put_back(done: list[tuple[str, Callable[[], None]]], exc: BaseException) -> str:
+    """Undo each write in `done`, (name, undo) in the order written: the last first, and every
+    one tried. Returns the files not put back, as "not put back: name (why), ...", or "" when
+    each was. `exc` stopped the command: unless it is a ConfigError, whose message the caller
+    extends, they are printed here, since `exc` is raised as it is."""
+    kept = []
+    for shown, undo in reversed(done):
+        try:
+            undo()
+        except (ConfigError, OSError) as undone:
+            why = undone if isinstance(undone, ConfigError) else \
+                undone.strerror or type(undone).__name__
+            kept.append(f"{shown} ({why})")
+    if not kept:
+        return ""
+    names = f"not put back: {', '.join(kept)}"
+    if not isinstance(exc, ConfigError):
+        print(plain(f"skillchecker: {names}"), file=sys.stderr)
+    return names
+
+
 def _migrate(paths: list[Path], hosts: list[str] | None, config: Path | None) -> int:
     """skillchecker baseline migrate: each baseline is rewritten once, from the findings of
     every root that reads it, after every baseline is checked. Then lint runs again: a
@@ -166,18 +189,11 @@ def _migrate(paths: list[Path], hosts: list[str] | None, config: Path | None) ->
                                   "linted file, a link or the config reads the baseline, or the "
                                   "tree changed while migrate ran")
     except BaseException as exc:
-        kept = []
-        for shown, plan in reversed(done):
-            try:
-                migrate.undo(plan)
-            except (ConfigError, OSError) as undone:
-                why = undone if isinstance(undone, ConfigError) else \
-                    undone.strerror or type(undone).__name__
-                kept.append(f"{shown} ({why})")
+        kept = _put_back([(shown, partial(migrate.undo, plan)) for shown, plan in done], exc)
         if not isinstance(exc, ConfigError):
             raise
         if kept:
-            raise ConfigError(f"{exc}; and not put back: {', '.join(kept)}") from None
+            raise ConfigError(f"{exc}; and {kept}") from None
         raise ConfigError(f"{exc}; left as it was") from None
     left = False
     for root, path, outcomes, _ in plans:
@@ -222,18 +238,11 @@ def _write(paths: list[Path], hosts: list[str] | None, config: Path | None, reas
                               "linted file, a link or the config reads the baseline; name "
                               "another file")
     except BaseException as exc:
-        kept = []
-        for plan in reversed(done):
-            try:
-                writer.undo(plan)
-            except (ConfigError, OSError) as undone:
-                why = undone if isinstance(undone, ConfigError) else \
-                    undone.strerror or type(undone).__name__
-                kept.append(f"{plan.rel} ({why})")
+        kept = _put_back([(plan.rel, partial(writer.undo, plan)) for plan in done], exc)
         if not isinstance(exc, ConfigError):
             raise
         if kept:
-            raise ConfigError(f"{exc}; and not put back: {', '.join(kept)}") from None
+            raise ConfigError(f"{exc}; and {kept}") from None
         raise ConfigError(f"{exc}; nothing written" if done else str(exc)) from None
     for plan in plans:
         count = f"{plan.count} entr{'y' if plan.count == 1 else 'ies'}"
