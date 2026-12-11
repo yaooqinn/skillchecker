@@ -307,8 +307,7 @@ def test_a_non_empty_out_without_resume_exits_2(world, capsys):
     assert server.requests == []
 
 
-# Not a path thousands of names deep, which the link check takes minutes over (#248).
-@pytest.mark.parametrize("name", [p for p in TOO_LONG if p.id != "long-path"])
+@pytest.mark.parametrize("name", TOO_LONG)
 @pytest.mark.parametrize("option", ["--baseline", "--candidate", "--trusted-root", "--out",
                                     "--log", "--requests", "--hermes-src", "--hermes-python"])
 def test_a_path_too_long_to_look_up_exits_2_with_zero_calls(world, capsys, tmp_path, option,

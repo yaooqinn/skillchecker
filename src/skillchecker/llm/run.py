@@ -11,6 +11,7 @@ Every text written to a file or a stream passes serialize, which refuses one tha
 loaded key.
 """
 import contextlib
+import errno
 import json
 import math
 import os
@@ -228,15 +229,129 @@ def trusted_root(given: Path | None) -> str:
 def link_below(path: Path, root: str) -> str | None:
     """The first component of `path` that is a symlink at or below `root`, such as an alias of
     `root` outside it, or that leads below `root` from outside it. Components are taken as
-    written, so `pr/../base` checks `pr`."""
-    walked, below = Path(), False
-    for part in (Path.cwd() / path).parts:
-        walked /= part
-        real = os.path.realpath(walked)
-        below = below or real == root
-        if os.path.islink(walked) if below else inside(real, root):
-            return str(walked)
+    written, so `pr/../base` checks `pr`.
+
+    Each component costs time bounded by the length of a path the OS accepts and the links it
+    leads through, so the time is linear in the number of components: down to `root`, the
+    real path of each one follows from the one before (_RealPath); below it only links count,
+    and the walk ends where no longer path can be looked up. Where the real path of a
+    component does not follow from the one before, the real path of each component is found
+    on its own (_link_by_prefix): a root that does not exist, a drive-relative Windows path
+    ('D:x', below that drive's working folder), a Windows name that ends in a space or a dot,
+    which Windows trims from the last name of a path only, and a Windows real path that keeps
+    the \\\\?\\ prefix, as os.path.realpath does for a folder with such a name, and then for
+    the links it resolves below it, which the real path of the whole path would not keep."""
+    parts = (Path.cwd() / path).parts
+    if not os.path.lexists(root) or not os.path.isabs(parts[0]):
+        return _link_by_prefix(parts, root, 0)
+    real = _RealPath(parts[0])
+    for n, part in enumerate(parts):
+        if n and part == os.pardir:
+            real.up()  # never at or below `root`, as the path below it is not
+            continue
+        if os.name == "nt" and part.endswith((" ", ".")):
+            return _link_by_prefix(parts, root, n)
+        # A name in the real path's folder is not below `root` when that folder is not.
+        moved = real.down(part) if n else True
+        if os.name == "nt" and real.head.startswith("\\\\?\\"):
+            return _link_by_prefix(parts, root, n)
+        if real.equals(root):
+            walked = os.path.join(*parts[:n + 1])
+            return walked if os.path.islink(walked) else _link_after(walked, parts, n)
+        if moved and inside(real.head, root):  # moved: `tail` is empty
+            return os.path.join(*parts[:n + 1])
     return None
+
+
+def _link_by_prefix(parts: tuple[str, ...], root: str, start: int) -> str | None:
+    """link_below from parts[start], the parts before it not at or below `root`: the real path
+    of each leading part on its own, in time quadratic in the number of parts."""
+    for n in range(start, len(parts)):
+        walked = os.path.join(*parts[:n + 1])
+        real = os.path.realpath(walked)
+        if real == root:
+            return walked if os.path.islink(walked) else _link_after(walked, parts, n)
+        if inside(real, root):
+            return walked
+    return None
+
+
+def _link_after(walked: str, parts: tuple[str, ...], n: int) -> str | None:
+    """The first of the components after parts[n], which `walked` joins, that is a link."""
+    last_up = max((m for m, part in enumerate(parts) if part == os.pardir), default=-1)
+    for m in range(n + 1, len(parts)):
+        walked = os.path.join(walked, parts[m])
+        try:
+            if stat.S_ISLNK(os.lstat(walked).st_mode):
+                return walked
+        except (OSError, ValueError) as exc:  # as os.path.islink: not a link
+            if _unreachable(exc, parts[m]) and (os.name != "nt" or m > last_up):
+                return None
+    return None
+
+
+def _unreachable(exc: OSError | ValueError, name: str) -> bool:
+    """Whether a lookup of a path that ends in `name`, failed with `exc`, fails for any longer
+    path too: Python refuses a path for its length; the name, or a folder above it, does not
+    exist or is not a folder; or the path is too long. Not so for other errors, such as one
+    that denies reading the attributes of a folder whose names can still be looked up, nor on
+    Windows for a name that ends in a space or a dot, which it trims from the last name only."""
+    if isinstance(exc, ValueError):
+        return True
+    return (exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ENAMETOOLONG)
+            and not (os.name == "nt" and name.endswith((" ", "."))))
+
+
+class _RealPath:
+    """os.path.realpath of a path that grows or shrinks by one component at a time, from an
+    absolute anchor, each step in time bounded by the length of a path the OS accepts: the real
+    path of an existing folder, `head`, and the names below it that do not exist, `tail`, which
+    os.path.realpath keeps as written."""
+
+    def __init__(self, anchor: str):
+        self.head = os.path.realpath(anchor)
+        self.tail: list[str] = []
+        # Windows folds a '..' with the name before it, before it looks a path up: the real
+        # path of each folder above `head`, to go back to.
+        self._above: list[str] = []
+
+    def equals(self, path: str) -> bool:
+        """Whether the real path is `path`, which exists, as a name in `tail` does not."""
+        return not self.tail and self.head == path
+
+    def up(self) -> None:
+        if self.tail:
+            self.tail.pop()
+        elif os.name == "nt":
+            self.head = self._above.pop() if self._above else self.head
+        else:
+            self.head = os.path.dirname(self.head)
+
+    def down(self, name: str) -> bool:
+        """Add `name`; whether the real path is now other than a name in the folder before,
+        such as where a link leads."""
+        if not self.tail:
+            child = os.path.join(self.head, name)
+            try:
+                st = os.lstat(child)
+            except (OSError, ValueError) as exc:
+                if not _unreachable(exc, name):
+                    return self._go(os.path.realpath(child))
+            else:
+                # On Windows the real path has each name as its folder holds it, such as in
+                # its case.
+                if os.name == "nt" or stat.S_ISLNK(st.st_mode):
+                    return self._go(os.path.realpath(child))
+                return self._go(child)
+        self.tail.append(name)
+        return False
+
+    def _go(self, real: str) -> bool:
+        moved = os.path.dirname(real) != self.head
+        if os.name == "nt":
+            self._above.append(self.head)
+        self.head = real
+        return moved
 
 
 def check_run_files(out: Path, log: Path | None, resume: bool, root: str) -> None:

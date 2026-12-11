@@ -315,8 +315,7 @@ def test_run_files_inside_the_trusted_root_exit_2(ws, capsys, monkeypatch, optio
     assert f"{option} {inside} must be outside the trusted root" in err
 
 
-# Not a path thousands of names deep, which the link check takes minutes over (#248).
-@pytest.mark.parametrize("name", [p for p in TOO_LONG if p.id != "long-path"])
+@pytest.mark.parametrize("name", TOO_LONG)
 @pytest.mark.parametrize("option", ["PATH", "--trusted-root", "--out", "--log"])
 def test_a_path_too_long_to_look_up_exits_2(ws, capsys, monkeypatch, tmp_path, option, name):
     if option == "PATH":  # refused before any key is loaded

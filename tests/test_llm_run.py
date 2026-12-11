@@ -1,17 +1,22 @@
-"""The run machinery shared by the commands that call models: sending a run's calls."""
+"""The run machinery shared by the commands that call models: sending a run's calls, and the
+link check of a path."""
 import errno
+import itertools
 import json
 import os
+import subprocess
+import sys
 import threading
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 
-from helpers import needs_fifo
+from helpers import needs_fifo, needs_symlinks
 from llm_server import Server
 from skillchecker.llm.client import Client, Endpoint
-from skillchecker.llm.run import (LOCK, Exchange, Model, RunError, RunFiles, accounting,
-                                  send)
+from skillchecker.llm.run import (LOCK, Exchange, Model, RunError, RunFiles, accounting, inside,
+                                  link_below, send)
 from skillchecker.llm.transport import Attempts, BaseURL, Keyring
 from skillchecker.llm.wire import Wire
 from test_eval_trigger import chat
@@ -108,3 +113,158 @@ def test_a_fifo_log_is_not_opened_before_its_first_call(tmp_path):
 
     threading.Thread(target=take, daemon=True).start()
     assert taken.wait(10)
+
+
+def _link_by_prefix(path: Path, root: str) -> str | None:
+    """What link_below finds, by its definition: the real path of each component as written,
+    each found on its own."""
+    walked, below = Path(), False
+    for part in (Path.cwd() / path).parts:
+        walked /= part
+        real = os.path.realpath(walked)
+        below = below or real == root
+        if os.path.islink(walked) if below else inside(real, root):
+            return str(walked)
+    return None
+
+
+@needs_symlinks
+def test_the_link_check_finds_what_the_real_path_of_each_component_shows(tmp_path):
+    # A root with links in it, around it and to it; every path of up to four of these names
+    # below tmp_path, '..' and names that do not exist included.
+    for folder in ("ws/pr/a", "ws/other", "away/deep/er"):
+        (tmp_path / folder).mkdir(parents=True)
+    links = {"alias": "ws", "into": "ws/pr", "out": "away/deep", "ws/pr/ln": "../other",
+             "ws/up": ".", "away/deep/back": "../../ws", "broken": "absent", "loop": "loop"}
+    for link, target in links.items():
+        # normpath: Windows follows a relative link only with its own separators.
+        os.symlink(os.path.normpath(target), tmp_path / link,
+                   target_is_directory=target not in ("absent", "loop"))
+    root = os.path.realpath(tmp_path / "ws")
+    names = ["ws", "pr", "a", "absent", "..", "alias", "into", "out", "deep", "back", "ln",
+             "up", "broken", "loop"]
+    checked, differ = 0, []
+    for size in range(1, 5):
+        for parts in itertools.product(names, repeat=size):
+            path = Path(tmp_path, *parts)
+            # As the commands call it: for a path that resolves inside the root. Python's
+            # realpath can leave the rest of a path after a link loop as written, '..' folded.
+            if inside(os.path.realpath(path), root):
+                checked += 1
+                if link_below(path, root) != _link_by_prefix(path, root):
+                    differ.append(parts)
+    assert differ == [] and checked > 1000, checked
+
+
+@needs_symlinks
+def test_the_link_check_finds_a_link_after_a_loop_and_a_parent(tmp_path):
+    # Python 3.10's os.path.realpath leaves the rest of a path after a link loop as written,
+    # so the per-component check missed the link `into`, which leads below the root.
+    (tmp_path / "ws" / "dir").mkdir(parents=True)
+    os.symlink("loop", tmp_path / "loop")
+    os.symlink(tmp_path / "ws" / "dir", tmp_path / "into", target_is_directory=True)
+    root = os.path.realpath(tmp_path / "ws")
+    path = Path(tmp_path, "loop", "..", "into", "..", "ws")
+    assert link_below(path, root) == str(Path(tmp_path, "loop", "..", "into"))
+
+
+@needs_symlinks
+@pytest.mark.skipif(os.name != "nt", reason="Windows trims a space from the end of a path")
+def test_the_link_check_looks_below_a_name_windows_trims(tmp_path):
+    # Windows trims a space from the end of the last name it looks up, not from a folder's
+    # name before it: "sp " cannot be looked up, and the link below it can. \\?\ keeps it.
+    (tmp_path / "ws" / "pr").mkdir(parents=True)
+    for folder in (tmp_path / "sp ", tmp_path / "ws" / "sp "):
+        os.mkdir("\\\\?\\" + str(folder))
+        os.symlink(tmp_path / "ws" / "pr", "\\\\?\\" + str(folder / "ln"),
+                   target_is_directory=True)
+    root = os.path.realpath(tmp_path / "ws")
+    for parts in [("sp ", "ln"), ("sp ", "ln", "a"), ("ws", "sp ", "ln"),
+                  ("ws", "sp ", "ln", "a")]:
+        path = Path(tmp_path, *parts)
+        assert link_below(path, root) == _link_by_prefix(path, root) is not None, parts
+
+
+@needs_symlinks
+@pytest.mark.skipif(os.name != "nt", reason="the \\\\?\\ prefix is Windows'")
+def test_the_link_check_through_an_alias_of_a_name_windows_trims(tmp_path):
+    # os.path.realpath of "alias" is \\?\...\sp , which keeps the prefix for the trailing
+    # space, and keeps it for a link resolved below it too, which the real path of a longer
+    # path through "alias" would not.
+    (tmp_path / "ws" / "pr" / "a").mkdir(parents=True)
+    folder = "\\\\?\\" + str(tmp_path / "sp ")
+    os.mkdir(folder)
+    os.symlink(folder, tmp_path / "alias", target_is_directory=True)
+    os.symlink(tmp_path / "ws" / "pr", folder + "\\ln", target_is_directory=True)
+    root = os.path.realpath(tmp_path / "ws")
+    for parts in [("alias", "ln"), ("alias", "ln", "a")]:
+        path = Path(tmp_path, *parts)
+        assert link_below(path, root) == str(tmp_path / "alias" / "ln"), parts
+        assert _link_by_prefix(path, root) == str(tmp_path / "alias" / "ln"), parts
+
+
+@needs_symlinks
+@pytest.mark.skipif(os.name != "nt", reason="only Windows has a working folder per drive")
+def test_the_link_check_of_a_path_relative_to_a_drive(tmp_path, monkeypatch):
+    # "C:x" is x in the working folder of C:, when the working folder is on another drive.
+    elsewhere = Path.cwd()
+    if elsewhere.drive.lower() == tmp_path.drive.lower():
+        pytest.skip("needs the working folder on another drive than the temporary folder")
+    (tmp_path / "ws" / "pr" / "a").mkdir(parents=True)
+    os.symlink(tmp_path / "ws", tmp_path / "alias", target_is_directory=True)
+    os.symlink(tmp_path / "ws" / "pr", tmp_path / "into", target_is_directory=True)
+    monkeypatch.chdir(tmp_path / "ws" / "pr")
+    monkeypatch.chdir(elsewhere)
+    root = os.path.realpath(tmp_path / "ws")
+    drive = tmp_path.drive
+    for rest in ["", "a", "..", "..\\..\\alias\\pr", "..\\..\\into", "a\\..\\..\\..\\into",
+                 "..\\..\\ws\\pr\\a"]:
+        path = Path(drive + rest)
+        assert link_below(path, root) == _link_by_prefix(path, root), rest
+
+
+TIMED_LINK_CHECK = """
+import json, os, sys, tempfile, time
+from pathlib import Path
+from skillchecker.llm.run import link_below
+# The step time.process_time() moves in: on Windows it is 15.6 ms.
+steps = []
+for _ in range(5):
+    start = time.process_time()
+    while (now := time.process_time()) == start:
+        pass
+    steps.append(now - start)
+tick = max(steps)
+
+
+def cpu_seconds(top, root, names, calls):
+    # Out of the root through folders that do not exist, back to it, and down through more:
+    # the walk to the root and the walk below it.
+    path = Path(top, "absent", *["a"] * names, *[".."] * (names + 1), "root", *["a"] * names, "b")
+    best = float("inf")
+    for _ in range(3):
+        runs, start = 0, time.process_time()
+        while (seconds := time.process_time() - start) < 50 * tick or not runs:
+            for _ in range(calls):
+                if link_below(path, root) is not None:  # not an assert: python -O drops it
+                    sys.exit("a link was found")
+            runs += 1
+        best = min(best, seconds / runs)
+    return best
+with tempfile.TemporaryDirectory() as tmp:
+    top = os.path.realpath(tmp)
+    root = os.path.join(top, "root")
+    os.mkdir(root)
+    ratio = cpu_seconds(top, root, 1000, 1) / cpu_seconds(top, root, 125, 8)
+print(json.dumps([ratio, tick]))
+"""
+
+
+def test_the_link_check_takes_time_linear_in_the_names_of_the_path():
+    # In CPU seconds in one process: the same work when the time grows with the number of
+    # names. A subprocess with a timeout turns a check that would take minutes into a failure.
+    proc = subprocess.run([sys.executable, "-c", TIMED_LINK_CHECK], capture_output=True,
+                          text=True, timeout=600)
+    assert proc.returncode == 0, proc.stderr
+    ratio, tick = json.loads(proc.stdout)
+    assert ratio < 2, (ratio, tick)
