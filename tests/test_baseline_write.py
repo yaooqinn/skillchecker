@@ -142,6 +142,26 @@ def test_a_baseline_path_stays_inside_the_root_by_its_names(tmp_path, path, insi
     assert files.stays_inside(os.path.realpath(tmp_path / "r"), path) is inside
 
 
+@needs_symlinks
+@pytest.mark.parametrize("baseline, length, target", [
+    # Windows drops a trailing space, so '.. ' after a missing folder is '..' to the OS.
+    ("link/outside.yaml", 1, os.path.join("missing", ".. ", ".. ")),
+    ("link", 1, os.path.join("missing", ".. ", ".. ", "outside.yaml")),
+    # More links than a lookup inside the root follows, fewer than Windows follows.
+    ("link/outside.yaml", 45, os.path.join(os.pardir, "outside")),
+], ids=["folder-link", "file-link", "chain"])
+def test_write_does_not_follow_a_link_out_of_the_root(tree, capsys, baseline, length, target):
+    root = tree({"r/.agents/skills/a/SKILL.md": _SKILL, "outside/keep": "",
+                 "r/.skillchecker.yaml": {**_CONFIG, "baseline": baseline}}) / "r"
+    names = ["link"] + [f"link.{i}" for i in range(1, length)]
+    for name, to in zip(names, names[1:] + [target]):
+        os.symlink(to, root / name, target_is_directory=baseline != "link")
+    before = _files(root.parent)
+    code, out, err = _write(root, capsys, "--reason", "r")
+    assert (code, out) == (2, "") and f"{baseline}: " in err
+    assert _files(root.parent) == before
+
+
 def test_write_needs_a_reason(tree, capsys):
     root = tree({".agents/skills/a/SKILL.md": _SKILL, ".skillchecker.yaml": _CONFIG})
     with pytest.raises(SystemExit) as exited:
