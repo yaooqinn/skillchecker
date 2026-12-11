@@ -4,8 +4,11 @@ import itertools
 import json
 import os
 import re
+import shutil
+import stat
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -115,18 +118,23 @@ def _folder_chain(root, base, monkeypatch):
 
 
 def _spy(monkeypatch, looked):
-    """Record the path of each lookup Python makes, Windows' own included: there ntpath's
-    realpath, and in newer Pythons islink, isdir and exists, call nt functions, not os.lstat."""
+    """Record (function, path) for each lookup Python makes, Windows' own included: there
+    ntpath's realpath, and in newer Pythons islink, isdir and exists, call nt functions, not
+    os.lstat."""
     def spy(module, name):
         real = getattr(module, name)
         monkeypatch.setattr(module, name,
-                            lambda p, *a, **k: looked.append(p) or real(p, *a, **k))
+                            lambda p, *a, **k: looked.append((name, p)) or real(p, *a, **k))
     for name in ("lstat", "stat", "readlink", "open", "scandir"):
         spy(os, name)
     for name in ("_getfinalpathname", "_nt_readlink", "_findfirstfile", "islink", "isdir",
                  "isfile", "exists", "lexists", "isjunction"):
         if hasattr(os.path, name):
             spy(os.path, name)
+
+
+# Lookups that follow a link in the last name too.
+FOLLOWING = {"stat", "open", "scandir", "_getfinalpathname", "isdir", "isfile", "exists"}
 
 
 @pytest.mark.parametrize("make", [
@@ -144,14 +152,20 @@ def test_a_read_looks_up_no_name_outside_the_root(tree, monkeypatch, make):
     with pytest.MonkeyPatch.context() as spying:
         _spy(spying, looked)
         assert files.read(path, root) == why
-    # A lookup is inside the root when its folder is named by its real path there, so the OS
-    # follows no link on the way. The root's own resolution looks up the folders above it.
-    # Only Windows folds '..' by name before it follows a link.
+    # The root's own resolution looks up the root and the folders above it. Any other lookup
+    # names its folder by its real path inside the root, so the OS follows no link on the way,
+    # and one that follows the last name names no link there. Only Windows folds '..' by name.
     absolute = os.path.abspath if os.name == "nt" else lambda p: os.path.join(os.getcwd(), p)
-    paths = [absolute(os.fspath(p)) for p in looked if isinstance(p, (str, os.PathLike))]
-    assert [p for p in paths if not files.inside(real_root, os.path.realpath(p))
-            and not (os.path.realpath(os.path.dirname(p)) == os.path.dirname(p)
-                     and files.inside(os.path.dirname(p), real_root))] == []
+    top = absolute(os.fspath(root))
+
+    def outside(name, path):
+        path = absolute(os.fspath(path))
+        folder = os.path.dirname(path)
+        return not files.inside(top, path) and not (
+            os.path.realpath(folder) == folder and files.inside(folder, real_root)
+            and (name not in FOLLOWING or os.path.realpath(path) == path))
+    assert [(name, p) for name, p in looked
+            if isinstance(p, (str, os.PathLike)) and outside(name, p)] == []
 
 
 def _os_reads(path):
@@ -163,30 +177,56 @@ def _os_reads(path):
 
 
 @needs_symlinks
+@pytest.mark.parametrize("native", [True, False], ids=["os-separator", "slash"])
 @pytest.mark.parametrize("target", [
     "f/", "f/.", "f/../g", "d/../f",
     pytest.param("\\\\?\\C:notes", id="junction-prefix", marks=pytest.mark.skipif(
         os.name == "nt", reason="on Windows this is a junction's target, not a file name"))])
-def test_a_link_inside_the_root_is_read_as_the_os_reads_it(tree, target):
+def test_a_link_inside_the_root_is_read_as_the_os_reads_it(tree, target, native):
     # A host opens the link: the read gets the bytes the OS opens, or a reason when it fails.
     base = tree({"top/f": "f", "top/g": "g", "top/d/f": "d/f", "top/d/g": "d/g",
                  "top/d/C:notes" if os.name != "nt" else "top/d/notes": "substitute"})
     root = base / "top"
     if os.name != "nt":
         (root / "d/\\\\?\\C:notes").write_text("original")
-    os.symlink(target.replace("/", os.sep), root / "d/link")
+    os.symlink(target.replace("/", os.sep) if native else target, root / "d/link")
     expected = _os_reads(root / "d/link")
     assert files.read(root / "d/link", root) == (
         "broken symlink" if expected is None else expected)
 
 
 @needs_symlinks
+@pytest.mark.parametrize("target", ["./", ".", "a/../", "a/.."])
+def test_a_folder_link_to_its_own_folder_is_followed_as_the_os_follows_it(tree, target):
+    base = tree({"top/d/f": "d/f", "top/d/a/.keep": ""})
+    root = base / "top"
+    os.symlink(target.replace("/", os.sep), root / "d/self", target_is_directory=True)
+    expected, got = _os_reads(root / "d/self/f"), files.read(root / "d/self/f", root)
+    assert got == expected if expected is not None else isinstance(got, str)
+
+
+@needs_symlinks
 @pytest.mark.parametrize("target", ["../../top/f", "../../top/d/../g"])
 def test_a_relative_link_that_leaves_the_root_and_comes_back_is_outside_it(tree, target):
-    # A '..' above the root leaves it, whatever names follow.
     base = tree({"top/f": "f", "top/g": "g", "top/d/g": "d/g"})
     os.symlink(target.replace("/", os.sep), base / "top/d/link")
     assert files.read(base / "top/d/link", base / "top") == OUTSIDE
+
+
+def test_a_root_that_the_os_cannot_open_reads_as_the_os_reads(tree):
+    # POSIX fails on the missing folder before '..'; Windows folds 'missing\..' by name first.
+    base = tree({"f": "ok"})
+    root = base / "missing" / ".."
+    expected = _os_reads(root / "f")
+    assert files.read(root / "f", root) == ("file not found" if expected is None else expected)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows cannot remove the working folder")
+def test_an_absolute_path_is_read_without_a_working_folder(tree, monkeypatch):
+    base = tree({"top/f": "ok", "gone/.keep": ""})
+    monkeypatch.chdir(base / "gone")
+    shutil.rmtree(base / "gone")
+    assert files.read(base / "top/f", base / "top") == b"ok"
 
 
 @needs_symlinks
@@ -223,6 +263,35 @@ def test_a_link_to_a_file_in_a_unc_root_is_read(tree):
         pytest.skip("the drive's administrative share is not reachable")
     os.symlink(root / "f", base / "root/link")
     assert files.read(root / "link", root) == b"f"
+
+
+@needs_symlinks
+@pytest.mark.skipif(os.name != "nt", reason="an extended-length path is a Windows path")
+def test_a_link_to_a_file_in_an_extended_length_root_is_read(tree):
+    base = tree({"top/f": "f"})
+    real = os.path.realpath(base / "top")
+    os.symlink(os.path.join(real, "f"), base / "top/link")
+    root = Path("\\\\?\\" + real)
+    assert files.read(root / "link", root) == b"f"
+
+
+# IO_REPARSE_TAG_LX_SYMLINK: a symlink made by WSL, a name surrogate that Python cannot read.
+WSL_SYMLINK = 0xA000001D
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a reparse tag is a Windows file attribute")
+def test_a_windows_name_surrogate_that_is_not_a_link_is_not_followed(tree, monkeypatch):
+    base = tree({"top/wsl/f": "f"})
+    lstat = os.lstat
+
+    def tagged(path, *args, **kwargs):
+        st = lstat(path, *args, **kwargs)
+        if os.path.basename(path) != "wsl":
+            return st
+        return types.SimpleNamespace(st_mode=st.st_mode, st_reparse_tag=WSL_SYMLINK,
+                                     st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    monkeypatch.setattr(os, "lstat", tagged)
+    assert files.read(base / "top/wsl/f", base / "top") == OUTSIDE
 
 
 def _lint_in_subprocess(root, hosts="spec"):

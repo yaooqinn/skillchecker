@@ -523,15 +523,15 @@ def test_links_exist_does_not_look_up_a_name_that_is_not_one_entry(tree, lookups
         assert findings == [("repo.link-outside-root", "info", f"{LEAVES}: {shown}")]
 
 
-def test_links_exist_compares_an_absolute_link_target_as_the_os_spells_paths(tree, lookups):
-    # Windows paths ignore case; elsewhere a volume may too, which the check does not ask.
+def test_links_exist_compares_an_absolute_link_target_with_case_on_every_os(tree, lookups):
+    # Names compare with case on every OS: on Windows a folder can be case-sensitive, where
+    # 'skills' and 'SKILLS' are two folders.
     root, _ = _skills_root(tree, "[x](linked/present.md)\n", **{"docs/present.md": "x\n"})
     real = os.path.realpath(root)
     _dir_link(os.path.join(os.path.dirname(real), "SKILLS", "docs"), root / "a/linked")
     findings = _link_findings(run(root, ["spec"]))
     assert _outside(lookups, root) == []
-    assert findings == ([] if os.name == "nt" else
-                        [("repo.link-outside-root", "info", f"{LEAVES}: 'linked/present.md'")])
+    assert findings == [("repo.link-outside-root", "info", f"{LEAVES}: 'linked/present.md'")]
 
 
 @needs_symlinks
