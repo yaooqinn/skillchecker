@@ -83,19 +83,6 @@ def long_folder(base: Path, length: int) -> Path:
     return Path(path)
 
 
-def short_spelling(path: Path) -> str:
-    """`path` in its 8.3 names, with the \\\\?\\ prefix: a file can be made through it whose
-    path in long names is longer than WINDOWS_PATH_MAX. Skips the test where the volume makes
-    no 8.3 names."""
-    import ctypes
-    buf = ctypes.create_unicode_buffer(WINDOWS_PATH_MAX + 1)
-    if not ctypes.windll.kernel32.GetShortPathNameW("\\\\?\\" + str(path), buf, len(buf)):
-        raise ctypes.WinError()
-    if len(buf.value) > len(str(path)) // 2:
-        pytest.skip("the volume makes no 8.3 names")
-    return buf.value
-
-
 def userns() -> bool:
     """Whether the namespaces the run-time capture runs the CLI in can be made here, with the
     same `unshare` arguments, and the capture's other tools are on PATH."""

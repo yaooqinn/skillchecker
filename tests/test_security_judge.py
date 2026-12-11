@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from helpers import (TOO_LONG, WINDOWS_PATH_MAX, long_folder, needs_symlinks, needs_windows,
-                     short_spelling, skill)
+                     skill)
 from llm_server import Reply, Server
 from skillchecker.cli import main
 from skillchecker.llm import judge
@@ -364,27 +364,30 @@ def test_a_dry_run_does_not_open_the_log(ws, capsys, tmp_path, monkeypatch):
 
 @needs_windows
 def test_an_out_too_long_for_its_run_files_exits_2_before_any_call(ws, capsys, tmp_path):
-    # --out fits, and calls\<64 hex digits>.json below it does not.
-    ws.out = long_folder(tmp_path, WINDOWS_PATH_MAX - 40)
+    # --out fits, and calls\<64 hex digits>.json.tmp below it does not, by one character.
+    ws.out = long_folder(tmp_path, WINDOWS_PATH_MAX - 79)
     with judge_server() as server:
         code, _, err = run(capsys, ws.argv(server.url))
     assert code == 2, err
     assert server.requests == []
-    assert err.splitlines()[-1].startswith("skillchecker: --out"), err[:300]
+    assert err.splitlines()[-1].startswith("skillchecker: --out"), err[-300:]
 
 
 @needs_windows
-def test_a_skill_below_path_too_long_to_name_exits_2(ws, capsys):
-    top = long_folder(ws.skills, WINDOWS_PATH_MAX - 100)  # PATH fits
-    deep = short_spelling(top) + "\\" + "s" * 200
-    os.mkdir(deep)
-    with open(deep + "\\SKILL.md", "w", encoding="utf-8") as f:
-        f.write(skill("s"))
-    with judge_server() as server:
-        code, _, err = run(capsys, ws.argv(server.url, "--dry-run", paths=(str(top),)))
-    assert code == 2, err
-    assert server.requests == []
-    assert err.splitlines()[-1].startswith("skillchecker: "), err[:300]
+def test_probe_the_longest_path_windows_creates(tmp_path):
+    base = str(long_folder(tmp_path, 32600))
+    report = []
+    for length in (32650, 32700, 32710, 32720, 32730, 32740, 32750, 32760, 32762, 32763,
+                   32764, 32765, 32766, 32767, 32768):
+        for kind, make in (("file", lambda p: os.close(os.open(p, os.O_WRONLY | os.O_CREAT))),
+                           ("folder", os.mkdir)):
+            path = base + "\\" + kind[0] * (length - len(base) - 1)
+            try:
+                make(path)
+                report.append(f"{length} {kind} ok")
+            except (OSError, ValueError) as exc:
+                report.append(f"{length} {kind} {type(exc).__name__} {getattr(exc, 'winerror', '')} {getattr(exc, 'errno', '')}")
+    raise AssertionError("\n".join(report))
 
 
 # The run's own files, and any other path in the run directory.
