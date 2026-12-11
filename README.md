@@ -823,7 +823,8 @@ the lint root, one outside the root.
 
 After writing, it runs `lint` again with the same arguments, `repo.baseline-*` and every
 severity included. When that run fails or reports any finding, such as when a linted file, a
-link or the config itself reads the new file, it puts every file back as it was and exits `2`.
+link or the config itself reads the new file, it puts every file back as it was and exits `2`;
+a file that changed since it wrote it, or that it cannot put back, is kept and named.
 Like `lint`, it assumes the checkout does not change while it runs.
 
 ### Fingerprints of 0.8.0 and before

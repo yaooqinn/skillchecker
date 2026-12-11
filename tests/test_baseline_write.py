@@ -183,6 +183,70 @@ def test_write_puts_back_a_baseline_that_lint_then_reads_differently(tree, capsy
     assert _files(one.parent) == before
 
 
+def _linted_roots(tree):
+    """Roots `one` and `two`, each with a baseline that lint then reads as a skill, so that lint
+    after the write fails; and the paths of the two baselines."""
+    files = {".agents/skills/a/SKILL.md": _SKILL,
+             ".skillchecker.yaml": {"version": 1, "baseline": ".agents/skills/b/SKILL.md"}}
+    roots = [tree({f"{name}/{rel}": text for rel, text in files.items()}) / name
+             for name in ("one", "two")]
+    for root in roots:
+        (root / ".agents/skills/b").mkdir()
+    return roots, [root / ".agents/skills/b/SKILL.md" for root in roots]
+
+
+def _write_both(roots, capsys) -> str:
+    code = main(["baseline", "write", *map(str, roots), "--hosts", "spec", "--reason", "r"])
+    out, err = capsys.readouterr()
+    assert (code, out) == (2, ""), err
+    return err.rstrip()
+
+
+def test_write_puts_back_every_baseline_it_can(tree, capsys, monkeypatch):
+    roots, (one, two) = _linted_roots(tree)
+    undo = writer.undo
+
+    def denied(plan):  # two is put back first, so one is put back after it fails
+        if plan.rel == two.as_posix():
+            raise PermissionError(13, "Permission denied")
+        undo(plan)
+    monkeypatch.setattr(writer, "undo", denied)
+    err = _write_both(roots, capsys)
+    assert not one.exists() and two.exists()
+    assert "lint still reports" in err
+    assert err.endswith(f"and not put back: {two.as_posix()} (Permission denied)"), err
+
+
+def test_write_keeps_a_baseline_edited_after_it_wrote_it(tree, capsys, monkeypatch):
+    roots, (one, two) = _linted_roots(tree)
+    write = writer.write
+
+    def edited(plan):
+        write(plan)
+        if plan.rel == two.as_posix():
+            two.write_bytes(two.read_bytes() + b"# edit\n")
+    monkeypatch.setattr(writer, "write", edited)
+    err = _write_both(roots, capsys)
+    assert not one.exists() and two.read_bytes().endswith(b"# edit\n")
+    assert err.endswith(f"and not put back: {two.as_posix()} (changed since write wrote it)"), \
+        err
+
+
+def test_write_puts_back_a_baseline_when_a_later_step_is_interrupted(tree, capsys,
+                                                                     monkeypatch):
+    roots, (one, two) = _linted_roots(tree)
+    write = writer.write
+
+    def interrupted(plan):
+        if plan.rel == two.as_posix():
+            raise KeyboardInterrupt
+        write(plan)
+    monkeypatch.setattr(writer, "write", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        main(["baseline", "write", *map(str, roots), "--hosts", "spec", "--reason", "r"])
+    assert not one.exists() and not two.exists()
+
+
 def test_write_does_not_replace_a_file_that_appeared_after_it_looked(tree, capsys, monkeypatch):
     root = tree({".agents/skills/a/SKILL.md": _SKILL, ".skillchecker.yaml": _CONFIG})
     planned = writer.plan

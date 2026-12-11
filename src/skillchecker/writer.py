@@ -106,9 +106,12 @@ def write(plan: Plan) -> None:
 
 
 def undo(plan: Plan) -> None:
-    """Put back what `write` found: the old bytes, or no file. Raises OSError when it cannot."""
+    """Put back what `write` found: the old bytes, or no file. Raises ConfigError when the file
+    no longer holds the bytes `write` wrote, which is then kept, and OSError when it cannot."""
     if plan.unchanged:
         return
+    if plan.real.read_bytes() != plan.new:
+        raise ConfigError("changed since write wrote it")
     if plan.old is None:
         os.unlink(plan.real)
     else:

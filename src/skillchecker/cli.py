@@ -193,7 +193,8 @@ def _write(paths: list[Path], hosts: list[str] | None, config: Path | None, reas
     """skillchecker baseline write: each baseline gets an entry for each finding of every
     root that reads it, after every baseline is checked. Then lint runs again: the new files
     change the tree, so a baseline that a linted file, a link or the config reads can give
-    findings of its own. On any failure each file is put back as it was."""
+    findings of its own. On any failure each file is put back as it was, unless it changed
+    since it was written."""
     from . import writer  # only this command needs it
 
     if not reason.strip():
@@ -220,13 +221,19 @@ def _write(paths: list[Path], hosts: list[str] | None, config: Path | None, reas
                               f"finding{'s' * (len(left) > 1)}, such as {f.id} at {where}: a "
                               "linted file, a link or the config reads the baseline; name "
                               "another file")
-    except ConfigError as exc:
+    except BaseException as exc:
+        kept = []
         for plan in reversed(done):
             try:
                 writer.undo(plan)
-            except OSError as undone:
-                raise ConfigError(f"{exc}; and {plan.rel} cannot be put back "
-                                  f"({undone.strerror or type(undone).__name__})") from None
+            except (ConfigError, OSError) as undone:
+                why = undone if isinstance(undone, ConfigError) else \
+                    undone.strerror or type(undone).__name__
+                kept.append(f"{plan.rel} ({why})")
+        if not isinstance(exc, ConfigError):
+            raise
+        if kept:
+            raise ConfigError(f"{exc}; and not put back: {', '.join(kept)}") from None
         raise ConfigError(f"{exc}; nothing written" if done else str(exc)) from None
     for plan in plans:
         count = f"{plan.count} entr{'y' if plan.count == 1 else 'ies'}"
