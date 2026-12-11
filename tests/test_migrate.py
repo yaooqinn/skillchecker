@@ -294,6 +294,29 @@ def test_migrate_puts_back_every_baseline_it_can_and_keeps_an_edit_made_meanwhil
                                  "migrate wrote it)"), err
     assert (one / "AGENTS.md").read_bytes() == data
     assert (two / "AGENTS.md").read_bytes() == edited_bytes["two"]
+
+
+def test_migrate_names_a_baseline_it_cannot_put_back_when_interrupted(tree, capsys,
+                                                                      monkeypatch):
+    (one, _), (two, data) = _agents_md_root(tree, "one"), _agents_md_root(tree, "two")
+    written = migrate.write
+
+    def interrupted(plan):
+        if plan.real.parent.name == "two":
+            raise KeyboardInterrupt
+        written(plan)
+
+    def denied(plan):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(migrate, "write", interrupted)
+    monkeypatch.setattr(migrate, "undo", denied)
+    with pytest.raises(KeyboardInterrupt):
+        main(["baseline", "migrate", str(one), str(two)])
+    assert capsys.readouterr() == (
+        "", f"skillchecker: not put back: {one.as_posix()}/AGENTS.md (Permission denied)\n")
+    assert (two / "AGENTS.md").read_bytes() == data
+
+
 _LINKS_CONFIG = {"version": 1, "baseline": "baseline.yaml", "rules": [
     {"id": "repo.links", "kinds": ["skill"], "severity": "error", "message": "link",
      "source": "https://example.test", "check": {"type": "links-exist"}}]}

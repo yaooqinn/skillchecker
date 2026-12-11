@@ -15,6 +15,13 @@ All notable changes to this project are listed here. The format follows
   up. A config or host profile with one, which 0.9.1 ran, now fails, also where the value
   worked: write `agents/openai.yaml`, not `agents\openai.yaml`, and rename a companion file
   whose name holds a `:` or a `\`. No fingerprint changes.
+- `skillchecker baseline write`, when lint after the write fails, tries to put back every
+  baseline it wrote, as `baseline migrate` does (#222). It stopped at the first one it could not
+  write back, so the others were left written, and the error named only that one. A baseline
+  that changed since `baseline write` wrote it is now kept, not overwritten or deleted, and is
+  named in the error with those that cannot be put back. An interrupt, such as Ctrl+C, after a
+  write and before lint after it passes now puts the baselines back too, in `baseline write`,
+  and in both commands each one that cannot be put back is named on stderr.
 
 ## [0.9.1] - 2026-12-11
 
