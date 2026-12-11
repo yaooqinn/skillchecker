@@ -311,6 +311,42 @@ def test_a_shipped_length_finding_does_not_hash_the_profiles_limit(tree):
                                    "61 characters")
 
 
+_UNCLOSED = "---\nname: a\n"
+
+
+def _unchecked(root, hosts: list[str]) -> list:
+    return [f for f in run(root, hosts) if f.id == "repo.frontmatter-unchecked"]
+
+
+def test_the_order_of_the_hosts_moves_no_unchecked_fingerprint(tree):
+    # The hosts that lost their checks are the run's selection, not the file's (#260): the
+    # message names them in the order the run does, and the fingerprint hashes neither.
+    path = ".agents/skills/a/SKILL.md"
+    root = tree({path: _UNCLOSED})
+    [one], [other] = _unchecked(root, ["codex", "vscode"]), _unchecked(root, ["vscode", "codex"])
+    assert (one.message[-15:], other.message[-15:]) == ("(codex, vscode)", "(vscode, codex)")
+    assert one.fingerprint == other.fingerprint == v2(
+        "repo.frontmatter-unchecked", path, "repo", "frontmatter not checked")
+
+
+def test_two_unchecked_parse_errors_on_one_line_are_numbered_alike_in_any_host_order(tree):
+    # Two parsers that fail on one file at different places give a finding each, as VS Code's
+    # `text` for instructions and PyYAML for a repository rule on them do. They share the 16
+    # hex digits, so `-N` tells them apart, in the parsers' order, not the hosts'.
+    path = ".agents/skills/a/SKILL.md"
+    profile = ("host: acme\ntitle: Acme\nyaml: text\n"
+               "kinds:\n  skill:\n    schema: skill.schema.json\n    rules: []\n")
+    root = tree({path: "---\n{!!foo a: x, [b]: c}\n---\n# A\n",
+                 "hosts/acme/profile.yaml": profile, "hosts/acme/skill.schema.json": "{}",
+                 ".skillchecker.yaml": {"version": 1, "host-dirs": ["hosts"]}})
+    runs = [sorted((f.fingerprint, f.line, f.message.rsplit(": ", 1)[1])
+                   for f in _unchecked(root, hosts))
+            for hosts in (["acme", "codex"], ["codex", "acme"])]
+    digits = v2("repo.frontmatter-unchecked", path, "repo", "frontmatter not checked")[:-2]
+    assert runs[0] == runs[1] == [(f"{digits}-1", 2, "YAML error at line 2, column 2 (codex)"),
+                                  (f"{digits}-2", 2, "found unhashable key (acme)")]
+
+
 @pytest.mark.parametrize("hosts", ["spec,spec", "hermes,hermes"])
 def test_a_host_named_twice_gives_each_finding_once(tree, capsys, hosts):
     root = tree(_skill("platforms: linux", name="b"))
@@ -412,28 +448,44 @@ def _located(root) -> dict:
     return {f.id: f for f in run(root, _HOSTS) if f.id.endswith(".not-in-root")}
 
 
+def _add_root(tmp_path_factory, monkeypatch, glob: str, hosts: str = "*") -> None:
+    """Ship `glob` as the first root of every in-root rule of the profiles of `hosts`."""
+    data = tmp_path_factory.mktemp("data") / "data"
+    shutil.copytree(config.DATA, data)
+    for profile in (data / "hosts").glob(f"{hosts}/profile.yaml"):
+        raw = yaml.safe_load(profile.read_text(encoding="utf-8"))
+        for kind in raw["kinds"].values():
+            for rule in kind["rules"]:
+                if (rule.get("check") or {}).get("type") == "in-root":
+                    rule["check"]["roots"].insert(0, glob)
+        profile.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    monkeypatch.setattr(config, "DATA", data)
+    monkeypatch.setattr(cli, "load_profiles", config.load_profiles)  # not the cached profiles
+
+
 def test_a_change_to_a_profiles_roots_moves_no_location_fingerprint(tree, tmp_path_factory,
                                                                     monkeypatch):
     # The roots are the profile's, which a release corrects as it learns how a host loads
     # skills (#232): the message lists them, but the fingerprint may not move with them.
     root = tree(_ELSEWHERE)
     before = _located(root)
-    data = tmp_path_factory.mktemp("data") / "data"
-    shutil.copytree(config.DATA, data)
-    for profile in (data / "hosts").glob("*/profile.yaml"):
-        raw = yaml.safe_load(profile.read_text(encoding="utf-8"))
-        for kind in raw["kinds"].values():
-            for rule in kind["rules"]:
-                if (rule.get("check") or {}).get("type") == "in-root":
-                    rule["check"]["roots"].insert(0, ".more/skills/*/SKILL.md")
-        profile.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
-    monkeypatch.setattr(config, "DATA", data)
-    monkeypatch.setattr(cli, "load_profiles", config.load_profiles)  # not the cached profiles
+    _add_root(tmp_path_factory, monkeypatch, ".more/skills/*/SKILL.md")
     after = _located(root)
     assert sorted(after) == sorted(before) == [f"host.{h}.not-in-root" for h in _HOSTS]
     for rule_id, finding in after.items():
         assert ".more/skills/*/SKILL.md" in finding.message
         assert finding.fingerprint == before[rule_id].fingerprint, rule_id
+
+
+def test_a_change_to_a_profiles_roots_moves_no_unchecked_fingerprint(tree, tmp_path_factory,
+                                                                     monkeypatch):
+    # A root added to Codex makes it load the file, so it lost its checks too (#260).
+    root = tree({".claude/skills/a/SKILL.md": _UNCLOSED})
+    [before] = _unchecked(root, ["vscode", "codex"])
+    _add_root(tmp_path_factory, monkeypatch, ".claude/skills/*/SKILL.md", "codex")
+    [after] = _unchecked(root, ["vscode", "codex"])
+    assert (before.message[-8:], after.message[-15:]) == ("(vscode)", "(vscode, codex)")
+    assert after.fingerprint == before.fingerprint
 
 
 @pytest.mark.parametrize("value", ["0123456789abcdef", "'0123456789abcdef'"],

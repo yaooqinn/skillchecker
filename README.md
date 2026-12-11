@@ -413,8 +413,9 @@ and a file whose frontmatter rules apply gets a parse error.
 When a file's frontmatter is not closed or is not a YAML mapping, the schema checks of every
 host cannot run. A host rule reports this where the host has one, such as
 `spec.frontmatter-yaml` or `host.hermes.unclosed-frontmatter`. If none of the selected hosts
-has such a rule, `repo.frontmatter-unchecked` (an error) reports it once for the file and names
-the hosts whose checks did not run, so the file cannot pass unchecked. Only the hosts whose
+has such a rule, `repo.frontmatter-unchecked` (an error) reports it once for the file, or once
+for each parse error when the hosts' parsers fail differently, and names the hosts whose checks
+did not run, so the file cannot pass unchecked. Only the hosts whose
 `in-root` rules accept the file count here: one whose location warning the file gets is not
 named, and its rule for the error does not report it.
 
@@ -750,7 +751,9 @@ it does not hide a finding with another detail on the same line. A line or byte 
 no detail, since its count moves, so it survives edits to the file. A location warning (an
 `in-root` rule) hashes no roots, and a `field-max-length` finding hashes the field's length but
 not the limit, since they are the rule's data, which a release may correct for a host, so it
-survives such a change.
+survives such a change. `repo.frontmatter-unchecked` hashes neither the parse error nor the
+hosts it names, so `--hosts` in another order or a host's new roots leave it the same; two on
+one line, from parsers that fail differently, are numbered by the parsers' names.
 
 The entry binds to what the report shows. It still hides its finding when hidden text changes
 but the shown detail does not, such as an unknown key renamed to another of the same length. A

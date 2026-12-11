@@ -455,6 +455,8 @@ def test_a_finding_masks_the_file_text_it_quotes(tree, hosts, text, rule, messag
 def test_a_v2_fingerprint_hashes_the_detail_as_shown(tree, hosts, text, rule, message):
     [finding] = [f for f in run(_quoted_tree(tree, text, rule), [hosts]) if f.id == rule]
     shown = message.split(": ", 1)[1]  # no rule message here holds ": "
+    if rule == "repo.frontmatter-unchecked":
+        shown = "frontmatter not checked"  # it hashes a fixed text in place of its detail
     assert finding.fingerprint == v2(rule, ".agents/skills/a/SKILL.md", finding.host, shown)
 
 
@@ -714,13 +716,14 @@ def test_a_host_named_twice_reports_each_finding_once_with_its_fingerprint(tree,
     assert main(["lint", str(root / "one"), "--hosts", "spec,spec", "--format", "json"]) == 1
     assert [f["id"] for f in json.loads(capsys.readouterr().out)["findings"]] == [
         "spec.unknown-key"]
-    # Its message names the host twice, as it always has, and the fingerprint hashes that.
+    # Its message names the host twice, as it always has; the fingerprint hashes neither (#260).
     main(["lint", str(root / "two"), "--hosts", "claude-code,claude-code", "--format", "json"])
     [finding] = json.loads(capsys.readouterr().out)["findings"]
     shown = "frontmatter has no closing '---' (claude-code, claude-code)"
     assert (finding["id"], finding["message"].split(": ", 1)[1], finding["fingerprint"]) == (
         "repo.frontmatter-unchecked", shown,
-        v2("repo.frontmatter-unchecked", ".claude/skills/a/SKILL.md", "repo", shown))
+        v2("repo.frontmatter-unchecked", ".claude/skills/a/SKILL.md", "repo",
+           "frontmatter not checked"))
 
 
 def test_two_findings_with_one_message_on_one_line_are_both_reported(tree, capsys):

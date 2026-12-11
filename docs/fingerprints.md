@@ -362,12 +362,19 @@ to keep its fingerprint.
   tool's own code, not of a profile: `repo.not-checked`'s `over 1 MiB`, and the parse errors
   `nesting deeper than 100 levels`, `frontmatter nests deeper than 100 levels` and
   `frontmatter expands to over 10,000 nodes through aliases` (`frontmatter-parses` without
-  `redact`, `repo.frontmatter-unchecked`). They are hashed as shown, so a release that changes
-  one of these constants moves the fingerprints of findings that still exceed it.
-  `repo.frontmatter-unchecked` also hashes the hosts that lost their checks, in the order the
-  run names them, so `--hosts codex,vscode` and `--hosts vscode,codex` give it two
-  fingerprints, and a release that changes a host's roots can add or drop a host from the
-  list; whether it should is open (#260).
+  `redact`). They are hashed as shown, so a release that changes one of these constants moves
+  the fingerprints of findings that still exceed it. From 0.10.0,
+  `repo.frontmatter-unchecked` hashes `frontmatter not checked`, not its detail, the parse
+  error and the hosts that lost their checks (#260). The hosts are the run's selection in the
+  order `--hosts` gives, so `--hosts codex,vscode` and `--hosts vscode,codex` gave one finding
+  two fingerprints, and which hosts load the file follows the profiles' roots, so a release
+  that changed them moved it. Neither is in the file. The parse error is dropped too: its shown
+  form can hold the line number (`YAML error at line 3, column 7`), and a file whose frontmatter
+  does not parse is the finding, whichever error it is, so an entry still matches when the
+  error changes. Two parsers that fail on one file differently give a finding each, such as
+  `text` for VS Code's instructions kind and PyYAML for a repository rule on the same file, so
+  two can share a line and the 16 hex digits; they are numbered by line and then by the name
+  of the parser (`pyyaml`, `strictyaml`, `text`), not in the hosts' order.
   Text added to a message after the fingerprint is made, such as ` (baseline size 648)`, is
   not hashed, as today. No anchor holds file text the message does not show.
 - **Path:** the path v1 hashes: from the lint root, and for the baseline's own findings from

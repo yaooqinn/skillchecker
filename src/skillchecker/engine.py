@@ -30,6 +30,9 @@ FRONTMATTER_UNCHECKED = Rule(
     source="https://github.com/yaooqinn/skillchecker#frontmatter-that-does-not-parse (a file "
            "whose frontmatter checks could not run must not pass)",
     message="frontmatter does not parse, so these checks did not run", check=None)
+# What its v2 fingerprint hashes for its detail: the hosts it names are the run's selection, in
+# the run's order, and the profiles' roots decide which load the file (#260).
+UNCHECKED = "frontmatter not checked"
 
 NOT_CHECKED = Rule(
     id="repo.not-checked", host="repo", severity=Severity.ERROR,
@@ -1377,14 +1380,16 @@ def _reports(owner: Owner, doc: Document) -> bool:
 
 
 def _unchecked(docs: dict[str, Document], owners: list[Owner]) -> Iterator[tuple[Document, list[str]]]:
-    """(document, owners whose checks need its mapping) for each parse error no selected rule
-    reports. One error seen under two scalar modes is reported once."""
+    """(document, owners whose checks need its mapping, in the order of `owners`) for each
+    parse error no selected rule reports. One error seen under two scalar modes is reported
+    once. Errors come in the order of their parsers' names, not of the hosts: two on one line
+    share a fingerprint, and their order numbers them (#260)."""
     by_error: dict[tuple[tuple[str, int], str | None], list[Owner]] = {}
     for owner in owners:
         doc = docs[owner[3]]
         if doc.error is not None:
             by_error.setdefault((doc.error, doc.error_text), []).append(owner)
-    for group in by_error.values():
+    for group in sorted(by_error.values(), key=lambda group: min(owner[3] for owner in group)):
         doc = docs[group[0][3]]
         lost = [owner[0] for owner in group if _needs_mapping(owner)]
         if lost and not any(_reports(owner, doc) for owner in group):
@@ -1465,10 +1470,9 @@ def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile],
                 owners.append((host, tuple(r for r in rules if r not in located), *rest))
         owners += repo
         for doc, lost in _unchecked(docs, owners):
-            (message, line), hosts = doc.error, ", ".join(lost)
-            text = doc.error_text or message
+            message, line = doc.error
             findings.append(Finding.make(FRONTMATTER_UNCHECKED, rel, line,
-                                         f"{message} ({hosts})", Unmasked(f"{text} ({hosts})")))
+                                         f"{message} ({', '.join(lost)})", UNCHECKED))
         for owner in owners:
             _, rules, schema, parser, _ = owner
             doc = docs[parser]

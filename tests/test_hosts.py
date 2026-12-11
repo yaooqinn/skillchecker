@@ -219,8 +219,8 @@ def test_a_host_that_does_not_load_a_file_is_not_named_for_its_parse_error(tree)
     assert found(run(root, ["codex"])) == [
         ("host.codex.not-in-root", "elsewhere/a/SKILL.md", None),
         ("repo.frontmatter-unchecked", SKILL_A, 1)]
-    # The hosts that load the file are named in the order of the hosts, which the fingerprint
-    # hashes; one that does not load it is left out, though it has a rule for the error.
+    # The hosts that load the file are named in the order of the hosts; one that does not load
+    # it is left out, though it has a rule for the error.
     agent = ".github/agents/a.agent.md"
     tree({agent: "---\nname: a\n"})
     unchecked = "frontmatter does not parse, so these checks did not run: frontmatter has no " \
