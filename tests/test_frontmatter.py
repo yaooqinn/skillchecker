@@ -281,6 +281,12 @@ def test_strictyaml_builds_a_plain_merge_value_as_no_string(block, path):
 
 
 @pytest.mark.parametrize("text", ["---\n---\n", "---\n\n---\n", "---\n# a comment\n---\n"])
+def test_text_mode_reads_an_empty_frontmatter_as_an_empty_mapping(text):
+    doc = parse(text, "text")
+    assert (doc.frontmatter, doc.error) == ({}, None)
+
+
+@pytest.mark.parametrize("text", ["---\n---\n", "---\n\n---\n", "---\n# a comment\n---\n"])
 def test_strictyaml_reads_an_empty_frontmatter_as_text_not_a_mapping(text):
     assert isinstance(strictyaml.load(text.split("---", 2)[1]).data, str)
     assert parse(text).error is None  # PyYAML's None is an empty mapping
