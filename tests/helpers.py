@@ -38,6 +38,12 @@ needs_fifo = pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="Windows has n
 needs_openssl = pytest.mark.skipif(shutil.which("openssl") is None,
                                    reason="making test certificates needs the openssl command")
 
+# Names the OS cannot look up: one name over 255 characters, one over the 32,767 characters of
+# a Windows path, and a path over that length in short names.
+TOO_LONG = [pytest.param("b" * 300, id="long-name"),
+            pytest.param("b" * 33000, id="very-long-name"),
+            pytest.param("a/" * 17000 + "b", id="long-path")]
+
 
 def link_chain(link: Path, target: str, length: int = 70) -> None:
     """`link` -> `link`.1 -> ... -> `target`, `length` links in all: more than the OS follows

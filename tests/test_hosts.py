@@ -6,7 +6,7 @@ from collections import Counter
 
 import pytest
 
-from helpers import link_chain, needs_symlinks, skill, v2
+from helpers import TOO_LONG, link_chain, needs_symlinks, skill, v2
 from skillchecker import engine
 from skillchecker.cli import run
 
@@ -780,6 +780,17 @@ def test_claude_code_checks_no_subagent_of_a_plugin_manifest_that_fails_validati
                  "plug/custom/a.md": agent("a", "hooks: {}"),
                  "plug/agents/b.md": agent("b", "hooks: {}")})
     assert run(root, ["claude-code"]) == []
+
+
+@pytest.mark.parametrize("name", TOO_LONG)
+def test_claude_code_drops_a_listed_plugin_path_too_long_to_look_up(tree, name):
+    manifest = {"name": "plug", "skills": ["./extra", f"./{name}"],
+                "agents": ["./custom/a.md", f"./{name}/b.md"]}
+    root = tree({"plug/.claude-plugin/plugin.json": json.dumps(manifest) + "\n",
+                 "plug/extra/s/SKILL.md": skill("s"),
+                 "plug/custom/a.md": agent("a", "hooks: {}")})
+    assert found(run(root, ["claude-code"])) == [
+        ("host.claude-code.plugin-agent-ignored-key", "plug/custom/a.md", 4)]
 
 
 @pytest.mark.skipif(os.name == "nt", reason="a file name on Windows cannot hold ':'")

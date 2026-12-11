@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import skill
+from helpers import TOO_LONG, skill
 from skillchecker.cli import main, run
 from skillchecker.config import ConfigError
 
@@ -391,13 +391,6 @@ def test_a_baseline_path_with_a_nul_exits_2_and_names_the_key(tree, capsys, comm
                                              encoding="utf-8")
     assert main([*command, str(root), "--hosts", "spec"]) == 2
     assert ": $.baseline: " in capsys.readouterr().err
-
-
-# Names the OS cannot look up: one name over 255 characters, one over the 32,767 characters of
-# a Windows path, and a path over that length in short names.
-TOO_LONG = [pytest.param("b" * 300, id="long-name"),
-            pytest.param("b" * 33000, id="very-long-name"),
-            pytest.param("a/" * 17000 + "b", id="long-path")]
 
 
 def _run_with_config(tree, command, config, named):
