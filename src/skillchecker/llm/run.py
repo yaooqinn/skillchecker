@@ -185,9 +185,24 @@ def inside(path: str, root: str) -> bool:
         return False
 
 
+def resolve(option: str, path: Path) -> str:
+    """os.path.realpath of the path `option` names. Python raises ValueError, not OSError, for a
+    path it cannot pass to the OS, as on Windows one over 32,767 characters: from realpath
+    (Python 3.10), or from the first call that uses the path (3.13). Such a path is a RunError
+    that names the option."""
+    try:
+        real = os.path.realpath(path)
+        for name in (path, real):
+            with contextlib.suppress(OSError):  # such as a missing path: reported where used
+                os.lstat(name)
+    except ValueError as exc:
+        raise RunError(f"{option}: cannot resolve {path}: {exc}") from None
+    return real
+
+
 def trusted_root(given: Path | None) -> str:
     if given is not None:
-        return os.path.realpath(given)
+        return resolve("--trusted-root", given)
     # The same minimal git as the Hermes export: no key, no user or system config.
     top = hermes_source._git(Path.cwd(), "rev-parse", "--show-toplevel",
                              failure="the current directory is not in a git repository; pass "
@@ -214,7 +229,7 @@ def check_run_files(out: Path, log: Path | None, resume: bool, root: str) -> Non
     --out, where it could be or replace a run file, and --out holds a run exactly when the run
     resumes."""
     for option, path in (("--out", out), ("--log", log)):
-        if path is not None and inside(os.path.realpath(path), root):
+        if path is not None and inside(resolve(option, path), root):
             raise RunError(f"{option} {path} must be outside the trusted root {root}")
     if log is not None and inside(os.path.realpath(log), os.path.realpath(out)):
         raise RunError(f"--log {log} must be outside --out {out}")

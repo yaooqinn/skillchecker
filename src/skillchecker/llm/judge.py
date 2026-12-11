@@ -114,7 +114,7 @@ def _parser() -> argparse.ArgumentParser:
 def _check_paths(path: Path, args, root: str) -> None:
     """Before anything is read: PATH is a path below the trusted root without links, and the
     run files resolve outside the trusted root."""
-    if not inside(os.path.realpath(path), root):
+    if not inside(run.resolve("PATH", path), root):
         raise JudgeError(f"PATH {path} resolves outside the trusted root {root}")
     link = link_below(path, root)
     if link is not None:

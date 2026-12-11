@@ -159,7 +159,7 @@ def _check_paths(args, root: str) -> None:
     are disjoint; the run files resolve outside the trusted root."""
     arms = {}
     for option, path in (("--baseline", args.baseline), ("--candidate", args.candidate)):
-        arms[option] = os.path.realpath(path)
+        arms[option] = run.resolve(option, path)
         if not inside(arms[option], root):
             raise TriggerError(f"{option} {path} resolves outside the trusted root {root}")
         link = link_below(path, root)
