@@ -435,6 +435,20 @@ def test_a_sibling_name_too_long_to_look_up_is_not_checked(tree, capsys, name):
     findings = json.loads(capsys.readouterr().out)["findings"]
     assert [f["id"] for f in findings] == ["repo.not-checked"]
     assert findings[0]["path"].endswith(f".agents/skills/a/{name}")
+    assert re.fullmatch(r"not checked: not resolvable \([^()]+\)", findings[0]["message"])
+
+
+# migrate compares each finding's path with the baseline's; write puts the finding in it.
+@pytest.mark.parametrize("name", TOO_LONG[:2])
+@pytest.mark.parametrize("command", [["baseline", "migrate"],
+                                     ["baseline", "write", "--reason", "r", "--force"]])
+def test_a_baseline_command_takes_a_sibling_name_too_long_to_look_up(tree, capsys, command,
+                                                                     name):
+    config = {"version": 1, "baseline": "baseline.yaml",
+              "rules": [_rule({"type": "sibling-absent", "file": name})]}
+    root = tree({".agents/skills/a/SKILL.md": skill("a"), ".skillchecker.yaml": config,
+                 "baseline.yaml": "entries: []\n"})
+    assert main([*command, str(root), "--hosts", "spec"]) == 0, capsys.readouterr().err
 
 
 def test_a_host_checks_each_file_with_the_first_entry_of_its_kind_whose_paths_match(tree):

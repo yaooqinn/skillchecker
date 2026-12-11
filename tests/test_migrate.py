@@ -3,6 +3,8 @@ findings, and list the rest (#132)."""
 import json
 import os
 import re
+import subprocess
+import sys
 
 import pytest
 
@@ -452,11 +454,13 @@ def test_migrate_leaves_the_file_when_it_cannot_write_it_or_it_changed(tree, cap
 
 
 @needs_fifo
-def test_migrate_refuses_a_linted_baseline_before_it_reads_it(tree, capsys):
-    # A config named with --config reads its baseline as named: a FIFO would block the read.
+def test_migrate_refuses_a_linted_baseline_before_it_reads_it(tree):
+    # A config named with --config reads its baseline as named: a FIFO would block the read,
+    # so the command runs in a process with a deadline.
     base = tree({"c.yaml": {"version": 1, "baseline": "r/.agents/skills/a/SKILL.md"}})
     (base / "r/.agents/skills/a").mkdir(parents=True)
     os.mkfifo(base / "r/.agents/skills/a/SKILL.md")
-    assert main(["baseline", "migrate", str(base / "r"), "--hosts", "spec",
-                 "--config", str(base / "c.yaml")]) == 2
-    assert "the baseline is itself linted" in capsys.readouterr().err
+    proc = subprocess.run([sys.executable, "-m", "skillchecker", "baseline", "migrate",
+                           str(base / "r"), "--hosts", "spec", "--config", str(base / "c.yaml")],
+                          capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 2 and "the baseline is itself linted" in proc.stderr

@@ -207,6 +207,15 @@ def _plan(base: baseline.Baseline, places: list[Place | str], runs: list[list[Fi
     return outcomes, edits
 
 
+def _resolves_to(path: str, real: Path) -> bool:
+    """Whether `path` resolves to `real`. One that cannot be resolved, such as a sibling name
+    a finding reports as longer than Windows allows, is not it."""
+    try:
+        return os.path.realpath(path) == str(real)
+    except (OSError, ValueError):
+        return False
+
+
 def migrate(root: Path, path: Path, within: Path | None,
             runs: list[list[Finding]]) -> tuple[list[Outcome], Plan | None]:
     """The outcome for each v1 entry of the baseline at `path`, and the plan that rewrites it,
@@ -220,7 +229,7 @@ def migrate(root: Path, path: Path, within: Path | None,
         real = Path(os.path.realpath(path))
     except (OSError, ValueError) as exc:
         raise ConfigError(f"{rel}: {unresolvable(exc)}") from None
-    if any(os.path.realpath(f.path) == str(real) for findings in runs for f in findings):
+    if any(_resolves_to(f.path, real) for findings in runs for f in findings):
         raise ConfigError(f"{rel}: the baseline is itself linted, so a rewrite could change "
                           "its own findings; migrate it by hand")
     text = read_text(path, within)

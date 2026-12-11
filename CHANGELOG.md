@@ -33,11 +33,11 @@ All notable changes to this project are listed here. The format follows
   traceback, and a sibling file name in a rule (`file`, `unless-sibling` or a budget's `names`)
   too long for the OS is reported as `repo.not-checked` (#225). On Linux with Python 3.13 or
   older, `Path.is_dir` raised `OSError: File name too long` for the baseline's folder in
-  `baseline write` and for a `host-dirs` entry in every command. On Windows, Python raises
-  `ValueError: path too long for Windows` for a path over 32,767 characters: a single name that
-  long in a `baseline` (with the config in the checkout) or a sibling name crashed `lint`,
-  `baseline migrate` and `baseline write`, and with Python 3.10 also a longer `baseline` path.
-  No fingerprint changes.
+  `baseline write` and for a `host-dirs` entry in `lint`, `baseline migrate` and `baseline
+  write`. On Windows, Python raises `ValueError: path too long for Windows` for a path over
+  32,767 characters: a single name that long in a `baseline` (with the config in the checkout)
+  or a sibling name crashed those three commands, and with Python 3.10 so did a `baseline` path
+  that long in short names. No fingerprint changes.
 
 ## [0.9.1] - 2026-12-11
 
