@@ -6,25 +6,21 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-11
+
+### Upgrading from 0.9.1
+
+No fix changes a finding's fingerprint. Two can fail a run that 0.9.1 passed: a config or
+host profile that 0.9.1 loaded is now a config error (exit 2) when it has
+
+- a `field-true` rule's `unless.file` that starts with `/` or holds a `\` or a `:`, also where
+  the value worked: write `agents/openai.yaml`, not `agents\openai.yaml`, and rename a
+  companion file whose name holds a `:` or a `\` (#226);
+- a rule `source` with a control character (U+0000 to U+001F) other than tab, LF or CR before
+  the URL or path it cites, in it, or just after it (#227).
+
 ### Fixed
 
-- A lint root argument too long for the OS now exits 2 with `not a directory`, not a
-  traceback, in `lint`, `baseline migrate` and `baseline write` (#242). On Linux with Python
-  3.13 or older, `Path.is_dir` raised `OSError: File name too long`; on Windows, a root over
-  32,767 characters raised `ValueError: path too long for Windows` where the roots are
-  compared; and comparing a root thousands of names deep built every folder above it first,
-  which could run out of memory. A Claude Code plugin manifest that lists a `skills` or
-  `agents` path over 32,767 characters no longer crashes `lint` on Windows with Python 3.10:
-  such a path, which Python cannot resolve, is dropped as one that leaves the plugin. No
-  fingerprint changes.
-
-- A `field-true` rule's `unless.file` that starts with `/` or holds a `\` or a `:` is now a
-  config error that names the key (exit 2), as a local rule `source` is (#226). Such a value is
-  rooted (`/x.yaml`, `//server/share/x.yaml`), names a drive (`D:x.yaml`) or a stream, or
-  separates names with `\`, which only Windows does; on Windows a network path could be looked
-  up. A config or host profile with one, which 0.9.1 ran, now fails, also where the value
-  worked: write `agents/openai.yaml`, not `agents\openai.yaml`, and rename a companion file
-  whose name holds a `:` or a `\`. No fingerprint changes.
 - `skillchecker baseline write`, when lint after the write fails, tries to put back every
   baseline it wrote, as `baseline migrate` does (#222). It stopped at the first one it could not
   write back, so the others were left written, and the error named only that one. A baseline
@@ -32,13 +28,6 @@ All notable changes to this project are listed here. The format follows
   named in the error with those that cannot be put back. An interrupt, such as Ctrl+C, after a
   write and before lint after it passes now puts the baselines back too, in `baseline write`,
   and in both commands each one that cannot be put back is named on stderr.
-- A rule source with a control character (U+0000 to U+001F) other than tab, LF or CR before
-  the URL or path it cites, in it, or just after it, is now a config error (exit 2):
-  `source ... does not start with an http(s) URL or a relative path` (#227). A URL parser drops
-  such a character at the start, and Python takes U+000B, U+000C and U+001C to U+001F for
-  spaces, so a source such as `"\0doc"` or `"\x1fdoc"` was checked as `doc` and loaded when
-  `doc` was a file, and `"\x01https://..."` loaded as that URL. This can fail a config that
-  0.9.1 loaded.
 - A `baseline` or `host-dirs` path too long for the OS is now a config error (exit 2), not a
   traceback, and a sibling file name in a rule (`file`, `unless-sibling` or a budget's `names`)
   too long for the OS is reported as `repo.not-checked` (#225). On Linux with Python 3.13 or
@@ -47,7 +36,29 @@ All notable changes to this project are listed here. The format follows
   write`. On Windows, Python raises `ValueError: path too long for Windows` for a path over
   32,767 characters: a single name that long in a `baseline` (with the config in the checkout)
   or a sibling name crashed those three commands, and with Python 3.10 so did a `baseline` path
-  that long in short names. No fingerprint changes.
+  that long in short names.
+- A `field-true` rule's `unless.file` that starts with `/` or holds a `\` or a `:` is now a
+  config error that names the key (exit 2), as a local rule `source` is (#226). Such a value is
+  rooted (`/x.yaml`, `//server/share/x.yaml`), names a drive (`D:x.yaml`) or a stream, or
+  separates names with `\`, which only Windows does; on Windows a network path could be looked
+  up. A config or host profile with one, which 0.9.1 ran, now fails, also where the value
+  worked: write `agents/openai.yaml`, not `agents\openai.yaml`, and rename a companion file
+  whose name holds a `:` or a `\`.
+- A rule source with a control character (U+0000 to U+001F) other than tab, LF or CR before
+  the URL or path it cites, in it, or just after it, is now a config error (exit 2):
+  `source ... does not start with an http(s) URL or a relative path` (#227). A URL parser drops
+  such a character at the start, and Python takes U+000B, U+000C and U+001C to U+001F for
+  spaces, so a source such as `"\0doc"` or `"\x1fdoc"` was checked as `doc` and loaded when
+  `doc` was a file, and `"\x01https://..."` loaded as that URL. This can fail a config that
+  0.9.1 loaded.
+- A lint root argument too long for the OS now exits 2 with `not a directory`, not a
+  traceback, in `lint`, `baseline migrate` and `baseline write` (#242). On Linux with Python
+  3.13 or older, `Path.is_dir` raised `OSError: File name too long`; on Windows, a root over
+  32,767 characters raised `ValueError: path too long for Windows` where the roots are
+  compared; and comparing a root thousands of names deep built every folder above it first,
+  which could run out of memory. A Claude Code plugin manifest that lists a `skills` or
+  `agents` path over 32,767 characters no longer crashes `lint` on Windows with Python 3.10:
+  such a path, which Python cannot resolve, is dropped as one that leaves the plugin.
 
 ## [0.9.1] - 2026-12-11
 
@@ -925,7 +936,8 @@ First preview release.
 - A GitHub Action that prints findings as annotations and sets an `exit-code` output.
 - Runs on Linux and macOS with Python 3.10 or later. Windows is not supported.
 
-[Unreleased]: https://github.com/yaooqinn/skillchecker/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/yaooqinn/skillchecker/compare/v0.9.2...HEAD
+[0.9.2]: https://github.com/yaooqinn/skillchecker/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/yaooqinn/skillchecker/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/yaooqinn/skillchecker/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/yaooqinn/skillchecker/compare/v0.7.0...v0.8.0
