@@ -22,6 +22,9 @@ All notable changes to this project are listed here. The format follows
 - `host.codex.not-in-root` and `host.hermes.not-in-root` no longer report a `SKILL.md` directly
   in a project skill root, such as `.agents/skills/SKILL.md`: both scans walk the root itself,
   and Codex 0.166.0 and Hermes at the pinned commit list such a skill (#202).
+- A YAML error in the config, a host profile or a rule pack that names a line and column now
+  names those of the file, where only CR, LF and CRLF end a line, as a frontmatter or baseline
+  error does; after a U+2028, U+2029 or NEL it named a later line (#205).
 - A check option that takes a file name (`unless-sibling`, `sibling-absent`'s `file`,
   `chain-max-bytes`' `names` and `markers`, and `in-root`'s `skip-dirs` and `support-dirs`)
   rejects a NUL and a `:` as a config error (exit 2)

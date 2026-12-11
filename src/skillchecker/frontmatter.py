@@ -32,6 +32,13 @@ def line_numbers(text: str) -> Callable[[int], int]:
     return lambda index: bisect_right(ends, index) + 1
 
 
+def position(text: str, index: int) -> tuple[int, int]:
+    """The 1-based line and column of the character at an index in `text`."""
+    ends = [match.end() for match in _LINE_BREAK.finditer(text)]
+    above = bisect_right(ends, index)  # the lines that end at or before the index
+    return above + 1, index - (ends[above - 1] if above else 0) + 1
+
+
 @dataclass(frozen=True)
 class Document:
     lines: list[str]

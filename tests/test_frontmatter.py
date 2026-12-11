@@ -4,7 +4,7 @@ import pytest
 import strictyaml
 
 from conftest import HAS_DIGIT_LIMIT
-from skillchecker.frontmatter import PARSERS, parse, parse_bytes
+from skillchecker.frontmatter import PARSERS, parse, parse_bytes, position
 
 TEXT = """---
 name: demo
@@ -28,6 +28,16 @@ def test_every_key_and_item_has_its_file_line():
     assert doc.key_lines[("metadata", "hermes", "tags")] == 5
     assert doc.key_lines[("list", 1)] == 8
     assert doc.frontmatter["metadata"]["hermes"]["tags"] == ["a", "b"]
+
+
+@pytest.mark.parametrize("text, index, at", [
+    ("ab\r\ncd", 3, (1, 4)),  # the LF of a CRLF ends line 1
+    ("ab\r\ncd", 4, (2, 1)),
+    ("ab\rcd\ne", 6, (3, 1)),
+    ("a\u2028\x85\u2029b", 4, (1, 5)),  # not line breaks in a file
+])
+def test_position_counts_only_cr_lf_and_crlf_as_line_breaks(text, index, at):
+    assert position(text, index) == at
 
 
 def test_line_of_falls_back_to_the_nearest_parent_then_line_1():
