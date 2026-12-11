@@ -393,6 +393,31 @@ def test_a_baseline_path_with_a_nul_exits_2_and_names_the_key(tree, capsys, comm
     assert ": $.baseline: " in capsys.readouterr().err
 
 
+# Names a path no OS opens: one name over 255 characters, or a path over the 32,767 characters
+# of a Windows path, in short names.
+TOO_LONG = [pytest.param("b" * 300, id="long-name"),
+            pytest.param("a/" * 150 + "b", id="over-260"),
+            pytest.param("a/" * 17000 + "b", id="long-path")]
+
+
+@pytest.mark.parametrize("name", TOO_LONG)
+@pytest.mark.parametrize("command", [["lint"], ["baseline", "migrate"],
+                                     ["baseline", "write", "--reason", "r"]])
+def test_a_baseline_path_too_long_to_open_exits_2(tree, capsys, command, name):
+    root = tree({".agents/skills/a/SKILL.md": skill("a"),
+                 ".skillchecker.yaml": {"version": 1, "baseline": name + ".yaml"}})
+    assert main([*command, str(root), "--hosts", "spec"]) == 2
+    assert "b.yaml: " in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", TOO_LONG)
+def test_a_host_dir_too_long_to_open_exits_2(tree, capsys, name):
+    root = tree({".agents/skills/a/SKILL.md": skill("a"),
+                 ".skillchecker.yaml": {"version": 1, "host-dirs": [name]}})
+    assert main(["lint", str(root), "--hosts", "spec"]) == 2
+    assert "host-dirs: " in capsys.readouterr().err
+
+
 def test_a_host_checks_each_file_with_the_first_entry_of_its_kind_whose_paths_match(tree):
     profile = """host: acme
 title: Acme agent
