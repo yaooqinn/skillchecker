@@ -29,28 +29,27 @@ host profile that 0.9.1 loaded is now a config error (exit 2) when it has
   write and before lint after it passes now puts the baselines back too, in `baseline write`,
   and in both commands each one that cannot be put back is named on stderr.
 - A `baseline` or `host-dirs` path too long for the OS is now a config error (exit 2), not a
-  traceback, and a sibling file name in a rule (`file`, `unless-sibling` or a budget's `names`)
-  too long for the OS is reported as `repo.not-checked` (#225). On Linux with Python 3.13 or
-  older, `Path.is_dir` raised `OSError: File name too long` for the baseline's folder in
-  `baseline write` and for a `host-dirs` entry in `lint`, `baseline migrate` and `baseline
-  write`. On Windows, Python raises `ValueError: path too long for Windows` for a path over
-  32,767 characters: a single name that long in a `baseline` (with the config in the checkout)
-  or a sibling name crashed those three commands, and with Python 3.10 so did a `baseline` path
-  that long in short names.
+  traceback, and a sibling file name in a rule (`file`, `unless-sibling`, or the `names` of
+  `chain-max-bytes` or a budget) too long for the OS is reported as `repo.not-checked` (#225).
+  On Linux with Python 3.13 or older, `Path.is_dir` raised `OSError: File name too long` for the
+  baseline's folder in `baseline write` and for a `host-dirs` entry in `lint`, `baseline
+  migrate` and `baseline write`. On Windows, Python raises `ValueError: path too long for
+  Windows` for a path over 32,767 characters: a single name that long in a `baseline` (with the
+  config in the checkout) or a sibling name crashed those three commands, and with Python 3.10
+  so did a `baseline` path that long in short names, and a `field-true` rule's `unless.file`
+  that long, which now counts as a missing file.
 - A `field-true` rule's `unless.file` that starts with `/` or holds a `\` or a `:` is now a
   config error that names the key (exit 2), as a local rule `source` is (#226). Such a value is
   rooted (`/x.yaml`, `//server/share/x.yaml`), names a drive (`D:x.yaml`) or a stream, or
   separates names with `\`, which only Windows does; on Windows a network path could be looked
-  up. A config or host profile with one, which 0.9.1 ran, now fails, also where the value
-  worked: write `agents/openai.yaml`, not `agents\openai.yaml`, and rename a companion file
-  whose name holds a `:` or a `\`.
+  up.
 - A rule source with a control character (U+0000 to U+001F) other than tab, LF or CR before
   the URL or path it cites, in it, or just after it, is now a config error (exit 2):
-  `source ... does not start with an http(s) URL or a relative path` (#227). A URL parser drops
-  such a character at the start, and Python takes U+000B, U+000C and U+001C to U+001F for
-  spaces, so a source such as `"\0doc"` or `"\x1fdoc"` was checked as `doc` and loaded when
-  `doc` was a file, and `"\x01https://..."` loaded as that URL. This can fail a config that
-  0.9.1 loaded.
+  `rule <id>: source does not start with an http(s) URL or a relative path` (#227). Python
+  3.10.12, 3.11.4 and later drop such a character at the start of a URL, and Python takes
+  U+000B, U+000C and U+001C to U+001F for spaces, so a source such as `"\x1fdoc"` was checked as
+  `doc` and loaded when `doc` was a file; with those Pythons so did `"\0doc"`, and
+  `"\x01https://..."` loaded as that URL.
 - A lint root argument too long for the OS now exits 2 with `not a directory`, not a
   traceback, in `lint`, `baseline migrate` and `baseline write` (#242). On Linux with Python
   3.13 or older, `Path.is_dir` raised `OSError: File name too long`; on Windows, a root over
