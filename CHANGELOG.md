@@ -29,13 +29,15 @@ All notable changes to this project are listed here. The format follows
   (#232). The message still lists the roots. The #202 fix above changed the Codex and Hermes
   roots and with them both values of such findings, so a 0.8.0 entry for one stopped matching,
   though 0.9.0 promises that 0.8.0 values keep matching in the 0.9 releases. The 0.8.0 value
-  now hashes the roots each shipped rule had in 0.8.0, so a 0.8.0 entry for a location finding
-  of any host hides it again, and `skillchecker baseline migrate` rewrites it. A 0.9.0 entry
-  for a location finding of any host no longer matches, once: lint reports the finding again
-  and the entry as `repo.baseline-unused`. `baseline migrate` rewrites only 0.8.0 entries, so
-  after review replace each such entry's fingerprint with the one the JSON or SARIF report now
-  prints, which keeps its reason, or run `skillchecker baseline write --force` to rewrite the
-  whole baseline. The new value stays the same when a later release changes a host's roots.
+  now hashes the roots each shipped rule had in 0.8.0, so a 0.8.0 entry for a shipped host's
+  location finding hides it again, and `skillchecker baseline migrate` rewrites it. A 0.9.0
+  entry for a location finding of any host no longer matches, once: lint reports the finding
+  again and the entry as `repo.baseline-unused`. `baseline migrate` rewrites only 0.8.0
+  entries, so after review replace each such entry's fingerprint with the one the JSON or SARIF
+  report now prints, which keeps its reason. `skillchecker baseline write PATH --force --reason
+  TEXT`, with the roots, config and hosts CI uses, also works, but it rewrites the whole
+  baseline: it accepts every current finding and gives every entry that one reason. The new
+  value stays the same when a later release changes a host's roots.
 - A YAML error in the config, a host profile or a rule pack that names a line and column now
   names those of the file, where only CR, LF and CRLF end a line, as a frontmatter or baseline
   error does; after a U+2028, U+2029 or NEL it named a later line (#205).

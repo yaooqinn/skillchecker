@@ -502,6 +502,24 @@ def test_0_8_0_location_entries_hide_their_findings_after_the_roots_changed(tree
     assert run(root, _HOSTS) == []
 
 
+def test_a_0_8_0_location_entry_does_not_hide_a_skill_0_8_0_loaded(tree, capsys):
+    # 0.8.0 skipped no folder, so it loaded a skill in a hidden folder below a Codex root. Its
+    # finding now has the relative path of one outside every root in another lint root that
+    # shares the baseline, whose 0.8.0 value (from 0.8.0's JSON output) is the entry.
+    root = tree({"other/x/SKILL.md": _ELSEWHERE["other/x/SKILL.md"],
+                 ".agents/skills/.hidden/x/SKILL.md": _ELSEWHERE["other/x/SKILL.md"],
+                 "cfg.yaml": {"version": 1, "baseline": "b.yaml"},
+                 "b.yaml": "entries:\n- fingerprint: 4207a8bb9b1d2eed\n  reason: r\n"})
+    args = [str(root / "other"), str(root / ".agents/skills/.hidden"), "--config",
+            str(root / "cfg.yaml"), "--hosts", "codex"]
+    assert main(["lint", *args, "--format", "json"]) == 0
+    found = json.loads(capsys.readouterr().out)["findings"]
+    assert [(f["id"], f["path"].endswith(".hidden/x/SKILL.md")) for f in found] == [
+        ("host.codex.not-in-root", True), ("repo.baseline-old-fingerprint", False)]
+    # Its new value would hide both findings, so migrate leaves it for a person to decide.
+    assert main(["baseline", "migrate", *args]) == 1
+
+
 @pytest.mark.parametrize("value", ['"0123456789abcdef-1\\n"', '"0123456789abcdef\\n"',
                                    "0123456789abcdef-0", "0123456789abcdef-01",
                                    "0123456789abcdef:1", "0123456789ABCDEF-1"])

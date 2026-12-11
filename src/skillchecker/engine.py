@@ -599,19 +599,22 @@ def check_in_root(check: dict, ctx: Context) -> Iterator[Hit]:
         return
     if check.get("plugin-skills", False) and _plugin_skill(ctx):
         return
-    # The finding names only the profile's roots: a config's roots do not change it. Both
-    # fingerprints hash a fixed text, not the roots or a skipped folder: a release corrects a
-    # host's profile as it learns how the host loads files, which leaves the finding the same,
-    # and a file gets one finding of the rule, so no detail needs telling apart (#232).
-    yield None, skipped or f"roots {', '.join(roots)}", NOT_IN_ROOT
+    # The finding names only the profile's roots: a config's roots do not change it. Its v2
+    # fingerprint hashes a fixed text, not the roots or the skipped folder: a release corrects a
+    # host's roots as it learns how the host loads files, which leaves the finding the same, and
+    # a file gets one finding of the rule (#232).
+    yield None, skipped or _roots_detail(roots), NOT_IN_ROOT
 
 
-# What an in-root finding's fingerprints hash for its detail (see check_in_root).
+def _roots_detail(roots: Iterable[str]) -> str:
+    return f"roots {', '.join(roots)}"
+
+
+# What an in-root finding's v2 fingerprint hashes for its detail (see check_in_root).
 NOT_IN_ROOT = "not in a root"
 
 # The roots of each shipped in-root rule in 0.8.0, whose fingerprint hashed its message's
-# detail, "roots " and these, with no line. A 0.8.0 baseline entry keeps hiding its finding
-# whatever the roots are now. Goes with v1 (see Finding.v1).
+# detail, "roots " and these, with no line. Goes with v1 (see Finding.v1).
 _ROOTS_0_8_0 = {
     "host.claude-code.not-in-root": ("**/.claude/skills/*/SKILL.md",),
     "host.claude-code.agent-not-in-root": ("**/.claude/agents/**",),
@@ -629,11 +632,15 @@ _ROOTS_0_8_0 = {
 }
 
 
-def _v1_in_root(rule_id: str, check: dict) -> LineAnchor:
-    """What the v1 fingerprint of an in-root rule's finding hashes: as 0.8.0, which printed the
-    rule's roots for every finding, those of 0.8.0 for a shipped rule."""
-    roots = _ROOTS_0_8_0.get(rule_id, check["roots"])
-    return line_anchor([], None, f"roots {', '.join(roots)}")
+def _v1_in_root(rule_id: str, check: dict, detail: str) -> LineAnchor:
+    """What the v1 fingerprint of an in-root finding with `detail` hashes. 0.8.0 printed the
+    rule's roots for every finding, so one that lists the roots hashes those of 0.8.0 for a
+    shipped rule, and a 0.8.0 entry keeps matching whatever the roots are now. 0.8.0 skipped no
+    folder, so it did not report a file in a skipped one: its v1 hashes the detail, which no
+    0.8.0 entry matches."""
+    if detail == _roots_detail(check["roots"]):
+        detail = _roots_detail(_ROOTS_0_8_0.get(rule_id, check["roots"]))
+    return line_anchor([], None, detail)
 
 
 def check_symlink(check: dict, ctx: Context) -> Iterator[Hit]:
@@ -1405,9 +1412,10 @@ def _run_checks(rules: tuple[Rule, ...], ctx: Context, reported: set[Finding]) -
     since several checks may report the same sibling as not checked."""
     for rule in rules:
         if rule.check is not None:
-            v1 = _v1_in_root(rule.id, rule.check) if rule.check["type"] == "in-root" else None
+            in_root = rule.check["type"] == "in-root"
             for hit in CHECKS[rule.check["type"]](rule.check, ctx):
                 if not isinstance(hit, Finding):
+                    v1 = _v1_in_root(rule.id, rule.check, hit[1]) if in_root else None
                     yield Finding.make(rule, ctx.path, hit[0], ctx.doc.lines, *hit[1:], v1=v1)
                 elif hit not in reported:
                     reported.add(hit)
