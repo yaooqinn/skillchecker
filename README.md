@@ -47,8 +47,7 @@ an unknown host, a malformed config or a path that is not a directory.
 
 `skillchecker --version` prints the installed version, such as `skillchecker 0.9.2`, and exits
 `0`. `skillchecker baseline write` writes a baseline that hides every current finding
-([Write a baseline](#write-a-baseline)), and `skillchecker baseline migrate` rewrites a
-baseline's old fingerprints ([Baseline](#fingerprints-of-080-and-before)).
+([Write a baseline](#write-a-baseline)).
 
 A JSON finding looks like this (source shortened):
 
@@ -761,13 +760,13 @@ also hides the finding with the same rule, path, host, detail and number in anot
 
 An entry without a reason is an error (`repo.baseline-reason`) and hides nothing.
 
-The findings about the baseline itself (`repo.baseline-reason` and the three below) hash its
+The findings about the baseline itself (`repo.baseline-reason` and the two below) hash its
 path from the directory of the config that names it, not from the lint root, and the entry's
-fingerprint (for an old entry, its position, below), not its line; they are numbered once per
-baseline. So with `--config` and several roots, their fingerprints do not depend on the roots
-or their order. Entries with one value on one line, such as an anchor and its alias in a flow
-sequence, each get their report, told apart by their position in the message, such as
-`0123456789abcdef-1 (entry 2)`; the position is not hashed.
+fingerprint, not its line; they are numbered once per baseline. So with `--config` and several
+roots, their fingerprints do not depend on the roots or their order. Entries with one value on
+one line, such as an anchor and its alias in a flow sequence, each get their report, told apart
+by their position in the message, such as `0123456789abcdef-1 (entry 2)`; the position is not
+hashed.
 
 A line or byte limit finding (`max-lines`, `max-bytes`) keeps its fingerprint as the file
 grows, so give its entry the size it accepts: the count in the finding's message, without
@@ -789,9 +788,8 @@ entry with a `size` hides no finding that is not a size limit.
 
 An entry with a reason that matches no finding in the run, because the file was fixed, moved or
 deleted, is reported as `repo.baseline-unused` (info) at its line in the baseline file; its fingerprint
-hashes the entry's fingerprint (or an old entry's position), not the line, so editing the
-reason keeps it. A default
-run still passes; `--fail-on info` makes a stale entry fail it. With `--config` and several
+hashes the entry's fingerprint, not the line, so editing the reason keeps it. A default run
+still passes; `--fail-on info` makes a stale entry fail it. With `--config` and several
 roots, an entry is unused only if it matches a finding in none of them. A run with `--hosts`
 reports the entries for the hosts it leaves out as unused too.
 
@@ -838,54 +836,17 @@ Like `lint`, it assumes the checkout does not change while it runs.
 Up to 0.8.0 a fingerprint was 16 hex digits without `-N`, and it hashed the text of the
 finding's line and the detail before masking. Anyone with such a fingerprint could find a
 short value on that line, such as a 6-digit PIN, by trying values when the rest of the line
-could be guessed ([design](docs/fingerprints.md)). No output prints one any more, SARIF
-included: its `partialFingerprints` key is now `skillchecker/v2`.
+could be guessed ([design](docs/fingerprints.md)). No output prints one, SARIF included: its
+`partialFingerprints` key is `skillchecker/v2`.
 
-For this release, an entry with an old value still matches the finding it matched, as does an
-entry with the finding's new value; with both, the rules above apply to the two together. Each
-old entry is reported as `repo.baseline-old-fingerprint` (warning) at its line, and the
-findings about it name and hash it by its position, such as `entry 3`, not by its value, so
-moving it changes their fingerprints. A default run still passes, so an upgrade does not fail
-CI; `--fail-on warning` fails until the baseline is migrated. While an old entry stays, whether
-it still hides its finding shows whether the text it hashed changed. The next minor release
-reads only the new shape. Older releases reject an entry in the new shape, so migrate a
-baseline that several projects share once all of them run this release. An error in the
-baseline file names the place and the rule it breaks, never its text.
-
-`skillchecker baseline migrate` rewrites old entries. Run it with the roots, config and hosts
-that CI's `lint` uses, then commit the baseline:
-
-```bash
-skillchecker baseline migrate . --hosts spec,claude-code
-```
-
-For each baseline, over every root that reads it, it rewrites an old entry only when the new
-fingerprints hide exactly the findings the old one hides. It replaces the value's text and
-nothing else, so comments, quotes, line ends and the other keys stay. An entry that hides two
-copies of a line becomes one entry per copy: its lines, from its `-` to its last field and the
-comment lines indented past its `-` after that, are copied after it with only the value
-changed. A comment line at the column of the `-` or less stays where it is, since it may head
-the next entry. It prints one line per old entry, with its line and position in the file as
-it leaves it, and lists, without changing them:
-
-- an entry that matches no finding: delete it (`lint` reports it as `repo.baseline-unused`);
-- an entry whose new fingerprints would also hide another finding, such as one that shows the
-  same at the same path in another root: review it;
-- an entry it cannot rewrite safely, with an alias, an anchor, a tag or a merge key, written
-  as a flow mapping or in a flow sequence, or, when it must be copied, holding an anchor, an
-  alias or a tag in another field; and every entry of a file with a line break other than LF
-  or CRLF (a lone CR, NEL, U+2028 or U+2029): write the printed fingerprints by hand.
-
-Before it writes, it reads the new text as a baseline (its schema, and the 1 MiB limit wherever
-the baseline is) and checks that it hides the same findings and that every other field of every
-entry and copy reads as before. After it writes, it runs lint again, since a linted file, a
-link or the config can read the baseline. On any failure, a file that changed while it ran, a
-file it cannot write, a baseline that a finding names, or a rewrite after which lint reports
-other findings, it puts back every file it wrote and exits `2`; a file that changed since it
-wrote it, or that it cannot write back, is kept and named.
-It exits `0` when no old entry is left and `1` when some are.
-A second run changes nothing. To upgrade past this release, install it first and migrate with
-it.
+An entry with such a value is an error: `lint` exits `2` and names the entry's place in the
+baseline, never its value. 0.9.0 to 0.9.2 still matched such entries, and their `skillchecker
+baseline migrate` rewrote them; this release has no `baseline migrate`. To keep the reviewed
+entries of a baseline that still holds old values, install skillchecker 0.9.2, run
+`skillchecker baseline migrate` with the roots, config and hosts that CI's `lint` uses, commit
+the baseline, then upgrade. To accept every current finding again instead, run `skillchecker
+baseline write --force`, which replaces the whole file and its reasons. Either way, rotate any
+secret that a baselined line ever held: the history of the baseline keeps the old values.
 
 ## Limitations
 

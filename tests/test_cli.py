@@ -45,9 +45,8 @@ def test_a_path_that_is_not_a_directory_exits_2(tree, capsys):
 
 # Alone, or with a root that is a directory: lint compares the roots before it lints either.
 @pytest.mark.parametrize("name", TOO_LONG)
-@pytest.mark.parametrize("command", [["lint"], ["baseline", "migrate"],
-                                     ["baseline", "write", "--reason", "r"]],
-                         ids=["lint", "migrate", "write"])
+@pytest.mark.parametrize("command", [["lint"], ["baseline", "write", "--reason", "r"]],
+                         ids=["lint", "write"])
 def test_a_path_too_long_to_look_up_exits_2(tree, capsys, command, name):
     root = tree({"a/.agents/skills/a/SKILL.md": skill("a")})
     assert main([*command, str(root / name), "--hosts", "spec"]) == 2
@@ -60,9 +59,8 @@ def test_a_path_too_long_to_look_up_exits_2(tree, capsys, command, name):
 # to the other root: each is not a directory, which is the error, not an overlap.
 @pytest.mark.parametrize("name", [pytest.param("a/.agents/skills/a/SKILL.md", id="file"),
                                   pytest.param("a/../" * 7000 + "a", id="too-long-to-open")])
-@pytest.mark.parametrize("command", [["lint"], ["baseline", "migrate"],
-                                     ["baseline", "write", "--reason", "r"]],
-                         ids=["lint", "migrate", "write"])
+@pytest.mark.parametrize("command", [["lint"], ["baseline", "write", "--reason", "r"]],
+                         ids=["lint", "write"])
 def test_a_root_that_is_not_a_directory_is_named_before_roots_are_compared(tree, capsys,
                                                                            command, name):
     root = tree({"a/.agents/skills/a/SKILL.md": skill("a")})
@@ -296,34 +294,32 @@ def _finding(tree, body=f"key = {FAKE_TOKEN}\n", **check):
     return finding
 
 
-def test_a_text_absent_fingerprint_is_unchanged(tree):
-    # v1 entries store this fingerprint: it was reviewed before redact existed.
+def test_a_text_absent_fingerprint_hashes_the_match_it_shows(tree):
     finding = _finding(tree)
-    assert finding.v1 == "4ba91a4f3d9db2bb"
     assert finding.fingerprint == v2("repo.token", ".agents/skills/a/SKILL.md", "repo",
                                      f"'{FAKE_TOKEN}'")
 
 
-def test_redacting_a_match_keeps_its_v1_fingerprint_and_changes_its_v2(tree):
-    # v2 hashes what the message shows, and redacting changes that; v1 hashed the match.
+def test_redacting_a_match_changes_its_fingerprint(tree):
+    # The fingerprint hashes what the message shows, and redacting changes that.
     redacted, shown = _finding(tree, redact=True), _finding(tree)
-    assert redacted.v1 == shown.v1 and redacted.fingerprint != shown.fingerprint
+    assert redacted.fingerprint != shown.fingerprint
 
 
 def test_a_redacted_fingerprint_survives_reruns_and_a_line_shift(tree):
     first = _finding(tree, redact=True)
     assert _finding(tree, redact=True) == first
     shifted = _finding(tree, body=f"intro\n\nkey = {FAKE_TOKEN}\n", redact=True)
-    assert (shifted.fingerprint, shifted.v1) == (first.fingerprint, first.v1)
+    assert shifted.fingerprint == first.fingerprint
 
 
-def test_redacted_matches_that_show_alike_share_a_v2_fingerprint(tree):
-    # Both show as 'skc_***' (13 characters), each alone in its run: v2 cannot tell them apart,
-    # since it hashes only what a report shows. v1 hashed the matches themselves.
+def test_redacted_matches_that_show_alike_share_a_fingerprint(tree):
+    # Both show as 'skc_***' (13 characters), each alone in its run: the fingerprint cannot
+    # tell them apart, since it hashes only what a report shows.
     body = "key = skc_FAKE_AAAA skc_FAKE_BBBB\n"
     one = _finding(tree, body, pattern="skc_FAKE_AAAA", redact=True)
     other = _finding(tree, body, pattern="skc_FAKE_BBBB", redact=True)
-    assert one.fingerprint == other.fingerprint and one.v1 != other.v1
+    assert one.fingerprint == other.fingerprint
 
 
 # A credential in each place where a finding quoted file text, or might.
@@ -343,74 +339,68 @@ _OUTSIDE = "link leaves the lint root and is not checked: "
 _HIDDEN = "link 1 on its line (target not shown)"
 _MASKED = f"'skc_***' ({len(FAKE_TOKEN)} characters)"
 _REJECTED = "frontmatter is not a YAML mapping; rejected on write: "
-# (hosts, text, rule, message, fingerprint). The fingerprint each finding had before this text
-# was masked: v1 baseline entries store fingerprints.
+# (hosts, text, rule, message).
 QUOTED = [
     ("spec", skill(FAKE_TOKEN), "spec.name-matches-dir",
-     f"name differs from the parent directory: {_MASKED} vs directory 'a'", "fbfb0cb5bc8c4efb"),
+     f"name differs from the parent directory: {_MASKED} vs directory 'a'"),
     ("hermes", skill(FAKE_TOKEN), "host.hermes.name-format",
-     f"name must be lowercase letters, digits, hyphens and underscores: {_MASKED}",
-     "8da997ea8cd8d609"),
+     f"name must be lowercase letters, digits, hyphens and underscores: {_MASKED}"),
     ("spec", skill("a", f"{FAKE_TOKEN}: x"), "spec.unknown-key",
-     f"key not in the specification field table: {_MASKED}", "5e88684cfe8f7bb8"),
-    ("spec", skill("a", f"{FAKE_TOKEN}: x"), "repo.key-case", f"key case: {_MASKED}",
-     "674e726516303cf3"),
+     f"key not in the specification field table: {_MASKED}"),
+    ("spec", skill("a", f"{FAKE_TOKEN}: x"), "repo.key-case", f"key case: {_MASKED}"),
     ("spec", skill("a", f"{FAKE_TOKEN}: x", f"{FAKE_TOKEN}: y"), "spec.duplicate-key",
-     f"frontmatter repeats a key: {_MASKED} repeated", "060f156ce140b190"),
+     f"frontmatter repeats a key: {_MASKED} repeated"),
     ("spec", skill("a", "metadata:", f"  {FAKE_TOKEN}:", "    - x"), "spec.metadata-string-map",
      f"metadata must map string keys to string values: 'meta***' ({9 + len(FAKE_TOKEN)} "
-     "characters) (type)", "dff6fcff23bedebb"),
+     "characters) (type)"),
     ("hermes", skill("a", f"license: *{FAKE_TOKEN}"), "host.hermes.frontmatter-yaml",
-     f"{_REJECTED}YAML error at line 4, column 10", "100b373039423bae"),
+     f"{_REJECTED}YAML error at line 4, column 10"),
     ("hermes", skill("a", f"license: !{FAKE_TOKEN} x"), "host.hermes.frontmatter-yaml",
-     f"{_REJECTED}YAML error at line 4, column 10", "f2050723c7f26ded"),
+     f"{_REJECTED}YAML error at line 4, column 10"),
     ("codex", skill("a", f"license: *{FAKE_TOKEN}"), "repo.frontmatter-unchecked",
      "frontmatter does not parse, so these checks did not run: YAML error at line 4, column 10 "
-     "(codex)", "6d9849e88b1880fc"),
-    ("spec", skill("a", f"license: {FAKE_TOKEN}"), "repo.value", "value: license (enum)",
-     "fe90605445925079"),
+     "(codex)"),
+    ("spec", skill("a", f"license: {FAKE_TOKEN}"), "repo.value", "value: license (enum)"),
     ("spec", skill("a", f"compatibility: {FAKE_TOKEN}"), "repo.value",
-     "value: compatibility (pattern)", "b3fb820047d26128"),
-    ("spec", skill("a", f"version: {FAKE_TOKEN}"), "repo.value", "value: version (const)",
-     "75aea3131d84ac9b"),
+     "value: compatibility (pattern)"),
+    ("spec", skill("a", f"version: {FAKE_TOKEN}"), "repo.value", "value: version (const)"),
     ("spec", skill("a", f"argument-hint: {FAKE_TOKEN}"), "repo.value",
-     "value: argument-hint (maxLength)", "cb862fe3510754ff"),
-    ("spec", skill("a", f"model: {FAKE_TOKEN}"), "repo.value", "value: model (type)",
-     "5b8962adc4b1f085"),
+     "value: argument-hint (maxLength)"),
+    ("spec", skill("a", f"model: {FAKE_TOKEN}"), "repo.value", "value: model (type)"),
     ("spec", skill("a", f"allowed-tools: {FAKE_TOKEN}"), "repo.value",
-     "value: allowed-tools (not)", "6a0ac9895a904c37"),
+     "value: allowed-tools (not)"),
     ("spec", skill("a", body=f"[a](missing.md?token={FAKE_TOKEN})\n"), "repo.links",
-     "link: 'missing.md'", "adc206875cd5b999"),
+     "link: 'missing.md'"),
     ("spec", skill("a", body=f"[a](missing.md#{FAKE_TOKEN})\n"), "repo.links",
-     "link: 'missing.md'", "3a250682517be5cb"),
+     "link: 'missing.md'"),
     ("spec", skill("a", body=f"[a](missing.md\\?k={FAKE_TOKEN})\n"), "repo.links",
-     "link: 'missing.md'", "688b132d875a3606"),
+     "link: 'missing.md'"),
     ("spec", skill("a", body=f"[a](missing.md\\#{FAKE_TOKEN})\n"), "repo.links",
-     "link: 'missing.md'", "4b44eabed0fa6fae"),
+     "link: 'missing.md'"),
     ("spec", skill("a", body=f"[a](missing.md&quest;k={FAKE_TOKEN})\n"), "repo.links",
-     f"link: {_HIDDEN}", "e8a2454404489b52"),
+     f"link: {_HIDDEN}"),
     ("spec", skill("a", body=f"[a](missing.md&#35;{FAKE_TOKEN})\n"), "repo.links",
-     f"link: {_HIDDEN}", "4dc6a131b57c0485"),
+     f"link: {_HIDDEN}"),
     ("spec", skill("a", body=f"[a](<missing file.md?k={FAKE_TOKEN}>)\n"), "repo.links",
-     "link: 'missing file.md'", "8e7a57c0c48f03f3"),
+     "link: 'missing file.md'"),
     ("spec", skill("a", body=f"[a](//user:{FAKE_TOKEN}@example.test/x)\n"),
-     "repo.link-outside-root", f"{_OUTSIDE}{_HIDDEN}", "d993fcd6c9327dfe"),
+     "repo.link-outside-root", f"{_OUTSIDE}{_HIDDEN}"),
     ("spec", skill("a", body=f"[a](\\/\\/user:{FAKE_TOKEN}@example.test/x)\n"),
-     "repo.link-outside-root", f"{_OUTSIDE}{_HIDDEN}", "71e031b25dd43165"),
+     "repo.link-outside-root", f"{_OUTSIDE}{_HIDDEN}"),
     ("spec", skill("a", body=f"[a](%2F%2Fuser:{FAKE_TOKEN}@example.test/x)\n"),
-     "repo.link-outside-root", f"{_OUTSIDE}{_HIDDEN}", "0a4d726be8145962"),
+     "repo.link-outside-root", f"{_OUTSIDE}{_HIDDEN}"),
     ("spec", skill("a", body=f"[a](<\\\\user:{FAKE_TOKEN}@example.test\\x>)\n"),
-     "repo.link-outside-root", f"{_OUTSIDE}{_HIDDEN}", "0773aa5d8a56beff"),
+     "repo.link-outside-root", f"{_OUTSIDE}{_HIDDEN}"),
     ("spec", skill("a", body=f"[a](/user:{FAKE_TOKEN}@example.test/x)\n"),
-     "repo.link-outside-root", f"{_OUTSIDE}{_HIDDEN}", "d0ff5ea1576d5949"),
+     "repo.link-outside-root", f"{_OUTSIDE}{_HIDDEN}"),
     ("spec", skill("a", body=f"[a](///user:{FAKE_TOKEN}@example.test/x)\n"),
-     "repo.link-outside-root", f"{_OUTSIDE}{_HIDDEN}", "645d256baaea114e"),
+     "repo.link-outside-root", f"{_OUTSIDE}{_HIDDEN}"),
     ("spec", skill("a", body=f"[a](&sol;&sol;user:{FAKE_TOKEN}&commat;example.test/x)\n"),
-     "repo.links", f"link: {_HIDDEN}", "692559210881fb76"),
+     "repo.links", f"link: {_HIDDEN}"),
     ("spec", skill("a", body=f"[a](//{FAKE_TOKEN}%2Fx@example.test/y)\n"),
-     "repo.link-outside-root", f"{_OUTSIDE}{_HIDDEN}", "fe40128bdb53cae4"),
+     "repo.link-outside-root", f"{_OUTSIDE}{_HIDDEN}"),
     ("spec", skill("a", body=f"[a](//hooks.example.test/services/{FAKE_TOKEN})\n"),
-     "repo.link-outside-root", f"{_OUTSIDE}{_HIDDEN}", "32bc4ac81e85399c"),
+     "repo.link-outside-root", f"{_OUTSIDE}{_HIDDEN}"),
 ]
 QUOTED_IDS = ["name-value", "name-pattern", "unknown-key", "repo-schema-key", "repeated-key",
               "map-key", "yaml-alias", "yaml-tag", "unchecked-yaml-alias", "enum-value",
@@ -432,10 +422,9 @@ def _quoted_tree(tree, text, rule):
     return tree(files)
 
 
-@pytest.mark.parametrize("hosts, text, rule, message, _", QUOTED, ids=QUOTED_IDS)
+@pytest.mark.parametrize("hosts, text, rule, message", QUOTED, ids=QUOTED_IDS)
 @pytest.mark.parametrize("fmt", list(EMITTERS))
-def test_no_finding_quotes_file_text(tree, capsys, monkeypatch, fmt, hosts, text, rule, message,
-                                     _):
+def test_no_finding_quotes_file_text(tree, capsys, monkeypatch, fmt, hosts, text, rule, message):
     # From the root: the report then holds no part of the temporary directory's path.
     monkeypatch.chdir(_quoted_tree(tree, text, rule))
     main(["lint", ".", "--hosts", hosts, "--format", fmt, "--fail-on", "never"])
@@ -446,14 +435,14 @@ def test_no_finding_quotes_file_text(tree, capsys, monkeypatch, fmt, hosts, text
     assert rule in out and shown == []
 
 
-@pytest.mark.parametrize("hosts, text, rule, message, fingerprint", QUOTED, ids=QUOTED_IDS)
-def test_masking_file_text_keeps_its_v1_fingerprint(tree, hosts, text, rule, message, fingerprint):
+@pytest.mark.parametrize("hosts, text, rule, message", QUOTED, ids=QUOTED_IDS)
+def test_a_finding_masks_the_file_text_it_quotes(tree, hosts, text, rule, message):
     findings = run(_quoted_tree(tree, text, rule), [hosts])
-    assert [(f.message, f.v1) for f in findings if f.id == rule] == [(message, fingerprint)]
+    assert [f.message for f in findings if f.id == rule] == [message]
 
 
-@pytest.mark.parametrize("hosts, text, rule, message, _", QUOTED, ids=QUOTED_IDS)
-def test_a_v2_fingerprint_hashes_the_detail_as_shown(tree, hosts, text, rule, message, _):
+@pytest.mark.parametrize("hosts, text, rule, message", QUOTED, ids=QUOTED_IDS)
+def test_a_v2_fingerprint_hashes_the_detail_as_shown(tree, hosts, text, rule, message):
     [finding] = [f for f in run(_quoted_tree(tree, text, rule), [hosts]) if f.id == rule]
     shown = message.split(": ", 1)[1]  # no rule message here holds ": "
     assert finding.fingerprint == v2(rule, ".agents/skills/a/SKILL.md", finding.host, shown)
@@ -716,10 +705,7 @@ def test_a_host_named_twice_reports_each_finding_once_with_its_fingerprint(tree,
     assert main(["lint", str(root / "one"), "--hosts", "spec,spec", "--format", "json"]) == 1
     assert [f["id"] for f in json.loads(capsys.readouterr().out)["findings"]] == [
         "spec.unknown-key"]
-    # f63cdc3c780aafc5 is the v1 fingerprint this finding has always had with the host named
-    # twice. Its message names the host twice, as it always has, and v2 hashes that.
-    assert [f.v1 for f in run(root / "two", ["claude-code", "claude-code"])] == [
-        "f63cdc3c780aafc5"]
+    # Its message names the host twice, as it always has, and the fingerprint hashes that.
     main(["lint", str(root / "two"), "--hosts", "claude-code,claude-code", "--format", "json"])
     [finding] = json.loads(capsys.readouterr().out)["findings"]
     shown = "frontmatter has no closing '---' (claude-code, claude-code)"

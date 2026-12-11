@@ -8,14 +8,27 @@ All notable changes to this project are listed here. The format follows
 
 ### Upgrading from 0.9.2
 
+- A baseline entry with a fingerprint of 0.8.0 or before (16 hex digits without `-N`) now
+  fails the run: `lint` exits `2` with an error that names the entry's place in the baseline
+  and skillchecker 0.9.2, never its value (#132). 0.9.2 is the last release that matches such
+  entries and the last with `skillchecker baseline migrate`. A baseline that 0.9.2 reported no
+  `repo.baseline-old-fingerprint` for needs nothing. Otherwise, before you upgrade, once every
+  consumer of the baseline runs 0.9.x, run `skillchecker baseline migrate` of 0.9.2 with the
+  roots, config and hosts CI uses. Keep the entries it reports `rewritten as`; for each `not
+  rewritten`, do what its line says (delete the entry, review the findings it would also hide,
+  or write the shown value by hand), and run it again until it exits `0`; then commit the
+  baseline. Or, to accept every current finding again, run `skillchecker baseline write` of
+  this release with each root whose config names that baseline, the config and hosts CI uses,
+  a `--reason` and `--force`, which replaces the file and its reasons. No fingerprint of 0.9.2
+  changes by this; two rare cases give a different set of findings (see Fixed), and a
+  baseline that hides one of them may need a look at its numbered entries.
 - A link that does not resolve and whose target leaves the lint root, such as one to
   `../../../../missing.md`, now gets `repo.not-checked` with `symlink to a file outside the lint
   root`, not `broken symlink`, so its fingerprint changes (#239): whether such a target exists
   cannot be told without looking it up outside the root. Likewise a path through more than 40
   links, which 0.9.2 resolved wherever the chain led, is now `broken symlink` or `file not
   found`. A 0.9.2 baseline entry for such a finding becomes `repo.baseline-unused` and the
-  finding shows; `baseline migrate` does not rewrite it: replace its value with the one the
-  JSON or SARIF report prints, after review.
+  finding shows: replace its value with the one the JSON or SARIF report prints, after review.
 - Some files that 0.9.2 read are no longer read (#239): a linted file gets `repo.not-checked`,
   a config, baseline or host profile file in the checkout is a config error (exit 2), and a
   `field-true` rule's companion file counts as missing. These are a link whose relative target
@@ -31,8 +44,28 @@ All notable changes to this project are listed here. The format follows
   folds `.` and `..` in the link's target by name, and a relative target that holds a `/`,
   which Windows does not follow, makes a Markdown link through it a broken link.
 
+### Removed
+
+- 0.8.0 fingerprints (#132). A finding no longer has a 0.8.0 value in memory, so no baseline
+  entry matches by one, `repo.baseline-old-fingerprint` is gone, and so is the `skillchecker
+  baseline migrate` command; `skillchecker baseline migrate` now exits `2` as an unknown
+  command. With them go the 0.8.0 roots of the shipped `in-root` rules (#232) and the replay of
+  how 0.8.0 read links (#218). A baseline entry must hold `<16 hex digits>-<N>`.
+  `repo.baseline-old-fingerprint` is no longer a built-in rule id, so a repository rule may
+  use it.
+
 ### Fixed
 
+- Two findings equal in every field, the detail before masking included, are one, as the
+  fingerprint design says (#132). 0.9.2 compared their 0.8.0 values instead, which differ in
+  two rare cases. Two keys that a finding masks alike, on one line, whose texts differ only in
+  lone surrogates that encode to the same bytes with `surrogateescape`, such as the YAML
+  escapes `"\u00e9\udcc3\udca9"` and `"\udcc3\udca9\u00e9"`, were one finding and are now two,
+  `-1` and `-2`, as other masked keys are (#133); a later finding of that rule on that file
+  that shows alike moves up one number. And when one rule id names a `links-exist` check and
+  another check that report one finding, with the same message, on one line, that finding was
+  given twice when the line had a reference link and no inline link to its target, and is now
+  given once.
 - `skillchecker security` and `skillchecker eval trigger` now exit 2 with `<option>: cannot
   resolve (<reason>): <path>` for a `PATH`, `--baseline`, `--candidate`, `--trusted-root`,
   `--out`, `--log` or `--copilot` that Python cannot pass to the OS, instead of ending with a
@@ -44,11 +77,11 @@ All notable changes to this project are listed here. The format follows
   `--out` or `--log`, which a dry run does not write, could pass; it now exits 2. No
   fingerprint changes.
 - With two or more roots, a root that is not a directory is now named as such (`<root>: not a
-  directory`, exit 2) in `lint`, `baseline migrate` and `baseline write`, not reported as
-  overlapping another root (#246). The roots were compared before each was checked, so a file
-  inside another root, or a path the OS cannot open whose `..` names `os.path.realpath` folds
-  to another root, was reported as `<a> and <b> overlap`. The exit code was 2 either way. No
-  fingerprint changes; no new failure mode.
+  directory`, exit 2) in `lint` and `baseline write`, not reported as overlapping another root
+  (#246). The roots were compared before each was checked, so a file inside another root, or a
+  path the OS cannot open whose `..` names `os.path.realpath` folds to another root, was
+  reported as `<a> and <b> overlap`. The exit code was 2 either way. No fingerprint changes; no
+  new failure mode.
 - A file is now read by resolving its path one name at a time from the lint root's real path,
   so no name outside the root is looked up (#239). Before, the path was resolved in full and
   only then refused when it was outside the root: a `field-true` rule's `unless.file` with `..`

@@ -1,5 +1,4 @@
 """Command line: skillchecker lint PATH... [--hosts h1,h2] [--format FORMAT] [--fail-on LEVEL],
-skillchecker baseline migrate PATH... [--hosts h1,h2] [--config FILE],
 skillchecker baseline write PATH... --reason TEXT [--hosts h1,h2] [--config FILE] [--force],
 skillchecker eval trigger ... (see skillchecker eval trigger --help), and
 skillchecker security --judge ... (see skillchecker security --help)."""
@@ -118,24 +117,23 @@ def _no_overlap(paths: list[Path]) -> None:
 Runs = list[tuple[Path, list[Finding]]]  # each root and its findings before the baseline
 
 
-def _by_baseline(paths: list[Path], hosts: list[str] | None, config: Path | None,
-                 need: bool) -> list[tuple[Path, Path, Path | None, Runs]]:
+def _by_baseline(paths: list[Path], hosts: list[str] | None,
+                 config: Path | None) -> list[tuple[Path, Path, Path | None, Runs]]:
     """For each baseline, keyed as lint keys them (a shared config's baseline once for all
     roots, a root's own apart): the last root that reads it, its path, where it must be (as
-    config.read_text's `within`), and the roots that read it. With `need`, a root whose config
-    names no baseline is an error."""
+    config.read_text's `within`), and the roots that read it. A root whose config names no
+    baseline is an error."""
     _no_overlap(paths)
     baselines: dict[tuple, tuple[Path, Path, Path | None, Runs]] = {}
     for root in paths:
         found, cfg, _ = _lint(root, hosts, config)
-        if cfg.baseline is None and need:
+        if cfg.baseline is None:
             raise ConfigError(f"{config or root / CONFIG_NAME}: names no baseline; add "
                               "'baseline: FILE' to it")
-        if cfg.baseline is not None:
-            key = (os.path.abspath(cfg.baseline), cfg.data_root)
-            runs = baselines[key][3] if key in baselines else []
-            baselines[key] = (root, cfg.baseline, cfg.data_root, runs)
-            runs.append((root, found))
+        key = (os.path.abspath(cfg.baseline), cfg.data_root)
+        runs = baselines[key][3] if key in baselines else []
+        baselines[key] = (root, cfg.baseline, cfg.data_root, runs)
+        runs.append((root, found))
     return list(baselines.values())
 
 
@@ -165,59 +163,6 @@ def _put_back(done: list[tuple[str, Callable[[], None]]], exc: BaseException) ->
     return names
 
 
-def _migrate(paths: list[Path], hosts: list[str] | None, config: Path | None) -> int:
-    """skillchecker baseline migrate: each baseline is rewritten once, from the findings of
-    every root that reads it, after every baseline is checked. Then lint runs again: a
-    baseline that a linted file, a link or the config reads can change their findings. On any
-    failure each file is put back as it was. Exit 1 while a v1 entry is left."""
-    from . import migrate  # only this command needs it
-
-    before = _by_baseline(paths, hosts, config, need=False)
-    plans = [(root, path, *migrate.migrate(root, path, within, [
-                 [_under(r, f) for f in found] for r, found in runs]))
-             for root, path, within, runs in before]
-    done: list[tuple[str, migrate.Plan]] = []
-    try:
-        for root, path, _, plan in plans:
-            if plan is not None:
-                try:
-                    migrate.write(plan)
-                except OSError as exc:
-                    raise ConfigError(f"{baseline._relative(path, root)}: cannot write it "
-                                      f"({exc.strerror or type(exc).__name__})") from None
-                done.append((_shown(root, path), plan))
-        if done:
-            try:
-                after = _by_baseline(paths, hosts, config, need=False)
-            except ConfigError as exc:
-                raise ConfigError(f"with the rewritten baseline, lint fails: {exc}") from None
-            old, new = (Counter((r, f) for *_, runs in run for r, found in runs for f in found)
-                        for run in (before, after))
-            if old != new:
-                added = new - old
-                root, f = next(iter(added or old - new))
-                f = _under(root, f)
-                where = f"{f.path}:{f.line}" if f.line is not None else f.path
-                raise ConfigError(f"with the rewritten baseline, lint reports other findings: "
-                                  f"{'now' if added else 'no longer'} {f.id} at {where}; a "
-                                  "linted file, a link or the config reads the baseline, or the "
-                                  "tree changed while migrate ran")
-    except BaseException as exc:
-        kept = _put_back([(shown, partial(migrate.undo, plan)) for shown, plan in done], exc)
-        if not isinstance(exc, ConfigError):
-            raise
-        if kept:
-            raise ConfigError(f"{exc}; and {kept}") from None
-        raise ConfigError(f"{exc}; left as it was") from None
-    left = False
-    for root, path, outcomes, _ in plans:
-        for o in outcomes:
-            print(plain(f"{_shown(root, path)}:{o.entry.line}: entry {o.entry.position}: "
-                        f"{o.text}"))
-            left = left or o.left
-    return 1 if left else 0
-
-
 def _write(paths: list[Path], hosts: list[str] | None, config: Path | None, reason: str,
            force: bool) -> int:
     """skillchecker baseline write: each baseline gets an entry for each finding of every
@@ -230,7 +175,7 @@ def _write(paths: list[Path], hosts: list[str] | None, config: Path | None, reas
     if not reason.strip():
         raise ConfigError("--reason is blank; say why the findings are accepted")
     plans = [writer.plan(_shown(root, path), path, within, runs, reason, force)
-             for root, path, within, runs in _by_baseline(paths, hosts, config, need=True)]
+             for root, path, within, runs in _by_baseline(paths, hosts, config)]
     done = []
     try:
         for plan in plans:
@@ -337,13 +282,6 @@ def main(argv: list[str] | None = None) -> int:
                           "(default: error)")
     base_cmd = commands.add_parser("baseline", help="work on the baseline the config names")
     base_cmds = base_cmd.add_subparsers(dest="action", required=True)
-    migrate_cmd = base_cmds.add_parser(
-        "migrate", help="rewrite entries with a fingerprint of 0.8.0 or before to the new "
-                        "fingerprints, when those hide the same findings; list the rest")
-    migrate_cmd.add_argument("paths", nargs="+", type=Path, metavar="PATH",
-                             help="each root that lint reads, as for lint")
-    migrate_cmd.add_argument("--hosts", help="as for lint")
-    migrate_cmd.add_argument("--config", type=Path, help="as for lint")
     write_cmd = base_cmds.add_parser(
         "write", help="write a baseline that hides every finding the run has now, one entry "
                       "per finding")
@@ -357,11 +295,9 @@ def main(argv: list[str] | None = None) -> int:
                            help="replace a baseline that holds other entries, and their reasons")
     args = parser.parse_args(argv)
     hosts = [h.strip() for h in args.hosts.split(",") if h.strip()] if args.hosts else None
-    if args.command == "baseline":
+    if args.command == "baseline":  # its only action is write
         try:
-            if args.action == "write":
-                return _write(args.paths, hosts, args.config, args.reason, args.force)
-            return _migrate(args.paths, hosts, args.config)
+            return _write(args.paths, hosts, args.config, args.reason, args.force)
         except ConfigError as exc:
             print(plain(f"skillchecker: {exc}"), file=sys.stderr)
             return 2

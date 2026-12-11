@@ -9,7 +9,7 @@ SUMMARY = Summary({"skill": 1}, ("spec",), (), 0)
 
 def _finding(severity: Severity, line, message="bad key", path="a b/SKILL.md") -> Finding:
     rule = Rule("spec.unknown-key", "spec", severity, "https://example.test/spec", message, None)
-    return Finding.make(rule, path, line, ["x"] * 10)
+    return Finding.make(rule, path, line)
 
 
 def _findings(out: str) -> list[str]:

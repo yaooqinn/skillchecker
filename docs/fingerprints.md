@@ -1,8 +1,8 @@
 # Fingerprints that do not reveal a short secret: design
 
 Status: accepted (option 8). [Delivery](#delivery) steps 1 and 2, v2 fingerprints with v1
-matching and `skillchecker baseline migrate`, are implemented; step 3 is not. Tracks issue
-#132. The commands below were run with
+matching and `skillchecker baseline migrate`, shipped in 0.9.0 to 0.9.2; step 3, which drops
+them, is implemented for 0.10.0. Tracks issue #132. The commands below were run with
 skillchecker at `a15059a` on 2026-12-10, and the external pages were fetched that day.
 
 ## Problem
@@ -519,7 +519,8 @@ Each step works and is tested on its own; steps 1 and 2 ship in one release.
    CHANGELOG entry tells users to run it.
 3. **Next minor release: drop v1.** Remove v1 matching, the warning, the command and the code
    that only builds hashed text. A v1 entry is a schema error that names the command's last
-   release.
+   release. De-duplication still needs the unmasked detail, so `_typed_path` and
+   `Document.error_text` stay; the detail is kept in memory as `Finding.unmasked`, never hashed.
 
 ## Later
 

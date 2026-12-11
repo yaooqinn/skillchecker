@@ -26,16 +26,14 @@ NO_SIZE = Rule(
     source="https://github.com/yaooqinn/skillchecker#baseline (an entry without a size accepts "
            "every future size of the file)",
     message="baseline entry accepts its size-limit finding at any size", check=None)
-OLD_FINGERPRINT = Rule(
-    id="repo.baseline-old-fingerprint", host="repo", severity=Severity.WARNING,
-    source="https://github.com/yaooqinn/skillchecker/blob/main/docs/fingerprints.md (a "
-           "fingerprint that hashes file text lets anyone who has it test guesses of that text)",
-    message="baseline entry uses a fingerprint that hashes file text; run `skillchecker "
-            "baseline migrate`", check=None)
 
-# A v2 fingerprint, or the 16 hex digits of a v1 one. The schema has the same pattern, but
-# Python's `re` lets its `$` match before a final newline.
-FINGERPRINT = re.compile(r"[0-9a-f]{16}(-[1-9][0-9]*)?")
+# A fingerprint. The schema has the same pattern, but Python's `re` lets its `$` match before
+# a final newline.
+FINGERPRINT = re.compile(r"[0-9a-f]{16}-[1-9][0-9]*")
+# A fingerprint of 0.8.0 and before, which hashes file text a report may not show (#132).
+# 0.9.0 to 0.9.2 match and rewrite it; this release reads it as an error.
+_OLD_FINGERPRINT = re.compile(r"[0-9a-f]{16}")
+_LAST_TO_MIGRATE = "0.9.2"
 
 
 @dataclass(frozen=True)
@@ -46,23 +44,6 @@ class Entry:
     size: int | None  # the largest size of a size-limit finding it hides; None: any
     position: int  # 1 for the first entry
 
-    @property
-    def v1(self) -> bool:
-        """The value has the shape of 0.8.0 and before: 16 hex digits, without `-N`."""
-        return "-" not in self.fingerprint
-
-    @property
-    def name(self) -> str:
-        """How the baseline's own findings name and hash the entry: by its value, or by its
-        position for a v1 value, which, like any hash of it, tests guesses of the text it
-        hashes."""
-        return f"entry {self.position}" if self.v1 else self.fingerprint
-
-
-def _values(f: Finding) -> tuple[str, str]:
-    """The values a baseline entry matches a finding by: its v2 and its v1 fingerprint."""
-    return f.fingerprint, f.v1
-
 
 @dataclass(frozen=True)
 class Baseline:
@@ -70,9 +51,8 @@ class Baseline:
     entries: tuple[Entry, ...]
 
     def hide(self, findings: list[Finding]) -> list[Finding]:
-        """The findings no reviewed entry hides. A finding's entries are those equal to its v2
-        or its v1 fingerprint. Of them, one without a size hides it at any size; else the
-        largest size counts, and hides only a size limit."""
+        """The findings no reviewed entry hides. Of a finding's entries, one without a size
+        hides it at any size; else the largest size counts, and hides only a size limit."""
         any_size, largest = set(), {}
         for e in self.entries:
             if e.reviewed and e.size is None:
@@ -81,9 +61,9 @@ class Baseline:
                 largest[e.fingerprint] = max(e.size, largest.get(e.fingerprint, e.size))
         kept = []
         for f in findings:
-            size = max((largest[v] for v in _values(f) if v in largest), default=None)
-            if any(v in any_size for v in _values(f)) or (size is not None and f.size is not None
-                                                          and f.size <= size):
+            size = largest.get(f.fingerprint)
+            if f.fingerprint in any_size or (size is not None and f.size is not None
+                                             and f.size <= size):
                 continue
             if size is not None and f.size is not None:  # the file outgrew its entry
                 f = replace(f, message=f"{f.message} (baseline size {size})")
@@ -91,27 +71,27 @@ class Baseline:
         return kept
 
     def reports(self, root: Path, home: Path, found: dict[str, int | None]) -> list[Finding]:
-        """Entries in the v1 shape; entries without a reason; reviewed entries whose value is
-        not in `found`, the findings the baseline was applied to (see measure); and those
-        without a size whose finding has one. Like the findings, the reports have a path
-        relative to `root`, but they hash the path from `home`, the directory of the config
-        that names the baseline: a baseline several roots share gives each report one
-        fingerprint whatever the roots. They are numbered once per baseline."""
+        """Entries without a reason; reviewed entries whose value is not in `found`, the
+        findings the baseline was applied to (see measure); and those without a size whose
+        finding has one. Like the findings, the reports have a path relative to `root`, but
+        they hash the path from `home`, the directory of the config that names the baseline: a
+        baseline several roots share gives each report one fingerprint whatever the roots.
+        They are numbered once per baseline."""
         rel, key = _relative(self.path, root), _relative(self.path, home)
         # Entries with one value on one line, such as an anchor and its alias in a flow
         # sequence, are told apart by their position in the message, which is not hashed.
-        alike = Counter((e.line, e.name) for e in self.entries)
+        alike = Counter((e.line, e.fingerprint) for e in self.entries)
 
         def report(rule: Rule, e: Entry, detail: str = "") -> Finding:
-            # They hash the entry's name, not its line, which may hold every entry, nor the
+            # They hash the entry's value, not its line, which may hold every entry, nor the
             # size, which moves as the file grows.
-            shown = e.name if alike[e.line, e.name] == 1 else f"{e.name} (entry {e.position})"
-            return replace(Finding.make(rule, key, e.line, [], shown + detail, e.name), path=rel)
+            shown = e.fingerprint if alike[e.line, e.fingerprint] == 1 \
+                else f"{e.fingerprint} (entry {e.position})"
+            return replace(Finding.make(rule, key, e.line, shown + detail, e.fingerprint),
+                           path=rel)
 
         reports = []
         for e in self.entries:
-            if e.v1:
-                reports.append(report(OLD_FINGERPRINT, e))
             if not e.reviewed:
                 reports.append(report(MISSING_REASON, e))
             elif e.fingerprint not in found:
@@ -122,12 +102,11 @@ class Baseline:
 
 
 def measure(findings: list[Finding], found: dict[str, int | None]) -> None:
-    """Add each finding's v2 and v1 fingerprints to `found`, each with the largest size of the
-    findings that have it, or None if none has a size."""
+    """Add each finding's fingerprint to `found`, with the largest size of the findings that
+    have it, or None if none has a size."""
     for f in findings:
-        for value in _values(f):
-            sizes = [s for s in (found.get(value), f.size) if s is not None]
-            found[value] = max(sizes, default=None)
+        sizes = [s for s in (found.get(f.fingerprint), f.size) if s is not None]
+        found[f.fingerprint] = max(sizes, default=None)
 
 
 def _relative(path: Path, root: Path) -> str:
@@ -146,7 +125,7 @@ def read(root: Path, path: Path, within: Path | None) -> Baseline:
 
 def parse(path: Path, rel: str, text: str) -> Baseline:
     """The baseline at `path` with the text `text`; errors name it `rel`. An error never
-    quotes the text: a v1 value tests guesses of the text it hashes, and the error goes where
+    quotes the text: a 0.8.0 value tests guesses of the text it hashes, and the error goes where
     reports go."""
     try:
         raw = yaml.load(text, Loader=PARSERS["pyyaml"])
@@ -157,6 +136,7 @@ def parse(path: Path, rel: str, text: str) -> Baseline:
         at = "" if index is None else " at line {}, column {}".format(*position(text, index))
         raise ConfigError(f"{rel}: YAML error{at} (the text is not shown)") from None
     line_of = line_numbers(text)
+    _no_old_fingerprint(raw, rel)
     validate(raw, "baseline", rel, quote=False)
     for i, entry in enumerate(raw["entries"]):
         if not FINGERPRINT.fullmatch(entry["fingerprint"]):  # a final newline, which `$` lets by
@@ -177,6 +157,19 @@ def parse(path: Path, rel: str, text: str) -> Baseline:
         Entry(entry["fingerprint"], bool((entry.get("reason") or "").strip()),
               line_of(loader.item_marks[id(entries), i].index), entry.get("size"), i + 1)
         for i, entry in enumerate(raw["entries"])))
+
+
+def _no_old_fingerprint(raw: object, rel: str) -> None:
+    """Raise ConfigError for the first entry whose value has the shape of 0.8.0, before the
+    schema rejects it, so that the error names the last release that rewrites it."""
+    entries = raw.get("entries") if isinstance(raw, dict) else None
+    for i, entry in enumerate(entries if isinstance(entries, list) else ()):
+        value = entry.get("fingerprint") if isinstance(entry, dict) else None
+        if isinstance(value, str) and _OLD_FINGERPRINT.fullmatch(value):
+            raise ConfigError(f"{rel}: $.entries[{i}].fingerprint: a fingerprint of 0.8.0 or "
+                              "before, which this release no longer reads; rewrite it with "
+                              f"`skillchecker baseline migrate` of skillchecker "
+                              f"{_LAST_TO_MIGRATE} (the value is not shown)")
 
 
 class _ItemMarks(PARSERS["pyyaml"]):
