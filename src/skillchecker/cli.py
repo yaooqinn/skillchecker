@@ -130,22 +130,57 @@ def _shown(root: Path, path: Path) -> str:
 
 def _migrate(paths: list[Path], hosts: list[str] | None, config: Path | None) -> int:
     """skillchecker baseline migrate: each baseline is rewritten once, from the findings of
-    every root that reads it, after every baseline is checked. Exit 1 while a v1 entry is
-    left."""
+    every root that reads it, after every baseline is checked. Then lint runs again: a
+    baseline that a linted file, a link or the config reads can change their findings. On any
+    failure each file is put back as it was. Exit 1 while a v1 entry is left."""
     from . import migrate  # only this command needs it
 
+    before = _by_baseline(paths, hosts, config, need=False)
     plans = [(root, path, *migrate.migrate(root, path, within, [
                  [_under(r, f) for f in found] for r, found in runs]))
-             for root, path, within, runs in _by_baseline(paths, hosts, config, need=False)]
-    left = False
-    for root, path, outcomes, plan in plans:
-        if plan is not None:
+             for root, path, within, runs in before]
+    done: list[tuple[str, migrate.Plan]] = []
+    try:
+        for root, path, _, plan in plans:
+            if plan is not None:
+                try:
+                    migrate.write(plan)
+                except OSError as exc:
+                    raise ConfigError(f"{baseline._relative(path, root)}: cannot write it "
+                                      f"({exc.strerror or type(exc).__name__})") from None
+                done.append((_shown(root, path), plan))
+        if done:
             try:
-                migrate.write(plan)
-            except OSError as exc:
-                raise ConfigError(f"{baseline._relative(path, root)}: cannot write it "
-                                  f"({exc.strerror or type(exc).__name__}); left as it was"
-                                  ) from None
+                after = _by_baseline(paths, hosts, config, need=False)
+            except ConfigError as exc:
+                raise ConfigError(f"with the rewritten baseline, lint fails: {exc}") from None
+            old, new = (Counter((r, f) for *_, runs in run for r, found in runs for f in found)
+                        for run in (before, after))
+            if old != new:
+                added = new - old
+                root, f = next(iter(added or old - new))
+                f = _under(root, f)
+                where = f"{f.path}:{f.line}" if f.line is not None else f.path
+                raise ConfigError(f"with the rewritten baseline, lint reports other findings: "
+                                  f"{'now' if added else 'no longer'} {f.id} at {where}; a "
+                                  "linted file, a link or the config reads the baseline, or the "
+                                  "tree changed while migrate ran")
+    except BaseException as exc:
+        kept = []
+        for shown, plan in reversed(done):
+            try:
+                migrate.undo(plan)
+            except (ConfigError, OSError) as undone:
+                why = undone if isinstance(undone, ConfigError) else \
+                    undone.strerror or type(undone).__name__
+                kept.append(f"{shown} ({why})")
+        if not isinstance(exc, ConfigError):
+            raise
+        if kept:
+            raise ConfigError(f"{exc}; and not put back: {', '.join(kept)}") from None
+        raise ConfigError(f"{exc}; left as it was") from None
+    left = False
+    for root, path, outcomes, _ in plans:
         for o in outcomes:
             print(plain(f"{_shown(root, path)}:{o.entry.line}: entry {o.entry.position}: "
                         f"{o.text}"))

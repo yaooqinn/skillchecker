@@ -251,6 +251,51 @@ def test_the_migrated_baseline_hides_the_same_findings(tree, capsys, monkeypatch
     assert json.loads(capsys.readouterr().out)["findings"] == []
 
 
+def _agents_md_root(tree, name: str):
+    """A root whose baseline Codex lints as an AGENTS.md, with no finding at exactly 32 KiB and
+    one v1 entry, whose rewrite makes it longer; and the baseline's bytes."""
+    config = {"version": 1, "hosts": ["spec", "codex"], "baseline": "AGENTS.md"}
+    files = {".git/HEAD": "", ".agents/skills/a/SKILL.md": skill("a", "a: 1"),
+             ".skillchecker.yaml": config, "AGENTS.md": "entries: []\n"}
+    root = tree({f"{name}/{rel}": text for rel, text in files.items()}) / name
+    [alpha] = [f for f in run(root) if f.id == "spec.unknown-key"]
+    head = f"entries:\n- fingerprint: {alpha.v1}\n  reason: r\n# ".encode("utf-8")
+    data = head + b"x" * (32768 - len(head) - 1) + b"\n"
+    (root / "AGENTS.md").write_bytes(data)  # bytes: Windows would write CRLF for a text
+    assert [f.id for f in run(root)] == ["repo.baseline-old-fingerprint"]
+    return root, data
+
+
+def test_migrate_puts_back_a_baseline_that_lint_then_reads_differently(tree, capsys):
+    root, data = _agents_md_root(tree, "r")
+    assert main(["baseline", "migrate", str(root)]) == 2
+    out, err = capsys.readouterr()
+    assert out == "" and "lint reports other findings: now host.codex.agents-md-max-bytes " \
+        f"at {root.as_posix()}/AGENTS.md;" in err, err
+    assert err.rstrip().endswith("left as it was")
+    assert (root / "AGENTS.md").read_bytes() == data
+    assert [f.id for f in run(root)] == ["repo.baseline-old-fingerprint"]
+
+
+def test_migrate_puts_back_every_baseline_it_can_and_keeps_an_edit_made_meanwhile(
+        tree, capsys, monkeypatch):
+    (one, data), (two, _) = _agents_md_root(tree, "one"), _agents_md_root(tree, "two")
+    written, edited_bytes = migrate.write, {}
+
+    def edited(plan):
+        written(plan)
+        if plan.real.parent.name == "two":  # put back first, so the other one is put back after
+            plan.real.write_bytes(plan.real.read_bytes() + b"# edit\n")
+            edited_bytes["two"] = plan.real.read_bytes()
+    monkeypatch.setattr(migrate, "write", edited)
+    assert main(["baseline", "migrate", str(one), str(two)]) == 2
+    err = capsys.readouterr().err
+    assert err.rstrip().endswith(f"and not put back: {two.as_posix()}/AGENTS.md (changed since "
+                                 "migrate wrote it)"), err
+    assert (one / "AGENTS.md").read_bytes() == data
+    assert (two / "AGENTS.md").read_bytes() == edited_bytes["two"]
+
+
 def _todo_tree(tree, text: str):
     found = _findings(tree, {".agents/skills/a/SKILL.md": _SKILL, ".skillchecker.yaml": _CONFIG})
     return found["repo.todo", 10], tree({".skillchecker.yaml": _CONFIG, "baseline.yaml": text})
