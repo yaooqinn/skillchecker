@@ -469,6 +469,15 @@ def _built_in_ids() -> frozenset[str]:
                      if isinstance(v, Rule))
 
 
+def _baseline(value: str, path: Path, within: Path | None) -> Path:
+    """The baseline the config at `path` names. A checkout's config, in `within`, must name a
+    file inside it, decided from the name before any file is read or written: on Windows a
+    path string inside the root can still open a file outside it."""
+    if within is not None and not files.stays_inside(os.path.realpath(within), value):
+        raise ConfigError(f"{path}: baseline: outside the lint root")
+    return path.parent / value
+
+
 def load_config(root: Path, path: Path | None = None) -> RepoConfig:
     """Read <root>/.skillchecker.yaml, or `path` for every root; a missing default file means
     the defaults. The config's paths are relative to its own directory."""
@@ -505,7 +514,7 @@ def load_config(root: Path, path: Path | None = None) -> RepoConfig:
         allowed_keys={k: frozenset(v) for k, v in raw.get("allowed-keys", {}).items()},
         host_roots=_host_roots(raw, path),
         rules={k: tuple(v) for k, v in rules.items()},
-        baseline=path.parent / raw["baseline"] if "baseline" in raw else None,
+        baseline=_baseline(raw["baseline"], path, within) if "baseline" in raw else None,
         data_root=within,
         exclude=exclude,
         packs=tuple(raw.get("rule-packs", ())),
