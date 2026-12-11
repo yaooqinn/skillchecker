@@ -241,8 +241,8 @@ def link_below(path: Path, root: str) -> str | None:
 
 def check_run_files(out: Path, log: Path | None, resume: bool, root: str) -> None:
     """Before anything is read: the run files resolve outside the trusted root, --log outside
-    --out, where it could be or replace a run file, and --out holds a run exactly when the run
-    resumes."""
+    --out, where it could be or replace a run file, Python can pass each path the run writes
+    below --out to the OS, and --out holds a run exactly when the run resumes."""
     real = {}
     for option, path in (("--out", out), ("--log", log)):
         if path is not None:
@@ -251,6 +251,8 @@ def check_run_files(out: Path, log: Path | None, resume: bool, root: str) -> Non
                 raise RunError(f"{option} {path} must be outside the trusted root {root}")
     if log is not None and inside(real["--log"], real["--out"]):
         raise RunError(f"--log {log} must be outside --out {out}")
+    # The longest path the run writes below --out, which can be too long where --out is not.
+    check_passable("--out", out / "calls" / ("0" * 64 + ".json.tmp"))
     try:
         held = out.exists() and any(out.iterdir())
     except OSError as exc:

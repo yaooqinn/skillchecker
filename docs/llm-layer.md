@@ -550,7 +550,8 @@ Before any discovery, the run resolves the trusted root and both arm roots with
 these exits `2`, and nothing is read or sent:
 
 - an arm root, `--trusted-root`, `--out`, `--log` or `--copilot` that Python cannot pass to the
-  OS, as on Windows one over 32,767 characters; the error names the option;
+  OS, as on Windows one over 32,767 characters, or an `--out` below which a stored call's file
+  would be; the error names the option;
 - an arm root that resolves outside the trusted root;
 - an arm root with a symlink at any component below the trusted root, the arm directory
   included, or at the component that reaches the trusted root, such as an alias of the trusted

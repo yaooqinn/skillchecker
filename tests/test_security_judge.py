@@ -373,23 +373,6 @@ def test_an_out_too_long_for_its_run_files_exits_2_before_any_call(ws, capsys, t
     assert err.splitlines()[-1].startswith("skillchecker: --out"), err[-300:]
 
 
-@needs_windows
-def test_probe_the_longest_path_windows_creates(tmp_path):
-    base = str(long_folder(tmp_path, 32600))
-    report = []
-    for length in (32650, 32700, 32710, 32720, 32730, 32740, 32750, 32760, 32762, 32763,
-                   32764, 32765, 32766, 32767, 32768):
-        for kind, make in (("file", lambda p: os.close(os.open(p, os.O_WRONLY | os.O_CREAT))),
-                           ("folder", os.mkdir)):
-            path = base + "\\" + kind[0] * (length - len(base) - 1)
-            try:
-                make(path)
-                report.append(f"{length} {kind} ok")
-            except (OSError, ValueError) as exc:
-                report.append(f"{length} {kind} {type(exc).__name__} {getattr(exc, 'winerror', '')} {getattr(exc, 'errno', '')}")
-    raise AssertionError("\n".join(report))
-
-
 # The run's own files, and any other path in the run directory.
 @pytest.mark.parametrize("name", ["attempts.jsonl", "security-judge.json", "manifest.json", ".",
                                   "notes/calls.log"])
