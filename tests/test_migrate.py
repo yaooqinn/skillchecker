@@ -315,8 +315,11 @@ _LINKS_CONFIG = {"version": 1, "baseline": "baseline.yaml", "rules": [
     # 0.8.0 read '[r](ok.md)', which keeps the outer brackets from making a link.
     ("[a](\nmissing.md) [s]\n\n[![alt][r](ok.md)](\nmissing.md) [s]\n\n[r]: ok.md\n"
      "[s]: missing.md\n", "ff1cbd63afcc000b", 6, "'missing.md'"),
+    # The same, on one line, with a target its findings do not show.
+    ("[![a][r](#top)](x@y.md) [b](x@y.md)\n\n[r]: #top\n", "3f22ec081d7fd58c", 5,
+     "link 3 on its line"),
 ], ids=["outside the root", "taken brackets", "missing", "a line alike", "definition line",
-        "inner link"])
+        "inner link", "inner link, target not shown"])
 def test_a_v1_entry_for_a_link_keeps_hiding_that_link_beside_a_reference_link(
         tree, capsys, body, old, line, text):
     # `old` is what skillchecker 0.8.0 gives the finding at `line` with `text` in this tree.

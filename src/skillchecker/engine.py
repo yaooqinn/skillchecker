@@ -1327,10 +1327,11 @@ def check_links_exist(check: dict, ctx: Context) -> Iterator[Hit]:
             elif not found:
                 shown = _shown_link(target, path, links[number])
                 # v1 hashes the whole target, as before it was cut, so v1 entries keep matching,
-                # when 0.8.0 read a link to it on the line. A reference link gets it only when
-                # its finding shows the target, so it is one finding with that link's; else it
-                # gets an anchor no 0.8.0 entry holds.
-                same = (number, target) in legacy and (column is not None or shown[0] == "'")
+                # for a link 0.8.0 read. Another link to that target on the line gets it only
+                # when its finding shows the target, so it is one finding with that link's; else
+                # it gets an anchor no 0.8.0 entry holds.
+                same = (number, target) in legacy and (
+                    shown[0] == "'" or column is not None and (number, column) in places)
                 old = f"'{target}'" if same else f"'{target}'\0new"
                 yield number, shown, line_anchor(ctx.doc.lines, number, old)
 
