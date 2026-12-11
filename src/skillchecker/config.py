@@ -297,8 +297,8 @@ def _cited(source: str, base: Path, within: Path | None) -> str | None:
     end = len(source) - len(source.lstrip()) + len(cited)
     # urlsplit drops leading C0 control characters, as the WHATWG URL standard does, and
     # str.split takes some, such as U+001F, for spaces. Up to the character after what the
-    # source cites, only a tab or a line break may be one, so that the text checked is the
-    # text a reader sees.
+    # source cites, only tab, LF or CR may be one, so that the text checked is the text a
+    # reader sees.
     if any(c < " " and c not in "\t\n\r" for c in source[:end + 1]):
         return NOT_CITED
     try:

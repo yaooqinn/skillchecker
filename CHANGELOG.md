@@ -22,8 +22,8 @@ All notable changes to this project are listed here. The format follows
   named in the error with those that cannot be put back. An interrupt, such as Ctrl+C, after a
   write and before lint after it passes now puts the baselines back too, in `baseline write`,
   and in both commands each one that cannot be put back is named on stderr.
-- A rule source with a control character (U+0000 to U+001F) other than a tab or a line break
-  before the URL or path it cites, in it, or just after it, is now a config error (exit 2):
+- A rule source with a control character (U+0000 to U+001F) other than tab, LF or CR before
+  the URL or path it cites, in it, or just after it, is now a config error (exit 2):
   `source ... does not start with an http(s) URL or a relative path` (#227). A URL parser drops
   such a character at the start, and Python takes U+000B, U+000C and U+001C to U+001F for
   spaces, so a source such as `"\0doc"` or `"\x1fdoc"` was checked as `doc` and loaded when
