@@ -387,7 +387,15 @@ class RunFiles:
     @contextlib.contextmanager
     def lock(self, fresh: bool):
         """Hold the run directory from planning to the report. Two invocations that each
-        planned from the same stored calls would both send the missing ones."""
+        planned from the same stored calls would both send the missing ones. --log is opened
+        first, as each call appends to it, so one the OS cannot open stops the run before the
+        run directory is written."""
+        if self._log is not None:
+            try:
+                _append(self._log, "")
+            except OSError as exc:
+                # The reason before the path: an error message is cut to 300 characters.
+                raise RunError(f"--log: cannot open ({exc.strerror}): {self._log}") from None
         self.out.mkdir(mode=0o700, exist_ok=True)
         os.chmod(self.out, 0o700)
         path = self.out / LOCK

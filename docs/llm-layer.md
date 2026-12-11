@@ -386,7 +386,9 @@ the self-signed certificate raised `ssl.SSLCertVerificationError`.
 - **Run files.** `--out` and `--log` must resolve outside the trusted root (see [Inputs and
   trust](#inputs-and-trust)), and `--log` outside `--out`, or the run exits `2` before any
   call. A `--log` in the run directory could be one of its files, such as `attempts.jsonl`, or
-  be replaced by one. The run directory is created with mode
+  be replaced by one. A run opens `--log` for appending, creating it, before it writes the run
+  directory, and exits `2` with `--log: cannot open (<reason>): <path>` if the OS cannot open
+  it; a dry run does not open it. The run directory is created with mode
   `0700` and every file with `0600`; on POSIX an existing `--log` is set to `0600` before the
   run appends to it. Stored calls hold the reply text; `--log` also holds
   request bodies, one JSON line per call started. The tool deletes neither. Upload

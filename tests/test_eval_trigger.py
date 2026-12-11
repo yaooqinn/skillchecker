@@ -288,6 +288,16 @@ def test_a_log_inside_the_run_directory_exits_2_with_zero_calls(world, capsys):
     assert not world.out.exists()
 
 
+def test_a_log_in_a_folder_that_does_not_exist_exits_2_with_zero_calls(world, capsys, tmp_path):
+    log = tmp_path / "absent" / "calls.jsonl"
+    with router(wins) as server:
+        code, _, err = run(capsys, world.argv(server.url, "--log", str(log)))
+    assert code == 2, err
+    assert err.splitlines()[-1].startswith("skillchecker: --log: cannot open ("), err
+    assert server.requests == []
+    assert not world.out.exists()
+
+
 def test_a_non_empty_out_without_resume_exits_2(world, capsys):
     world.out.mkdir()
     (world.out / "old").write_text("x")
