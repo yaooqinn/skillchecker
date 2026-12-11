@@ -19,9 +19,11 @@ passed. A baseline entry for a finding whose fingerprint changes no longer hides
   gets a new fingerprint, once: it hashes a fixed text, not the roots or the skipped folder its
   message lists, so a later change to a host's roots moves none (#232). A 0.9.0 entry for one
   becomes `repo.baseline-unused`, and `baseline migrate` does not rewrite it: replace its value
-  with the one the JSON or SARIF report prints, after review. A 0.8.0 entry keeps hiding its
-  location finding, also for `host.codex.not-in-root` and `host.hermes.not-in-root`, whose roots
-  changed (#202), and `baseline migrate` rewrites it.
+  with the one the JSON or SARIF report prints, after review. `baseline migrate` leaves a 0.9.0
+  entry alone and does not list it, so with no 0.8.0 entry left it prints nothing and exits 0;
+  lint reports the entry as `repo.baseline-unused` next to the finding. A 0.8.0 entry keeps
+  hiding its location finding, also for `host.codex.not-in-root` and `host.hermes.not-in-root`,
+  whose roots changed (#202), and `baseline migrate` rewrites it.
 - A `SKILL.md` directly in a Codex or Hermes project skill root, such as
   `.agents/skills/SKILL.md`, no longer gets `host.codex.not-in-root` or `host.hermes.not-in-root`
   (#202): that host's other checks now read it, and their findings, such as
