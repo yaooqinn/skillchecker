@@ -400,21 +400,30 @@ TOO_LONG = [pytest.param("b" * 300, id="long-name"),
             pytest.param("a/" * 17000 + "b", id="long-path")]
 
 
+def _run_with_config(tree, command, config, named):
+    """`command` on a root whose config is `config`: in the root, or named with --config."""
+    base = tree({"r/.agents/skills/a/SKILL.md": skill("a"), "c.yaml": config})
+    args = [*command, str(base / "r"), "--hosts", "spec"]
+    if named:
+        return main([*args, "--config", str(base / "c.yaml")])
+    os.replace(base / "c.yaml", base / "r/.skillchecker.yaml")
+    return main(args)
+
+
+@pytest.mark.parametrize("named", [False, True], ids=["in-root", "named"])
 @pytest.mark.parametrize("name", TOO_LONG)
 @pytest.mark.parametrize("command", [["lint"], ["baseline", "migrate"],
                                      ["baseline", "write", "--reason", "r"]])
-def test_a_baseline_path_too_long_to_open_exits_2(tree, capsys, command, name):
-    root = tree({".agents/skills/a/SKILL.md": skill("a"),
-                 ".skillchecker.yaml": {"version": 1, "baseline": name + ".yaml"}})
-    assert main([*command, str(root), "--hosts", "spec"]) == 2
+def test_a_baseline_path_too_long_to_open_exits_2(tree, capsys, command, name, named):
+    config = {"version": 1, "baseline": name + ".yaml"}
+    assert _run_with_config(tree, command, config, named) == 2
     assert "b.yaml: " in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("named", [False, True], ids=["in-root", "named"])
 @pytest.mark.parametrize("name", TOO_LONG)
-def test_a_host_dir_too_long_to_open_exits_2(tree, capsys, name):
-    root = tree({".agents/skills/a/SKILL.md": skill("a"),
-                 ".skillchecker.yaml": {"version": 1, "host-dirs": [name]}})
-    assert main(["lint", str(root), "--hosts", "spec"]) == 2
+def test_a_host_dir_too_long_to_open_exits_2(tree, capsys, name, named):
+    assert _run_with_config(tree, ["lint"], {"version": 1, "host-dirs": [name]}, named) == 2
     assert "host-dirs: " in capsys.readouterr().err
 
 
