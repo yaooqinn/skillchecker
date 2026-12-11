@@ -262,15 +262,26 @@ def test_masked_keys_whose_bytes_are_alike_with_surrogateescape_are_two_findings
     assert [p[-2:] for _, p in prints] == ["-1", "-2"]
 
 
-def test_two_checks_of_one_rule_that_show_one_finding_give_it_once(tree):
+@pytest.mark.parametrize("pattern, body, found", [
+    ("missing", "[a](missing)\n[a](missing?ref=x)\n", [(5, "-1"), (6, "-2"), (6, "-3")]),
+    (r"(?<=\[)missing(?=\])", "[missing][r]\n\n[r]: missing\n", [(5, "-1")]),
+], ids=["inline", "reference"])
+def test_two_checks_of_one_rule_that_show_one_finding_give_it_once(tree, pattern, body, found):
     # A rule id may name two checks. Findings equal in every field, the detail before masking
     # included, are one, whichever check gave them.
     rules = [{**_RULE, "id": "repo.x", "message": "link", "check": check}
-             for check in ({"type": "links-exist"}, {"type": "text-absent", "pattern": "missing"})]
-    root = tree({**_skill(body="[a](missing)\n[a](missing?ref=x)\n"),
-                 ".skillchecker.yaml": {"version": 1, "rules": rules}})
-    assert [(line, p[-2:]) for line, p in _prints(root, "repo.x")] == [
-        (5, "-1"), (6, "-2"), (6, "-3")]
+             for check in ({"type": "links-exist"}, {"type": "text-absent", "pattern": pattern})]
+    root = tree({**_skill(body=body), ".skillchecker.yaml": {"version": 1, "rules": rules}})
+    assert [(line, p[-2:]) for line, p in _prints(root, "repo.x")] == found
+
+
+def test_a_finding_holds_no_text_its_message_hides(tree):
+    hidden = "x" * 3000
+    root = tree({**_skill(body="[a][r]\n" * 20 + f"\n[r]: missing?{hidden}\n"),
+                 ".skillchecker.yaml": {"version": 1, "rules": [_LINK_RULE]}})
+    found = [f for f in run(root, ["spec"]) if f.id == "repo.links"]
+    assert len(found) == 20
+    assert not [f for f in found for value in vars(f).values() if hidden[:100] in str(value)]
 
 
 @pytest.mark.parametrize("hosts", ["spec,spec", "hermes,hermes"])
@@ -289,9 +300,10 @@ _REPEAT_RULES = [{**_RULE, "id": "repo.repeat", "message": message,
                   "check": {"type": "max-bytes", "max": 8}} for message in ("Z", "A")]
 
 
-def test_keys_under_additional_properties_are_numbered_in_mapping_order(tree):
+def test_keys_under_additional_properties_report_alike_whatever_the_hash_seed(tree):
     # jsonschema checks such keys in a set's order, which follows the hash of their hidden text
-    # and changes with the hash seed. The report must not depend on it.
+    # and changes with the hash seed. The report must not depend on it. Which of two keys that
+    # show alike on one line gets -1 shows in no report.
     rule = {**_RULE, "id": "repo.owners", "message": "owner",
             "check": {"type": "schema", "schema": {"properties": {"owners": {
                 "additionalProperties": {"type": "string"}}}}}}

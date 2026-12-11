@@ -362,10 +362,10 @@ to keep its fingerprint.
   the config's directory (#146). The printed path has the root in front.
 - **De-duplication:** as today, two findings equal in every field are one. The comparison uses
   the unmasked detail, kept in memory and never printed or put into a fingerprint (from 0.10.0
-  as a SHA-256 digest, so a long detail takes no memory in each finding). So `[x](missing.md)
-  [x](missing.md)` on one line stays one finding, as it is on `main`; a host named twice, in
-  `--hosts` or in `hosts:`, still gives each finding once, with the same message; and two
-  masked keys of one length on one line stay two (#133).
+  as a SHA-256 digest, so a finding holds no copy of a detail its message hides). So
+  `[x](missing.md) [x](missing.md)` on one line stays one finding, as it is on `main`; a host
+  named twice, in `--hosts` or in `hosts:`, still gives each finding once, with the same
+  message; and two masked keys of one length on one line stay two (#133).
 - **Number:** after de-duplication and before a baseline hides anything, the findings of one
   root are grouped by their 16 hex digits. Members of a group share the rule, path and host, so
   each group is numbered from 1 by line, and by the order the checks yield them on one line.
@@ -375,9 +375,10 @@ to keep its fingerprint.
   `74074073407407361` for it. It returns a string for `1234567890123456-1` and
   `0000000000000000-1`. (A v1 fingerprint of 16 decimal digits, written without quotes, is
   read as an integer today.)
-- **Schema:** `"pattern": "^[0-9a-f]{16}(-[1-9][0-9]*)?$"`. The shape tells v1 from v2, so no
-  version key is needed. Python's `re` lets `$` match before a final newline, so the reader
-  also rejects a value that ends with one.
+- **Schema:** `"pattern": "^[0-9a-f]{16}-[1-9][0-9]*$"` from 0.10.0. 0.9.0 to 0.9.2 accepted
+  `^[0-9a-f]{16}(-[1-9][0-9]*)?$`, where the shape told v1 from v2, so no version key is
+  needed. Python's `re` lets `$` match before a final newline, so the reader also rejects a
+  value that ends with one.
 - **SARIF:** `partialFingerprints` holds `skillchecker/v2` only. SARIF's Appendix B advises
   against partial fingerprints that a consumer could deduce from the rest of the file, which v2
   mostly is. It stays because it is the value users copy into a baseline; GitHub uses only

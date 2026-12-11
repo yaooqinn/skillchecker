@@ -92,8 +92,8 @@ class Unmasked(NamedTuple):
 
 
 def _identity(text: str) -> bytes:
-    """What a finding keeps of its detail before masking. A digest, so a long detail, such as a
-    link target that many reference links share, takes no memory in each finding.
+    """What a finding keeps of its detail before masking. A digest, so a finding holds no copy
+    of a detail its message hides, such as a link target that many reference links share.
     surrogatepass gives distinct texts distinct bytes, which surrogateescape does not."""
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).digest()
 

@@ -295,7 +295,7 @@ def main(argv: list[str] | None = None) -> int:
                            help="replace a baseline that holds other entries, and their reasons")
     args = parser.parse_args(argv)
     hosts = [h.strip() for h in args.hosts.split(",") if h.strip()] if args.hosts else None
-    if args.command == "baseline":  # its only action is write
+    if args.command == "baseline":
         try:
             return _write(args.paths, hosts, args.config, args.reason, args.force)
         except ConfigError as exc:
