@@ -16,6 +16,9 @@ All notable changes to this project are listed here. The format follows
   no longer matches it. No built-in host schema has such a name. A null name under
   `properties` or `dependentSchemas`, which jsonschema leaves out of an error's path, is now a
   config error (exit 2).
+- An empty frontmatter (`---` then `---`) in a file read with the `text` YAML parser, such as a
+  VS Code instructions file, no longer crashes the lint with a traceback; as in VS Code, it has
+  no fields (#204).
 - `host.codex.not-in-root` and `host.hermes.not-in-root` no longer report a `SKILL.md` directly
   in a project skill root, such as `.agents/skills/SKILL.md`: both scans walk the root itself,
   and Codex 0.166.0 and Hermes at the pinned commit list such a skill (#202).
@@ -43,9 +46,6 @@ All notable changes to this project are listed here. The format follows
   under Codex's 32 KiB limit, was rewritten, and the next lint reported a finding the migrate
   run never saw (#214). A baseline written before a later one failed is now put back too; one
   that changed since migrate wrote it, or that cannot be written back, is kept and named.
-- An empty frontmatter (`---` then `---`) in a file read with the `text` YAML parser, such as a
-  VS Code instructions file, no longer crashes the lint with a traceback; as in VS Code, it has
-  no fields (#204).
 
 ## [0.9.0] - 2026-12-10
 
