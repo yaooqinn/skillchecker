@@ -186,19 +186,32 @@ def inside(path: str, root: str) -> bool:
 
 
 def resolve(option: str, path: Path) -> str:
-    """os.path.realpath of the path `option` names. Python raises ValueError, not OSError, for a
-    path it cannot pass to the OS, as on Windows one over 32,767 characters: from realpath
-    (Python 3.10), or from the first call that uses the path (3.13). Such a path is a RunError
-    that names the option, and the reason before the path: an error message is cut to 300
-    characters."""
+    """os.path.realpath of the path `option` names, which must be one Python can pass to the
+    OS (see check_passable)."""
     try:
-        real = os.path.realpath(path)
-        for name in (path, real):
-            with contextlib.suppress(OSError):  # such as a missing path: reported where used
-                os.lstat(name)
+        real = os.path.realpath(path)  # Python 3.10 raises the ValueError here
     except ValueError as exc:
-        raise RunError(f"{option}: cannot resolve ({exc}): {path}") from None
+        raise _unpassable(option, path, exc) from None
+    check_passable(option, path, real)
     return real
+
+
+def check_passable(option: str, path: Path, *also: str | Path) -> None:
+    """Refuse a path Python cannot pass to the OS, as on Windows one over 32,767 characters,
+    for which Python raises ValueError, not OSError, from the first call that uses it. `also`
+    are other spellings of the path that will be used."""
+    for name in (path, *also):
+        try:
+            os.lstat(name)
+        except OSError:  # such as a missing path: reported where it is used
+            pass
+        except ValueError as exc:
+            raise _unpassable(option, path, exc) from None
+
+
+def _unpassable(option: str, path: Path, exc: ValueError) -> RunError:
+    # The reason before the path: an error message is cut to 300 characters.
+    return RunError(f"{option}: cannot resolve ({exc}): {path}")
 
 
 def trusted_root(given: Path | None) -> str:
