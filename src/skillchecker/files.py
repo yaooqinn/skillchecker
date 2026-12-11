@@ -1,7 +1,7 @@
 """Find the files under a lint root and read them without leaving it."""
 import os
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 SKIP_DIRS = frozenset({".git"})
@@ -115,34 +115,44 @@ def discover(root: Path, kind_of: Callable[[str], str | None],
     files: list[tuple[str, str, Path]] = []
     problems: list[tuple[str, str]] = []
 
-    def walk(directory: Path, prefix: str, chain: frozenset[str]) -> None:
+    # Each open directory's entries left, its prefix and the real paths of it and the folders
+    # above it. A stack, not recursion: a tree can be deeper than Python's recursion limit.
+    stack: list[tuple[Iterator[os.DirEntry], str, frozenset[str]]] = []
+
+    def enter(directory: Path, prefix: str, chain: frozenset[str]) -> None:
         try:
             with os.scandir(directory) as it:
                 entries = sorted(it, key=lambda e: e.name)
         except OSError as exc:
             problems.append((prefix.rstrip("/") or ".", f"directory not readable ({exc.strerror})"))
             return
-        for entry in entries:
-            rel = prefix + entry.name
-            try:
-                is_dir = entry.is_dir()  # follows a link
-            except OSError:
-                is_dir = False
-            if not is_dir:
-                kind = kind_of(rel)
-                if kind is not None:
-                    files.append((rel, kind, Path(entry.path)))
-                continue
-            if entry.name in SKIP_DIRS or skip(rel):
-                continue
-            real = os.path.realpath(entry.path)
-            if not inside(real, real_root):
-                problems.append((rel, "symlink to a directory outside the lint root"))
-            elif real not in chain:  # a link back up the tree would loop
-                walk(Path(entry.path), rel + "/", chain | {real})
+        stack.append((iter(entries), prefix, chain))
 
     if not skip(""):
-        walk(Path(root), "", frozenset({real_root}))
+        enter(Path(root), "", frozenset({real_root}))
+    while stack:
+        entries, prefix, chain = stack[-1]
+        entry = next(entries, None)
+        if entry is None:
+            stack.pop()
+            continue
+        rel = prefix + entry.name
+        try:
+            is_dir = entry.is_dir()  # follows a link
+        except OSError:
+            is_dir = False
+        if not is_dir:
+            kind = kind_of(rel)
+            if kind is not None:
+                files.append((rel, kind, Path(entry.path)))
+            continue
+        if entry.name in SKIP_DIRS or skip(rel):
+            continue
+        real = os.path.realpath(entry.path)
+        if not inside(real, real_root):
+            problems.append((rel, "symlink to a directory outside the lint root"))
+        elif real not in chain:  # a link back up the tree would loop
+            enter(Path(entry.path), rel + "/", chain | {real})
     return files, problems
 
 

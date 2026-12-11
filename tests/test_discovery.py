@@ -1,4 +1,5 @@
 """Which files are read: confinement to the lint root, special and large files, binaries."""
+import inspect
 import itertools
 import json
 import os
@@ -9,7 +10,7 @@ import sys
 import pytest
 
 from helpers import needs_fifo, needs_symlinks, skill
-from skillchecker import engine
+from skillchecker import engine, files
 from skillchecker.cli import main, run
 
 HOME_RULE = [{"id": "repo.no-home-path", "kinds": ["skill", "skill-file"], "severity": "warning",
@@ -251,6 +252,22 @@ def test_an_unreadable_directory_is_reported(tree, monkeypatch):
     assert found(run(root, ["spec"])) == [
         ("repo.not-checked", ".agents/skills/b", None,
          "not checked: directory not readable (Permission denied)")]
+
+
+def test_the_walk_reaches_a_folder_deeper_than_the_recursion_limit(tmp_path):
+    # A real tree past Python's default limit of 1,000 frames needs paths longer than Windows
+    # allows by default, so this lowers the limit below the depth of a shorter tree instead.
+    names = ["d"] * 60
+    agents = tmp_path.joinpath(*names, "AGENTS.md")
+    agents.parent.mkdir(parents=True)
+    agents.write_text("x\n", encoding="utf-8")
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(len(inspect.stack(0)) + 30)
+    try:
+        listed = files.discover(tmp_path, lambda rel: "agents" if rel.endswith(".md") else None)
+    finally:
+        sys.setrecursionlimit(limit)
+    assert listed == ([("d/" * 60 + "AGENTS.md", "agents", agents)], [])
 
 
 def _data_file_cases():
