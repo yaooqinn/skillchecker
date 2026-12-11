@@ -117,6 +117,12 @@ def test_an_empty_kinds_map_is_a_config_error(tree):
     {"type": "sibling-absent", "file": "sub/override.md"},
     {"type": "sibling-absent", "file": ".."},
     {"type": "text-present", "unless-sibling": "../override.md"},
+    # Not one usable name: a NUL, which no file name holds, and a ':', which on Windows starts
+    # a drive or a stream.
+    {"type": "sibling-absent", "file": "a\0b"},
+    {"type": "max-bytes", "max": 1, "unless-sibling": "D:marker"},
+    {"type": "chain-max-bytes", "max": 1, "names": ["AGENTS.md"], "markers": ["C:.git"]},
+    {"type": "sibling-absent", "file": "marker:alt"},
 ])
 def test_a_sibling_must_be_a_file_name_not_a_path(tree, check):
     rule = {"id": "repo.sibling", "kinds": ["agents-md"], "severity": "warning",

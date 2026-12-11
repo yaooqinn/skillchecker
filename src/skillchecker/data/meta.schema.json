@@ -11,8 +11,8 @@
       {"type": "object", "required": ["claude-plugin"], "properties": {"claude-plugin": {"const": "agents"}},
        "additionalProperties": false,
        "$comment": "The files a Claude Code plugin inside the lint root loads as subagents."}]}},
-    "file-name": {"type": "string", "pattern": "^(?!\\.\\.?$)[^/\\\\]+$",
-                  "$comment": "One path component: a file in the same directory, not a path."},
+    "file-name": {"type": "string", "pattern": "^(?!\\.\\.?$)[^/\\\\:\\x00]+$",
+                  "$comment": "One path component: a file in the same directory, not a path. No NUL, which no file name holds, and no ':', which on Windows starts a drive or a stream."},
     "check": {
       "type": "object",
       "required": ["type"],

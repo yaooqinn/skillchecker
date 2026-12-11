@@ -19,6 +19,12 @@ All notable changes to this project are listed here. The format follows
 - `host.codex.not-in-root` and `host.hermes.not-in-root` no longer report a `SKILL.md` directly
   in a project skill root, such as `.agents/skills/SKILL.md`: both scans walk the root itself,
   and Codex 0.166.0 and Hermes at the pinned commit list such a skill (#202).
+- A check option that takes a file name (`unless-sibling`, `sibling-absent`'s `file`,
+  `chain-max-bytes`' `names` and `markers`, and `in-root`'s `skip-dirs` and `support-dirs`)
+  rejects a NUL and a `:` as a config error (exit 2)
+  (#207). A NUL passed config validation and could then crash a lookup with a `ValueError`;
+  on Windows a name such as `D:marker` named a file in the current folder of drive `D:`, not
+  one next to the checked file. The built-in host profiles use no such name.
 
 ## [0.9.0] - 2026-12-10
 
