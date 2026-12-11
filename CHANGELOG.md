@@ -15,10 +15,13 @@ All notable changes to this project are listed here. The format follows
   `host.claude-code.plugin-agent-name-max-length`, `host.hermes.description-max-length`,
   `host.hermes.description-over-60`, `host.vscode.name-max-length` and
   `host.vscode.description-max-length`, and a repository rule of that type is one too. A
-  baseline entry for such a finding becomes `repo.baseline-unused` and the finding shows:
-  replace the entry's value with the one the JSON or SARIF report prints, after review, or
-  rewrite the baseline with `skillchecker baseline write --force`, which replaces every entry
-  and reason. This changes no other finding's fingerprint.
+  baseline entry with a reason that hid such a finding becomes `repo.baseline-unused` and the
+  finding shows: replace the entry's value with the one the JSON or SARIF report prints, after
+  review; or accept every current finding again with `skillchecker baseline write` with the
+  roots, config and hosts CI uses, a `--reason` and `--force`, which replaces every entry and
+  reason. Other findings keep their 16 hex digits; one whose rule id also names a
+  `field-max-length` check and whose detail is exactly such a length, such as a `field-true`
+  rule on a key named `3 characters`, can now share them and get another `-N`.
 - A baseline entry with a fingerprint of 0.8.0 or before (16 hex digits without `-N`) now
   fails the run: `lint` exits `2` with an error that names the entry's place in the baseline
   and skillchecker 0.9.2, never its value (#132). 0.9.2 is the last release that matches such
