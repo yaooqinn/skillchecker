@@ -126,13 +126,15 @@ dropping them changes every existing entry of this rule, not only those on files
 kind.
 
 That choice is reversed for 0.10.0 (#260): the fingerprint hashes the fixed text `frontmatter
-not checked`, and the message still names the owners. The owner list depends on things outside
-the file: the order of `--hosts` (`--hosts codex,vscode` and `--hosts vscode,codex` gave one
-finding two fingerprints) and the profiles' roots, which decide which hosts load the file and
-which a release corrects. A detail that lists data the tool owns hashes a fixed text in its
-place ([fingerprints](fingerprints.md#fingerprint-v2)), as a location finding's roots do, and
-0.10.0 already changes fingerprints once. So a file that gains a kind, and with it an owner,
-keeps its entry.
+not checked`, and the message still names the owners. For this rule the owner list is
+incidental: the finding is that the file's frontmatter does not parse, whoever lost their
+checks, and the list depends on things outside the file: the order of `--hosts` (`--hosts
+codex,vscode` and `--hosts vscode,codex` gave one finding two fingerprints) and the profiles'
+roots, which decide which hosts load the file and which a release corrects. A location
+finding's roots are hashed as a fixed text for the same reason
+([fingerprints](fingerprints.md#fingerprint-v2)), and 0.10.0 already changes fingerprints once.
+So a file that gains a kind, and with it an owner whose parser fails as another's does, keeps
+its entry; an owner whose parser fails differently adds a finding that can take its number.
 
 ## Options
 
@@ -192,8 +194,8 @@ Each test uses the default kinds unless it says otherwise, and names its hosts.
 - A repository rule that names both kinds of `skills/x/AGENTS.md`, with a `text-absent` check,
   on a file with two matching lines: two findings, one per line, from one run of the check.
 - A baseline entry for a finding on `skills/x/AGENTS.md` still hides it after the change, and
-  from 0.10.0 so does a `repo.frontmatter-unchecked` entry on a file that gains an owner
-  ([Baselines](#baselines)).
+  from 0.10.0 so does a `repo.frontmatter-unchecked` entry on a file that gains an owner whose
+  parser fails as before ([Baselines](#baselines)).
 
 ## Delivery
 

@@ -27,13 +27,15 @@ All notable changes to this project are listed here. The format follows
   that lost their checks, which its message still shows. The host list follows the order of
   `--hosts` (`--hosts codex,vscode` and `--hosts vscode,codex` gave one finding two
   fingerprints) and the profiles' roots, so a run with the hosts in another order, or a release
-  that changes which hosts load a file, no longer moves it, nor does a change from one parse
-  error to another in the file. A baseline entry with a reason that hid such a finding becomes
-  `repo.baseline-unused` and the finding shows: replace the entry's value with the one the JSON
-  or SARIF report prints, after review, or rewrite the baseline with `skillchecker baseline
-  write` as above. Two such findings in one file, from parsers that fail differently (VS Code's
-  instructions kind and a repository rule on it, say), now share the 16 hex digits and are told
-  apart by `-N`, by line and then by the parser's name.
+  that changes which hosts load a file, no longer changes its 16 hex digits, nor does a change
+  from one parse error to another in the file. A baseline entry with a reason that hid such a
+  finding becomes `repo.baseline-unused` and the finding shows: replace the entry's value with
+  the one the JSON or SARIF report prints, after review, or rewrite the baseline with
+  `skillchecker baseline write` as above. Two such findings in one file, from parsers that fail
+  differently (VS Code's instructions kind and a repository rule on it, say), now share the 16
+  hex digits and are told apart by `-N`: by line, then by the error as shown, then by parser. A
+  host that newly loads the file can add such a second finding, which can take the first's
+  number, so review numbered entries of this rule when the hosts or their roots change.
 - A baseline entry with a fingerprint of 0.8.0 or before (16 hex digits without `-N`) now
   fails the run: `lint` exits `2` with an error that names the entry's place in the baseline
   and skillchecker 0.9.2, never its value (#132). 0.9.2 is the last release that matches such

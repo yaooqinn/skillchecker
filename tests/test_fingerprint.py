@@ -329,22 +329,48 @@ def test_the_order_of_the_hosts_moves_no_unchecked_fingerprint(tree):
         "repo.frontmatter-unchecked", path, "repo", "frontmatter not checked")
 
 
+def _parsers(tree, path: str, frontmatter: str, **config):
+    """`path` with `frontmatter`, and two hosts that run only a schema on it: acme reads it
+    with the `text` parser, strict with `strictyaml`."""
+    files = {path: f"---\n{frontmatter}\n---\n# A\n",
+             ".skillchecker.yaml": {"version": 1, "host-dirs": ["hosts"], **config}}
+    for host, parser in (("acme", "text"), ("strict", "strictyaml")):
+        files[f"hosts/{host}/profile.yaml"] = (
+            f"host: {host}\ntitle: {host}\nyaml: {parser}\n"
+            "kinds:\n  skill:\n    schema: skill.schema.json\n    rules: []\n")
+        files[f"hosts/{host}/skill.schema.json"] = "{}"
+    return tree(files)
+
+
+def _numbered(root, hosts: list[str]) -> list[tuple[str, int, str]]:
+    return sorted((f.fingerprint, f.line, f.message.rsplit(": ", 1)[1])
+                  for f in _unchecked(root, hosts))
+
+
 def test_two_unchecked_parse_errors_on_one_line_are_numbered_alike_in_any_host_order(tree):
-    # Two parsers that fail on one file at different places give a finding each, as VS Code's
-    # `text` for instructions and PyYAML for a repository rule on them do. They share the 16
-    # hex digits, so `-N` tells them apart, in the parsers' order, not the hosts'.
+    # Two parsers that fail on one file differently give a finding each, as VS Code's `text`
+    # for instructions and PyYAML for a repository rule on them do. They share the 16 hex
+    # digits, so `-N` tells them apart, by the errors as shown, not in the hosts' order.
     path = ".agents/skills/a/SKILL.md"
-    profile = ("host: acme\ntitle: Acme\nyaml: text\n"
-               "kinds:\n  skill:\n    schema: skill.schema.json\n    rules: []\n")
-    root = tree({path: "---\n{!!foo a: x, [b]: c}\n---\n# A\n",
-                 "hosts/acme/profile.yaml": profile, "hosts/acme/skill.schema.json": "{}",
-                 ".skillchecker.yaml": {"version": 1, "host-dirs": ["hosts"]}})
-    runs = [sorted((f.fingerprint, f.line, f.message.rsplit(": ", 1)[1])
-                   for f in _unchecked(root, hosts))
-            for hosts in (["acme", "codex"], ["codex", "acme"])]
+    root = _parsers(tree, path, "{!!foo a: x, [b]: c}")
     digits = v2("repo.frontmatter-unchecked", path, "repo", "frontmatter not checked")[:-2]
-    assert runs[0] == runs[1] == [(f"{digits}-1", 2, "YAML error at line 2, column 2 (codex)"),
-                                  (f"{digits}-2", 2, "found unhashable key (acme)")]
+    assert _numbered(root, ["acme", "codex"]) == _numbered(root, ["codex", "acme"]) == [
+        (f"{digits}-1", 2, "YAML error at line 2, column 2 (codex)"),
+        (f"{digits}-2", 2, "found unhashable key (acme)")]
+
+
+def test_a_host_that_joins_an_unchecked_parse_error_renumbers_nothing(tree):
+    # Codex, given a root, fails as acme does: its finding gains a host, and keeps its number.
+    path = ".claude/skills/a/SKILL.md"
+    root = _parsers(tree, path, "{[a]: b}")
+    before = _numbered(root, ["strict", "acme", "codex"])
+    tree({".skillchecker.yaml": {"version": 1, "host-dirs": ["hosts"],
+                                 "host-roots": {"codex": [".claude/skills/*/SKILL.md"]}}})
+    after = _numbered(root, ["strict", "acme", "codex"])
+    digits = v2("repo.frontmatter-unchecked", path, "repo", "frontmatter not checked")[:-2]
+    strict = (f"{digits}-2", 2, "strictyaml does not allow flow style ({...} or [...]) (strict)")
+    assert before == [(f"{digits}-1", 2, "found unhashable key (acme)"), strict]
+    assert after == [(f"{digits}-1", 2, "found unhashable key (acme, codex)"), strict]
 
 
 @pytest.mark.parametrize("hosts", ["spec,spec", "hermes,hermes"])

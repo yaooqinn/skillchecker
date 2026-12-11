@@ -1382,14 +1382,17 @@ def _reports(owner: Owner, doc: Document) -> bool:
 def _unchecked(docs: dict[str, Document], owners: list[Owner]) -> Iterator[tuple[Document, list[str]]]:
     """(document, owners whose checks need its mapping, in the order of `owners`) for each
     parse error no selected rule reports. One error seen under two scalar modes is reported
-    once. Errors come in the order of their parsers' names, not of the hosts: two on one line
-    share a fingerprint, and their order numbers them (#260)."""
+    once. Two errors on one line share a fingerprint, and their order numbers them (#260): by
+    the error as shown, not the parser's own message, which may quote hidden text, then by
+    parser name, so neither the hosts' order nor a host that joins an error moves a number
+    unless two errors show alike."""
     by_error: dict[tuple[tuple[str, int], str | None], list[Owner]] = {}
     for owner in owners:
         doc = docs[owner[3]]
         if doc.error is not None:
             by_error.setdefault((doc.error, doc.error_text), []).append(owner)
-    for group in sorted(by_error.values(), key=lambda group: min(owner[3] for owner in group)):
+    for key in sorted(by_error, key=lambda key: (key[0], min(o[3] for o in by_error[key]))):
+        group = by_error[key]
         doc = docs[group[0][3]]
         lost = [owner[0] for owner in group if _needs_mapping(owner)]
         if lost and not any(_reports(owner, doc) for owner in group):
