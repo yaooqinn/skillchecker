@@ -8,10 +8,10 @@ kinds:
       - id: host.hermes.not-in-root
         severity: warning
         message: Hermes does not load a project skill outside .hermes/skills or .agents/skills, or in a folder it skips there
-        source: "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L511-L517 (project roots .hermes/skills and .agents/skills); https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L878-L887 (every depth below a root is walked, but for EXCLUDED_SKILL_DIRS and, in a folder with a SKILL.md, SKILL_SUPPORT_DIRS); https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L26-L36 (the two lists); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/hermes.yaml#L12 (HM-ROOT)"
+        source: "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L511-L517 (project roots .hermes/skills and .agents/skills); https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L878-L887 (the root and every depth below it is walked, but for EXCLUDED_SKILL_DIRS and, in a folder with a SKILL.md, SKILL_SUPPORT_DIRS); https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L26-L36 (the two lists); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/hermes.yaml#L12 (HM-ROOT)"
         check:
           type: in-root
-          roots: [".hermes/skills/*/**/SKILL.md", ".agents/skills/*/**/SKILL.md"]
+          roots: [".hermes/skills/**/SKILL.md", ".agents/skills/**/SKILL.md"]
           skip-dirs: [".git", ".github", ".hub", ".archive", ".curator_backups", ".locks", ".hermes-dist", ".venv", "venv", "node_modules", "site-packages", "__pycache__", ".tox", ".nox", ".pytest_cache", ".mypy_cache", ".ruff_cache"]
           support-dirs: [references, templates, assets, scripts]
       - id: host.hermes.name-matches-dir
