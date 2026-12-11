@@ -728,11 +728,12 @@ entries:
 An entry may also hold `id` and `path` as notes for readers; only the fingerprint is matched
 (and a `size`, below), and it already covers the rule id and the path.
 
-The config's `baseline:` is a path from the config's directory. In a config in the lint root it
-must name a file in the root, decided from its names on every OS before the file is read or
-written: it may not be rooted or name a drive (`/x`, `\x`, `c:x`), no `..` may go above the root,
-even to come back into it, no name may have a trailing dot or space on Windows, and no link on
-the way may leave the root. Otherwise `lint` and the `baseline` commands exit `2`.
+The config's `baseline:` is a path from the config's directory. In the lint root's own
+`.skillchecker.yaml` (not a config named with `--config`) it must name a file in the root,
+decided from its names on every OS before the file is read or written: it may not be rooted or
+name a drive (`/x`, `\x`, `c:x`), no name may hold a `:`, no `..` may go above the root, even to
+come back into it, no name may have a trailing dot or space on Windows, and no link on the way
+may leave the root. Otherwise `lint` and the `baseline` commands exit `2`.
 
 Take the fingerprint from the JSON or SARIF output. It is 16 hex digits of a SHA-256 over the
 rule id, the path, the host and the finding's detail as the message shows it, such as the

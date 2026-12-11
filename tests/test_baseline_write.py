@@ -5,8 +5,8 @@ import os
 import pytest
 import yaml
 
-from helpers import skill
-from skillchecker import writer
+from helpers import needs_symlinks, skill
+from skillchecker import files, writer
 from skillchecker.cli import main, run
 
 _TODO_RULE = {"id": "repo.todo", "kinds": ["skill"], "severity": "error", "message": "todo",
@@ -114,13 +114,32 @@ def test_a_shared_baseline_gets_the_findings_of_every_root(tree, capsys, monkeyp
     ("r" * (1 << 20), _CONFIG, "would be over 1 MiB; nothing written"),
 ], ids=["blank-reason", "no-baseline", "outside", "back-in", "drive", "trailing-space",
         "no-directory", "over-1-mib"])
-def test_write_fails_on_bad_input_and_writes_nothing(tree, capsys, reason, config, error):
+def test_write_fails_on_bad_input_and_writes_nothing(tree, capsys, monkeypatch, reason, config,
+                                                    error):
     root = tree({"r/.agents/skills/a/SKILL.md": _SKILL, "r/.skillchecker.yaml": config}) / "r"
-    before = _files(root.parent)
+    before, written = _files(root.parent), []
+    monkeypatch.setattr(writer, "write", written.append)  # a write put back would leave no trace
     code, out, err = _write(root, capsys, "--reason", reason)
     assert (code, out) == (2, "") and error in err
-    assert "with the new baseline" not in err  # refused before anything was written
+    assert written == []
     assert _files(root.parent) == before
+
+
+@needs_symlinks
+@pytest.mark.parametrize("path, inside", [
+    ("sub/b.yaml", True), ("./sub/b.yaml", True), ("alias/b.yaml", True),
+    ("missing/../sub/b.yaml", True), ("sub/new.yaml", True),
+    # A folder that is missing, then '..': Windows drops both before it looks the path up, so
+    # a link after them is followed.
+    ("missing/../out/b.yaml", False), ("sub/../out/b.yaml", False), ("out/b.yaml", False),
+    ("sub/b:stream", False), ("a\0b", False), ("../r/sub/b.yaml", False),
+])
+def test_a_baseline_path_stays_inside_the_root_by_its_names(tmp_path, path, inside):
+    (tmp_path / "r/sub").mkdir(parents=True)
+    (tmp_path / "outside").mkdir()
+    os.symlink(tmp_path / "outside", tmp_path / "r/out", target_is_directory=True)
+    os.symlink("sub", tmp_path / "r/alias", target_is_directory=True)
+    assert files.stays_inside(os.path.realpath(tmp_path / "r"), path) is inside
 
 
 def test_write_needs_a_reason(tree, capsys):

@@ -106,21 +106,24 @@ def exists_inside(root: str, names: list[str]) -> bool | None:
 def stays_inside(root: str, path: str) -> bool:
     """Whether the relative `path`, names joined by '/' (or the OS's own separator), names a
     file inside `root`, a real path, however the OS reads it: it is not rooted by the rules of
-    any OS ('/x', '\\\\x', 'c:x'), each name is one entry of a folder, '..' never goes above the
-    root by name, as Windows reads it, nor through a link, as exists_inside resolves it."""
+    any OS ('/x', '\\\\x', 'c:x'), each name is one entry of a folder with no ':' (a drive or
+    a stream on Windows), '..' never goes above the root by name, and no link on the way leaves
+    the root, whether '..' is read after the links are followed, as POSIX does, or first, as
+    Windows does."""
     if PurePosixPath(path).anchor or PureWindowsPath(path).anchor:
         return False
-    names, depth = path.replace(os.sep, "/").split("/"), 0
+    names, folded = path.replace(os.sep, "/").split("/"), []
     for name in names:
         if name == os.pardir:
-            depth -= 1
-            if depth < 0:
+            if not folded:
                 return False
+            folded.pop()
         elif name not in ("", os.curdir):
-            if not _entry(name):
+            if not _entry(name) or ":" in name:
                 return False
-            depth += 1
-    return exists_inside(root, names) is not None
+            folded.append(name)
+    # exists_inside stops at a missing name: what follows it is looked up only in `folded`.
+    return exists_inside(root, names) is not None and exists_inside(root, folded) is not None
 
 
 def discover(root: Path, kind_of: Callable[[str], str | None],

@@ -63,12 +63,14 @@ All notable changes to this project are listed here. The format follows
   to the reference link's value. If 0.9.0 migrated such an entry, replace every entry it wrote
   for it with the 0.8.0 entry from version control, and migrate it again with this release.
 - A checkout config's `baseline:` is now resolved name by name from the lint root, as a link
-  target is, before the file is read or written (#206). On Windows, a path whose text is inside
-  the root could open a file outside it: `missing/.. /.. /outside.yaml`, since Windows drops a
-  trailing space, and `baseline write` created such a file for a moment before it put it back.
+  target is, before the file is read or written (#206). The check compared path strings, which
+  Windows reads differently: it drops a trailing space, so `missing/.. /.. /outside.yaml` names
+  a file above the root though its text is inside it; later checks kept such a file from being
+  read or written.
   A rooted value or one with a drive (`C:b.yaml`, which Windows reads from the current folder
-  of drive `C:`) and a `..` above the root even to come back into it (`../repo/b.yaml`) are now
-  a config error (exit 2) on every OS, and on Windows so is a name with a trailing dot or space.
+  of drive `C:`), a name with a `:`, and a `..` above the root even to come back into it
+  (`../repo/b.yaml`) are now a config error (exit 2) on every OS, and on Windows so is a name
+  with a trailing dot or space. A config named with `--config` is read as named, as before.
 
 ## [0.9.0] - 2026-12-10
 
