@@ -25,7 +25,7 @@ def _redirects(st: os.stat_result) -> bool:
         os.name == "nt" and st.st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT)
 
 
-MAX_LINKS = 40  # links one lookup follows, as on Linux; more fail with ELOOP
+MAX_LINKS = 40  # links one read follows, as Linux does; macOS follows fewer, Windows more
 
 
 def _entry(name: str) -> bool:
@@ -38,9 +38,9 @@ def _entry(name: str) -> bool:
 
 def _after_root(drive: str, names: list[str], root: str) -> list[str] | None:
     """The names after `root` in the absolute path `drive` + `names`, or None when the path does
-    not start with the root's own names. Names compare as os.path.normcase spells them: without
-    case on Windows only, so elsewhere another spelling of the root is outside, even on a
-    case-insensitive volume."""
+    not start with the root's own names. The drive compares without case on Windows; the names
+    compare exactly, as a case-sensitive folder reads them, so another spelling of the root is
+    outside."""
     root_drive, rest = os.path.splitdrive(root)
     if os.path.normcase(drive) != os.path.normcase(root_drive):
         return None
@@ -48,22 +48,52 @@ def _after_root(drive: str, names: list[str], root: str) -> list[str] | None:
     for want in filter(None, rest.split(os.sep)):
         while i < len(names) and names[i] in ("", os.curdir):
             i += 1
-        if i == len(names) or os.path.normcase(names[i]) != os.path.normcase(want):
+        if i == len(names) or names[i] != want:
             return None
         i += 1
     return names[i:]
 
 
-def _names(path: Path, root: Path) -> list[str]:
-    """The names of `path` after `root`, as the OS reads them: Windows folds '..' by name
-    before it follows a link, POSIX after, so there 'link/..' is the parent of the link's
-    target."""
-    if os.name != "nt":
-        try:
-            return list(PurePath(path).relative_to(root).parts)
-        except ValueError:
-            pass  # not spelled from `root`, as an absolute path to a file in it is
-    return os.path.relpath(path, root).split(os.sep)
+def _names(path: Path, root: Path, real_root: str) -> list[str] | None:
+    """The names of `path` after the root, or None when it does not start with it: after `root`
+    when `path` is spelled from it, else after `real_root`, the root's real path. POSIX reads
+    '..' after it follows a link, so 'link/..' is the parent of the link's target, and the names
+    keep it; Windows folds '..' by name first, and so does os.path.abspath there."""
+    if os.name == "nt":
+        path, root = Path(os.path.abspath(path)), Path(os.path.abspath(root))
+    else:
+        path, root = Path.cwd() / path, Path.cwd() / root  # a Path keeps '..'
+    parts, top = PurePath(path).parts, PurePath(root).parts
+    if os.path.normcase(parts[0]) == os.path.normcase(top[0]) and parts[1:len(top)] == top[1:]:
+        return list(parts[len(top):])
+    return _after_root(os.path.splitdrive(path)[0], list(parts[1:]), real_root)
+
+
+def _target(target: str) -> tuple[str, list[str]]:
+    """The drive and names of a link's `target`, as os.readlink returns it, read as the OS reads
+    it. On Windows readlink gives a substitute name, \\\\?\\C:\\x or \\\\?\\UNC\\host\\share\\x,
+    for C:\\x or \\\\host\\share\\x, and the OS folds '.' and '..' in the target by name before it
+    follows a link."""
+    if os.name == "nt":
+        if target.startswith("\\\\?\\UNC\\"):
+            target = "\\" + target[7:]
+        elif target.startswith("\\\\?\\") and target[5:6] == ":":
+            target = target[4:]
+    drive, rest = os.path.splitdrive(target)
+    parts = rest.replace(os.altsep or os.sep, os.sep).split(os.sep)
+    if os.name == "nt":
+        absolute, folded = not parts[0], []
+        for part in parts:
+            if part == os.pardir and folded and folded[-1] != os.pardir:
+                folded.pop()
+            elif part == os.pardir and absolute:
+                continue  # the top folder's parent is itself
+            elif part not in ("", os.curdir):
+                folded.append(part)
+        if len(parts) > 1 and not parts[-1]:
+            folded.append("")  # a trailing separator: the target must be a folder
+        parts = [""] * absolute + (folded or [os.curdir])
+    return drive, parts
 
 
 def _resolve_inside(root: str, names: list[str]) -> list[str] | None:
@@ -71,10 +101,10 @@ def _resolve_inside(root: str, names: list[str]) -> list[str] | None:
     or None when resolving it leaves `root` or meets a name that is not one entry of a folder.
     Each name is looked up with lstat in the folder resolved so far, '..' goes to that folder's
     parent, and a link's target is read and resolved in its place, so nothing outside `root`
-    is looked up. A name that cannot be looked up raises the OSError of the lookup, or its
-    ValueError for a name longer than Windows allows; a name after a file raises ENOTDIR, and
-    one more link than MAX_LINKS ELOOP, as the OS fails. The file system must not change while
-    it runs."""
+    is looked up: a '..' above the root leaves it, even when the path comes back into it. A name
+    that cannot be looked up raises the OSError of the lookup, or its ValueError for a name
+    longer than Windows allows; a name after a file raises ENOTDIR, and one more link than
+    MAX_LINKS ELOOP. The file system must not change while it runs."""
     pending, below = names[::-1], []  # names left, last first; the folders resolved so far
     is_dir, links = True, 0
     while pending:
@@ -97,14 +127,10 @@ def _resolve_inside(root: str, names: list[str]) -> list[str] | None:
             below.append(name)
             is_dir = stat.S_ISDIR(st.st_mode)
             continue
-        target = os.readlink(path)
         links += 1
         if links > MAX_LINKS:
             raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), path)
-        if target.startswith("\\\\?\\") and target[5:6] == ":":
-            target = target[4:]  # a junction's target on Windows: \\?\C:\...
-        drive, rest = os.path.splitdrive(target)
-        parts = rest.replace(os.altsep or os.sep, os.sep).split(os.sep)
+        drive, parts = _target(os.readlink(path))
         if parts[0]:  # relative to the link's folder
             if drive:
                 return None  # 'c:x' on Windows: relative to the current folder of drive c:
@@ -115,6 +141,17 @@ def _resolve_inside(root: str, names: list[str]) -> list[str] | None:
             below = []
         pending.extend(parts[::-1])
     return below
+
+
+def _ends_in_link(root: str, names: list[str]) -> bool:
+    """Whether the last of `names` from `root`, a real path, is a symlink, as os.path.islink
+    tells, with its folder looked up as _resolve_inside looks it up."""
+    try:
+        folder = _resolve_inside(root, names[:-1])
+        return (folder is not None and _entry(names[-1])
+                and stat.S_ISLNK(os.lstat(os.path.join(root, *folder, names[-1])).st_mode))
+    except (OSError, ValueError):
+        return False
 
 
 def exists_inside(root: str, names: list[str]) -> bool | None:
@@ -231,12 +268,12 @@ def read(path: Path, root: Path) -> bytes | str:
     """The bytes of a regular file inside `root`, or why it was not read. The path is resolved
     name by name from the root, so no name outside the root is looked up: on Windows a link to
     a network path would make that lookup a network request."""
-    real_root = os.path.realpath(root)
+    real_root, names = os.path.realpath(root), None
     try:
-        below = _resolve_inside(real_root, _names(path, root))
+        names = _names(path, root, real_root)
+        below = None if names is None else _resolve_inside(real_root, names)
     except OSError:
-        # islink looks up only names _resolve_inside looked up first, all inside the root.
-        return "broken symlink" if os.path.islink(path) else "file not found"
+        return "broken symlink" if names and _ends_in_link(real_root, names) else "file not found"
     except ValueError as exc:
         return unresolvable(exc)
     if below is None:

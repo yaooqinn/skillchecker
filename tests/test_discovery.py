@@ -115,8 +115,8 @@ def _folder_chain(root, base, monkeypatch):
 
 
 def _spy(monkeypatch, looked):
-    """Record the path of each lookup Python makes, Windows' own included: ntpath's realpath
-    and, from Python 3.12, islink, isdir and exists call nt functions, not os.lstat."""
+    """Record the path of each lookup Python makes, Windows' own included: there ntpath's
+    realpath, and in newer Pythons islink, isdir and exists, call nt functions, not os.lstat."""
     def spy(module, name):
         real = getattr(module, name)
         monkeypatch.setattr(module, name,
@@ -164,7 +164,7 @@ def _os_reads(path):
 
 @needs_symlinks
 @pytest.mark.parametrize("target", [
-    "f/", "f/.", "f/../g", "d/../f", "../../top/f", "../../top/d/../g",
+    "f/", "f/.", "f/../g", "d/../f",
     pytest.param("\\\\?\\C:notes", id="junction-prefix", marks=pytest.mark.skipif(
         os.name == "nt", reason="on Windows this is a junction's target, not a file name"))])
 def test_a_link_inside_the_root_is_read_as_the_os_reads_it(tree, target):
@@ -178,6 +178,15 @@ def test_a_link_inside_the_root_is_read_as_the_os_reads_it(tree, target):
     expected = _os_reads(root / "d/link")
     assert files.read(root / "d/link", root) == (
         "broken symlink" if expected is None else expected)
+
+
+@needs_symlinks
+@pytest.mark.parametrize("target", ["../../top/f", "../../top/d/../g"])
+def test_a_relative_link_that_leaves_the_root_and_comes_back_is_outside_it(tree, target):
+    # A '..' above the root leaves it, whatever names follow.
+    base = tree({"top/f": "f", "top/g": "g", "top/d/g": "d/g"})
+    os.symlink(target.replace("/", os.sep), base / "top/d/link")
+    assert files.read(base / "top/d/link", base / "top") == OUTSIDE
 
 
 @needs_symlinks

@@ -6,6 +6,26 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Upgrading from 0.9.2
+
+- A link that does not resolve and whose target leaves the lint root, such as one to
+  `../../../../missing.md`, now gets `repo.not-checked` with `symlink to a file outside the lint
+  root`, not `broken symlink`, so its fingerprint changes (#239): whether such a target exists
+  cannot be told without looking it up outside the root. Likewise a path through more than 40
+  links, which 0.9.2 resolved wherever the chain led, is now `broken symlink` when its last
+  name is a link and `file not found` otherwise. A 0.9.2 baseline entry for such a finding
+  becomes `repo.baseline-unused` and the finding shows; `baseline migrate` does not rewrite it:
+  replace its value with the one the JSON or SARIF report prints, after review.
+- Some files that 0.9.2 read are no longer read (#239): a linted file gets `repo.not-checked`,
+  a config, baseline or host profile file in the checkout is a config error (exit 2), and a
+  `field-true` rule's companion file counts as missing. These are a link whose relative target
+  goes above the root by `..`, even when it comes back in; a link whose absolute target names
+  the root by another path, such as through a link above the root or, on Windows, in another
+  case; a path through more than 40 links; on Windows, a name that ends in a dot or a space,
+  which the OS does not read as written; and, with Python 3.10 outside Windows, a link target
+  such as `f/`, `f/.` or `f/../g` where `f` is a file, which the OS does not open there
+  (`broken symlink`).
+
 ### Fixed
 
 - `skillchecker security` and `skillchecker eval trigger` now exit 2 with `<option>: cannot
@@ -24,19 +44,12 @@ All notable changes to this project are listed here. The format follows
   inside another root, or a path the OS cannot open whose `..` names `os.path.realpath` folds
   to another root, was reported as `<a> and <b> overlap`. The exit code was 2 either way. No
   fingerprint changes; no new failure mode.
-- A file is now read by resolving its path one name at a time from the lint root, as a
-  checkout's `baseline` path is checked, so no name outside the root is looked up (#239).
-  Before, the path was resolved in full and only then refused when it was outside the root:
-  a `field-true` rule's `unless.file` with `..` names looked up names above the root, and a
-  link in the checkout to a network path made a network lookup on Windows, for a linted file, a
-  companion file, a plugin manifest or a config or host profile file in the checkout. Some
-  files that were read are now not, which is a `repo.not-checked` finding for a linted file
-  and a config error (exit 2) for a config file: a link whose absolute target names the root
-  by another path, such as through a link above the root, is `symlink to a file outside the
-  lint root`; and a chain of more than 40 links, which the OS does not follow, is `broken
-  symlink`. On Windows, a name that ends in a dot or a space, which the OS does not read as
-  written, is not read either (`symlink to a file outside the lint root`). No fingerprint
-  changes.
+- A file is now read by resolving its path one name at a time from the lint root's real path,
+  so no name outside the root is looked up (#239). Before, the path was resolved in full and
+  only then refused when it was outside the root: a `field-true` rule's `unless.file` with `..`
+  names looked up names above the root, and a link in the checkout to a network path made a
+  network lookup on Windows, for a linted file, a companion file, a plugin manifest, or a
+  config, baseline or host profile file in the checkout.
 
 ## [0.9.2] - 2026-12-11
 

@@ -397,13 +397,14 @@ that is not a path or a list of such paths.
 
 A file is opened only if a selected host or repository rule applies to its kind. Only regular
 files inside the root are read, up to 1 MiB. Before a file is read, its path is resolved one
-name at a time from the root, so the read looks up no name outside the root: a link whose
-target leaves the root is not followed, and an absolute target counts as inside only when it
-names the root by its real path. Directory links inside the root are followed, as hosts
-follow them. Anything else is reported as `repo.not-checked` (an error) and not read: a link
-to a file or directory outside the root, a broken link (or one through more links than the
-OS follows), a special file such as a FIFO, a file over 1 MiB, or a directory that cannot be
-listed.
+name at a time from the root's real path, so the read looks up no name outside the root. A
+link is followed only while its target stays inside: a `..` above the root leaves it, even
+when the target comes back in, and an absolute target counts as inside only when it names the
+root by its real path, in the same case. Directory links inside the root are followed, as
+hosts follow them. Anything else is reported as `repo.not-checked` (an error) and not read: a
+link to a file or directory outside the root, a broken link, a path through more than 40
+links (skillchecker's limit, which is Linux's; macOS follows fewer, Windows more), a special
+file such as a FIFO, a file over 1 MiB, or a directory that cannot be listed.
 
 A file that is not UTF-8 text, or holds a NUL byte, is treated as binary: text rules skip it,
 and a file whose frontmatter rules apply gets a parse error.
