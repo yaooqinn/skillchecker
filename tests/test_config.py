@@ -516,7 +516,8 @@ def _citing(source: str) -> dict:
 @pytest.mark.parametrize("source", [
     "https://example.test/guide#rules (the rule)", "http://example.test/guide",
     "HTTPS://example.test/guide", "docs/rules.md#L3", "docs/rules.md and the review that set it",
-    "docs/Team%20Guide.md", "docs/../docs/rules.md"])
+    "docs/Team%20Guide.md", "docs/../docs/rules.md", " \tdocs/rules.md",
+    "docs/rules.md\nand the review that set it, with \x01 in it"])
 def test_a_rule_source_may_cite_a_url_or_a_file_from_the_config_directory(tree, source):
     root = tree({"repo/docs/rules.md": "# Rules\n", "repo/docs/Team Guide.md": "# Guide\n",
                  "repo/.agents/skills/a/SKILL.md": skill("a"),
@@ -534,7 +535,14 @@ OUTSIDE = "cites a path outside the lint root"
     ("docs/rules.md/", NOT_A_FILE), ("docs/rules.md/.", NOT_A_FILE), (" ", NOT_CITED),
     ("ftp://example.test/guide", NOT_CITED), ("https:///guide", NOT_CITED),
     ("https://#L3", NOT_CITED), ("https://?q=1", NOT_CITED), ("https://:443/guide", NOT_CITED),
-    ("docs/\0.md", NOT_CITED), ("bad?token=CANARY", NOT_A_FILE)])
+    ("docs/\0.md", NOT_CITED), ("bad?token=CANARY", NOT_A_FILE),
+    # A URL parser drops leading control characters; the source as written names no file.
+    ("\0docs/rules.md", NOT_CITED), ("\x01docs/rules.md", NOT_CITED),
+    ("\x01https://example.test/guide", NOT_CITED), ("https://exa\x01mple.test/", NOT_CITED),
+    ("docs/rules.md\x01", NOT_CITED),
+    # str.split takes these for spaces, though no reader sees a space.
+    ("\x1fdocs/rules.md", NOT_CITED), ("\x0bdocs/rules.md", NOT_CITED),
+    ("https://exa\x1fmple.test/", NOT_CITED), ("docs/rules.md\x0c(the rule)", NOT_CITED)])
 def test_a_rule_source_that_cites_nothing_is_a_config_error(tree, capsys, source, error):
     root = tree({"repo/docs/rules.md": "# Rules\n",
                  "repo/.skillchecker.yaml": {"version": 1, "rules": [_citing(source)]}}) / "repo"

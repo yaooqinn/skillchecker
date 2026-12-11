@@ -294,6 +294,13 @@ def check_sources(rules: list[dict], base: Path, within: Path | None, where: str
 def _cited(source: str, base: Path, within: Path | None) -> str | None:
     """Why `source` cites nothing, or None; as for check_sources."""
     cited = (source.split(maxsplit=1) or [""])[0]
+    end = len(source) - len(source.lstrip()) + len(cited)
+    # urlsplit drops leading C0 control characters, as the WHATWG URL standard does, and
+    # str.split takes some, such as U+001F, for spaces. Up to the character after what the
+    # source cites, only tab, LF or CR may be one, so that the text checked is the text a
+    # reader sees.
+    if any(c < " " and c not in "\t\n\r" for c in source[:end + 1]):
+        return NOT_CITED
     try:
         url = urlsplit(cited)
     except ValueError:  # such as an unclosed IPv6 bracket
