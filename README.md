@@ -412,11 +412,14 @@ and a file whose frontmatter rules apply gets a parse error.
 
 When a file's frontmatter is not closed or is not a YAML mapping, the schema checks of every
 host cannot run. A host rule reports this where the host has one, such as
-`spec.frontmatter-yaml` or `host.hermes.unclosed-frontmatter`. If none of the selected hosts
-has such a rule, `repo.frontmatter-unchecked` (an error) reports it once for the file and names
-the hosts whose checks did not run, so the file cannot pass unchecked. Only the hosts whose
-`in-root` rules accept the file count here: one whose location warning the file gets is not
-named, and its rule for the error does not report it.
+`spec.frontmatter-yaml` or `host.hermes.unclosed-frontmatter`. Each host reads the file with
+its own YAML parser, and two parsers can fail differently. For each parse error that no
+selected host's rule reports and that stops a check that reads the frontmatter, such as a
+schema, `repo.frontmatter-unchecked` (an error) reports it and names the hosts whose checks did
+not run (`repo` for repository rules), so the file cannot pass unchecked: once for the file,
+unless the hosts' parsers fail differently. Only the hosts whose `in-root` rules accept the
+file count here: one whose location warning the file gets is not named, and its rule for the
+error does not report it.
 
 YAML reads some keys as another type than a string, such as `1`, `true` or `null`. A schema
 pattern (`patternProperties`) cannot be matched against such a key, so a schema check that meets
@@ -750,7 +753,12 @@ it does not hide a finding with another detail on the same line. A line or byte 
 no detail, since its count moves, so it survives edits to the file. A location warning (an
 `in-root` rule) hashes no roots, and a `field-max-length` finding hashes the field's length but
 not the limit, since they are the rule's data, which a release may correct for a host, so it
-survives such a change.
+survives such a change. `repo.frontmatter-unchecked` hashes neither the parse error nor the
+hosts it names, so `--hosts` in another order or a host's new roots leave its 16 hex digits the
+same, and its entry accepts the file's frontmatter not parsing, whatever the error. Two on one
+line, from parsers that fail differently, are numbered by the error as shown and then by
+parser; a host that new roots make read the file can add such a second finding, which, as any
+new lookalike, can take the number of the first.
 
 The entry binds to what the report shows. It still hides its finding when hidden text changes
 but the shown detail does not, such as an unknown key renamed to another of the same length. A

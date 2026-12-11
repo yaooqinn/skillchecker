@@ -117,13 +117,25 @@ kind today.
 ## Baselines
 
 `repo.frontmatter-unchecked` names, in its detail, the owners whose checks could not run, and
-the fingerprint hashes the detail. So the fingerprint already changes when the owners change:
-for `.claude/agents/x/SKILL.md` with `description: [unclosed`, `--hosts codex` gives
-`79521dc7b446046e` and `--hosts codex,claude-code` gives `3c22b2909e812556`, for the same
+the fingerprint hashed the detail. So the fingerprint changed when the owners changed: for
+`.claude/agents/x/SKILL.md` with `description: [unclosed`, `--hosts codex` gave
+`79521dc7b446046e` and `--hosts codex,claude-code` gave `3c22b2909e812556`, for the same
 parse error. A file that gains a kind can gain owners the same way, so a baseline entry of
-this rule on it stops matching once. The changelog says so. The fingerprint keeps hashing the
-owners: dropping them would change every existing entry of this rule, not only those on files
-that gain a kind.
+this rule on it would stop matching once. This design first kept hashing the owners, since
+dropping them changes every existing entry of this rule, not only those on files that gain a
+kind.
+
+That choice is reversed for 0.10.0 (#260): the fingerprint hashes the fixed text `frontmatter
+not checked`, and the message still names the owners. For this rule the owner list is
+incidental: the finding is that the file's frontmatter does not parse, whoever lost their
+checks, and the list depends on things outside the file: the order of `--hosts` (`--hosts
+codex,vscode` and `--hosts vscode,codex` gave one finding two fingerprints) and the profiles'
+roots, which decide which hosts load the file and which a release corrects. A location
+finding's roots are hashed as a fixed text for the same reason
+([fingerprints](fingerprints.md#fingerprint-v2)), and 0.10.0 already changes fingerprints once.
+So when a file gains a kind and an owner, a finding of this rule that is still reported keeps
+its 16 hex digits. The new owner can still remove it, with a rule of its own that reports the
+error, or add a second one, when its parser fails differently, which can take its number.
 
 ## Options
 
@@ -182,9 +194,9 @@ Each test uses the default kinds unless it says otherwise, and names its hosts.
   `SKILL.md`.
 - A repository rule that names both kinds of `skills/x/AGENTS.md`, with a `text-absent` check,
   on a file with two matching lines: two findings, one per line, from one run of the check.
-- A baseline entry for a finding on `skills/x/AGENTS.md` still hides it after the change. A
-  `repo.frontmatter-unchecked` entry on a file that gains an owner does not
-  ([Baselines](#baselines)).
+- A baseline entry for a finding on `skills/x/AGENTS.md` still hides it after the change, and
+  from 0.10.0 a `repo.frontmatter-unchecked` finding on a file that gains an owner keeps its 16
+  hex digits while it is reported ([Baselines](#baselines)).
 
 ## Delivery
 
