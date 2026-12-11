@@ -10,35 +10,45 @@ All notable changes to this project are listed here. The format follows
 
 ### Upgrading from 0.9.0
 
-These fixes change a fingerprint, or can fail a run that 0.9.0 passed:
+These fixes change a finding's fingerprint, new and 0.8.0, or can fail a run that 0.9.0
+passed. A baseline entry for a finding whose fingerprint changes no longer hides it and becomes
+`repo.baseline-unused`; `baseline migrate` lists a 0.8.0 one as matching no finding, and
+`baseline write` without `--force` no longer replaces the baseline (exit 2).
 
-- A repository schema rule with a field named `propertyNames` reports a value the field rejects
-  as `propertyNames (enum)` or the like, not as the masked value, so the finding's fingerprint
-  changes, new and 0.8.0, and a baseline entry for it no longer hides it (#140).
-- A 0.8.0 baseline entry for a link's finding, on a line or in a paragraph with a reference
-  link, now hides only the link it was written for, so a finding that 0.9.0 hid with it, such
-  as the reference link's, is reported. The new fingerprints do not change (#215).
+- `host.codex.not-in-root` and `host.hermes.not-in-root` findings whose message lists the roots
+  name the hosts' new roots, so each gets a new fingerprint; one for a skipped or support folder
+  keeps its own (#202). A `SKILL.md` directly in a Codex or Hermes project skill root, such as
+  `.agents/skills/SKILL.md`, no longer gets them: that host's other checks now read it, and
+  their findings, such as `host.codex.description-required` (error), can fail a run that
+  passed. If its frontmatter does not parse, `repo.frontmatter-unchecked` now also names Codex,
+  a new fingerprint, or `host.hermes.frontmatter-yaml` or `host.hermes.unclosed-frontmatter`
+  reports the error in its place.
+- With an `in-root` root glob that has no folder before its first wildcard, such as
+  `**/SKILL.md`, and `skip-dirs` or `support-dirs`, linting a folder inside a Git checkout now
+  reports a skill in a skipped folder above it, and a finding for a skipped folder inside it
+  names that folder from the outermost match, such as `pkg/.hidden`, a new fingerprint (#212).
+- A schema subschema named `propertyNames`, in a repository rule or a host profile, reports a
+  value it rejects by field and keyword, such as `propertyNames (enum)`, not as the masked
+  value, a new fingerprint (#140).
+- A 0.8.0 entry for a link's finding, in a paragraph with a reference link or a link reference
+  definition, now hides only the link it was written for: a finding that 0.9.0 hid with it is
+  reported, and an entry whose link is gone matches nothing. The new fingerprints do not change
+  (#215).
 - `host.codex.agents-md-empty` no longer reports a blank `AGENTS.md` that Codex loads after a
-  budget cut inside a character; `host.codex.agents-md-combined-max-bytes` or
-  `host.codex.agents-md-max-bytes` (warning) reports it instead, which a baseline entry for the
-  old finding does not hide (#209).
-- Every `host.codex.not-in-root` and `host.hermes.not-in-root` finding names the hosts' new
-  roots, so its fingerprint changes, new and 0.8.0: a baseline entry for one no longer hides it
-  and becomes `repo.baseline-unused`, and `baseline migrate` lists a 0.8.0 one as matching no
-  finding (#202). A `SKILL.md` directly in a Codex or Hermes project skill root, such as
-  `.agents/skills/SKILL.md`, no longer gets these findings; that host's other checks now read
-  it, and their findings, such as `host.codex.description-required` (error), can fail a run
-  that passed.
-- With a `host-roots` glob that starts with a wildcard, such as `**/SKILL.md`, and `skip-dirs`
-  or `support-dirs`, linting a folder inside a Git checkout now reports a skill in a skipped
-  folder above it, as linting the checkout does (#212).
-- New config errors (exit 2): a null name under `properties` or `dependentSchemas` in a
-  repository schema rule (#140); a NUL, or a character the file system encoding cannot encode,
-  in a path in the config or a host profile (#199); a checkout config's `baseline:` that is
-  rooted, has a drive or a `:`, or has a `..` above the lint root, even to come back into it
-  (#206); a NUL or a `:` in a check option that takes a file name (#207).
-- `skillchecker baseline migrate` exits 2 and puts back the baselines it wrote when lint then
-  reports other findings (#214).
+  budget cut inside a character; one within 32 KiB alone gets
+  `host.codex.agents-md-combined-max-bytes` (warning) instead, which no entry hides yet. A
+  repository `chain-max-bytes` rule also reports such a file now, at its severity. For a blank
+  `AGENTS.md` with a character past ASCII, these rules read the files above it, and one that is
+  not checked, such as an `AGENTS.override.md` over 1 MiB, gets `repo.not-checked` (error)
+  (#209).
+- New config errors (exit 2): a null name under `properties` or `dependentSchemas` in a schema
+  (#140); a NUL, or a character the file system encoding cannot encode, in a path or a file name
+  in the config or a host profile (#199); a NUL or a `:` in a check option that takes a file
+  name (#207); a checkout config's `baseline:` that is rooted, has a drive or a `:`, has a `..`
+  above the lint root even to come back into it, or passes a link that leaves the root, or on
+  Windows a name with a trailing dot or space (#206).
+- `skillchecker baseline migrate` exits 2 and puts back the baselines it wrote when lint with
+  them fails or reports other findings, or a later write fails (#214).
 
 ### Fixed
 
@@ -55,7 +65,7 @@ These fixes change a fingerprint, or can fail a run that 0.9.0 passed:
   that names its key (exit 2), checked when the file is read (#199). A `baseline`, a rule's
   `unless.file` or a profile kind's `schema` with either, or a rule's local `source` or file-name
   option with such a character, crashed the lint with a traceback; a `host-dirs` entry gave a
-  config error that named no key.
+  config error that named neither the config file nor the entry.
 - `host.codex.not-in-root` and `host.hermes.not-in-root` no longer report a `SKILL.md` directly
   in a project skill root, such as `.agents/skills/SKILL.md`: both scans walk the root itself,
   and Codex 0.166.0 and Hermes at the pinned commit list such a skill (#202).
@@ -85,9 +95,9 @@ These fixes change a fingerprint, or can fail a run that 0.9.0 passed:
 - `host.codex.agents-md-empty` no longer reports a blank `AGENTS.md` that Codex loads because
   the budget left after the files above it cuts the file inside a character: Codex decodes the
   part it keeps as U+FFFD, which is not whitespace. Codex truncates such a file, so
-  `host.codex.agents-md-combined-max-bytes` reports it now, or `host.codex.agents-md-max-bytes`
-  when it is over the budget alone. `text-present` takes an optional `budget`, the keys of
-  `chain-max-bytes`, for this (#209).
+  `host.codex.agents-md-combined-max-bytes` reports it now; one over the budget alone keeps
+  only its `host.codex.agents-md-max-bytes` finding. `text-present` takes an optional
+  `budget`, the keys of `chain-max-bytes`, for this (#209).
 - An `in-root` root glob with no folder before its first wildcard, such as `**/SKILL.md` in
   `host-roots`, that matches a path from several directories is judged from the outermost
   inside a Git checkout, so its `skip-dirs` and `support-dirs` also find a skipped folder above
@@ -100,11 +110,12 @@ These fixes change a fingerprint, or can fail a run that 0.9.0 passed:
   under Codex's 32 KiB limit, was rewritten, and the next lint reported a finding the migrate
   run never saw (#214). A baseline written before a later one failed is now put back too; one
   that changed since migrate wrote it, or that cannot be written back, is kept and named.
-- A 0.8.0 baseline entry for a link's finding hides that link again when a reference link is on
-  its line, not the reference link's finding (#215). 0.9.0 numbered and hashed such links with
-  the reference links, which 0.8.0 did not read, so `baseline migrate` could rewrite the entry
-  to the reference link's value. If 0.9.0 migrated such an entry, replace every entry it wrote
-  for it with the 0.8.0 entry from version control, and migrate it again with this release.
+- A 0.8.0 baseline entry for a link's finding hides that link again when a reference link or a
+  link reference definition is in its paragraph, not another link's finding (#215). 0.9.0
+  numbered and hashed such links with the reference links, which 0.8.0 did not read, so
+  `baseline migrate` could rewrite the entry to the reference link's value. If 0.9.0 migrated
+  such an entry, replace every entry it wrote for it with the 0.8.0 entry from version control,
+  and migrate it again with this release.
 
 ## [0.9.0] - 2026-12-10
 
