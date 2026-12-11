@@ -570,8 +570,8 @@ has no string `name`, or has a `skills` value that is not a path or a list of su
 
 `text-present` and `max-bytes` take an optional `unless-sibling`, a file name: a file with a
 regular file of that name next to it is not reported, as when the host reads that file instead.
-A file name in a check holds no `/`, `\`, `:` or NUL and is not `.` or `..`, so it names the
-same file next to the checked one on every OS; any other value is a config error.
+A file name in a check holds no `/`, `\`, `:` or NUL and is not `.` or `..`, so it is one name
+in the checked file's folder, not a path or a drive; any other value is a config error.
 
 The sibling is followed if it is a link, as hosts follow it; a directory counts as no file. A
 link to a file outside the root, or a sibling the OS cannot look up for a reason other than a
