@@ -500,7 +500,8 @@ to, a severity (`error`, `warning` or `info`), a message, a source and a check. 
 starts with what it cites: an `http://` or `https://` URL, or the relative path, from the
 config's directory, of a file in the repository, such as `docs/skills.md#L12`. Any text may
 follow. The path is written as a relative URL: `/` separates names and a space is `%20`, as in
-`docs/Team%20Guide.md`. What it cites holds no control character. When the config is in the
+`docs/Team%20Guide.md`. Before what it cites, in it and just after it, the only control
+characters (U+0000 to U+001F) allowed are a tab and a line break. When the config is in the
 lint root, the file must be too, and no name on the way to it may be a link; this is decided
 from the path's text before the file is looked up. The error names the rule, not the source.
 
