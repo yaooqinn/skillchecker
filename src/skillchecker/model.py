@@ -85,10 +85,17 @@ class Summary:
 
 
 class Unmasked(NamedTuple):
-    """The detail of a finding whose message masks it, before masking. Kept in memory only, to
-    tell apart findings that show alike (#133), such as two masked keys of one length on one
-    line; never printed or hashed."""
+    """The detail of a finding whose message masks it, before masking: it tells apart findings
+    that show alike (#133), such as two masked keys of one length on one line. Only its digest
+    is kept (see Finding.identity); no report holds either."""
     text: str
+
+
+def _identity(text: str) -> bytes:
+    """What a finding keeps of its detail before masking. A digest, so a long detail, such as a
+    link target that many reference links share, takes no memory in each finding.
+    surrogatepass gives distinct texts distinct bytes, which surrogateescape does not."""
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).digest()
 
 
 def _encode(text: str) -> bytes:
@@ -117,9 +124,9 @@ class Finding:
     # A size limit's measured size, in the limit's unit (lines, bytes): a baseline entry with a
     # size accepts the finding up to it. Not hashed, so an entry survives edits to the file.
     size: int | None = None
-    # The detail before masking (see Unmasked), or "" when the message shows it whole: two
-    # findings equal in it and every other field are one. Never printed or hashed.
-    unmasked: str = field(default="", repr=False)
+    # A digest of the detail before masking (see Unmasked), else of the detail as shown: two
+    # findings equal in it and every other field are one. In memory only; never printed.
+    identity: bytes = field(default=b"", repr=False)
 
     @staticmethod
     def make(rule: Rule, path: str, line: int | None, detail: str = "",
@@ -128,14 +135,14 @@ class Finding:
         shows it, or `anchor` when it is a string: a fixed text for a detail that moves with
         edits that leave the finding the same, or that lists data the tool owns, such as a
         host's roots. Never file text the message does not show, nor the line number, so a
-        baseline entry survives edits above the finding. An Unmasked `anchor` is kept, not
-        hashed."""
+        baseline entry survives edits above the finding. An Unmasked `anchor` goes into the
+        identity only."""
         shown = anchor if isinstance(anchor, str) else f"{detail}"  # as the message formats it
         digest = hashlib.sha256(_encode("\0".join(("v2", rule.id, path, rule.host, shown))))
         message = f"{rule.message}: {detail}" if detail else rule.message
         return Finding(rule.id, path, line, rule.host, rule.severity, rule.source, message,
                        digest.hexdigest()[:16], size,
-                       anchor.text if isinstance(anchor, Unmasked) else "")
+                       _identity(anchor.text if isinstance(anchor, Unmasked) else f"{detail}"))
 
     def to_dict(self) -> dict:
         return {"id": self.id, "path": self.path, "line": self.line, "host": self.host,

@@ -322,6 +322,16 @@ def test_redacted_matches_that_show_alike_share_a_fingerprint(tree):
     assert one.fingerprint == other.fingerprint
 
 
+def test_redacted_matches_that_show_alike_on_one_line_are_two_findings(tree):
+    rules = [{"id": "repo.token", "kinds": ["skill"], "severity": "error", "message": "token",
+              "source": "https://example.test",
+              "check": {"type": "text-absent", "pattern": pattern, "redact": True}}
+             for pattern in ("skc_FAKE_AAAA", "skc_FAKE_BBBB")]
+    root = tree({".agents/skills/a/SKILL.md": skill("a", body="key = skc_FAKE_AAAA skc_FAKE_BBBB\n"),
+                 ".skillchecker.yaml": {"version": 1, "rules": rules}})
+    assert [f.fingerprint[-2:] for f in run(root, ["spec"])] == ["-1", "-2"]
+
+
 # A credential in each place where a finding quoted file text, or might.
 _KEY_RULE = {"id": "repo.key-case", "kinds": ["skill"], "severity": "error", "message": "key case",
              "source": "https://example.test", "check": {"type": "schema",
@@ -560,8 +570,7 @@ def test_a_key_or_value_python_cannot_encode_or_print_is_reported_not_a_crash(
 
 
 def test_a_lone_surrogate_key_and_the_bytes_it_encodes_to_differ_in_fingerprint(tree):
-    # As UTF-8 with surrogatepass, "\uD800" is the 3 bytes surrogateescape gives for the other;
-    # on one line, the two findings' fingerprints hash the same line text.
+    # As UTF-8 with surrogatepass, "\uD800" is the 3 bytes surrogateescape gives for the other.
     line = '{name: a, description: ok, "\\uD800": x, "\\uDCED\\uDCA0\\uDC80": y}'
     root = tree({".claude/skills/a/SKILL.md": f"---\n{line}\n---\nBody\n"})
     prints = {f.fingerprint for f in run(root, ["claude-code"])

@@ -402,8 +402,7 @@ def test_links_exist_reports_each_link_outside_the_lint_root_once(tree):
         ("repo.link-outside-root", "info", f"{LEAVES}: '../../outside.md'")] * 2
 
 
-def test_links_exist_hashes_a_line_once_however_many_links_on_it_leave_the_root(tree,
-                                                                                 monkeypatch):
+def test_links_exist_hashes_in_time_linear_in_the_links_that_leave_the_root(tree, monkeypatch):
     sizes, sha256 = [], hashlib.sha256
     monkeypatch.setattr(hashlib, "sha256", lambda data=b"": sizes.append(len(data)) or sha256(data))
     totals = []

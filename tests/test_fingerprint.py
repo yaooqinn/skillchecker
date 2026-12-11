@@ -253,6 +253,26 @@ def test_masked_keys_of_one_length_on_one_line_are_two_findings(tree):
     assert [p[-2:] for _, p in prints] == ["-1", "-2"]
 
 
+def test_masked_keys_whose_bytes_are_alike_with_surrogateescape_are_two_findings(tree):
+    # Both keys are c3 a9 c3 a9 in UTF-8 with surrogateescape, which 0.9.2 compared.
+    root = tree({".claude/skills/a/SKILL.md": '---\n{name: a, description: d, '
+                                              '"\\u00e9\\udcc3\\udca9": x, '
+                                              '"\\udcc3\\udca9\\u00e9": y}\n---\n# A\n'})
+    prints = _prints(root, *_CLAUDE_KEY)
+    assert [p[-2:] for _, p in prints] == ["-1", "-2"]
+
+
+def test_two_checks_of_one_rule_that_show_one_finding_give_it_once(tree):
+    # A rule id may name two checks. Findings equal in every field, the detail before masking
+    # included, are one, whichever check gave them.
+    rules = [{**_RULE, "id": "repo.x", "message": "link", "check": check}
+             for check in ({"type": "links-exist"}, {"type": "text-absent", "pattern": "missing"})]
+    root = tree({**_skill(body="[a](missing)\n[a](missing?ref=x)\n"),
+                 ".skillchecker.yaml": {"version": 1, "rules": rules}})
+    assert [(line, p[-2:]) for line, p in _prints(root, "repo.x")] == [
+        (5, "-1"), (6, "-2"), (6, "-3")]
+
+
 @pytest.mark.parametrize("hosts", ["spec,spec", "hermes,hermes"])
 def test_a_host_named_twice_gives_each_finding_once(tree, capsys, hosts):
     root = tree(_skill("platforms: linux", name="b"))

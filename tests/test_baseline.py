@@ -67,7 +67,6 @@ def test_findings_on_one_line_have_distinct_fingerprints(tree):
 
 
 def test_a_key_the_file_chose_is_masked_in_the_message_and_its_fingerprint(tree):
-    # The fingerprint hashes the key as the message shows it.
     root = tree({".claude/agents/a.md": "---\nname: a\ndescription: Reviews.\nmcpServers:\n"
                                         "  - sk-canary: 5\n---\nx\n"})
     [finding] = run(root, ["claude-code"])
@@ -86,23 +85,23 @@ def test_findings_under_one_map_on_one_line_have_distinct_fingerprints(tree):
 class _CountingSha256:
     """hashlib.sha256 that adds the bytes it hashes to `counted`."""
 
-    def __init__(self, counted: list[int], data: bytes = b"", state=None):
-        self.counted, self.state = counted, state or hashlib.sha256()
+    def __init__(self, counted: list[int], data: bytes = b""):
+        self.counted, self.state = counted, hashlib.sha256()
         self.update(data)
 
     def update(self, data: bytes) -> None:
         self.counted[0] += len(data)
         self.state.update(data)
 
-    def copy(self) -> "_CountingSha256":
-        return _CountingSha256(self.counted, state=self.state.copy())
+    def digest(self) -> bytes:
+        return self.state.digest()
 
     def hexdigest(self) -> str:
         return self.state.hexdigest()
 
 
-def _long_tools_line(tree, items: int, padding: int, name: str = "a"):
-    return tree({f".github/agents/{name}.agent.md": "---\ndescription: d\ntools: ["
+def _long_tools_line(tree, items: int, padding: int):
+    return tree({".github/agents/a.agent.md": "---\ndescription: d\ntools: ["
                  + "1, " * items + "x" * padding + "]  \n---\nx\n"})
 
 

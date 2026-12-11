@@ -361,7 +361,8 @@ to keep its fingerprint.
 - **Path:** the path v1 hashes: from the lint root, and for the baseline's own findings from
   the config's directory (#146). The printed path has the root in front.
 - **De-duplication:** as today, two findings equal in every field are one. The comparison uses
-  the unmasked detail, kept in memory and never printed or hashed. So `[x](missing.md)
+  the unmasked detail, kept in memory and never printed or put into a fingerprint (from 0.10.0
+  as a SHA-256 digest, so a long detail takes no memory in each finding). So `[x](missing.md)
   [x](missing.md)` on one line stays one finding, as it is on `main`; a host named twice, in
   `--hosts` or in `hosts:`, still gives each finding once, with the same message; and two
   masked keys of one length on one line stay two (#133).
@@ -520,7 +521,7 @@ Each step works and is tested on its own; steps 1 and 2 ship in one release.
 3. **Next minor release: drop v1.** Remove v1 matching, the warning, the command and the code
    that only builds hashed text. A v1 entry is a schema error that names the command's last
    release. De-duplication still needs the unmasked detail, so `_typed_path` and
-   `Document.error_text` stay; the detail is kept in memory as `Finding.unmasked`, never hashed.
+   `Document.error_text` stay; a finding keeps a digest of that detail as `Finding.identity`.
 
 ## Later
 

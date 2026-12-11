@@ -842,10 +842,12 @@ could be guessed ([design](docs/fingerprints.md)). No output prints one, SARIF i
 An entry with such a value is an error: `lint` exits `2` and names the entry's place in the
 baseline, never its value. 0.9.0 to 0.9.2 still matched such entries, and their `skillchecker
 baseline migrate` rewrote them; this release has no `baseline migrate`. To keep the reviewed
-entries of a baseline that still holds old values, install skillchecker 0.9.2, run
-`skillchecker baseline migrate` with the roots, config and hosts that CI's `lint` uses, commit
-the baseline, then upgrade. To accept every current finding again instead, run `skillchecker
-baseline write --force`, which replaces the whole file and its reasons. Either way, rotate any
+entries of a baseline that still holds old values, install skillchecker 0.9.2 and run
+`skillchecker baseline migrate` with the roots, config and hosts that CI's `lint` uses. It
+exits `1` while an old entry is left and lists each one: delete or rewrite those, run it
+again until it exits `0`, commit the baseline, then upgrade. To accept every current finding
+again instead, run `skillchecker baseline write` with the same roots, config and hosts, a
+`--reason` and `--force`, which replaces the whole file and its reasons. Either way, rotate any
 secret that a baselined line ever held: the history of the baseline keeps the old values.
 
 ## Limitations
