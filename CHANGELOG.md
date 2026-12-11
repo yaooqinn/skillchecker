@@ -25,6 +25,12 @@ All notable changes to this project are listed here. The format follows
   (#207). A NUL passed config validation and could then crash a lookup with a `ValueError`;
   on Windows a name such as `D:marker` named a file in the current folder of drive `D:`, not
   one next to the checked file. The built-in host profiles use no such name.
+- An `in-root` root glob with no folder before its first wildcard, such as `**/SKILL.md` in
+  `host-roots`, that matches a path from several directories is judged from the outermost
+  inside a Git checkout, so its `skip-dirs` and `support-dirs` also find a skipped folder above
+  the lint root. With `codex: ["**/SKILL.md"]`, linting `.agents/skills/.drafts` now reports
+  its `a/SKILL.md`, as linting the checkout does (#212). Without `skip-dirs` or `support-dirs`,
+  this does not change which files match.
 
 ## [0.9.0] - 2026-12-10
 

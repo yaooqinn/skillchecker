@@ -543,6 +543,15 @@ def _holds_skill_md(folder: Path) -> bool:
         return entry is not None
 
 
+def _directory_of(ctx: Context, prefix: str) -> Path:
+    """The directory that `prefix` turns a path from: the root, or the one that many levels
+    above it."""
+    directory = Path(os.path.abspath(ctx.root))
+    for _ in range(prefix.count("/")):
+        directory = directory.parent
+    return directory
+
+
 def _skipped_folder(check: dict, ctx: Context, prefix: str, glob: str) -> str | None:
     """Why the host does not load the file at `prefix` + its path, which the root `glob`
     matches: a folder between the scan's start and the file that the scan skips, by its name
@@ -550,10 +559,7 @@ def _skipped_folder(check: dict, ctx: Context, prefix: str, glob: str) -> str | 
     SKILL.md; or None."""
     start = _scanned_from(glob)
     names = (prefix + ctx.path)[len(start):].split("/")[:-1]
-    # The directory that `prefix` is relative to: the root, or the one that many levels above.
-    base = Path(os.path.abspath(ctx.root))
-    for _ in range(prefix.count("/")):
-        base = base.parent
+    base = _directory_of(ctx, prefix)
     folder = start.rstrip("/")
     for name in names:
         parent, folder = folder, f"{folder}/{name}" if folder else name
@@ -567,9 +573,18 @@ def _skipped_folder(check: dict, ctx: Context, prefix: str, glob: str) -> str | 
 def check_in_root(check: dict, ctx: Context) -> Iterator[Hit]:
     roots = tuple(check["roots"])
     skipped = None  # why the first root that matches skips the file
-    for prefix in ctx.above:
+    # A glob with no folder before its first wildcard scans from the directory it is matched
+    # from. When it matches from several, it is judged from the outermost, so linting a folder
+    # sees the skipped folders above it as linting the checkout does. Without a Git root the
+    # walk ends at the file system root, whose folders are not the tree's: then any counts.
+    from_git_root = len(ctx.above) > 1 and os.path.exists(
+        _directory_of(ctx, ctx.above[-1]) / ".git")
+    for i, prefix in enumerate(ctx.above):
         for glob in roots + ctx.host_roots:
             if glob_match(glob, prefix + ctx.path):
+                if from_git_root and not _scanned_from(glob) and any(
+                        glob_match(glob, above + ctx.path) for above in ctx.above[i + 1:]):
+                    continue
                 why = _skipped_folder(check, ctx, prefix, glob)
                 if why is None:
                     return
