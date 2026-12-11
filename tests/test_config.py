@@ -1,6 +1,7 @@
 """Loading the repository config, the baseline and host profiles: bad input exits 2."""
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -305,6 +306,77 @@ def test_a_host_dir_that_is_not_a_valid_path_exits_2(tree, capsys):
     (root / ".skillchecker.yaml").write_text('version: 1\nhost-dirs: ["a\\0b"]\n', encoding="utf-8")
     assert main(["lint", str(root), "--hosts", "spec"]) == 2
     assert "host-dirs" in capsys.readouterr().err
+
+
+def _rule(check, **fields):
+    return {"id": "repo.x", "kinds": ["skill"], "severity": "error", "message": "m",
+            "source": "https://example.test", "check": check, **fields}
+
+
+# Each config value the lint opens as a path, by where a bad one is reported.
+PATH_VALUES = [pytest.param(key, config, id=key) for key, config in [
+    ("$.baseline", lambda bad: {"baseline": bad}),
+    ("$.host-dirs[0]", lambda bad: {"host-dirs": [bad]}),
+    ("$.rules[0].check.file",
+     lambda bad: {"rules": [_rule({"type": "sibling-absent", "file": bad})]}),
+    ("$.rules[0].check.unless-sibling",
+     lambda bad: {"rules": [_rule({"type": "max-bytes", "max": 1, "unless-sibling": bad})]}),
+    ("$.rules[0].check.names[0]", lambda bad: {"rules": [_rule({
+        "type": "chain-max-bytes", "max": 1, "names": [bad], "markers": ["m"]})]}),
+    ("$.rules[0].check.markers[0]", lambda bad: {"rules": [_rule({
+        "type": "chain-max-bytes", "max": 1, "names": ["n"], "markers": [bad]})]}),
+    ("$.rules[0].check.unless.file", lambda bad: {"rules": [_rule({
+        "type": "field-true", "field": "a", "unless": {"file": bad, "path": [], "equals": 1}})]}),
+    ("rule repo.x: source",
+     lambda bad: {"rules": [_rule({"type": "max-bytes", "max": 1}, source=bad)]}),
+]]
+# A lone surrogate, which a UTF-8 file system encoding cannot encode; Windows file names can
+# hold one.
+NOT_PATHS = [pytest.param("b\0.yaml", id="nul"),
+             pytest.param("b\ud800.yaml", id="surrogate", marks=pytest.mark.skipif(
+                 os.name == "nt", reason="a Windows file name can hold a lone surrogate"))]
+
+
+@pytest.mark.parametrize("bad", NOT_PATHS)
+@pytest.mark.parametrize("key, config", PATH_VALUES)
+def test_a_config_path_the_os_cannot_take_exits_2_and_names_the_key(tree, capsys, bad, key,
+                                                                    config):
+    # JSON is YAML whose strings escape a NUL and a lone surrogate. The field `a` makes a
+    # field-true rule read its `unless` file.
+    root = tree({".agents/skills/a/SKILL.md": skill("a", "a: true"),
+                 ".skillchecker.yaml": json.dumps({"version": 1, **config(bad)})})
+    assert main(["lint", str(root), "--hosts", "spec"]) == 2
+    # The key, not a key under it or one that only starts the same.
+    assert re.search(re.escape(key) + r"(?![\w.\[-])", capsys.readouterr().err)
+
+
+@pytest.mark.parametrize("bad", NOT_PATHS)
+def test_a_profile_schema_path_the_os_cannot_take_exits_2_and_names_the_key(tree, capsys, bad):
+    profile = {"host": "acme", "title": "Acme", "kinds": {"skill": {"rules": [], "schema": bad}}}
+    root = tree({".agents/skills/a/SKILL.md": skill("a"),
+                 "hosts/acme/profile.yaml": json.dumps(profile),
+                 ".skillchecker.yaml": {"version": 1, "host-dirs": ["hosts"]}})
+    assert main(["lint", str(root), "--hosts", "acme"]) == 2
+    assert "$.kinds.skill.schema: " in capsys.readouterr().err
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="a file name that is not UTF-8 needs Linux")
+def test_a_baseline_whose_name_is_not_utf8_is_read(tree):
+    # Python names such a file with a lone surrogate (surrogateescape), which a config can write.
+    name = os.fsdecode(b"b\xff.yaml")
+    root = tree({".agents/skills/a/SKILL.md": skill("a"), name: "entries: []\n",
+                 ".skillchecker.yaml": json.dumps({"version": 1, "baseline": name})})
+    assert main(["lint", str(root), "--hosts", "spec"]) == 0
+
+
+@pytest.mark.parametrize("command", [["lint"], ["baseline", "migrate"],
+                                     ["baseline", "write", "--reason", "r"]])
+def test_a_baseline_path_with_a_nul_exits_2_and_names_the_key(tree, capsys, command):
+    root = tree({".agents/skills/a/SKILL.md": skill("a")})
+    (root / ".skillchecker.yaml").write_text('version: 1\nbaseline: "b\\0.yaml"\n',
+                                             encoding="utf-8")
+    assert main([*command, str(root), "--hosts", "spec"]) == 2
+    assert ": $.baseline: " in capsys.readouterr().err
 
 
 def test_a_host_checks_each_file_with_the_first_entry_of_its_kind_whose_paths_match(tree):
