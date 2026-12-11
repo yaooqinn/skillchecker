@@ -108,6 +108,17 @@ All notable changes to this project are listed here. The format follows
   would store no call, such as a `--dry-run` or an `eval trigger` run with no visible change.
   Not changed: a file below `PATH` or an arm root with a path that long, which a test on
   Windows could not create, through 8.3 names either (#259).
+- The link check of `skillchecker security` (`PATH`) and `skillchecker eval trigger`
+  (`--baseline`, `--candidate`) now takes time linear in the number of names in the path, not
+  quadratic (#248). It found the real path of each leading part of the path on its own: on
+  Linux with Python 3.10, a path 4,000 names deep below the trusted root took 39 s to check,
+  and now takes 2 ms. On Windows, from a name that ends in a space or a dot, and for a
+  drive-relative path (`D:x`), the check still finds the real path of each leading part on its
+  own. It reports the same link as before, but for a path that goes through a
+  symlink loop and back out by `..`: with Python versions whose `os.path.realpath` stops
+  resolving links after a loop, such as 3.10, a link after it was not found. No fingerprint
+  changes. New failure mode: with those versions, such a path with a link after the loop now
+  exits 2.
 
 ## [0.9.2] - 2026-12-11
 
