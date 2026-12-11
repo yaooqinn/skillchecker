@@ -6,6 +6,16 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A `field-true` rule's `unless.file` that starts with `/` or holds a `\` or a `:` is now a
+  config error that names the key (exit 2), as a local rule `source` is (#226). Such a value is
+  rooted (`/x.yaml`, `//server/share/x.yaml`), names a drive (`D:x.yaml`) or a stream, or
+  separates names with `\`, which only Windows does; on Windows a network path could be looked
+  up. A config or host profile with one, which 0.9.1 ran, now fails, also where the value
+  worked: write `agents/openai.yaml`, not `agents\openai.yaml`, and rename a companion file
+  whose name holds a `:` or a `\`. No fingerprint changes.
+
 ## [0.9.1] - 2026-12-11
 
 ### Upgrading from 0.9.0

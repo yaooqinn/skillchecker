@@ -360,6 +360,20 @@ def test_a_profile_schema_path_the_os_cannot_take_exits_2_and_names_the_key(tree
     assert "$.kinds.skill.schema: " in capsys.readouterr().err
 
 
+# Rooted, a drive or a network share, or a '\', which separates names only on Windows: each is
+# rejected on every OS, as a local `source` is.
+@pytest.mark.parametrize("value", ["/etc/x.yaml", "//server/share/x.yaml",
+                                   "\\\\server\\share\\x.yaml", "D:x.yaml", "D:/x.yaml",
+                                   "agents\\x.yaml"])
+def test_an_unless_file_that_is_not_a_path_from_the_folder_exits_2(tree, capsys, value):
+    rule = _rule({"type": "field-true", "field": "a", "unless": {"file": value, "path": [],
+                                                                 "equals": 1}})
+    root = tree({".agents/skills/a/SKILL.md": skill("a", "a: true"),
+                 ".skillchecker.yaml": json.dumps({"version": 1, "rules": [rule]})})
+    assert main(["lint", str(root), "--hosts", "spec"]) == 2
+    assert "$.rules[0].check.unless.file: " in capsys.readouterr().err
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="a file name that is not UTF-8 needs Linux")
 def test_a_baseline_whose_name_is_not_utf8_is_read(tree):
     # Python names such a file with a lone surrogate (surrogateescape), which a config can write.
