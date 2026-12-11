@@ -133,10 +133,10 @@ class Finding:
              anchor: str | Unmasked | None = None, size: int | None = None) -> "Finding":
         """The fingerprint hashes the rule, the path, the host and the detail as the message
         shows it, or `anchor` when it is a string: a fixed text for a detail that moves with
-        edits that leave the finding the same, or that lists data the tool owns, such as a
-        host's roots. Never file text the message does not show, nor the line number, so a
-        baseline entry survives edits above the finding. An Unmasked `anchor` goes into the
-        identity only."""
+        edits that leave the finding the same, or the detail without data the tool owns, such
+        as a host's roots or a profile's limit. Never file text the message does not show, nor
+        the line number, so a baseline entry survives edits above the finding. An Unmasked
+        `anchor` goes into the identity only."""
         shown = anchor if isinstance(anchor, str) else f"{detail}"  # as the message formats it
         digest = hashlib.sha256(_encode("\0".join(("v2", rule.id, path, rule.host, shown))))
         message = f"{rule.message}: {detail}" if detail else rule.message

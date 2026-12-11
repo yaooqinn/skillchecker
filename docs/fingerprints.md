@@ -352,10 +352,17 @@ to keep its fingerprint.
   files (#219 added a root's own `SKILL.md` to Codex and Hermes), which leaves the finding the
   same. So an `in-root` finding hashes `not in a root`, and a change to a shipped profile's
   roots moves no fingerprint (#232). A file gets at most one finding of such a rule, so no
-  detail is needed to tell findings apart. Other details that show profile data are hashed as
-  shown, and move when a release changes that data: they name what the finding is about, such
-  as `sibling-absent`'s file, `field-true`'s field or a schema keyword, and `field-max-length`
-  shows the profile's limit after the measured length, such as `61 characters, limit 60`.
+  detail is needed to tell findings apart. Likewise, from 0.10.0, a `field-max-length` finding
+  shows the profile's limit after the measured length, such as `61 characters, limit 60`, but
+  hashes only `61 characters`: a release that follows a host's new limit leaves a finding over
+  both limits the same (#235). Other details that show profile data are
+  hashed as shown, and move when a release changes that data: they name what the finding is
+  about, such as `sibling-absent`'s file, `field-true`'s field or a schema keyword. The other
+  size limits show theirs too, but hash no detail, as above. Two details show a constant of
+  the tool's own code, not of a profile: `repo.not-checked`'s `over 1 MiB` and the parse-error
+  message `nesting deeper than 100 levels` (`frontmatter-parses`, `repo.frontmatter-unchecked`).
+  They are hashed as shown and move only if a release changes the constant, which also changes
+  which files get the finding.
   Text added to a message after the fingerprint is made, such as ` (baseline size 648)`, is
   not hashed, as today. No anchor holds file text the message does not show.
 - **Path:** the path v1 hashes: from the lint root, and for the baseline's own findings from

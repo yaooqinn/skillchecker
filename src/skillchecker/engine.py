@@ -167,10 +167,10 @@ class Context:
 
 
 # (line or None, detail), or (line, detail, anchor), and then the measured size of a size
-# limit. The anchor is the detail before masking, kept to tell findings apart, or a fixed text
-# the fingerprint hashes, for a detail that moves with edits that do not change the finding
-# (see Finding.make). A check may also yield a finding of its own, such as a file it needed
-# but could not check.
+# limit. The anchor is the detail before masking, kept to tell findings apart, or the text the
+# fingerprint hashes in place of the detail: a fixed text for a detail that moves with edits
+# that do not change the finding, or the detail without data the tool owns (see Finding.make).
+# A check may also yield a finding of its own, such as a file it needed but could not check.
 Hit = (tuple[int | None, str] | tuple[int | None, str, str | Unmasked]
        | tuple[int | None, str, str | Unmasked, int] | Finding)
 
@@ -905,7 +905,8 @@ def check_field_pattern(check: dict, ctx: Context) -> Iterator[Hit]:
 def check_field_max_length(check: dict, ctx: Context) -> Iterator[Hit]:
     present, value = _field(check, ctx)
     if present and isinstance(value, str) and len(value) > check["max"]:
-        yield ctx.doc.line_of((check["field"],)), f"{len(value):,} characters, limit {check['max']:,}"
+        length = f"{len(value):,} characters"  # the anchor: the limit is the profile's (#235)
+        yield ctx.doc.line_of((check["field"],)), f"{length}, limit {check['max']:,}", length
 
 
 def _is_true(value: object) -> bool:
