@@ -31,6 +31,12 @@ All notable changes to this project are listed here. The format follows
   the lint root. With `codex: ["**/SKILL.md"]`, linting `.agents/skills/.drafts` now reports
   its `a/SKILL.md`, as linting the checkout does (#212). Without `skip-dirs` or `support-dirs`,
   this does not change which files match.
+- `host.codex.agents-md-empty` no longer reports a blank `AGENTS.md` that Codex loads because
+  the budget left after the files above it cuts the file inside a character: Codex decodes the
+  part it keeps as U+FFFD, which is not whitespace. Codex truncates such a file, so
+  `host.codex.agents-md-combined-max-bytes` reports it now, or `host.codex.agents-md-max-bytes`
+  when it is over the budget alone. `text-present` takes an optional `budget`, the keys of
+  `chain-max-bytes`, for this (#209).
 
 ## [0.9.0] - 2026-12-10
 
