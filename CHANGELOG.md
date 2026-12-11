@@ -27,6 +27,9 @@ All notable changes to this project are listed here. The format follows
   is neither a symlink nor a junction, such as a WSL symlink; and, with Python 3.10 to 3.12
   outside Windows, a link target such as `f/`, `f/.` or `f/../g` where `f` is a file, which
   the OS does not open there (`broken symlink`).
+- On Windows, a `links-exist` rule now follows a link in the root as Windows does (#239): it
+  folds `.` and `..` in the link's target by name, and a relative target that holds a `/`,
+  which Windows does not follow, makes a Markdown link through it a broken link.
 
 ### Fixed
 

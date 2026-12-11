@@ -429,7 +429,8 @@ def test_links_exist_hashes_a_line_once_however_many_links_on_it_leave_the_root(
 def test_links_exist_does_not_follow_a_link_in_the_root_out_of_it(tree, lookups, links, target):
     root, checkout = _skills_root(tree, f"[x]({target})\n")
     for name, to in links.items():
-        to = to.replace("{checkout}", str(checkout))
+        # Windows follows a relative link only with its own separators.
+        to = to.replace("{checkout}", str(checkout)).replace("/", os.sep)
         (_dir_link if name == "linked" else os.symlink)(to, root / "a" / name)
     findings = _link_findings(run(root, ["spec"]))
     assert _outside(lookups, root) == []
@@ -451,7 +452,7 @@ def test_links_exist_checks_a_link_inside_the_lint_root_as_before(tree, lookups)
 def test_links_exist_follows_a_link_that_stays_in_the_lint_root(tree, lookups, relative):
     root, _ = _skills_root(tree, "[ok](linked/present.md) [broken](linked/missing.md)\n",
                            **{"docs/present.md": "x\n"})
-    _dir_link("../docs" if relative else root / "docs", root / "a/linked")
+    _dir_link(os.path.normpath("../docs") if relative else root / "docs", root / "a/linked")
     assert _link_findings(run(root, ["spec"])) == [
         ("repo.links0", "error", "broken link: 'linked/missing.md'")]
     assert _outside(lookups, root) == []

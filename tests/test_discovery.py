@@ -179,7 +179,7 @@ def _os_reads(path):
 @needs_symlinks
 @pytest.mark.parametrize("native", [True, False], ids=["os-separator", "slash"])
 @pytest.mark.parametrize("target", [
-    "f/", "f/.", "f/../g", "d/../f",
+    "f/", "f/.", "f/../g", "d/../f", "../d/f",
     pytest.param("\\\\?\\C:notes", id="junction-prefix", marks=pytest.mark.skipif(
         os.name == "nt", reason="on Windows this is a junction's target, not a file name"))])
 def test_a_link_inside_the_root_is_read_as_the_os_reads_it(tree, target, native):
