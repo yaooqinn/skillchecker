@@ -107,7 +107,7 @@ All notable changes to this project are listed here. The format follows
   fingerprint changes. New failure mode: every run with such an `--out` exits 2, also one that
   would store no call, such as a `--dry-run` or an `eval trigger` run with no visible change.
   Not changed: a file below `PATH` or an arm root with a path that long, which a test on
-  Windows could not create, through 8.3 names either.
+  Windows could not create, through 8.3 names either (#259).
 
 ## [0.9.2] - 2026-12-11
 
