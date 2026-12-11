@@ -964,7 +964,8 @@ def test_codex_combined_budget_follows_what_codex_keeps_of_each_file(tree):
                  for rel, text in files.items()})
     got = {name: [(f.path, f.size) for f in run(base / name, ["codex"]) if f.id == COMBINED]
            for name in cases}
-    assert got == {"space": [("a/AGENTS.md", 32778)], "nbsp": [("a/b/AGENTS.md", 32770)],
+    assert got == {"space": [("a/AGENTS.md", 32778)],
+                   "nbsp": [("a/AGENTS.md", 32769), ("a/b/AGENTS.md", 32770)],
                    "spent": [("p/q/AGENTS.md", 32769)], "override": [("p/q/AGENTS.md", 33001)]}
 
 
@@ -995,6 +996,38 @@ def test_codex_skips_an_empty_or_whitespace_only_agents_md(tree):
     (root / "c/AGENTS.md").write_bytes(b"\xff\xfe")  # not UTF-8: text Codex reads lossily
     assert found(run(root, ["codex"])) == [("host.codex.agents-md-empty", "AGENTS.md", None),
                                            ("host.codex.agents-md-empty", "a/AGENTS.md", None)]
+
+
+def test_codex_loads_a_blank_agents_md_that_its_budget_cuts_inside_a_character(tree):
+    # One byte is left after the root's 32,767: Codex keeps C2 of U+00A0 (C2 A0) and decodes it
+    # as U+FFFD, which is not whitespace, so it loads a/AGENTS.md cut. b/AGENTS.md is cut after
+    # its space, so the text it keeps is blank and Codex skips it.
+    root = tree({".git/HEAD": "ref: refs/heads/main\n", "AGENTS.md": "x" * 32767,
+                 "a/AGENTS.md": "\xa0", "b/AGENTS.md": " \xa0", "c/AGENTS.md": "\xa0" * 16385})
+    # c/AGENTS.md is over the budget alone, so its cut is the single-file rule's finding.
+    assert found(run(root, ["codex"])) == [
+        ("host.codex.agents-md-combined-max-bytes", "a/AGENTS.md", None),
+        ("host.codex.agents-md-empty", "b/AGENTS.md", None),
+        ("host.codex.agents-md-max-bytes", "c/AGENTS.md", None)]
+
+
+def test_codex_counts_no_budget_for_a_blank_agents_md_that_an_override_replaces(tree):
+    # Codex reads the override next to it, so a file above that cannot be read does not count.
+    root = tree({".git/HEAD": "ref: refs/heads/main\n", "AGENTS.override.md": "x" * (1 << 20 | 1),
+                 "a/AGENTS.override.md": "", "a/AGENTS.md": "\xa0"})
+    assert found(run(root, ["codex"])) == [("host.codex.agents-md-overridden", "a/AGENTS.md", None)]
+
+
+def test_text_present_budget_counts_only_for_the_file_the_host_reads(tree):
+    # Without unless-sibling, the override next to AGENTS.md is the file the budget would cut:
+    # AGENTS.md is never read, so a cut of its U+00A0 does not make it load.
+    rule = {"id": "repo.blank", "kinds": ["agents-md"], "severity": "warning", "message": "m",
+            "source": "https://example.test",
+            "check": {"type": "text-present", "budget": {
+                "max": 1, "names": ["AGENTS.override.md", "AGENTS.md"], "markers": [".git"]}}}
+    root = tree({".git/HEAD": "ref: refs/heads/main\n", "AGENTS.override.md": "# Override\n",
+                 "AGENTS.md": "\xa0", ".skillchecker.yaml": {"version": 1, "rules": [rule]}})
+    assert found(run(root, ["spec"])) == [("repo.blank", "AGENTS.md", None)]
 
 
 def test_codex_reads_agents_override_md_instead_of_agents_md_in_the_same_folder(tree):

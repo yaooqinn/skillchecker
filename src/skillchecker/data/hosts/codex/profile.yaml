@@ -69,8 +69,8 @@ kinds:
       - id: host.codex.agents-md-empty
         severity: warning
         message: Codex skips an AGENTS.md that is empty or only whitespace
-        source: "https://learn.chatgpt.com/docs/agent-configuration/agents-md#how-codex-discovers-guidance (Codex skips empty files); https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/core/src/agents_md.rs#L177-L188 (only text that is not empty after trim is added), #L258-L271 (an AGENTS.override.md in the same directory is taken instead, before any file is read)"
-        check: {type: text-present, unless-sibling: AGENTS.override.md}
+        source: "https://learn.chatgpt.com/docs/agent-configuration/agents-md#how-codex-discovers-guidance (Codex skips empty files); https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/core/src/agents_md.rs#L177-L188 (only text that is not empty after trim is added; the bytes are decoded with String::from_utf8_lossy, so a cut inside a character leaves U+FFFD, which is not whitespace), #L162-L176 (a file larger than the budget left is cut to it first), #L258-L271 (an AGENTS.override.md in the same directory is taken instead, before any file is read)"
+        check: {type: text-present, unless-sibling: AGENTS.override.md, budget: {max: 32768, names: [AGENTS.override.md, AGENTS.md], markers: [.git]}}
       - id: host.codex.agents-md-overridden
         severity: warning
         message: Codex reads AGENTS.override.md instead of this AGENTS.md

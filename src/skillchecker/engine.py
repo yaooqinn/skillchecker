@@ -148,7 +148,7 @@ class Context:
     root: Path
     real_root: str  # os.path.realpath(root), found once per lint run
     above: tuple[str, ...]  # prefixes(root)
-    size: int  # bytes in the file
+    data: bytes  # the file as read
     # The validator of each `schema` check, by id() of the check, while the rules that hold
     # the checks and their validators are alive.
     validators: dict[int, Validator]
@@ -162,6 +162,10 @@ class Context:
     # root), filled as files need them: the files above a folder are counted once per lint run,
     # not once per file below them.
     chains: dict[tuple[int, str], "Chain"]
+
+    @property
+    def size(self) -> int:
+        return len(self.data)
 
 
 # (line or None, detail), or (line, detail, anchor), and then the measured size of a size
@@ -667,9 +671,53 @@ def _whitespace_only(doc: Document) -> bool:
     return doc.error is None and not "".join(doc.lines).strip(RUST_WHITESPACE)
 
 
+def _loads(data: bytes, left: int) -> bool:
+    """Whether a host that keeps the first `left` bytes of `data` loads it: when their text,
+    decoded as Rust's String::from_utf8_lossy does, is not blank. A cut inside a character
+    keeps a part that decodes to U+FFFD, which is not whitespace."""
+    return bool(data[:left].decode("utf-8", "replace").strip(RUST_WHITESPACE))
+
+
+def _splittable(doc: Document) -> bool:
+    """Whether a cut can fall inside one of the file's characters: one outside ASCII."""
+    return not "".join(doc.lines).isascii()
+
+
 def check_text_present(check: dict, ctx: Context) -> Iterator[Hit]:
-    if _whitespace_only(ctx.doc):
-        yield from _unless_sibling(check, ctx, (None, "empty or whitespace only"))
+    if not _whitespace_only(ctx.doc):
+        return
+    # The host reads the sibling instead, before it counts any budget.
+    sibling = "unless-sibling" in check and _sibling(ctx, check["unless-sibling"])
+    if isinstance(sibling, Finding):
+        yield sibling
+        return
+    if sibling:
+        return
+    if "budget" in check and _splittable(ctx.doc):
+        loaded = _loaded_cut(check["budget"], ctx)
+        if isinstance(loaded, Finding):
+            yield loaded
+            return
+        if loaded:
+            return
+    yield None, "empty or whitespace only"
+
+
+def _loaded_cut(budget: dict, ctx: Context) -> bool | Finding:
+    """Whether the host loads this blank file cut to what the files it reads before it leave of
+    the budget; False when it reads another of the budget's `names` in this folder; or the
+    not-checked finding of a file it cannot tell."""
+    folder, name = posixpath.split(ctx.path)
+    first = _first_file(budget, ctx, folder)
+    if isinstance(first, tuple):
+        return Finding.make(NOT_CHECKED, first[0], None, [], first[1])
+    if first != name:
+        return False
+    chain = _chain_to(budget, ctx, folder)
+    if isinstance(chain, Finding):
+        return chain
+    # None: no project root, so the host reads this folder alone, with all of its budget.
+    return _loads(ctx.data, budget["max"] if chain is None else chain[0])
 
 
 def check_max_bytes(check: dict, ctx: Context) -> Iterator[Hit]:
@@ -729,10 +777,9 @@ def _read_into(check: dict, ctx: Context, folder: str, chain: Chain) -> Chain:
     data = read(ctx.root / path, ctx.root)
     if isinstance(data, str):
         return Finding.make(NOT_CHECKED, path, None, [], data)
-    kept = data[:left]
-    if kept.decode("utf-8", "replace").strip(RUST_WHITESPACE):
+    if _loads(data, left):
         # Whole, so the sum passes the budget whenever the file below does not fit.
-        return left - len(kept), total + len(data)
+        return left - min(left, len(data)), total + len(data)
     return chain
 
 
@@ -766,8 +813,10 @@ def _chain_to(check: dict, ctx: Context, folder: str) -> Chain:
 def check_chain_max_bytes(check: dict, ctx: Context) -> Iterator[Hit]:
     """A file the host cuts or skips because the files it reads first, one per folder from the
     project root down, leave less of the budget than the file's size. A file over the budget
-    alone is max-bytes's finding, and a blank one loses nothing."""
-    if ctx.size > check["max"] or _whitespace_only(ctx.doc):
+    alone is max-bytes's finding, and a blank one loses nothing, unless a cut inside one of its
+    characters makes the host load it."""
+    blank = _whitespace_only(ctx.doc)
+    if ctx.size > check["max"] or blank and not _splittable(ctx.doc):
         return
     folder, name = posixpath.split(ctx.path)
     first = _first_file(check, ctx, folder)
@@ -778,7 +827,7 @@ def check_chain_max_bytes(check: dict, ctx: Context) -> Iterator[Hit]:
     chain = _chain_to(check, ctx, folder)
     if isinstance(chain, Finding):
         yield chain
-    elif chain is not None and ctx.size > chain[0]:
+    elif chain is not None and ctx.size > chain[0] and (not blank or _loads(ctx.data, chain[0])):
         total = chain[1] + ctx.size
         # One per file: the anchor is empty, since the size moves with every edit.
         yield None, f"{total:,} bytes from the project root, limit {check['max']:,}", "", total
@@ -1393,7 +1442,7 @@ def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile],
         docs = {parser: parse_bytes(data, parser) for parser in {o[3] for o in by_host + repo}}
 
         def context(owner: Owner) -> Context:
-            return Context(rel, docs[owner[3]], root, real_root, above, len(data), checks,
+            return Context(rel, docs[owner[3]], root, real_root, above, data, checks,
                            contributions, plugins, owner[4], chains)
 
         owners: list[Owner] = []
