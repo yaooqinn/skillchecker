@@ -82,7 +82,9 @@ def _identities(path: Path) -> list[tuple[int, int]]:
     one directory."""
     try:
         real = Path(os.path.realpath(path))
-        return [(st.st_dev, st.st_ino) for st in map(os.stat, [real, *real.parents])]
+        # One at a time: for a path too deep for the OS the root's own lookup fails first.
+        stats = map(os.stat, itertools.chain((real,), real.parents))
+        return [(st.st_dev, st.st_ino) for st in stats]
     except (OSError, ValueError):  # ValueError: a path longer than Windows allows
         return []
 

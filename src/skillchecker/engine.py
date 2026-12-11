@@ -446,11 +446,11 @@ def _plugin_skills(plugin: Path, root: Path) -> PluginSkills:
 
 
 def _resolves_inside(path: Path, real: str) -> bool:
-    """Whether `path` resolves inside the real path `real`: not when it cannot be resolved, as
-    on Windows a path longer than it allows."""
+    """Whether `path` resolves inside the real path `real`: not when Python cannot resolve it,
+    as on Windows a path longer than it allows."""
     try:
         return inside(os.path.realpath(path), real)
-    except (OSError, ValueError):
+    except ValueError:
         return False
 
 
