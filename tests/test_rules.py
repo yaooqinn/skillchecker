@@ -1004,6 +1004,18 @@ def test_a_pattern_that_is_not_a_string_is_a_config_error(tree):
         run(root, ["spec"])
 
 
+@pytest.mark.parametrize("schema, lines", [
+    ({"dependentSchemas": {None: {"properties": {"propertyNames": {"enum": ["ok"]}}}}},
+     ["  null: 1", "  propertyNames: {k: v}"]),
+    ({"properties": {None: {"patternProperties": {"patternProperties": {"enum": ["ok"]}}}}},
+     ["  null: {private-patternProperties-key: bad}"]),
+])
+def test_a_null_name_is_a_config_error(tree, schema, lines):
+    root = _owners_rule(tree, schema, *lines)
+    with pytest.raises(ConfigError, match="a null name is not supported"):
+        run(root, ["spec"])
+
+
 _ALL_F = "0x" + "f" * 300  # 2**1200 - 1, past the float range and a multiple of 3
 _HUGE = int(_ALL_F, 16)
 _DIALECT = "https://json-schema.org/draft/2020-12/schema"
@@ -1158,6 +1170,32 @@ def test_a_schema_rule_builds_its_own_validator_with_the_formats():
 def _schema_rule(schema: dict) -> dict:
     return {"id": "repo.owners", "kinds": ["skill"], "severity": "error", "message": "m",
             "source": "https://example.test", "check": {"type": "schema", "schema": schema}}
+
+
+_ENUM_OK = {"enum": ["ok"]}
+
+
+@pytest.mark.parametrize("schema, frontmatter, found", [
+    ({"properties": {"propertyNames": _ENUM_OK}}, "propertyNames: skc_FAKE_0123456789abcdefABCDEF",
+     [(4, "m: propertyNames (enum)")]),
+    ({"properties": {"propertyNames": _ENUM_OK}}, "propertyNames: {k: v}",
+     [(4, "m: propertyNames (enum)")]),
+    ({"properties": {"propertyNames": _ENUM_OK}}, "propertyNames: [1]",
+     [(4, "m: propertyNames (enum)")]),
+    ({"dependentSchemas": {"propertyNames": {"required": ["x"]}}}, "propertyNames: 1",
+     [(1, "m: 'x' is a required property")]),
+    # A field a pattern matches is the file's choice, so it is redacted.
+    ({"patternProperties": {"propertyNames": _ENUM_OK}}, "propertyNames: {k: v}",
+     [(4, "m: 'prop***' (13 characters) (enum)")]),
+    # The keyword still names the key it rejects, below a field of that name too.
+    ({"properties": {"propertyNames": {"propertyNames": _ENUM_OK}}}, "propertyNames: {k: v}",
+     [(4, "m: '***' (1 characters)")]),
+])
+def test_a_field_named_property_names_is_not_taken_for_the_keyword(tree, schema, frontmatter,
+                                                                   found):
+    root = tree({".agents/skills/a/SKILL.md": skill("a", frontmatter),
+                 ".skillchecker.yaml": {"version": 1, "rules": [_schema_rule(schema)]}})
+    assert [(f.line, f.message) for f in run(root, ["spec"]) if f.id == "repo.owners"] == found
 
 
 def test_keys_1_and_quoted_1_give_findings_with_two_fingerprints(tree):

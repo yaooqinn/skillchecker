@@ -205,6 +205,11 @@ def check_schema(schema: dict, where: str) -> None:
     for name in (n for sub in subs for n in sub.get("patternProperties", {})):
         if not isinstance(name, str):
             raise ConfigError(f"{where}: patternProperties: {name!r} is not a string; quote it")
+    # jsonschema leaves a null name out of an error's schema path, so engine could not tell
+    # the keywords of that path from the names.
+    for key in ("properties", "dependentSchemas"):
+        if any(None in sub.get(key, {}) for sub in subs):
+            raise ConfigError(f"{where}: {key}: a null name is not supported; quote it")
 
 
 def _one_class(schema: Any) -> Any:
