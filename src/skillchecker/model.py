@@ -206,15 +206,16 @@ class Finding:
     @staticmethod
     def make(rule: Rule, path: str, line: int | None, lines: list[str], detail: str = "",
              anchor: str | LineAnchor | None = None, size: int | None = None, *,
-             v1: str | None = None) -> "Finding":
+             v1: str | LineAnchor | None = None) -> "Finding":
         """The fingerprint hashes the rule, the path, the host and the detail as the message
         shows it, or `anchor` when it is a string: a fixed text for a detail that moves with
-        edits that leave the finding the same. Never file text the message does not show, nor
-        the line number, so a baseline entry survives edits above the finding.
+        edits that leave the finding the same, or that lists data the tool owns, such as a
+        host's roots. Never file text the message does not show, nor the line number, so a
+        baseline entry survives edits above the finding.
 
-        The v1 fingerprint hashes `anchor` when given, `v1` when given, or else the text of the
+        The v1 fingerprint hashes `v1` when given, `anchor` when given, or else the text of the
         line and the detail: a LineAnchor holds the unmasked detail it hashes."""
-        old = anchor if anchor is not None else v1 if v1 is not None \
+        old = v1 if v1 is not None else anchor if anchor is not None \
             else line_anchor(lines, line, detail)
         shown = anchor if isinstance(anchor, str) else f"{detail}"  # as the message formats it
         digest = hashlib.sha256(_encode("\0".join(("v2", rule.id, path, rule.host, shown))))

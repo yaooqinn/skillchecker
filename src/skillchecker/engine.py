@@ -599,8 +599,41 @@ def check_in_root(check: dict, ctx: Context) -> Iterator[Hit]:
         return
     if check.get("plugin-skills", False) and _plugin_skill(ctx):
         return
-    # The finding names only the profile's roots: a config's roots do not change it.
-    yield None, skipped or f"roots {', '.join(roots)}"
+    # The finding names only the profile's roots: a config's roots do not change it. Both
+    # fingerprints hash a fixed text, not the roots or a skipped folder: a release corrects a
+    # host's profile as it learns how the host loads files, which leaves the finding the same,
+    # and a file gets one finding of the rule, so no detail needs telling apart (#232).
+    yield None, skipped or f"roots {', '.join(roots)}", NOT_IN_ROOT
+
+
+# What an in-root finding's fingerprints hash for its detail (see check_in_root).
+NOT_IN_ROOT = "not in a root"
+
+# The roots of each shipped in-root rule in 0.8.0, whose fingerprint hashed its message's
+# detail, "roots " and these, with no line. A 0.8.0 baseline entry keeps hiding its finding
+# whatever the roots are now. Goes with v1 (see Finding.v1).
+_ROOTS_0_8_0 = {
+    "host.claude-code.not-in-root": ("**/.claude/skills/*/SKILL.md",),
+    "host.claude-code.agent-not-in-root": ("**/.claude/agents/**",),
+    # Folders 1 to 6 deep below each root.
+    "host.codex.not-in-root": tuple(f".{name}/skills/{'*/' * depth}SKILL.md"
+                                    for name in ("agents", "codex") for depth in range(1, 7)),
+    "host.copilot.not-in-root": ("**/.github/skills/*/SKILL.md", "**/.agents/skills/*/SKILL.md",
+                                 "**/.claude/skills/*/SKILL.md"),
+    "host.copilot.agent-not-in-root": ("**/.github/agents/**", "**/.claude/agents/**"),
+    "host.hermes.not-in-root": (".hermes/skills/*/**/SKILL.md", ".agents/skills/*/**/SKILL.md"),
+    "host.vscode.not-in-root": ("**/.github/skills/*/SKILL.md", "**/.claude/skills/*/SKILL.md",
+                                "**/.agents/skills/*/SKILL.md"),
+    "host.vscode.agent-not-in-root": ("**/.github/agents/**",),
+    "host.vscode.instructions-not-in-root": ("**/.github/instructions/**/*.instructions.md",),
+}
+
+
+def _v1_in_root(rule_id: str, check: dict) -> LineAnchor:
+    """What the v1 fingerprint of an in-root rule's finding hashes: as 0.8.0, which printed the
+    rule's roots for every finding, those of 0.8.0 for a shipped rule."""
+    roots = _ROOTS_0_8_0.get(rule_id, check["roots"])
+    return line_anchor([], None, f"roots {', '.join(roots)}")
 
 
 def check_symlink(check: dict, ctx: Context) -> Iterator[Hit]:
@@ -1372,9 +1405,10 @@ def _run_checks(rules: tuple[Rule, ...], ctx: Context, reported: set[Finding]) -
     since several checks may report the same sibling as not checked."""
     for rule in rules:
         if rule.check is not None:
+            v1 = _v1_in_root(rule.id, rule.check) if rule.check["type"] == "in-root" else None
             for hit in CHECKS[rule.check["type"]](rule.check, ctx):
                 if not isinstance(hit, Finding):
-                    yield Finding.make(rule, ctx.path, hit[0], ctx.doc.lines, *hit[1:])
+                    yield Finding.make(rule, ctx.path, hit[0], ctx.doc.lines, *hit[1:], v1=v1)
                 elif hit not in reported:
                     reported.add(hit)
                     yield hit
