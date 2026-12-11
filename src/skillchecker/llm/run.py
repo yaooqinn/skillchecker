@@ -15,6 +15,7 @@ import json
 import math
 import os
 import re
+import stat
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
@@ -371,6 +372,21 @@ def _append(path: Path, text: str) -> None:
 LOCK = "lock"  # in the run directory while an invocation holds it
 
 
+def _open_log(log: Path) -> None:
+    """Open --log as each call opens it, writing nothing. Not a FIFO or a device, such as
+    /dev/stdout, where an open and a close would end the stream for its reader."""
+    try:
+        try:
+            mode = os.stat(log).st_mode
+        except FileNotFoundError:  # the open makes it
+            mode = 0
+        if not (stat.S_ISFIFO(mode) or stat.S_ISCHR(mode)):
+            _append(log, "")
+    except OSError as exc:
+        # The reason before the path: an error message is cut to 300 characters.
+        raise RunError(f"--log: cannot open ({exc.strerror}): {log}") from None
+
+
 class RunFiles:
     """The run directory: the manifest, one file per stored call, and attempts.jsonl, where one
     line is appended before each HTTP request is sent, so the attempts of every invocation,
@@ -387,7 +403,9 @@ class RunFiles:
     @contextlib.contextmanager
     def lock(self, fresh: bool):
         """Hold the run directory from planning to the report. Two invocations that each
-        planned from the same stored calls would both send the missing ones."""
+        planned from the same stored calls would both send the missing ones. Then --log is
+        opened, as each call appends to it, so one the OS cannot open stops the run before
+        anything else is written to the run directory."""
         self.out.mkdir(mode=0o700, exist_ok=True)
         os.chmod(self.out, 0o700)
         path = self.out / LOCK
@@ -401,6 +419,8 @@ class RunFiles:
             if fresh and any(p.name != LOCK for p in self.out.iterdir()):
                 raise RunError(f"--out {self.out} is not empty; pass --resume to continue its "
                                "run")
+            if self._log is not None:
+                _open_log(self._log)
             yield
         finally:
             path.unlink()

@@ -324,7 +324,7 @@ def test_a_path_too_long_to_look_up_exits_2(ws, capsys, monkeypatch, tmp_path, o
     elif option == "--trusted-root":
         _unset_key(monkeypatch)
         err = _refused(ws, capsys, (option, str(ws.root / name)))
-    else:  # the run files: --log is first opened after the key is loaded
+    else:  # the run files
         with judge_server() as server:
             code, _, err = run(capsys, ws.argv(server.url, option, str(tmp_path / name)))
         assert code == 2, err
@@ -332,6 +332,33 @@ def test_a_path_too_long_to_look_up_exits_2(ws, capsys, monkeypatch, tmp_path, o
     # Python, not the OS, refuses a path over 32,767 characters on Windows.
     shown = option if os.name == "nt" and len(name) > 32767 else ""
     assert err.splitlines()[-1].startswith(f"skillchecker: {shown}"), err[:300]
+
+
+@pytest.mark.parametrize("name", ["absent/calls.jsonl", ".",
+                                  pytest.param("b" * 300, id="long-name")])
+def test_a_log_that_cannot_be_opened_exits_2_before_the_run_directory_is_written(
+        ws, capsys, tmp_path, name):
+    log = tmp_path / "logs" / name
+    (tmp_path / "logs").mkdir()
+    with judge_server() as server:
+        code, _, err = run(capsys, ws.argv(server.url, "--log", str(log)))
+    assert code == 2, err
+    assert err.splitlines()[-1].startswith("skillchecker: --log: cannot open ("), err[-300:]
+    assert server.requests == []
+    assert list(ws.out.iterdir()) == []  # the lock is taken first, and given back
+
+
+def test_a_dry_run_does_not_open_the_log(ws, capsys, tmp_path, monkeypatch):
+    log = tmp_path / "calls.jsonl"
+    opened = []
+    real = os.open
+    monkeypatch.setattr(os, "open", lambda path, *rest: opened.append(path) or real(path, *rest))
+    with judge_server() as server:
+        code, _, err = run(capsys, ws.argv(server.url, "--log", str(log), "--dry-run"))
+    assert code == 0, err
+    assert server.requests == []
+    assert log not in opened and str(log) not in opened
+    assert not log.exists() and not ws.out.exists()
 
 
 # The run's own files, and any other path in the run directory.
