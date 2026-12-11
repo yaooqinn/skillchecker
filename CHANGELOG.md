@@ -6,6 +6,40 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-11
+
+### Upgrading from 0.9.0
+
+These fixes change a fingerprint, or can fail a run that 0.9.0 passed:
+
+- A repository schema rule with a field named `propertyNames` reports a value the field rejects
+  as `propertyNames (enum)` or the like, not as the masked value, so the finding's fingerprint
+  changes, new and 0.8.0, and a baseline entry for it no longer hides it (#140).
+- A 0.8.0 baseline entry for a link's finding, on a line or in a paragraph with a reference
+  link, now hides only the link it was written for, so a finding that 0.9.0 hid with it, such
+  as the reference link's, is reported. The new fingerprints do not change (#215).
+- `host.codex.agents-md-empty` no longer reports a blank `AGENTS.md` that Codex loads after a
+  budget cut inside a character; `host.codex.agents-md-combined-max-bytes` or
+  `host.codex.agents-md-max-bytes` (warning) reports it instead, which a baseline entry for the
+  old finding does not hide (#209).
+- Every `host.codex.not-in-root` and `host.hermes.not-in-root` finding names the hosts' new
+  roots, so its fingerprint changes, new and 0.8.0: a baseline entry for one no longer hides it
+  and becomes `repo.baseline-unused`, and `baseline migrate` lists a 0.8.0 one as matching no
+  finding (#202). A `SKILL.md` directly in a Codex or Hermes project skill root, such as
+  `.agents/skills/SKILL.md`, no longer gets these findings; that host's other checks now read
+  it, and their findings, such as `host.codex.description-required` (error), can fail a run
+  that passed.
+- With a `host-roots` glob that starts with a wildcard, such as `**/SKILL.md`, and `skip-dirs`
+  or `support-dirs`, linting a folder inside a Git checkout now reports a skill in a skipped
+  folder above it, as linting the checkout does (#212).
+- New config errors (exit 2): a null name under `properties` or `dependentSchemas` in a
+  repository schema rule (#140); a NUL, or a character the file system encoding cannot encode,
+  in a path in the config or a host profile (#199); a checkout config's `baseline:` that is
+  rooted, has a drive or a `:`, or has a `..` above the lint root, even to come back into it
+  (#206); a NUL or a `:` in a check option that takes a file name (#207).
+- `skillchecker baseline migrate` exits 2 and puts back the baselines it wrote when lint then
+  reports other findings (#214).
+
 ### Fixed
 
 - A subschema that a repository schema rule names `propertyNames`, under `properties`,
@@ -16,33 +50,30 @@ All notable changes to this project are listed here. The format follows
   no longer matches it. No built-in host schema has such a name. A null name under
   `properties` or `dependentSchemas`, which jsonschema leaves out of an error's path, is now a
   config error (exit 2).
-- An empty frontmatter (`---` then `---`) in a file read with the `text` YAML parser, such as a
-  VS Code instructions file, no longer crashes the lint with a traceback; as in VS Code, it has
-  no fields (#204).
+- A path in the config or a host profile that holds a NUL, or a character the file system
+  encoding cannot encode (such as a lone surrogate, `"\ud800"`, on Linux), is now a config error
+  that names its key (exit 2), checked when the file is read (#199). A `baseline`, a rule's
+  `unless.file` or a profile kind's `schema` with either, or a rule's local `source` or file-name
+  option with such a character, crashed the lint with a traceback; a `host-dirs` entry gave a
+  config error that named no key.
 - `host.codex.not-in-root` and `host.hermes.not-in-root` no longer report a `SKILL.md` directly
   in a project skill root, such as `.agents/skills/SKILL.md`: both scans walk the root itself,
   and Codex 0.166.0 and Hermes at the pinned commit list such a skill (#202).
-- A location finding (an `in-root` rule, such as `host.<host>.not-in-root`,
-  `host.<host>.agent-not-in-root`, `host.vscode.instructions-not-in-root`, or one in a profile
-  in `host-dirs` or in the config's `rules`) no longer hashes the roots or the skipped folder its
-  message lists: its fingerprint hashes a fixed text, so a later change to a host's roots moves
-  no fingerprint (#232). The message still lists the roots. The #202 fix above changed the Codex
-  and Hermes roots and with them both values of such findings, so a 0.8.0 entry for one stopped
-  matching, though 0.9.0 promises that 0.8.0 values keep matching in the 0.9 releases. The
-  0.8.0 value now hashes the roots each shipped rule had in 0.8.0, so a 0.8.0 entry for a
-  shipped host's location finding hides it again, and `skillchecker baseline migrate` rewrites
-  it when its new value hides the same findings. A 0.9.0 entry for a location finding of any
-  host no longer matches, once: lint reports the finding again and the entry as
-  `repo.baseline-unused`. `baseline migrate` rewrites only 0.8.0 entries, so after review
-  replace each such entry's fingerprint with the one the JSON or SARIF report now prints, which
-  keeps its reason; with several lint roots, check that the value names no other finding there,
-  as for any entry. `skillchecker baseline write PATH --force --reason TEXT`, with the roots,
-  config and hosts CI uses, also works, but it rewrites the whole baseline: it accepts every
-  current finding and gives every entry that one reason. The new value stays the same when a
-  later release changes a host's roots.
+- An empty frontmatter (`---` then `---`) in a file read with the `text` YAML parser, such as a
+  VS Code instructions file, no longer crashes the lint with a traceback; as in VS Code, it has
+  no fields (#204).
 - A YAML error in the config, a host profile or a rule pack that names a line and column now
   names those of the file, where only CR, LF and CRLF end a line, as a frontmatter or baseline
   error does; after a U+2028, U+2029 or NEL it named a later line (#205).
+- A checkout config's `baseline:` is now resolved name by name from the lint root, as a link
+  target is, before the file is read or written (#206). The check compared path strings, which
+  Windows reads differently: it drops a trailing space, so `missing/.. /.. /outside.yaml` names
+  a file above the root though its text is inside it; later checks kept such a file from being
+  read or written.
+  A rooted value or one with a drive (`C:b.yaml`, which Windows reads from the current folder
+  of drive `C:`), a name with a `:`, and a `..` above the root even to come back into it
+  (`../repo/b.yaml`) are now a config error (exit 2) on every OS, and on Windows so is a name
+  with a trailing dot or space. A config named with `--config` is read as named, as before.
 - A check option that takes a file name (`unless-sibling`, `sibling-absent`'s `file`,
   `chain-max-bytes`' `names` and `markers`, and `in-root`'s `skip-dirs` and `support-dirs`)
   rejects a NUL and a `:` as a config error (exit 2)
@@ -51,24 +82,18 @@ All notable changes to this project are listed here. The format follows
   one next to the checked file. The built-in host profiles use no such name.
 - A tree deeper than Python's recursion limit, such as about 1,000 nested folders, no longer
   crashes the lint with a `RecursionError`: the file walk no longer recurses per folder (#208).
-- An `in-root` root glob with no folder before its first wildcard, such as `**/SKILL.md` in
-  `host-roots`, that matches a path from several directories is judged from the outermost
-  inside a Git checkout, so its `skip-dirs` and `support-dirs` also find a skipped folder above
-  the lint root. With `codex: ["**/SKILL.md"]`, linting `.agents/skills/.drafts` now reports
-  its `a/SKILL.md`, as linting the checkout does (#212). Without `skip-dirs` or `support-dirs`,
-  this does not change which files match.
-- A path in the config or a host profile that holds a NUL, or a character the file system
-  encoding cannot encode (such as a lone surrogate, `"\ud800"`, on Linux), is now a config error
-  that names its key (exit 2), checked when the file is read (#199). A `baseline`, a rule's
-  `unless.file` or a profile kind's `schema` with either, or a rule's local `source` or file-name
-  option with such a character, crashed the lint with a traceback; a `host-dirs` entry gave a
-  config error that named no key.
 - `host.codex.agents-md-empty` no longer reports a blank `AGENTS.md` that Codex loads because
   the budget left after the files above it cuts the file inside a character: Codex decodes the
   part it keeps as U+FFFD, which is not whitespace. Codex truncates such a file, so
   `host.codex.agents-md-combined-max-bytes` reports it now, or `host.codex.agents-md-max-bytes`
   when it is over the budget alone. `text-present` takes an optional `budget`, the keys of
   `chain-max-bytes`, for this (#209).
+- An `in-root` root glob with no folder before its first wildcard, such as `**/SKILL.md` in
+  `host-roots`, that matches a path from several directories is judged from the outermost
+  inside a Git checkout, so its `skip-dirs` and `support-dirs` also find a skipped folder above
+  the lint root. With `codex: ["**/SKILL.md"]`, linting `.agents/skills/.drafts` now reports
+  its `a/SKILL.md`, as linting the checkout does (#212). Without `skip-dirs` or `support-dirs`,
+  this does not change which files match.
 - `skillchecker baseline migrate` runs lint again after it writes, as `baseline write` does,
   and puts back every baseline it wrote (exit 2) when lint then reports other findings. A
   baseline that lint reads as a file without a finding, such as one named `AGENTS.md` just
@@ -80,15 +105,6 @@ All notable changes to this project are listed here. The format follows
   the reference links, which 0.8.0 did not read, so `baseline migrate` could rewrite the entry
   to the reference link's value. If 0.9.0 migrated such an entry, replace every entry it wrote
   for it with the 0.8.0 entry from version control, and migrate it again with this release.
-- A checkout config's `baseline:` is now resolved name by name from the lint root, as a link
-  target is, before the file is read or written (#206). The check compared path strings, which
-  Windows reads differently: it drops a trailing space, so `missing/.. /.. /outside.yaml` names
-  a file above the root though its text is inside it; later checks kept such a file from being
-  read or written.
-  A rooted value or one with a drive (`C:b.yaml`, which Windows reads from the current folder
-  of drive `C:`), a name with a `:`, and a `..` above the root even to come back into it
-  (`../repo/b.yaml`) are now a config error (exit 2) on every OS, and on Windows so is a name
-  with a trailing dot or space. A config named with `--config` is read as named, as before.
 
 ## [0.9.0] - 2026-12-10
 
@@ -829,7 +845,8 @@ First preview release.
 - A GitHub Action that prints findings as annotations and sets an `exit-code` output.
 - Runs on Linux and macOS with Python 3.10 or later. Windows is not supported.
 
-[Unreleased]: https://github.com/yaooqinn/skillchecker/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/yaooqinn/skillchecker/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/yaooqinn/skillchecker/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/yaooqinn/skillchecker/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/yaooqinn/skillchecker/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/yaooqinn/skillchecker/compare/v0.6.0...v0.7.0
