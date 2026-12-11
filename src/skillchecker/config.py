@@ -14,7 +14,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.exceptions import SchemaError, ValidationError
 
 from . import files
-from .frontmatter import PARSERS
+from .frontmatter import PARSERS, position
 from .model import HostProfile, KindGlobs, KindProfile, RepoConfig, Rule, Severity
 
 DATA = Path(__file__).parent / "data"
@@ -121,6 +121,12 @@ def parse_yaml(text: str, where: object) -> Any:
     try:
         return yaml.load(text, Loader=PARSERS["pyyaml"])
     except yaml.YAMLError as exc:
+        # The error's own message names each mark's line and column; PyYAML counts them with
+        # U+2028, U+2029 and NEL as line breaks too, so count them again from the index.
+        for mark in (getattr(exc, "context_mark", None), getattr(exc, "problem_mark", None)):
+            if mark is not None:
+                line, column = position(text, mark.index)
+                mark.line, mark.column = line - 1, column - 1
         raise ConfigError(f"{where}: {exc}") from exc
 
 

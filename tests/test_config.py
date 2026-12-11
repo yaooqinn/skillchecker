@@ -191,6 +191,17 @@ def test_an_escape_past_the_last_code_point_is_a_yaml_error_at_its_line(tree, ca
     assert ".skillchecker.yaml: " in err and "line 2, column 14" in err
 
 
+@pytest.mark.parametrize("brk", ["\u2028", "\u2029", "\x85"])
+def test_a_config_yaml_error_after_a_unicode_line_separator_names_its_file_line(tree, capsys,
+                                                                                brk):
+    # Only CR, LF and CRLF end a line, as for a frontmatter or baseline error; PyYAML's own
+    # marks also count U+2028, U+2029 and NEL.
+    root = tree({".skillchecker.yaml": f'version: 1\nbaseline: "x{brk}" [\n'})
+    assert main(["lint", str(root), "--hosts", "spec"]) == 2
+    err = capsys.readouterr().err
+    assert "line 2, column 16" in err and "line 3" not in err
+
+
 @pytest.mark.parametrize("config, at", [
     ('version: 1\nallowed-keys: {"a.b": 5}\n', "$.allowed-keys['a.b']"),  # not a.b nested
     ('version: 1\nallowed-keys: {"team[0]": 5}\n', "$.allowed-keys['team[0]']"),  # not a list

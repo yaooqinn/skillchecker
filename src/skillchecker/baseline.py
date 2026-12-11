@@ -8,7 +8,7 @@ from pathlib import Path
 import yaml
 
 from .config import ConfigError, read_text, validate
-from .frontmatter import PARSERS, line_numbers
+from .frontmatter import PARSERS, line_numbers, position
 from .model import Finding, Rule, Severity, number
 
 MISSING_REASON = Rule(
@@ -148,17 +148,15 @@ def parse(path: Path, rel: str, text: str) -> Baseline:
     """The baseline at `path` with the text `text`; errors name it `rel`. An error never
     quotes the text: a v1 value tests guesses of the text it hashes, and the error goes where
     reports go."""
-    line_of = line_numbers(text)
     try:
         raw = yaml.load(text, Loader=PARSERS["pyyaml"])
     except yaml.YAMLError as exc:
         # Both from the index: PyYAML's own line and column also break at U+2028 and NEL.
         mark = getattr(exc, "problem_mark", None) or getattr(exc, "context_mark", None)
         index = mark.index if mark is not None else getattr(exc, "position", None)
-        column = None if index is None else \
-            index - max(text.rfind("\n", 0, index), text.rfind("\r", 0, index))
-        at = "" if index is None else f" at line {line_of(index)}, column {column}"
+        at = "" if index is None else " at line {}, column {}".format(*position(text, index))
         raise ConfigError(f"{rel}: YAML error{at} (the text is not shown)") from None
+    line_of = line_numbers(text)
     validate(raw, "baseline", rel, quote=False)
     for i, entry in enumerate(raw["entries"]):
         if not FINGERPRINT.fullmatch(entry["fingerprint"]):  # a final newline, which `$` lets by
