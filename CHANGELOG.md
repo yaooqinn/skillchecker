@@ -15,18 +15,24 @@ passed. A baseline entry for a finding whose fingerprint changes no longer hides
 `repo.baseline-unused`; `baseline migrate` lists a 0.8.0 one as matching no finding, and
 `baseline write` without `--force` no longer replaces the baseline (exit 2).
 
-- `host.codex.not-in-root` and `host.hermes.not-in-root` findings whose message lists the roots
-  name the hosts' new roots, so each gets a new fingerprint; one for a skipped or support folder
-  keeps its own (#202). A `SKILL.md` directly in a Codex or Hermes project skill root, such as
-  `.agents/skills/SKILL.md`, no longer gets them: that host's other checks now read it, and
-  their findings, such as `host.codex.description-required` (error), can fail a run that
-  passed. If its frontmatter does not parse, `repo.frontmatter-unchecked` now also names Codex,
-  a new fingerprint, or `host.hermes.frontmatter-yaml` or `host.hermes.unclosed-frontmatter`
-  reports the error in its place.
+- Every location finding (an `in-root` rule, such as `host.<host>.not-in-root`, of any host)
+  gets a new fingerprint, once: it hashes a fixed text, not the roots or the skipped folder its
+  message lists, so a later change to a host's roots moves none (#232). A 0.9.0 entry for one
+  becomes `repo.baseline-unused`, and `baseline migrate` does not rewrite it: replace its value
+  with the one the JSON or SARIF report prints, after review. A 0.8.0 entry keeps hiding its
+  location finding, also for `host.codex.not-in-root` and `host.hermes.not-in-root`, whose roots
+  changed (#202), and `baseline migrate` rewrites it.
+- A `SKILL.md` directly in a Codex or Hermes project skill root, such as
+  `.agents/skills/SKILL.md`, no longer gets `host.codex.not-in-root` or `host.hermes.not-in-root`
+  (#202): that host's other checks now read it, and their findings, such as
+  `host.codex.description-required` (error), can fail a run that passed. If its frontmatter does
+  not parse, `repo.frontmatter-unchecked` now also names Codex, a new fingerprint, or
+  `host.hermes.frontmatter-yaml` or `host.hermes.unclosed-frontmatter` reports the error in its
+  place.
 - With an `in-root` root glob that has no folder before its first wildcard, such as
   `**/SKILL.md`, and `skip-dirs` or `support-dirs`, linting a folder inside a Git checkout now
   reports a skill in a skipped folder above it, and a finding for a skipped folder inside it
-  names that folder from the outermost match, such as `pkg/.hidden`, a new fingerprint (#212).
+  names that folder from the outermost match, such as `pkg/.hidden` (#212).
 - A schema subschema named `propertyNames`, in a repository rule or a host profile, reports a
   value it rejects by field and keyword, such as `propertyNames (enum)`, not as the masked
   value, a new fingerprint (#140).
@@ -116,6 +122,24 @@ passed. A baseline entry for a finding whose fingerprint changes no longer hides
   `baseline migrate` could rewrite the entry to the reference link's value. If 0.9.0 migrated
   such an entry, replace every entry it wrote for it with the 0.8.0 entry from version control,
   and migrate it again with this release.
+- A location finding (an `in-root` rule, such as `host.<host>.not-in-root`,
+  `host.<host>.agent-not-in-root`, `host.vscode.instructions-not-in-root`, or one in a profile
+  in `host-dirs` or in the config's `rules`) no longer hashes the roots or the skipped folder its
+  message lists: its fingerprint hashes a fixed text, so a later change to a host's roots moves
+  no fingerprint (#232). The message still lists the roots. The #202 fix above changed the Codex
+  and Hermes roots and with them both values of such findings, so a 0.8.0 entry for one stopped
+  matching, though 0.9.0 promises that 0.8.0 values keep matching in the 0.9 releases. The
+  0.8.0 value now hashes the roots each shipped rule had in 0.8.0, so a 0.8.0 entry for a
+  shipped host's location finding hides it again, and `skillchecker baseline migrate` rewrites
+  it when its new value hides the same findings. A 0.9.0 entry for a location finding of any
+  host no longer matches, once: lint reports the finding again and the entry as
+  `repo.baseline-unused`. `baseline migrate` rewrites only 0.8.0 entries, so after review
+  replace each such entry's fingerprint with the one the JSON or SARIF report now prints, which
+  keeps its reason; with several lint roots, check that the value names no other finding there,
+  as for any entry. `skillchecker baseline write PATH --force --reason TEXT`, with the roots,
+  config and hosts CI uses, also works, but it rewrites the whole baseline: it accepts every
+  current finding and gives every entry that one reason. The new value stays the same when a
+  later release changes a host's roots.
 
 ## [0.9.0] - 2026-12-10
 
