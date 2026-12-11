@@ -599,10 +599,9 @@ def check_in_root(check: dict, ctx: Context) -> Iterator[Hit]:
         return
     if check.get("plugin-skills", False) and _plugin_skill(ctx):
         return
-    # The finding names only the profile's roots: a config's roots do not change it. Its v2
-    # fingerprint hashes a fixed text, not the roots or the skipped folder: a release corrects a
-    # host's roots as it learns how the host loads files, which leaves the finding the same, and
-    # a file gets one finding of the rule (#232).
+    # The finding lists the profile's roots, not a config's, or the skipped folder. Its v2
+    # fingerprint hashes neither: a release corrects a host's roots as it learns how the host
+    # loads files, which leaves the finding the same, and a file gets one finding of the rule.
     yield None, skipped or _roots_detail(roots), NOT_IN_ROOT
 
 

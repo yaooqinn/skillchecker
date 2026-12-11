@@ -743,8 +743,8 @@ does not show (a masked key or value is hashed as masked), and not the line numb
 tells a reader nothing the report does not, an entry still matches after edits above it, and
 it does not hide a finding with another detail on the same line. A line or byte limit hashes
 no detail, since its count moves, so it survives edits to the file. A location warning (an
-`in-root` rule) hashes no roots, since they are the host profile's, which a release may
-correct, so it survives such a change.
+`in-root` rule) hashes no roots, since they are the rule's data, which a release may correct
+for a host, so it survives such a change.
 
 The entry binds to what the report shows. It still hides its finding when hidden text changes
 but the shown detail does not, such as an unknown key renamed to another of the same length. A

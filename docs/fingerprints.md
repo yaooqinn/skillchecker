@@ -397,10 +397,11 @@ to keep its fingerprint.
   and the profile's roots, with no line. The v1 value of a finding that lists the roots hashes
   that text with the roots each shipped `in-root` rule had in 0.8.0, kept as a constant, so a
   0.8.0 entry for a shipped rule keeps hiding its finding in the 0.9 releases whatever roots
-  the profile has then (#232). A rule of a profile in `host-dirs` hashes the profile's roots,
-  as 0.8.0 did, so its entries stop matching when the user changes those roots. 0.8.0 skipped
-  no folder, so it did not report a file in a folder the host's scan skips: the v1 value of
-  such a finding hashes its detail, which matches no 0.8.0 entry.
+  the profile has then (#232). Any other `in-root` rule, in a profile in `host-dirs` or in the
+  config's `rules`, hashes its own roots, as 0.8.0 did, so its entries stop matching when the
+  user changes those roots. 0.8.0 skipped no folder, so it did not report a file in a folder the
+  host's scan skips: the v1 value of such a finding hashes its detail, which matches no 0.8.0
+  entry.
 - **The baseline's own findings:** for a v2 entry they print and hash its value, as today. For
   a v1 entry, `repo.baseline-reason`, `repo.baseline-unused` and `repo.baseline-size` name the
   entry by its position (`entry 3`) at its line, and hash that position, not the value. A v1
