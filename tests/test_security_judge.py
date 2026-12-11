@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import needs_symlinks, skill
+from helpers import TOO_LONG, needs_symlinks, skill
 from llm_server import Reply, Server
 from skillchecker.cli import main
 from skillchecker.llm import judge
@@ -312,6 +312,25 @@ def test_run_files_inside_the_trusted_root_exit_2(ws, capsys, monkeypatch, optio
     else:
         err = _refused(ws, capsys, ("--log", str(inside)))
     assert f"{option} {inside} must be outside the trusted root" in err
+
+
+# Each option that names a path, with one the OS cannot look up: an error, not a traceback. Not
+# a path thousands of names deep, which the link check takes minutes over (#248).
+@pytest.mark.parametrize("name", [p for p in TOO_LONG if p.id != "long-path"])
+@pytest.mark.parametrize("option", ["PATH", "--trusted-root", "--out", "--log"])
+def test_a_path_too_long_to_look_up_exits_2(ws, capsys, monkeypatch, tmp_path, option, name):
+    if option == "PATH":  # refused before any key is loaded
+        _unset_key(monkeypatch)
+        err = _refused(ws, capsys, paths=(str(ws.skills / name),))
+    elif option == "--trusted-root":
+        _unset_key(monkeypatch)
+        err = _refused(ws, capsys, (option, str(ws.root / name)))
+    else:  # the run files: --log is first opened after the key is loaded
+        with judge_server() as server:
+            code, _, err = run(capsys, ws.argv(server.url, option, str(tmp_path / name)))
+        assert code == 2, err
+        assert server.requests == []
+    assert err.splitlines()[-1].startswith("skillchecker: ")
 
 
 # The run's own files, and any other path in the run directory.
