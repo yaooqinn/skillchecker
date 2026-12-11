@@ -419,7 +419,9 @@ skillchecker baseline migrate [--config FILE] [--hosts H] PATH...
 - **Checks before writing:** it parses the new text with the baseline reader (the schema, and
   the 1 MiB limit for a file in a lint root) and checks that the new baseline hides the same
   findings. Then it writes a temporary file that replaces the old one. On any failure it leaves
-  the file as it was and exits `2`.
+  the file as it was and exits `2`. After writing, it runs lint again, since a linted file, a
+  link or the config can read the baseline, and puts the file back when lint then reports other
+  findings (#214).
 - **Idempotent:** v2 entries are skipped, so a second run changes nothing.
 - **Output:** one line per rewritten or listed entry, with its line. Exit `0` when no v1 entry is
   left, `1` when some are, `2` for bad input.

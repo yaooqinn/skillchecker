@@ -251,6 +251,25 @@ def test_the_migrated_baseline_hides_the_same_findings(tree, capsys, monkeypatch
     assert json.loads(capsys.readouterr().out)["findings"] == []
 
 
+def test_migrate_puts_back_a_baseline_that_lint_then_reads_differently(tree, capsys):
+    # Codex lints the baseline as an AGENTS.md, with no finding at 32 KiB; the rewrite makes it
+    # longer, which a new run reports.
+    config = {"version": 1, "hosts": ["spec", "codex"], "baseline": "AGENTS.md"}
+    root = tree({".git/HEAD": "", ".agents/skills/a/SKILL.md": skill("a", "alpha: 1"),
+                 ".skillchecker.yaml": config, "AGENTS.md": "entries: []\n"})
+    [alpha] = [f for f in run(root) if f.id == "spec.unknown-key"]
+    head = f"entries:\n- fingerprint: {alpha.v1}\n  reason: r\n# "
+    text = head + "x" * (32768 - len(head) - 1) + "\n"
+    (root / "AGENTS.md").write_text(text, encoding="utf-8")
+    assert len(text.encode("utf-8")) == 32768
+    assert [f.id for f in run(root)] == ["repo.baseline-old-fingerprint"]
+    assert main(["baseline", "migrate", str(root)]) == 2
+    out, err = capsys.readouterr()
+    assert out == "" and "lint reports other findings" in err, err
+    assert (root / "AGENTS.md").read_text(encoding="utf-8") == text
+    assert [f.id for f in run(root)] == ["repo.baseline-old-fingerprint"]
+
+
 def _todo_tree(tree, text: str):
     found = _findings(tree, {".agents/skills/a/SKILL.md": _SKILL, ".skillchecker.yaml": _CONFIG})
     return found["repo.todo", 10], tree({".skillchecker.yaml": _CONFIG, "baseline.yaml": text})

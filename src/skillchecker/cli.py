@@ -130,22 +130,44 @@ def _shown(root: Path, path: Path) -> str:
 
 def _migrate(paths: list[Path], hosts: list[str] | None, config: Path | None) -> int:
     """skillchecker baseline migrate: each baseline is rewritten once, from the findings of
-    every root that reads it, after every baseline is checked. Exit 1 while a v1 entry is
-    left."""
+    every root that reads it, after every baseline is checked. Then lint runs again: a
+    baseline that a linted file, a link or the config reads can change their findings. On any
+    failure each file is put back as it was. Exit 1 while a v1 entry is left."""
     from . import migrate  # only this command needs it
 
+    before = _by_baseline(paths, hosts, config, need=False)
     plans = [(root, path, *migrate.migrate(root, path, within, [
                  [_under(r, f) for f in found] for r, found in runs]))
-             for root, path, within, runs in _by_baseline(paths, hosts, config, need=False)]
+             for root, path, within, runs in before]
+    done = []
+    try:
+        for root, path, _, plan in plans:
+            if plan is not None:
+                try:
+                    migrate.write(plan)
+                except OSError as exc:
+                    raise ConfigError(f"{baseline._relative(path, root)}: cannot write it "
+                                      f"({exc.strerror or type(exc).__name__})") from None
+                done.append(plan)
+        if done:
+            try:
+                after = _by_baseline(paths, hosts, config, need=False)
+            except ConfigError as exc:
+                raise ConfigError(f"with the rewritten baseline, lint fails: {exc}") from None
+            if [runs for *_, runs in after] != [runs for *_, runs in before]:
+                raise ConfigError("with the rewritten baseline, lint reports other findings: "
+                                  "a linted file, a link or the config reads the baseline; "
+                                  "migrate it by hand")
+    except ConfigError as exc:
+        for plan in reversed(done):
+            try:
+                migrate.undo(plan)
+            except OSError as undone:
+                raise ConfigError(f"{exc}; and {plan.real.name} cannot be put back "
+                                  f"({undone.strerror or type(undone).__name__})") from None
+        raise ConfigError(f"{exc}; left as it was") from None
     left = False
     for root, path, outcomes, plan in plans:
-        if plan is not None:
-            try:
-                migrate.write(plan)
-            except OSError as exc:
-                raise ConfigError(f"{baseline._relative(path, root)}: cannot write it "
-                                  f"({exc.strerror or type(exc).__name__}); left as it was"
-                                  ) from None
         for o in outcomes:
             print(plain(f"{_shown(root, path)}:{o.entry.line}: entry {o.entry.position}: "
                         f"{o.text}"))

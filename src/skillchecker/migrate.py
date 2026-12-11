@@ -260,3 +260,8 @@ def write(plan: Plan) -> None:
     if plan.real.read_bytes() != plan.old.encode("utf-8"):
         raise ConfigError(f"{plan.real.name}: changed while migrate ran; run it again")
     replace_file(plan.real, plan.new.encode("utf-8"))
+
+
+def undo(plan: Plan) -> None:
+    """Put back the text `write` replaced. Raises OSError when it cannot."""
+    replace_file(plan.real, plan.old.encode("utf-8"))

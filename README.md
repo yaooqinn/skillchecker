@@ -862,8 +862,10 @@ it leaves it, and lists, without changing them:
 
 Before it writes, it reads the new text as a baseline (its schema, and the 1 MiB limit wherever
 the baseline is) and checks that it hides the same findings and that every other field of every
-entry and copy reads as before; on any failure, a file that changed while it ran, a file it
-cannot write, or a baseline that is itself linted, it leaves the file as it was and exits `2`.
+entry and copy reads as before. After it writes, it runs lint again, since a linted file, a
+link or the config can read the baseline. On any failure, a file that changed while it ran, a
+file it cannot write, a baseline that a finding names, or a rewrite after which lint reports
+other findings, it leaves every file as it was and exits `2`.
 It exits `0` when no old entry is left and `1` when some are.
 A second run changes nothing. To upgrade past this release, install it first and migrate with
 it.
