@@ -28,6 +28,8 @@ All notable changes to this project are listed here. The format follows
   (#207). A NUL passed config validation and could then crash a lookup with a `ValueError`;
   on Windows a name such as `D:marker` named a file in the current folder of drive `D:`, not
   one next to the checked file. The built-in host profiles use no such name.
+- A tree deeper than Python's recursion limit, such as about 1,000 nested folders, no longer
+  crashes the lint with a `RecursionError`: the file walk no longer recurses per folder (#208).
 - An `in-root` root glob with no folder before its first wildcard, such as `**/SKILL.md` in
   `host-roots`, that matches a path from several directories is judged from the outermost
   inside a Git checkout, so its `skip-dirs` and `support-dirs` also find a skipped folder above
