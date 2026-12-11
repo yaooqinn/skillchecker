@@ -202,8 +202,10 @@ def test_hermes_location_rule_loads_the_skills_its_index_model_finds(tree):
     from skillchecker.llm.hermes_index import skill_files
     rels = ["a/SKILL.md", "a/references/n/SKILL.md", "a/b/scripts/c/SKILL.md", "a/b/SKILL.md",
             "a/b/assets/SKILL.md", "node_modules/p/SKILL.md", "g/.archive/z/SKILL.md",
-            "g/.drafts/d/SKILL.md", "tools/templates/t/SKILL.md", "venv/SKILL.md"]
-    root = tree({f".hermes/skills/{rel}": skill(rel.split("/")[-2]) for rel in rels})
+            "g/.drafts/d/SKILL.md", "tools/templates/t/SKILL.md", "venv/SKILL.md",
+            "SKILL.md", "scripts/s/SKILL.md"]
+    root = tree({f".hermes/skills/{rel}": skill(rel.split("/")[-2] if "/" in rel else "skills")
+                 for rel in rels})
     flagged = {f.path.removeprefix(".hermes/skills/") for f in run(root, ["hermes"])
                if f.id == "host.hermes.not-in-root"}
     assert sorted(set(rels) - flagged) == skill_files(root / ".hermes/skills")
@@ -267,6 +269,17 @@ def test_codex_and_hermes_check_a_skill_in_a_grouping_folder(tree):
     root = tree({rel: "---\nname: a\n---\n# A\n"})
     assert found(run(root, ["codex", "hermes"])) == [
         ("host.codex.description-required", rel, 1), ("host.hermes.required-field", rel, 1)]
+
+
+def test_codex_and_hermes_load_a_skill_md_directly_in_their_root(tree):
+    # Both scans walk the root itself, so its own SKILL.md is a skill too.
+    agents, codex, hermes = (".agents/skills/SKILL.md", ".codex/skills/SKILL.md",
+                             ".hermes/skills/SKILL.md")
+    root = tree({agents: skill("skills"), codex: skill("skills"), hermes: skill("skills")})
+    assert found(run(root, ["codex", "hermes"])) == [("host.codex.not-in-root", hermes, None),
+                                                     ("host.hermes.not-in-root", codex, None)]
+    # Linting the root itself keeps its place.
+    assert run(root / ".agents/skills", ["codex", "hermes"]) == []
 
 
 def test_codex_does_not_load_a_skill_below_its_scan_depth(tree):
