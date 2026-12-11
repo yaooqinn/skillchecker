@@ -29,6 +29,12 @@ All notable changes to this project are listed here. The format follows
   spaces, so a source such as `"\0doc"` or `"\x1fdoc"` was checked as `doc` and loaded when
   `doc` was a file, and `"\x01https://..."` loaded as that URL. This can fail a config that
   0.9.1 loaded.
+- A `baseline` or `host-dirs` path too long for the OS is now a config error (exit 2), not a
+  traceback (#225). On Linux with Python 3.13 or older, `baseline write` (for a `baseline`) and
+  `lint` (for a `host-dirs` entry) raised `OSError: File name too long`; on Windows with Python
+  3.10, a `baseline` over 32,767 characters made `baseline migrate`, `baseline write` and, with
+  the config in the checkout, `lint` raise `ValueError: path too long for Windows`. No
+  fingerprint changes.
 
 ## [0.9.1] - 2026-12-11
 

@@ -37,12 +37,16 @@ def plan(rel: str, path: Path, within: Path | None, runs: list[tuple[Path, list[
     names the baseline in errors; `within` as for config.read_text. Raises ConfigError when
     the baseline is outside `within`, its directory is missing, it is not a regular file, it
     holds other text and `force` is false, or the new text would be over 1 MiB."""
+    try:
+        real = Path(os.path.realpath(path))
+    except ValueError:  # on Windows, a path too long for the OS
+        raise ConfigError(f"{rel}: its directory does not exist") from None
     if within is not None and not (
             inside(os.path.abspath(path), os.path.abspath(within))
-            and inside(os.path.realpath(path), os.path.realpath(within))):
+            and inside(str(real), os.path.realpath(within))):
         raise ConfigError(f"{rel}: outside the lint root")
-    real = Path(os.path.realpath(path))
-    if not real.parent.is_dir():
+    # Not Path.is_dir, which before Python 3.14 raises for a name too long for the OS.
+    if not os.path.isdir(real.parent):
         raise ConfigError(f"{rel}: its directory does not exist")
     first: dict[str, Finding] = {}
     found: dict[str, int | None] = {}

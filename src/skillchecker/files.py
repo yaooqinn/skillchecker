@@ -201,7 +201,7 @@ def read(path: Path, root: Path) -> bytes | str:
     """The bytes of a regular file inside `root`, or why it was not read."""
     try:
         real = os.path.realpath(path, strict=True)
-    except OSError:
+    except (OSError, ValueError):  # ValueError: on Windows, a path too long for the OS
         return "broken symlink" if os.path.islink(path) else "file not found"
     if not inside(real, os.path.realpath(root)):
         return "symlink to a file outside the lint root"
