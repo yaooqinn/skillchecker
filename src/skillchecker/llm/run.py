@@ -231,14 +231,16 @@ def link_below(path: Path, root: str) -> str | None:
     `root` outside it, or that leads below `root` from outside it. Components are taken as
     written, so `pr/../base` checks `pr`.
 
-    Each component costs time bounded by the length of a path the OS accepts, so the time is
-    linear in the number of components: down to `root`, the real path of each one follows
-    from the one before (_RealPath); below it only links count, and the walk ends where no
-    longer path can be looked up. Where the real path of a component does not follow from the
-    one before, the real path of each component is found on its own (_link_by_prefix): a root
-    that does not exist, a drive-relative Windows path ('D:x', below that drive's working
-    folder), and a Windows name that ends in a space or a dot, which Windows trims from the
-    last name of a path only."""
+    Each component costs time bounded by the length of a path the OS accepts and the links it
+    leads through, so the time is linear in the number of components: down to `root`, the
+    real path of each one follows from the one before (_RealPath); below it only links count,
+    and the walk ends where no longer path can be looked up. Where the real path of a
+    component does not follow from the one before, the real path of each component is found
+    on its own (_link_by_prefix): a root that does not exist, a drive-relative Windows path
+    ('D:x', below that drive's working folder), a Windows name that ends in a space or a dot,
+    which Windows trims from the last name of a path only, and a Windows real path that keeps
+    the \\\\?\\ prefix, as os.path.realpath does for a folder with such a name, and then for
+    the links it resolves below it, which the real path of the whole path would not keep."""
     parts = (Path.cwd() / path).parts
     if not os.path.lexists(root) or not os.path.isabs(parts[0]):
         return _link_by_prefix(parts, root, 0)
@@ -251,10 +253,12 @@ def link_below(path: Path, root: str) -> str | None:
             return _link_by_prefix(parts, root, n)
         # A name in the real path's folder is not below `root` when that folder is not.
         moved = real.down(part) if n else True
+        if os.name == "nt" and real.head.startswith("\\\\?\\"):
+            return _link_by_prefix(parts, root, n)
         if real.equals(root):
             walked = os.path.join(*parts[:n + 1])
             return walked if os.path.islink(walked) else _link_after(walked, parts, n)
-        if moved and inside(str(real), root):
+        if moved and inside(real.head, root):  # moved: `tail` is empty
             return os.path.join(*parts[:n + 1])
     return None
 
@@ -281,8 +285,6 @@ def _link_after(walked: str, parts: tuple[str, ...], n: int) -> str | None:
             if stat.S_ISLNK(os.lstat(walked).st_mode):
                 return walked
         except (OSError, ValueError) as exc:  # as os.path.islink: not a link
-            # Nor is a longer path, which cannot be looked up either: POSIX looks each name up
-            # as written, and Windows folds a '..' with the name before it first.
             if _unreachable(exc, parts[m]) and (os.name != "nt" or m > last_up):
                 return None
     return None
@@ -312,9 +314,6 @@ class _RealPath:
         # Windows folds a '..' with the name before it, before it looks a path up: the real
         # path of each folder above `head`, to go back to.
         self._above: list[str] = []
-
-    def __str__(self) -> str:
-        return os.path.join(self.head, *self.tail)
 
     def equals(self, path: str) -> bool:
         """Whether the real path is `path`, which exists, as a name in `tail` does not."""
