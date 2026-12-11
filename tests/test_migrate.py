@@ -270,8 +270,8 @@ def test_migrate_puts_back_a_baseline_that_lint_then_reads_differently(tree, cap
     root, data = _agents_md_root(tree, "r")
     assert main(["baseline", "migrate", str(root)]) == 2
     out, err = capsys.readouterr()
-    assert out == "" and "lint reports other findings, such as host.codex.agents-md-max-bytes " \
-        f"at {root.as_posix()}/AGENTS.md" in err, err
+    assert out == "" and "lint reports other findings: now host.codex.agents-md-max-bytes " \
+        f"at {root.as_posix()}/AGENTS.md;" in err, err
     assert err.rstrip().endswith("left as it was")
     assert (root / "AGENTS.md").read_bytes() == data
     assert [f.id for f in run(root)] == ["repo.baseline-old-fingerprint"]
@@ -280,19 +280,20 @@ def test_migrate_puts_back_a_baseline_that_lint_then_reads_differently(tree, cap
 def test_migrate_puts_back_every_baseline_it_can_and_keeps_an_edit_made_meanwhile(
         tree, capsys, monkeypatch):
     (one, data), (two, _) = _agents_md_root(tree, "one"), _agents_md_root(tree, "two")
-    written = migrate.write
+    written, edited_bytes = migrate.write, {}
 
     def edited(plan):
         written(plan)
         if plan.real.parent.name == "two":  # put back first, so the other one is put back after
             plan.real.write_bytes(plan.real.read_bytes() + b"# edit\n")
+            edited_bytes["two"] = plan.real.read_bytes()
     monkeypatch.setattr(migrate, "write", edited)
     assert main(["baseline", "migrate", str(one), str(two)]) == 2
     err = capsys.readouterr().err
     assert err.rstrip().endswith(f"and not put back: {two.as_posix()}/AGENTS.md (changed since "
                                  "migrate wrote it)"), err
     assert (one / "AGENTS.md").read_bytes() == data
-    assert (two / "AGENTS.md").read_bytes().endswith(b"# edit\n")
+    assert (two / "AGENTS.md").read_bytes() == edited_bytes["two"]
 
 
 def _todo_tree(tree, text: str):

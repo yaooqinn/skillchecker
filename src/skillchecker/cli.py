@@ -139,7 +139,7 @@ def _migrate(paths: list[Path], hosts: list[str] | None, config: Path | None) ->
     plans = [(root, path, *migrate.migrate(root, path, within, [
                  [_under(r, f) for f in found] for r, found in runs]))
              for root, path, within, runs in before]
-    done: list[tuple[str, migrate.Plan]] = []  # each written plan, named as the output names it
+    done: list[tuple[str, migrate.Plan]] = []
     try:
         for root, path, _, plan in plans:
             if plan is not None:
@@ -157,13 +157,14 @@ def _migrate(paths: list[Path], hosts: list[str] | None, config: Path | None) ->
             old, new = (Counter((r, f) for *_, runs in run for r, found in runs for f in found)
                         for run in (before, after))
             if old != new:
-                root, f = next(iter((new - old) + (old - new)))
+                added = new - old
+                root, f = next(iter(added or old - new))
                 f = _under(root, f)
                 where = f"{f.path}:{f.line}" if f.line is not None else f.path
-                raise ConfigError(f"with the rewritten baseline, lint reports other findings, "
-                                  f"such as {f.id} at {where}: a linted file, a link or the "
-                                  "config reads the baseline, or the tree changed while "
-                                  "migrate ran")
+                raise ConfigError(f"with the rewritten baseline, lint reports other findings: "
+                                  f"{'now' if added else 'no longer'} {f.id} at {where}; a "
+                                  "linted file, a link or the config reads the baseline, or the "
+                                  "tree changed while migrate ran")
     except BaseException as exc:
         kept = []
         for shown, plan in reversed(done):
@@ -179,7 +180,7 @@ def _migrate(paths: list[Path], hosts: list[str] | None, config: Path | None) ->
             raise ConfigError(f"{exc}; and not put back: {', '.join(kept)}") from None
         raise ConfigError(f"{exc}; left as it was") from None
     left = False
-    for root, path, outcomes, plan in plans:
+    for root, path, outcomes, _ in plans:
         for o in outcomes:
             print(plain(f"{_shown(root, path)}:{o.entry.line}: entry {o.entry.position}: "
                         f"{o.text}"))

@@ -421,7 +421,8 @@ skillchecker baseline migrate [--config FILE] [--hosts H] PATH...
   findings. Then it writes a temporary file that replaces the old one. On any failure it leaves
   the file as it was and exits `2`. After writing every baseline, it runs lint again, since a
   linted file, a link or the config can read a baseline, and when lint then reports other
-  findings or fails, or a later write fails, it puts back every baseline it wrote (#214).
+  findings or fails, or a later write fails, it puts back every baseline it wrote (#214). One
+  that changed since it wrote it, or that it cannot write back, is kept and named.
 - **Idempotent:** v2 entries are skipped, so a second run changes nothing.
 - **Output:** one line per rewritten or listed entry, with its line. Exit `0` when no v1 entry is
   left, `1` when some are, `2` for bad input.
