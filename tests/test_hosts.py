@@ -318,6 +318,35 @@ def test_skip_dirs_apply_below_where_a_host_root_starts(tree):
         ("host.codex.not-in-root", hidden, "it skips the folder other/.drafts")]
 
 
+@pytest.mark.parametrize("glob", ["**/SKILL.md", "*/**/SKILL.md"])
+def test_a_root_glob_that_matches_from_any_folder_is_judged_from_the_git_root(tree, glob):
+    # Judged from below the Git root, such a glob would leave a skipped folder above the lint
+    # root off the path: linting a folder must find what linting the checkout finds.
+    hidden, plain = ".agents/skills/.drafts/a/SKILL.md", "pkg/b/SKILL.md"
+    root = tree({".git/HEAD": "ref: refs/heads/main\n", hidden: skill("a"), plain: skill("b"),
+                 "lint.yaml": {"version": 1, "host-roots": {"codex": [glob]}},
+                 "pkg/team-a/SKILL.md": skill("team-a"),
+                 "team.yaml": {"version": 1, "host-roots": {"codex": ["team-*/SKILL.md"]}}})
+    for folder in (".agents/skills/.drafts", ".agents/skills", ""):
+        findings = run(root / folder, ["codex"], root / "lint.yaml")
+        assert [(f.path, f.message.rpartition(": ")[2]) for f in findings] == [
+            (hidden.removeprefix(f"{folder}/"), "it skips the folder .agents/skills/.drafts")]
+    assert run(root / "pkg", ["codex"], root / "lint.yaml") == []
+    # A glob that matches from one folder only, as this one from pkg, is judged there.
+    assert [f.path for f in run(root / "pkg", ["codex"], root / "team.yaml")] == ["b/SKILL.md"]
+
+
+def test_a_root_glob_that_matches_from_any_folder_ignores_folders_above_a_tree_without_git(tree):
+    # Without a Git root, the folders up to the file system root are not the tree's own.
+    config = {"version": 1, "host-roots": {"codex": ["**/SKILL.md"]}}
+    base = tree({".outside/proj/pkg/b/SKILL.md": skill("b"), ".outside/proj/lint.yaml": config})
+    if any(os.path.exists(folder / ".git") for folder in base.parents):
+        pytest.skip("the test folder is inside a Git checkout")
+    proj = base / ".outside/proj"
+    assert run(proj, ["codex"], proj / "lint.yaml") == []
+    assert run(proj / "pkg", ["codex"], proj / "lint.yaml") == []
+
+
 @needs_symlinks
 def test_hermes_finds_the_skill_md_of_a_support_folder_above_the_lint_root(tree):
     # os.walk lists a dangling link among the files, so Hermes prunes scripts/ below it.
