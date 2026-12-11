@@ -294,6 +294,44 @@ def test_migrate_puts_back_every_baseline_it_can_and_keeps_an_edit_made_meanwhil
                                  "migrate wrote it)"), err
     assert (one / "AGENTS.md").read_bytes() == data
     assert (two / "AGENTS.md").read_bytes() == edited_bytes["two"]
+_LINKS_CONFIG = {"version": 1, "baseline": "baseline.yaml", "rules": [
+    {"id": "repo.links", "kinds": ["skill"], "severity": "error", "message": "link",
+     "source": "https://example.test", "check": {"type": "links-exist"}}]}
+
+
+@pytest.mark.parametrize("body, old, line, text", [
+    # 0.8.0 read no reference link, so it numbered '/original.md' link 1 on its line.
+    ("[r] [z](/original.md)\n\n[r]: /ref.md\n", "ace194137af3aea2", 5, "'/original.md'"),
+    # 0.8.0 read '[r](/first.md)' as an inline link, link 1, and '/second.md' as link 2.
+    ("[a][r](/first.md) [b](/second.md)\n\n[r]: ok.md\n", "4fa910086bd3eb02", 5,
+     "'/second.md'"),
+    # Both links name one missing file, which their findings do not show.
+    ("[a](x@y.md) [r]\n\n[r]: x@y.md\n", "dc942c8d369f3198", 5, "link 1 on its line"),
+    # A reference link alone on its line, whose text is that of the inline link's line.
+    ("[a](\nmissing.md) [r]\n\nmissing.md) [r]\n\n[r]: missing.md\n", "3dd58757a5e89cad", 6,
+     "'missing.md'"),
+    # 0.8.0 read the definition's line as paragraph text, where '[skip' opens a link.
+    ("[r]: [skip\n](/first) [last](/last) [r]\n", "006eb70254a70194", 6, "'/last'"),
+    # 0.8.0 read '[r](ok.md)', which keeps the outer brackets from making a link.
+    ("[a](\nmissing.md) [s]\n\n[![alt][r](ok.md)](\nmissing.md) [s]\n\n[r]: ok.md\n"
+     "[s]: missing.md\n", "ff1cbd63afcc000b", 6, "'missing.md'"),
+    # The same, on one line, with a target its findings do not show.
+    ("[![a][r](#top)](x@y.md) [b](x@y.md)\n\n[r]: #top\n", "3f22ec081d7fd58c", 5,
+     "link 3 on its line"),
+], ids=["outside the root", "taken brackets", "missing", "a line alike", "definition line",
+        "inner link", "inner link, target not shown"])
+def test_a_v1_entry_for_a_link_keeps_hiding_that_link_beside_a_reference_link(
+        tree, capsys, body, old, line, text):
+    # `old` is what skillchecker 0.8.0 gives the finding at `line` with `text` in this tree.
+    root = tree({".skillchecker.yaml": _LINKS_CONFIG, "baseline.yaml": "entries: []\n",
+                 ".agents/skills/a/SKILL.md": skill("a", body=body),
+                 ".agents/skills/a/ok.md": "# OK\n"})
+    found = run(root, ["spec"])
+    [entry] = [f for f in found if f.line == line and text in f.message]
+    tree({"baseline.yaml": f"entries:\n- fingerprint: {old}\n  reason: r\n"})
+    assert [f[2:4] for f in _shown(root)] == [(f.line, f.message) for f in found if f != entry]
+    assert _migrate(root, capsys) == (0, [f"{root.as_posix()}/baseline.yaml:2: entry 1: "
+                                          f"rewritten as {entry.fingerprint}"])
 
 
 def _todo_tree(tree, text: str):

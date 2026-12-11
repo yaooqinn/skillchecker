@@ -777,6 +777,8 @@ def test_links_exist_reads_commonmark_link_and_code_forms(tree, body, files, exp
                  [(5, "missing.md"), (8, "missing.md")],
                  id="4.8: the indentation of a continuation line is not label text"),
     pytest.param("[foo]: SKILL.md\n\n[foo] and [ok](SKILL.md)\n", [], id="a target that exists"),
+    pytest.param("[a](missing.md) [foo]\n\n[foo]: missing.md\n", [(5, "missing.md")],
+                 id="an inline and a reference link to one file on a line are one finding"),
 ])
 def test_links_exist_reads_reference_links_as_commonmark_does(tree, body, expected):
     root = _links_tree(tree, body)

@@ -46,6 +46,11 @@ All notable changes to this project are listed here. The format follows
   under Codex's 32 KiB limit, was rewritten, and the next lint reported a finding the migrate
   run never saw (#214). A baseline written before a later one failed is now put back too; one
   that changed since migrate wrote it, or that cannot be written back, is kept and named.
+- A 0.8.0 baseline entry for a link's finding hides that link again when a reference link is on
+  its line, not the reference link's finding (#215). 0.9.0 numbered and hashed such links with
+  the reference links, which 0.8.0 did not read, so `baseline migrate` could rewrite the entry
+  to the reference link's value. If 0.9.0 migrated such an entry, replace every entry it wrote
+  for it with the 0.8.0 entry from version control, and migrate it again with this release.
 
 ## [0.9.0] - 2026-12-10
 
