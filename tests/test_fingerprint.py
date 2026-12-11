@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -10,7 +11,7 @@ import pytest
 import yaml
 
 from helpers import skill, v2
-from skillchecker import cli
+from skillchecker import cli, config
 from skillchecker.cli import main, run
 from skillchecker.emit import EMITTERS
 
@@ -438,6 +439,85 @@ def test_a_v2_value_written_without_quotes_is_read(tree, value):
                  "b.yaml": f"entries:\n- fingerprint: {value}\n  reason: r\n"})
     assert [(f.id, f.message) for f in run(root, ["spec"])] == [
         ("repo.baseline-unused", f"baseline entry matches no finding: {value}")]
+
+
+_HOSTS = ["claude-code", "codex", "copilot", "hermes", "vscode"]
+# A skill in no host's root, as in #232.
+_ELSEWHERE = {"other/x/SKILL.md": "---\nname: x\ndescription: d\n---\nbody\n"}
+
+
+def _located(root) -> dict:
+    return {f.id: f for f in run(root, _HOSTS) if f.id.endswith(".not-in-root")}
+
+
+def test_a_change_to_a_profiles_roots_moves_no_location_fingerprint(tree, tmp_path_factory,
+                                                                    monkeypatch):
+    # The roots are the profile's, which a release corrects as it learns how a host loads
+    # skills (#232): the message lists them, but neither fingerprint may move with them.
+    root = tree(_ELSEWHERE)
+    before = _located(root)
+    data = tmp_path_factory.mktemp("data") / "data"
+    shutil.copytree(config.DATA, data)
+    for profile in (data / "hosts").glob("*/profile.yaml"):
+        raw = yaml.safe_load(profile.read_text(encoding="utf-8"))
+        for kind in raw["kinds"].values():
+            for rule in kind["rules"]:
+                if (rule.get("check") or {}).get("type") == "in-root":
+                    rule["check"]["roots"].insert(0, ".more/skills/*/SKILL.md")
+        profile.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    monkeypatch.setattr(config, "DATA", data)
+    monkeypatch.setattr(cli, "load_profiles", config.load_profiles)  # not the cached profiles
+    after = _located(root)
+    assert sorted(after) == sorted(before) == [f"host.{h}.not-in-root" for h in _HOSTS]
+    for rule_id, finding in after.items():
+        assert ".more/skills/*/SKILL.md" in finding.message
+        assert (finding.fingerprint, finding.v1) == (before[rule_id].fingerprint,
+                                                     before[rule_id].v1), rule_id
+
+
+# The fingerprint `skillchecker lint --format json` 0.8.0 printed for each shipped in-root
+# rule's finding of _ELSEWHERE and these files. The Codex and Hermes roots changed since (#232).
+_V1_LOCATION = [
+    ("host.claude-code.agent-not-in-root", "806a8badc71a61a6"),
+    ("host.copilot.agent-not-in-root", "ad1b547059d01090"),
+    ("host.vscode.agent-not-in-root", "4ac18d97d25ba3bb"),
+    ("host.vscode.instructions-not-in-root", "d45a56b025a662a9"),
+    ("host.claude-code.not-in-root", "0e40513bd3450d7c"),
+    ("host.codex.not-in-root", "0fbb1a55762fdd6e"),
+    ("host.copilot.not-in-root", "38fc949477d9acfa"),
+    ("host.hermes.not-in-root", "db6a374dd3628bdb"),
+    ("host.vscode.not-in-root", "173a0eb803e3ae72")]
+
+
+def test_0_8_0_location_entries_hide_their_findings_after_the_roots_changed(tree, capsys):
+    root = tree({**_ELSEWHERE, "other/a.agent.md": "---\nname: a\ndescription: d\n---\nbody\n",
+                 "other/b.instructions.md": "---\napplyTo: \"**\"\n---\nbody\n",
+                 ".skillchecker.yaml": {"version": 1, "baseline": "b.yaml"},
+                 "b.yaml": "entries:\n" + "".join(f"- fingerprint: {value}\n  reason: {rule}\n"
+                                                  for rule, value in _V1_LOCATION)})
+    assert [(f.id, f.line) for f in run(root, _HOSTS)] == [
+        ("repo.baseline-old-fingerprint", line) for line in range(2, 19, 2)]
+    assert main(["baseline", "migrate", str(root), "--hosts", ",".join(_HOSTS)]) == 0
+    capsys.readouterr()
+    assert run(root, _HOSTS) == []
+
+
+def test_a_0_8_0_location_entry_does_not_hide_a_skill_0_8_0_loaded(tree, capsys):
+    # 0.8.0 skipped no folder, so it loaded a skill in a hidden folder below a Codex root. Its
+    # finding now has the relative path of one outside every root in another lint root that
+    # shares the baseline, whose 0.8.0 value (from 0.8.0's JSON output) is the entry.
+    root = tree({"other/x/SKILL.md": _ELSEWHERE["other/x/SKILL.md"],
+                 ".agents/skills/.hidden/x/SKILL.md": _ELSEWHERE["other/x/SKILL.md"],
+                 "cfg.yaml": {"version": 1, "baseline": "b.yaml"},
+                 "b.yaml": "entries:\n- fingerprint: 4207a8bb9b1d2eed\n  reason: r\n"})
+    args = [str(root / "other"), str(root / ".agents/skills/.hidden"), "--config",
+            str(root / "cfg.yaml"), "--hosts", "codex"]
+    assert main(["lint", *args, "--format", "json"]) == 0
+    found = json.loads(capsys.readouterr().out)["findings"]
+    assert [(f["id"], f["path"].endswith(".hidden/x/SKILL.md")) for f in found] == [
+        ("host.codex.not-in-root", True), ("repo.baseline-old-fingerprint", False)]
+    # Its new value would hide both findings, so migrate leaves it for a person to decide.
+    assert main(["baseline", "migrate", *args]) == 1
 
 
 @pytest.mark.parametrize("value", ['"0123456789abcdef-1\\n"', '"0123456789abcdef\\n"',

@@ -22,6 +22,24 @@ All notable changes to this project are listed here. The format follows
 - `host.codex.not-in-root` and `host.hermes.not-in-root` no longer report a `SKILL.md` directly
   in a project skill root, such as `.agents/skills/SKILL.md`: both scans walk the root itself,
   and Codex 0.166.0 and Hermes at the pinned commit list such a skill (#202).
+- A location finding (an `in-root` rule, such as `host.<host>.not-in-root`,
+  `host.<host>.agent-not-in-root`, `host.vscode.instructions-not-in-root`, or one in a profile
+  in `host-dirs` or in the config's `rules`) no longer hashes the roots or the skipped folder its
+  message lists: its fingerprint hashes a fixed text, so a later change to a host's roots moves
+  no fingerprint (#232). The message still lists the roots. The #202 fix above changed the Codex
+  and Hermes roots and with them both values of such findings, so a 0.8.0 entry for one stopped
+  matching, though 0.9.0 promises that 0.8.0 values keep matching in the 0.9 releases. The
+  0.8.0 value now hashes the roots each shipped rule had in 0.8.0, so a 0.8.0 entry for a
+  shipped host's location finding hides it again, and `skillchecker baseline migrate` rewrites
+  it when its new value hides the same findings. A 0.9.0 entry for a location finding of any
+  host no longer matches, once: lint reports the finding again and the entry as
+  `repo.baseline-unused`. `baseline migrate` rewrites only 0.8.0 entries, so after review
+  replace each such entry's fingerprint with the one the JSON or SARIF report now prints, which
+  keeps its reason; with several lint roots, check that the value names no other finding there,
+  as for any entry. `skillchecker baseline write PATH --force --reason TEXT`, with the roots,
+  config and hosts CI uses, also works, but it rewrites the whole baseline: it accepts every
+  current finding and gives every entry that one reason. The new value stays the same when a
+  later release changes a host's roots.
 - A YAML error in the config, a host profile or a rule pack that names a line and column now
   names those of the file, where only CR, LF and CRLF end a line, as a frontmatter or baseline
   error does; after a U+2028, U+2029 or NEL it named a later line (#205).

@@ -346,9 +346,18 @@ to keep its fingerprint.
   schema names.
 - **Anchor:** the detail as the check yields it for the message. A check passes a fixed text
   instead when its detail moves with edits that leave the finding the same: the size limits
-  pass `""`, as today. Text added to a message after the fingerprint is made, such as
-  ` (baseline size 648)`, is not hashed, as today. No anchor holds file text the message does
-  not show.
+  pass `""`, as today. It also passes one when its detail lists data the tool owns that is
+  incidental to the finding: an `in-root` rule's finding lists the profile's roots, or the
+  folder the host's scan skips, and a release corrects the roots as it learns how a host loads
+  files (#219 added a root's own `SKILL.md` to Codex and Hermes), which leaves the finding the
+  same. So an `in-root` finding hashes `not in a root`, and a change to a shipped profile's
+  roots moves no fingerprint (#232). A file gets at most one finding of such a rule, so no
+  detail is needed to tell findings apart. Other details that show profile data are hashed as
+  shown, and move when a release changes that data: they name what the finding is about, such
+  as `sibling-absent`'s file, `field-true`'s field or a schema keyword, and `field-max-length`
+  shows the profile's limit after the measured length, such as `61 characters, limit 60`.
+  Text added to a message after the fingerprint is made, such as ` (baseline size 648)`, is
+  not hashed, as today. No anchor holds file text the message does not show.
 - **Path:** the path v1 hashes: from the lint root, and for the baseline's own findings from
   the config's directory (#146). The printed path has the root in front.
 - **De-duplication:** as today, two findings equal in every field are one. The comparison uses
@@ -384,6 +393,15 @@ to keep its fingerprint.
   reviewed entry without a `size` hides the finding at any size; otherwise the largest `size`
   counts; a `size` hides only a size-limit finding. The sizes `repo.baseline-size` reports are
   gathered under both values, across every root that reads the baseline.
+- **v1 of a location finding:** 0.8.0 hashed an `in-root` finding's message detail, `roots`
+  and the profile's roots, with no line. The v1 value of a finding that lists the roots hashes
+  that text with the roots each shipped `in-root` rule had in 0.8.0, kept as a constant, so a
+  0.8.0 entry for a shipped rule keeps hiding its finding in the 0.9 releases whatever roots
+  the profile has then (#232). Any other `in-root` rule, in a profile in `host-dirs` or in the
+  config's `rules`, hashes its own roots, as 0.8.0 did, so its entries stop matching when the
+  user changes those roots. 0.8.0 skipped no folder, so it did not report a file in a folder the
+  host's scan skips: the v1 value of such a finding hashes its detail, which matches no 0.8.0
+  entry.
 - **The baseline's own findings:** for a v2 entry they print and hash its value, as today. For
   a v1 entry, `repo.baseline-reason`, `repo.baseline-unused` and `repo.baseline-size` name the
   entry by its position (`entry 3`) at its line, and hash that position, not the value. A v1
