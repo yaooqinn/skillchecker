@@ -34,6 +34,12 @@ All notable changes to this project are listed here. The format follows
   the lint root. With `codex: ["**/SKILL.md"]`, linting `.agents/skills/.drafts` now reports
   its `a/SKILL.md`, as linting the checkout does (#212). Without `skip-dirs` or `support-dirs`,
   this does not change which files match.
+- A path in the config or a host profile that holds a NUL, or a character the file system
+  encoding cannot encode (such as a lone surrogate, `"\ud800"`, on Linux), is now a config error
+  that names its key (exit 2), checked when the file is read (#199). A `baseline`, a rule's
+  `unless.file` or a profile kind's `schema` with either, or a rule's local `source` or file-name
+  option with such a character, crashed the lint with a traceback; a `host-dirs` entry gave a
+  config error that named no key.
 - `host.codex.agents-md-empty` no longer reports a blank `AGENTS.md` that Codex loads because
   the budget left after the files above it cuts the file inside a character: Codex decodes the
   part it keeps as U+FFFD, which is not whitespace. Codex truncates such a file, so

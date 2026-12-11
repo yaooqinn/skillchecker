@@ -27,12 +27,26 @@ class ConfigError(ValueError):
     """A data file (profile, config, baseline) is unreadable or malformed."""
 
 
+# The formats of the data files' schema: the standard ones, and `path`, a string the OS takes
+# as a file path. A lookup of one with a NUL, or with a character the file system encoding
+# cannot encode (a lone surrogate on Linux), raises a ValueError.
+_FORMATS = FormatChecker()
+
+
+@_FORMATS.checks("path", raises=UnicodeEncodeError)
+def _is_path(value: object) -> bool:
+    if isinstance(value, str):
+        os.fsencode(value)
+        return "\0" not in value
+    return True
+
+
 def validate(doc: Any, definition: str, where: str, quote: bool = True) -> None:
     """Raise ConfigError for the first error of `doc` against `definition`; with `quote`
     False, the error names the keyword it fails but not the value, for a file whose values must
     not be printed."""
     validator = Draft202012Validator({**_META, "$ref": f"#/$defs/{definition}"},
-                                     format_checker=FormatChecker())
+                                     format_checker=_FORMATS)
     try:
         error = _first(_causes(validator.iter_errors(doc)))
     except RecursionError as exc:  # aliases can nest a value past Python's recursion limit
@@ -299,7 +313,7 @@ def _cited(source: str, base: Path, within: Path | None) -> str | None:
             here = os.path.join(here, name)
             try:
                 st = os.lstat(here)
-            except OSError:
+            except (OSError, ValueError):  # ValueError: a name the OS cannot encode
                 return NOT_A_FILE
             if files.is_link(st):
                 return "goes through a link"

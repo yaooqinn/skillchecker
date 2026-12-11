@@ -11,8 +11,10 @@
       {"type": "object", "required": ["claude-plugin"], "properties": {"claude-plugin": {"const": "agents"}},
        "additionalProperties": false,
        "$comment": "The files a Claude Code plugin inside the lint root loads as subagents."}]}},
-    "file-name": {"type": "string", "pattern": "^(?!\\.\\.?$)[^/\\\\:\\x00]+$",
-                  "$comment": "One path component: a file in the same directory, not a path. No NUL, which no file name holds, and no ':', which on Windows starts a drive or a stream."},
+    "file-name": {"type": "string", "pattern": "^(?!\\.\\.?$)[^/\\\\:\\x00]+$", "format": "path",
+                  "$comment": "One path component: a file in the same directory, not a path. No NUL, which no file name holds, and no ':', which on Windows starts a drive or a stream; the format also rejects a name this OS cannot encode."},
+    "path": {"type": "string", "format": "path",
+             "$comment": "A file path. The format, which config.py defines, rejects a NUL and a name this OS cannot encode, such as a lone surrogate on Linux, whose lookup would raise a ValueError."},
     "check": {
       "type": "object",
       "required": ["type"],
@@ -43,7 +45,7 @@
          "required": ["field", "max"], "additionalProperties": false},
         {"properties": {"type": {"const": "field-true"}, "field": {"type": "string"},
                         "unless": {"type": "object", "required": ["file", "path", "equals"],
-                                   "properties": {"file": {"type": "string", "minLength": 1},
+                                   "properties": {"file": {"$ref": "#/$defs/path", "minLength": 1},
                                                   "path": {"type": "array", "items": {"type": "string"}},
                                                   "equals": true},
                                    "additionalProperties": false}},
@@ -127,7 +129,7 @@
             "properties": {
               "kind": {"type": "string"},
               "paths": {"$ref": "#/$defs/globs"},
-              "schema": {"type": "string"},
+              "schema": {"$ref": "#/$defs/path"},
               "skip-in-plugin": {"$ref": "#/$defs/globs"},
               "yaml": {"$ref": "#/$defs/yaml"},
               "rules": {"type": "array", "items": {"$ref": "#/$defs/rule"}}
@@ -144,7 +146,7 @@
       "properties": {
         "version": {"const": 1},
         "hosts": {"type": "array", "items": {"type": "string"}, "minItems": 1},
-        "host-dirs": {"type": "array", "items": {"type": "string"}},
+        "host-dirs": {"type": "array", "items": {"$ref": "#/$defs/path"}},
         "kinds": {"type": "object", "minProperties": 1, "additionalProperties": {"oneOf": [
           {"$ref": "#/$defs/kind-globs"},
           {"type": "object", "required": ["globs"], "additionalProperties": false,
@@ -154,7 +156,7 @@
         "host-roots": {"type": "object", "additionalProperties": {"$ref": "#/$defs/globs"}},
         "rules": {"type": "array", "items": {"$ref": "#/$defs/repo-rule"}},
         "rule-packs": {"type": "array", "items": {"$ref": "#/$defs/pack-name"}, "uniqueItems": true},
-        "baseline": {"type": "string", "minLength": 1}
+        "baseline": {"$ref": "#/$defs/path", "minLength": 1}
       },
       "additionalProperties": false
     },
