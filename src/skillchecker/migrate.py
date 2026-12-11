@@ -11,7 +11,7 @@ import yaml
 
 from . import baseline
 from .config import ConfigError, read_text
-from .files import MAX_BYTES
+from .files import MAX_BYTES, unresolvable
 from .frontmatter import PARSERS
 from .model import Finding
 from .writer import replace_file
@@ -207,6 +207,15 @@ def _plan(base: baseline.Baseline, places: list[Place | str], runs: list[list[Fi
     return outcomes, edits
 
 
+def _resolves_to(path: str, real: Path) -> bool:
+    """Whether `path` resolves to `real`. One that cannot be resolved, such as a sibling name
+    a finding reports as longer than Windows allows, is not it."""
+    try:
+        return os.path.realpath(path) == str(real)
+    except (OSError, ValueError):
+        return False
+
+
 def migrate(root: Path, path: Path, within: Path | None,
             runs: list[list[Finding]]) -> tuple[list[Outcome], Plan | None]:
     """The outcome for each v1 entry of the baseline at `path`, and the plan that rewrites it,
@@ -216,8 +225,11 @@ def migrate(root: Path, path: Path, within: Path | None,
     or when the new text would be over 1 MiB, would not be read as a baseline, or would not
     hide the same findings."""
     rel = baseline._relative(path, root)
-    real = Path(os.path.realpath(path))
-    if any(os.path.realpath(f.path) == str(real) for findings in runs for f in findings):
+    try:
+        real = Path(os.path.realpath(path))
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"{rel}: {unresolvable(exc)}") from None
+    if any(_resolves_to(f.path, real) for findings in runs for f in findings):
         raise ConfigError(f"{rel}: the baseline is itself linted, so a rewrite could change "
                           "its own findings; migrate it by hand")
     text = read_text(path, within)

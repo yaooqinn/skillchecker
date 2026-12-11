@@ -393,6 +393,64 @@ def test_a_baseline_path_with_a_nul_exits_2_and_names_the_key(tree, capsys, comm
     assert ": $.baseline: " in capsys.readouterr().err
 
 
+# Names the OS cannot look up: one name over 255 characters, one over the 32,767 characters of
+# a Windows path, and a path over that length in short names.
+TOO_LONG = [pytest.param("b" * 300, id="long-name"),
+            pytest.param("b" * 33000, id="very-long-name"),
+            pytest.param("a/" * 17000 + "b", id="long-path")]
+
+
+def _run_with_config(tree, command, config, named):
+    """`command` on a root whose config is `config`: in the root, or named with --config."""
+    base = tree({"r/.agents/skills/a/SKILL.md": skill("a"), "c.yaml": config})
+    args = [*command, str(base / "r"), "--hosts", "spec"]
+    if named:
+        return main([*args, "--config", str(base / "c.yaml")])
+    os.replace(base / "c.yaml", base / "r/.skillchecker.yaml")
+    return main(args)
+
+
+@pytest.mark.parametrize("named", [False, True], ids=["in-root", "named"])
+@pytest.mark.parametrize("name", TOO_LONG)
+@pytest.mark.parametrize("command", [["lint"], ["baseline", "migrate"],
+                                     ["baseline", "write", "--reason", "r"]])
+def test_a_baseline_path_too_long_to_open_exits_2(tree, capsys, command, name, named):
+    config = {"version": 1, "baseline": name + ".yaml"}
+    assert _run_with_config(tree, command, config, named) == 2
+    assert "b.yaml: " in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("named", [False, True], ids=["in-root", "named"])
+@pytest.mark.parametrize("name", TOO_LONG)
+def test_a_host_dir_too_long_to_open_exits_2(tree, capsys, name, named):
+    assert _run_with_config(tree, ["lint"], {"version": 1, "host-dirs": [name]}, named) == 2
+    assert "host-dirs: " in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", TOO_LONG[:2])
+def test_a_sibling_name_too_long_to_look_up_is_not_checked(tree, capsys, name):
+    config = {"version": 1, "rules": [_rule({"type": "sibling-absent", "file": name})]}
+    root = tree({".agents/skills/a/SKILL.md": skill("a"), ".skillchecker.yaml": config})
+    assert main(["lint", str(root), "--hosts", "spec", "--format", "json"]) == 1
+    findings = json.loads(capsys.readouterr().out)["findings"]
+    assert [f["id"] for f in findings] == ["repo.not-checked"]
+    assert findings[0]["path"].endswith(f".agents/skills/a/{name}")
+    assert re.fullmatch(r"not checked: not resolvable \([^()]+\)", findings[0]["message"])
+
+
+# migrate compares each finding's path with the baseline's; write puts the finding in it.
+@pytest.mark.parametrize("name", TOO_LONG[:2])
+@pytest.mark.parametrize("command", [["baseline", "migrate"],
+                                     ["baseline", "write", "--reason", "r", "--force"]])
+def test_a_baseline_command_takes_a_sibling_name_too_long_to_look_up(tree, capsys, command,
+                                                                     name):
+    config = {"version": 1, "baseline": "baseline.yaml",
+              "rules": [_rule({"type": "sibling-absent", "file": name})]}
+    root = tree({".agents/skills/a/SKILL.md": skill("a"), ".skillchecker.yaml": config,
+                 "baseline.yaml": "entries: []\n"})
+    assert main([*command, str(root), "--hosts", "spec"]) == 0, capsys.readouterr().err
+
+
 def test_a_host_checks_each_file_with_the_first_entry_of_its_kind_whose_paths_match(tree):
     profile = """host: acme
 title: Acme agent
