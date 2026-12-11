@@ -314,8 +314,7 @@ def test_run_files_inside_the_trusted_root_exit_2(ws, capsys, monkeypatch, optio
     assert f"{option} {inside} must be outside the trusted root" in err
 
 
-# Each option that names a path, with one the OS cannot look up: an error, not a traceback. Not
-# a path thousands of names deep, which the link check takes minutes over (#248).
+# Not a path thousands of names deep, which the link check takes minutes over (#248).
 @pytest.mark.parametrize("name", [p for p in TOO_LONG if p.id != "long-path"])
 @pytest.mark.parametrize("option", ["PATH", "--trusted-root", "--out", "--log"])
 def test_a_path_too_long_to_look_up_exits_2(ws, capsys, monkeypatch, tmp_path, option, name):
@@ -330,7 +329,9 @@ def test_a_path_too_long_to_look_up_exits_2(ws, capsys, monkeypatch, tmp_path, o
             code, _, err = run(capsys, ws.argv(server.url, option, str(tmp_path / name)))
         assert code == 2, err
         assert server.requests == []
-    assert err.splitlines()[-1].startswith("skillchecker: ")
+    # Python, not the OS, refuses a path over 32,767 characters on Windows.
+    shown = option if os.name == "nt" and len(name) > 32767 else ""
+    assert err.splitlines()[-1].startswith(f"skillchecker: {shown}"), err[:300]
 
 
 # The run's own files, and any other path in the run directory.

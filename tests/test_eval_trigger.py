@@ -297,11 +297,10 @@ def test_a_non_empty_out_without_resume_exits_2(world, capsys):
     assert server.requests == []
 
 
-# Each option that names a path, with one the OS cannot look up: an error, not a traceback. Not
-# a path thousands of names deep, which the link check takes minutes over (#248).
+# Not a path thousands of names deep, which the link check takes minutes over (#248).
 @pytest.mark.parametrize("name", [p for p in TOO_LONG if p.id != "long-path"])
 @pytest.mark.parametrize("option", ["--baseline", "--candidate", "--trusted-root", "--out",
-                                    "--log"])
+                                    "--log", "--requests", "--hermes-src", "--hermes-python"])
 def test_a_path_too_long_to_look_up_exits_2_with_zero_calls(world, capsys, tmp_path, option,
                                                             name):
     path = (world.root if option in {"--baseline", "--candidate", "--trusted-root"}
@@ -309,8 +308,11 @@ def test_a_path_too_long_to_look_up_exits_2_with_zero_calls(world, capsys, tmp_p
     with router(wins) as server:
         code, err = exit_code(capsys, world.argv(server.url, option, str(path)))
     assert code == 2, err
-    assert err.splitlines()[-1].startswith("skillchecker: ")
     assert server.requests == []
+    # Python, not the OS, refuses a path over 32,767 characters on Windows. A missing Hermes
+    # checkout or interpreter is named by what it is.
+    named = os.name == "nt" and len(name) > 32767 and not option.startswith("--hermes")
+    assert err.splitlines()[-1].startswith(f"skillchecker: {option if named else ''}"), err[:300]
 
 
 # -- the Hermes scan --------------------------------------------------------------------------

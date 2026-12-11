@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+import helpers
 import test_copilot_cli
 from hermes_cases import skill
 from helpers import needs_userns
@@ -201,6 +202,19 @@ def test_a_relative_copilot_path_is_taken_from_the_current_directory(world, caps
     assert code == 0, err
     [given] = world.captures
     assert given.is_absolute() and given.samefile(world.copilot)
+
+
+@pytest.mark.parametrize("name", [p for p in helpers.TOO_LONG if p.id != "long-path"])
+@pytest.mark.parametrize("option", ["--copilot", "--requests"])
+def test_a_path_too_long_to_look_up_exits_2_with_zero_calls(world, capsys, tmp_path, option,
+                                                            name):
+    with router(wins) as server:
+        code, err = exit_code(capsys, world.argv(server.url, option, str(tmp_path / name)))
+    assert code == 2, err
+    assert server.requests == []
+    # Python, not the OS, refuses a path over 32,767 characters on Windows.
+    shown = option if os.name == "nt" and len(name) > 32767 else ""
+    assert err.splitlines()[-1].startswith(f"skillchecker: {shown}"), err[:300]
 
 
 # -- the decision order -----------------------------------------------------------------------
