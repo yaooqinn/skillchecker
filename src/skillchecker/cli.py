@@ -56,9 +56,7 @@ def _lint(root: Path, hosts: list[str] | None,
           config: Path | None) -> tuple[list[Finding], RepoConfig, Counter[str]]:
     """Lint `root` as run() does, before the baseline; the config it applied; and the files of
     each kind it checked."""
-    # Not Path.is_dir, which before Python 3.14 raises for a name too long for the OS.
-    if not os.path.isdir(root):
-        raise ConfigError(f"{root}: not a directory")
+    _check_directory(root)
     cfg = load_config(root, config)
     if hosts:
         cfg = replace(cfg, hosts=tuple(hosts))
@@ -74,6 +72,12 @@ def _lint(root: Path, hosts: list[str] | None,
                           f"{unknown[0]!r}; known: {sorted(profiles)}")
     findings, checked = lint(root, cfg, profiles)
     return findings, cfg, checked
+
+
+def _check_directory(root: Path) -> None:
+    # Not Path.is_dir, which before Python 3.14 raises for a name too long for the OS.
+    if not os.path.isdir(root):
+        raise ConfigError(f"{root}: not a directory")
 
 
 def _identities(path: Path) -> list[tuple[int, int]]:
@@ -101,7 +105,11 @@ def _under(root: Path, finding: Finding) -> Finding:
 
 
 def _no_overlap(paths: list[Path]) -> None:
-    """Each root applies its own config: a file under two roots would get two verdicts."""
+    """Each root applies its own config: a file under two roots would get two verdicts. A root
+    that is not a directory is named as such first: realpath, which the comparison uses, folds
+    '..' names the OS may not open, and a file is in the directory that holds it."""
+    for path in paths:
+        _check_directory(path)
     for (a, ids_a), (b, ids_b) in itertools.combinations([(p, _identities(p)) for p in paths], 2):
         if ids_a and ids_b and (ids_a[0] in ids_b or ids_b[0] in ids_a):
             raise ConfigError(f"{a} and {b} overlap; lint each directory once")

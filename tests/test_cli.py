@@ -56,6 +56,21 @@ def test_a_path_too_long_to_look_up_exits_2(tree, capsys, command, name):
     assert f"{root / name}: not a directory" in capsys.readouterr().err
 
 
+# A file in the other root, and a path the OS cannot open though realpath folds its '..' names
+# to the other root: each is not a directory, which is the error, not an overlap.
+@pytest.mark.parametrize("name", [pytest.param("a/.agents/skills/a/SKILL.md", id="file"),
+                                  pytest.param("a/../" * 7000 + "a", id="too-long-to-open")])
+@pytest.mark.parametrize("command", [["lint"], ["baseline", "migrate"],
+                                     ["baseline", "write", "--reason", "r"]],
+                         ids=["lint", "migrate", "write"])
+def test_a_root_that_is_not_a_directory_is_named_before_roots_are_compared(tree, capsys,
+                                                                           command, name):
+    root = tree({"a/.agents/skills/a/SKILL.md": skill("a")})
+    assert main([*command, str(root / "a"), str(root / name), "--hosts", "spec"]) == 2
+    err = capsys.readouterr().err
+    assert f"{root / name}: not a directory" in err and "overlap" not in err
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="RLIMIT_AS bounds memory on Linux only")
 def test_a_root_too_deep_to_look_up_exits_2_in_bounded_memory(tmp_path):
     # Comparing roots must look the root up before it builds each folder above it: a path

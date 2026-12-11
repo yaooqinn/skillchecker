@@ -6,6 +6,15 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- With two or more roots, a root that is not a directory is now named as such (`<root>: not a
+  directory`, exit 2) in `lint`, `baseline migrate` and `baseline write`, not reported as
+  overlapping another root (#246). The roots were compared before each was checked, so a file
+  inside another root, or a path the OS cannot open whose `..` names `os.path.realpath` folds
+  to another root, was reported as `<a> and <b> overlap`. The exit code was 2 either way. No
+  fingerprint changes; no new failure mode.
+
 ## [0.9.2] - 2026-12-11
 
 ### Upgrading from 0.9.1
