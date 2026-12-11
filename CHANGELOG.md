@@ -31,13 +31,13 @@ host profile that 0.9.1 loaded is now a config error (exit 2) when it has
 - A `baseline` or `host-dirs` path too long for the OS is now a config error (exit 2), not a
   traceback, and a sibling file name in a rule (`file`, `unless-sibling`, or the `names` of
   `chain-max-bytes` or a budget) too long for the OS is reported as `repo.not-checked` (#225).
-  On Linux with Python 3.13 or older, `Path.is_dir` raised `OSError: File name too long` for the
-  baseline's folder in `baseline write` and for a `host-dirs` entry in `lint`, `baseline
-  migrate` and `baseline write`. On Windows, Python raises `ValueError: path too long for
-  Windows` for a path over 32,767 characters: a single name that long in a `baseline` (with the
-  config in the checkout) or a sibling name crashed those three commands, and with Python 3.10
-  so did a `baseline` path that long in short names, and a `field-true` rule's `unless.file`
-  that long, which now counts as a missing file.
+  On Linux with Python 3.13 or older, `Path.is_dir` raised `OSError: [Errno 36] File name too
+  long` for the baseline's folder in `baseline write` and for a `host-dirs` entry in `lint`,
+  `baseline migrate` and `baseline write`. On Windows, Python raises a `ValueError` (such as
+  `lstat: path too long for Windows`) for a path over 32,767 characters: a single name that long
+  in a `baseline` (with the config in the checkout) or a sibling name crashed those three
+  commands, and with Python 3.10 so did a `baseline` path that long in short names, and a
+  `field-true` rule's `unless.file` that long, which now counts as a missing file.
 - A `field-true` rule's `unless.file` that starts with `/` or holds a `\` or a `:` is now a
   config error that names the key (exit 2), as a local rule `source` is (#226). Such a value is
   rooted (`/x.yaml`, `//server/share/x.yaml`), names a drive (`D:x.yaml`) or a stream, or
@@ -46,18 +46,20 @@ host profile that 0.9.1 loaded is now a config error (exit 2) when it has
 - A rule source with a control character (U+0000 to U+001F) other than tab, LF or CR before
   the URL or path it cites, in it, or just after it, is now a config error (exit 2):
   `rule <id>: source does not start with an http(s) URL or a relative path` (#227). Python
-  3.10.12, 3.11.4 and later drop such a character at the start of a URL, and Python takes
-  U+000B, U+000C and U+001C to U+001F for spaces, so a source such as `"\x1fdoc"` was checked as
-  `doc` and loaded when `doc` was a file; with those Pythons so did `"\0doc"`, and
-  `"\x01https://..."` loaded as that URL.
+  3.10.12 and later 3.10 releases, 3.11.4 and later 3.11 releases, and 3.12 and later drop such
+  a character at the start of a URL, and every Python takes U+000B, U+000C and U+001C to U+001F
+  for spaces, so a source such as `"\x1fdoc"` was checked as `doc` and loaded when `doc` was a
+  file; with the Pythons that drop it so did `"\0doc"`, and `"\x01https://..."` loaded as that
+  URL.
 - A lint root argument too long for the OS now exits 2 with `not a directory`, not a
   traceback, in `lint`, `baseline migrate` and `baseline write` (#242). On Linux with Python
-  3.13 or older, `Path.is_dir` raised `OSError: File name too long`; on Windows, a root over
-  32,767 characters raised `ValueError: path too long for Windows` where the roots are
-  compared; and comparing a root thousands of names deep built every folder above it first,
-  which could run out of memory. A Claude Code plugin manifest that lists a `skills` or
-  `agents` path over 32,767 characters no longer crashes `lint` on Windows with Python 3.10:
-  such a path, which Python cannot resolve, is dropped as one that leaves the plugin.
+  3.13 or older, `Path.is_dir` raised `OSError: [Errno 36] File name too long`; on Windows, a
+  root over 32,767 characters raised a `ValueError` (such as `stat: path too long for Windows`)
+  where the roots are compared; and comparing a root thousands of names deep built every folder
+  above it first, which could run out of memory. A Claude Code plugin manifest that lists a
+  `skills` or `agents` path over 32,767 characters no longer crashes those three commands on
+  Windows with Python 3.10: such a path, which Python cannot resolve, is dropped as one that
+  leaves the plugin.
 
 ## [0.9.1] - 2026-12-11
 
