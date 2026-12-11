@@ -25,8 +25,8 @@ from .copilot_index import BUILTINS, CopilotIndexError, Loaded, NotLoaded
 from .hermes_index import (HermesIndexError, HermesSource, quarantined, read_skills, render_index,
                            snapshot)
 from .run import (KEY_IN_REPLY, Exchange, Model, RunError, RunFiles, add_call_options, call_policy,
-                  check_run_files, endpoints, holds_key, inside, link_below, read_models, say,
-                  send, serialize, trusted_root, write)
+                  check_run_files, endpoints, holds_key, inside, link_below, read_models,
+                  resolve, say, send, serialize, trusted_root, write)
 from .transport import Keyring, LLMError, Policy, ProtocolError, TransportError
 from .wire import Kind, parse_skills
 
@@ -154,12 +154,15 @@ def _settings(args) -> tuple[Policy, Gate]:
 
 
 def _check_paths(args, root: str) -> None:
-    """Before anything is read: each arm root is a real directory path below the trusted root,
-    with no link that could move its boundary into the other arm or elsewhere, and the two arms
-    are disjoint; the run files resolve outside the trusted root."""
+    """Before anything is read: --copilot is a path Python can pass to the OS; each arm root is
+    a real directory path below the trusted root, with no link that could move its boundary
+    into the other arm or elsewhere, and the two arms are disjoint; the run files resolve
+    outside the trusted root."""
     arms = {}
+    if args.copilot is not None:  # read before either arm
+        resolve("--copilot", args.copilot)
     for option, path in (("--baseline", args.baseline), ("--candidate", args.candidate)):
-        arms[option] = run.resolve(option, path)
+        arms[option] = resolve(option, path)
         if not inside(arms[option], root):
             raise TriggerError(f"{option} {path} resolves outside the trusted root {root}")
         link = link_below(path, root)

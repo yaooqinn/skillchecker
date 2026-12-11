@@ -189,14 +189,15 @@ def resolve(option: str, path: Path) -> str:
     """os.path.realpath of the path `option` names. Python raises ValueError, not OSError, for a
     path it cannot pass to the OS, as on Windows one over 32,767 characters: from realpath
     (Python 3.10), or from the first call that uses the path (3.13). Such a path is a RunError
-    that names the option."""
+    that names the option, and the reason before the path: an error message is cut to 300
+    characters."""
     try:
         real = os.path.realpath(path)
         for name in (path, real):
             with contextlib.suppress(OSError):  # such as a missing path: reported where used
                 os.lstat(name)
     except ValueError as exc:
-        raise RunError(f"{option}: cannot resolve {path}: {exc}") from None
+        raise RunError(f"{option}: cannot resolve ({exc}): {path}") from None
     return real
 
 
@@ -228,10 +229,13 @@ def check_run_files(out: Path, log: Path | None, resume: bool, root: str) -> Non
     """Before anything is read: the run files resolve outside the trusted root, --log outside
     --out, where it could be or replace a run file, and --out holds a run exactly when the run
     resumes."""
+    real = {}
     for option, path in (("--out", out), ("--log", log)):
-        if path is not None and inside(resolve(option, path), root):
-            raise RunError(f"{option} {path} must be outside the trusted root {root}")
-    if log is not None and inside(os.path.realpath(log), os.path.realpath(out)):
+        if path is not None:
+            real[option] = resolve(option, path)
+            if inside(real[option], root):
+                raise RunError(f"{option} {path} must be outside the trusted root {root}")
+    if log is not None and inside(real["--log"], real["--out"]):
         raise RunError(f"--log {log} must be outside --out {out}")
     try:
         held = out.exists() and any(out.iterdir())

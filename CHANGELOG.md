@@ -9,12 +9,15 @@ All notable changes to this project are listed here. The format follows
 ### Fixed
 
 - `skillchecker security` and `skillchecker eval trigger` now exit 2 with `<option>: cannot
-  resolve <path>` for a `PATH`, `--baseline`, `--candidate`, `--trusted-root`, `--out` or
-  `--log` that Python cannot pass to the OS, instead of ending with a traceback (#245). On
-  Windows, for a path over 32,767 characters, Python 3.10 raised `ValueError: path too long for
-  Windows` from `os.path.realpath`, and Python 3.13 from the first call that used the path (a
-  directory listing, the run directory's lock or the log). Nothing is read or sent before the
-  check. No fingerprint changes; no new failure mode.
+  resolve (<reason>): <path>` for a `PATH`, `--baseline`, `--candidate`, `--trusted-root`,
+  `--out`, `--log` or `--copilot` that Python cannot pass to the OS, instead of ending with a
+  traceback (#245). On Windows, for a path over 32,767 characters, Python 3.10 raised
+  `ValueError: _getfinalpathname: path too long for Windows` from `os.path.realpath`, and
+  Python 3.13 raised `ValueError` from the first call that used the path (listing `PATH` or an
+  arm, the run directory's lock or the log); both raised it when opening `--copilot`. Nothing
+  is read or sent before the check. On Windows with Python 3.13, a `--dry-run` with such an
+  `--out` or `--log`, which a dry run does not write, could pass; it now exits 2. No
+  fingerprint changes.
 - With two or more roots, a root that is not a directory is now named as such (`<root>: not a
   directory`, exit 2) in `lint`, `baseline migrate` and `baseline write`, not reported as
   overlapping another root (#246). The roots were compared before each was checked, so a file
