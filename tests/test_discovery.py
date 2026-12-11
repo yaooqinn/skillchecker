@@ -4,12 +4,16 @@ import itertools
 import json
 import os
 import re
+import shutil
+import stat
 import subprocess
 import sys
+import types
+from pathlib import Path
 
 import pytest
 
-from helpers import needs_fifo, needs_symlinks, skill
+from helpers import link_chain, needs_fifo, needs_symlinks, skill
 from skillchecker import engine, files
 from skillchecker.cli import main, run
 
@@ -48,12 +52,246 @@ def test_a_dangling_symlink_is_reported_not_a_crash(tree):
 
 
 @needs_symlinks
+def test_a_symlink_through_more_links_than_the_os_follows_is_broken(tree):
+    root = tree({".agents/skills/a/real.md": skill("a")})
+    link_chain(root / ".agents/skills/a/SKILL.md", "real.md")
+    assert found(run(root, ["spec"])) == [
+        ("repo.not-checked", ".agents/skills/a/SKILL.md", None, "not checked: broken symlink")]
+
+
+@needs_symlinks
 def test_a_symlink_inside_the_root_is_read(tree):
     root = tree({"shared/a.md": skill("a", "platforms: linux")})
     (root / ".agents/skills/a").mkdir(parents=True)
     # normpath: Windows follows a relative link only with its own separators.
     os.symlink(os.path.normpath("../../../shared/a.md"), root / ".agents/skills/a/SKILL.md")
     assert [f.id for f in run(root, ["spec"])] == ["spec.unknown-key"]
+
+
+@needs_symlinks
+def test_a_dangling_symlink_whose_target_leaves_the_root_is_outside_it(tree):
+    # Whether such a target exists cannot be told without a lookup outside the root.
+    root = tree({".agents/skills/b/SKILL.md": skill("b")})
+    (root / ".agents/skills/a").mkdir()
+    os.symlink(os.path.normpath("../../../../missing.md"), root / ".agents/skills/a/SKILL.md")
+    assert found(run(root, ["spec"])) == [
+        ("repo.not-checked", ".agents/skills/a/SKILL.md", None,
+         "not checked: symlink to a file outside the lint root")]
+
+
+OUTSIDE = "symlink to a file outside the lint root"
+
+
+def _dot_dot(root, base, monkeypatch):
+    # As a field-true rule reads an `unless.file` of '../../../../outside/x.yaml'.
+    return root / ".agents/skills/a" / "../../../../outside/x.yaml", root, OUTSIDE
+
+
+def _absolute_link(root, base, monkeypatch):
+    os.symlink(base / "outside/x.yaml", root / "x.yaml")
+    return root / "x.yaml", root, OUTSIDE
+
+
+def _relative_link(root, base, monkeypatch):
+    os.symlink(os.path.normpath("../../../../outside/x.yaml"), root / ".agents/skills/a/x.yaml")
+    return root / ".agents/skills/a/x.yaml", root, OUTSIDE
+
+
+def _folder_link(root, base, monkeypatch):
+    os.symlink(base / "outside", root / "shared", target_is_directory=True)
+    return root / "shared/x.yaml", root, OUTSIDE
+
+
+def _absolute_path_for_a_relative_root(root, base, monkeypatch):
+    # As an absolute `host-dirs` path is read for a root given as a relative path. POSIX reads
+    # 'dir/..' after it follows 'dir', so this names outside/x.yaml; Windows folds it first.
+    os.symlink(base / "outside/deep", root / "dir", target_is_directory=True)
+    monkeypatch.chdir(base)
+    return root / "dir/../x.yaml", Path("root"), (
+        "file not found" if os.name == "nt" else OUTSIDE)
+
+
+def _folder_chain(root, base, monkeypatch):
+    # More folder links than skillchecker follows, though fewer than Windows does, to outside.
+    link_chain(root / "d", str(base / "outside"), length=45, directory=True)
+    return root / "d/x.yaml", root, "file not found"
+
+
+def _spy(monkeypatch, looked):
+    """Record (function, path) for each lookup Python makes, Windows' own included: there
+    ntpath's realpath, and in newer Pythons islink, isdir and exists, call nt functions, not
+    os.lstat."""
+    def spy(module, name):
+        real = getattr(module, name)
+        monkeypatch.setattr(module, name,
+                            lambda p, *a, **k: looked.append((name, p)) or real(p, *a, **k))
+    for name in ("lstat", "stat", "readlink", "open", "scandir"):
+        spy(os, name)
+    for name in ("_getfinalpathname", "_nt_readlink", "_findfirstfile", "islink", "isdir",
+                 "isfile", "exists", "lexists", "isjunction"):
+        if hasattr(os.path, name):
+            spy(os.path, name)
+
+
+# Lookups that follow a link in the last name too.
+FOLLOWING = {"stat", "open", "scandir", "_getfinalpathname", "isdir", "isfile", "exists"}
+
+
+@pytest.mark.parametrize("make", [
+    _dot_dot, pytest.param(_absolute_link, marks=needs_symlinks),
+    pytest.param(_relative_link, marks=needs_symlinks),
+    pytest.param(_folder_link, marks=needs_symlinks),
+    pytest.param(_absolute_path_for_a_relative_root, marks=needs_symlinks),
+    pytest.param(_folder_chain, marks=needs_symlinks)])
+def test_a_read_looks_up_no_name_outside_the_root(tree, monkeypatch, make):
+    # On Windows a link to a network path would make such a lookup a network request.
+    base = tree({"outside/x.yaml": "a: 1\n", "outside/deep/.keep": "",
+                 "root/.agents/skills/a/SKILL.md": skill("a")})
+    path, root, why = make(base / "root", base, monkeypatch)
+    real_root, looked = os.path.realpath(root), []
+    with pytest.MonkeyPatch.context() as spying:
+        _spy(spying, looked)
+        assert files.read(path, root) == why
+    # The root's own resolution looks up the root and the folders above it. Any other lookup
+    # names its folder by its real path inside the root, so the OS follows no link on the way,
+    # and one that follows the last name names no link there. Only Windows folds '..' by name.
+    absolute = os.path.abspath if os.name == "nt" else lambda p: os.path.join(os.getcwd(), p)
+    top = absolute(os.fspath(root))
+
+    def outside(name, path):
+        path = absolute(os.fspath(path))
+        folder = os.path.dirname(path)
+        return not files.inside(top, path) and not (
+            os.path.realpath(folder) == folder and files.inside(folder, real_root)
+            and (name not in FOLLOWING or os.path.realpath(path) == path))
+    assert [(name, p) for name, p in looked
+            if isinstance(p, (str, os.PathLike)) and outside(name, p)] == []
+
+
+def _os_reads(path):
+    try:
+        with open(path, "rb") as handle:
+            return handle.read()
+    except OSError:
+        return None
+
+
+@needs_symlinks
+@pytest.mark.parametrize("native", [True, False], ids=["os-separator", "slash"])
+@pytest.mark.parametrize("target", [
+    "f/", "f/.", "f/../g", "d/../f", "../d/f",
+    pytest.param("\\\\?\\C:notes", id="junction-prefix", marks=pytest.mark.skipif(
+        os.name == "nt", reason="on Windows this is a junction's target, not a file name"))])
+def test_a_link_inside_the_root_is_read_as_the_os_reads_it(tree, target, native):
+    # A host opens the link: the read gets the bytes the OS opens, or a reason when it fails.
+    base = tree({"top/f": "f", "top/g": "g", "top/d/f": "d/f", "top/d/g": "d/g",
+                 "top/d/C:notes" if os.name != "nt" else "top/d/notes": "substitute"})
+    root = base / "top"
+    if os.name != "nt":
+        (root / "d/\\\\?\\C:notes").write_text("original")
+    os.symlink(target.replace("/", os.sep) if native else target, root / "d/link")
+    expected = _os_reads(root / "d/link")
+    assert files.read(root / "d/link", root) == (
+        "broken symlink" if expected is None else expected)
+
+
+@needs_symlinks
+@pytest.mark.parametrize("target", ["./", ".", "a/../", "a/.."])
+def test_a_folder_link_to_its_own_folder_is_followed_as_the_os_follows_it(tree, target):
+    base = tree({"top/d/f": "d/f", "top/d/a/.keep": ""})
+    root = base / "top"
+    os.symlink(target.replace("/", os.sep), root / "d/self", target_is_directory=True)
+    expected, got = _os_reads(root / "d/self/f"), files.read(root / "d/self/f", root)
+    assert got == expected if expected is not None else isinstance(got, str)
+
+
+@needs_symlinks
+@pytest.mark.parametrize("target", ["../../top/f", "../../top/d/../g"])
+def test_a_relative_link_that_leaves_the_root_and_comes_back_is_outside_it(tree, target):
+    base = tree({"top/f": "f", "top/g": "g", "top/d/g": "d/g"})
+    os.symlink(target.replace("/", os.sep), base / "top/d/link")
+    assert files.read(base / "top/d/link", base / "top") == OUTSIDE
+
+
+def test_a_root_that_the_os_cannot_open_reads_as_the_os_reads(tree):
+    # POSIX fails on the missing folder before '..'; Windows folds 'missing\..' by name first.
+    base = tree({"f": "ok"})
+    root = base / "missing" / ".."
+    expected = _os_reads(root / "f")
+    assert files.read(root / "f", root) == ("file not found" if expected is None else expected)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows cannot remove the working folder")
+def test_an_absolute_path_is_read_without_a_working_folder(tree, monkeypatch):
+    base = tree({"top/f": "ok", "gone/.keep": ""})
+    monkeypatch.chdir(base / "gone")
+    shutil.rmtree(base / "gone")
+    assert files.read(base / "top/f", base / "top") == b"ok"
+
+
+@needs_symlinks
+def test_an_absolute_path_through_a_folder_link_is_read_as_the_os_reads_it(tree, monkeypatch):
+    # As an absolute `host-dirs` path is read for a root given as a relative path.
+    base = tree({"root/nested/profile.yaml": "nested", "root/profile.yaml": "root",
+                 "root/nested/deep/.keep": ""})
+    os.symlink(os.path.normpath("nested/deep"), base / "root/dirlink", target_is_directory=True)
+    monkeypatch.chdir(base)
+    path = base / "root/dirlink/../profile.yaml"
+    assert files.read(path, Path("root")) == _os_reads(path)
+
+
+@needs_symlinks
+def test_a_link_to_the_root_spelled_in_another_case_is_outside_it(tree):
+    # On Windows a folder can be case-sensitive, where 'Root' and 'root' are two folders.
+    base = tree({"Root/f": "f"})
+    root = base / "Root"
+    os.symlink(os.path.join(os.path.realpath(base), "root", "f"), root / "link")
+    assert files.read(root / "link", root) == OUTSIDE
+
+
+def _unc(path):
+    drive, rest = os.path.splitdrive(path)
+    return f"\\\\localhost\\{drive[0]}${rest}"
+
+
+@needs_symlinks
+@pytest.mark.skipif(os.name != "nt", reason="a UNC path is a Windows path")
+def test_a_link_to_a_file_in_a_unc_root_is_read(tree):
+    base = tree({"root/f": "f"})
+    root = Path(_unc(os.path.realpath(base / "root")))
+    if not os.path.isdir(root):
+        pytest.skip("the drive's administrative share is not reachable")
+    os.symlink(root / "f", base / "root/link")
+    assert files.read(root / "link", root) == b"f"
+
+
+@needs_symlinks
+@pytest.mark.skipif(os.name != "nt", reason="an extended-length path is a Windows path")
+def test_a_link_to_a_file_in_an_extended_length_root_is_read(tree):
+    base = tree({"top/f": "f"})
+    real = os.path.realpath(base / "top")
+    os.symlink(os.path.join(real, "f"), base / "top/link")
+    root = Path("\\\\?\\" + real)
+    assert files.read(root / "link", root) == b"f"
+
+
+# IO_REPARSE_TAG_LX_SYMLINK: a symlink made by WSL, a name surrogate that Python cannot read.
+WSL_SYMLINK = 0xA000001D
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a reparse tag is a Windows file attribute")
+def test_a_windows_name_surrogate_that_is_not_a_link_is_not_followed(tree, monkeypatch):
+    base = tree({"top/wsl/f": "f"})
+    lstat = os.lstat
+
+    def tagged(path, *args, **kwargs):
+        st = lstat(path, *args, **kwargs)
+        if os.path.basename(path) != "wsl":
+            return st
+        return types.SimpleNamespace(st_mode=st.st_mode, st_reparse_tag=WSL_SYMLINK,
+                                     st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    monkeypatch.setattr(os, "lstat", tagged)
+    assert files.read(base / "top/wsl/f", base / "top") == OUTSIDE
 
 
 def _lint_in_subprocess(root, hosts="spec"):

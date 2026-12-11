@@ -45,13 +45,13 @@ TOO_LONG = [pytest.param("b" * 300, id="long-name"),
             pytest.param("a/" * 17000 + "b", id="long-path")]
 
 
-def link_chain(link: Path, target: str, length: int = 70) -> None:
-    """`link` -> `link`.1 -> ... -> `target`, `length` links in all: more than the OS follows
-    (40 on Linux, 32 on macOS, 63 on Windows), so opening it fails, though Python's realpath
-    resolves it."""
+def link_chain(link: Path, target: str, length: int = 70, directory: bool = False) -> None:
+    """`link` -> `link`.1 -> ... -> `target`, `length` links in all: by default more than the OS
+    follows (40 on Linux, 32 on macOS, 63 on Windows), so opening it fails, though Python's
+    realpath resolves it. Windows needs `directory` for links to a directory."""
     names = [link.name] + [f"{link.name}.{i}" for i in range(1, length)]
     for name, to in zip(names, names[1:] + [target]):
-        os.symlink(to, link.with_name(name))
+        os.symlink(to, link.with_name(name), target_is_directory=directory)
 
 
 def v2(rule_id: str, path: str, host: str, shown: str, n: int = 1) -> str:

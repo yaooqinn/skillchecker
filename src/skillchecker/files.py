@@ -1,8 +1,9 @@
 """Find the files under a lint root and read them without leaving it."""
+import errno
 import os
 import stat
 from collections.abc import Callable, Iterator
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 SKIP_DIRS = frozenset({".git"})
 MAX_BYTES = 1 << 20  # larger files are not read; skill text files are far smaller
@@ -24,7 +25,18 @@ def _redirects(st: os.stat_result) -> bool:
         os.name == "nt" and st.st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT)
 
 
-MAX_LINKS = 40  # links one lookup follows, as on Linux; more fail with ELOOP
+NAME_SURROGATE = 0x20000000  # the bit of a Windows reparse tag that stands for another name
+
+
+def _other_surrogate(st: os.stat_result) -> bool:
+    """On Windows, a reparse point other than a symlink or a junction that stands for another
+    named entity, such as a WSL symlink, by its lstat: the OS may follow it, and where it leads
+    is not read."""
+    return (os.name == "nt" and not _redirects(st)
+            and bool(getattr(st, "st_reparse_tag", 0) & NAME_SURROGATE))
+
+
+MAX_LINKS = 40  # links one read follows, as Linux does; macOS follows fewer, Windows more
 
 
 def _entry(name: str) -> bool:
@@ -35,36 +47,92 @@ def _entry(name: str) -> bool:
             and not (os.name == "nt" and name[-1] in ". "))
 
 
+def _plain(path: str) -> str:
+    """`path` without the prefix of a Windows extended-length or substitute name: \\\\?\\C:\\x
+    is C:\\x and \\\\?\\UNC\\host\\share\\x is \\\\host\\share\\x. Elsewhere `path` itself."""
+    if os.name == "nt":
+        if path.startswith("\\\\?\\UNC\\"):
+            return "\\" + path[7:]
+        if path.startswith("\\\\?\\") and path[5:6] == ":":
+            return path[4:]
+    return path
+
+
 def _after_root(drive: str, names: list[str], root: str) -> list[str] | None:
     """The names after `root` in the absolute path `drive` + `names`, or None when the path does
-    not start with the root's own names. Names compare as os.path.normcase spells them: without
-    case on Windows only, so elsewhere another spelling of the root is outside, even on a
-    case-insensitive volume."""
-    root_drive, rest = os.path.splitdrive(root)
+    not start with the root's own names. The drive compares without case on Windows; the names
+    compare exactly, as a case-sensitive folder reads them, so another spelling of the root is
+    outside."""
+    root_drive, rest = os.path.splitdrive(_plain(root))
     if os.path.normcase(drive) != os.path.normcase(root_drive):
         return None
     i = 0
     for want in filter(None, rest.split(os.sep)):
         while i < len(names) and names[i] in ("", os.curdir):
             i += 1
-        if i == len(names) or os.path.normcase(names[i]) != os.path.normcase(want):
+        if i == len(names) or names[i] != want:
             return None
         i += 1
     return names[i:]
 
 
-def exists_inside(root: str, names: list[str]) -> bool | None:
-    """Whether the path `names` from `root`, a real path, exists as the OS resolves it, or None
-    when resolving it leaves `root` or meets a name that is not one entry of a folder. Each
-    name is looked up with lstat in the folder resolved so far, '..' goes to that folder's
+def _names(path: Path, root: Path, real_root: str) -> list[str] | None:
+    """The names of `path` after the root, or None when it does not start with it: after `root`
+    when `path` is spelled from it, else after `real_root`, the root's real path. POSIX reads
+    '..' after it follows a link, so 'link/..' is the parent of the link's target, and the names
+    keep it; Windows folds '..' by name first, and so does os.path.abspath there."""
+    if os.name == "nt":
+        path, root = Path(os.path.abspath(path)), Path(os.path.abspath(root))
+    else:  # a Path keeps '..'
+        path, root = (p if p.is_absolute() else Path.cwd() / p for p in (Path(path), Path(root)))
+    parts, top = PurePath(path).parts, PurePath(root).parts
+    if os.path.normcase(parts[0]) == os.path.normcase(top[0]) and parts[1:len(top)] == top[1:]:
+        return list(parts[len(top):])
+    return _after_root(os.path.splitdrive(_plain(str(path)))[0], list(parts[1:]), real_root)
+
+
+def _target(target: str) -> tuple[str, list[str]]:
+    """The drive and names of a link's `target`, as os.readlink returns it, read as the OS reads
+    it. On Windows readlink gives a substitute name (see _plain); there the OS folds '.' and
+    '..' in a target by name before it follows the link, and only '\\\\' separates the names
+    of a relative target: a '/' in one names no file, so it raises FileNotFoundError."""
+    drive, rest = os.path.splitdrive(_plain(target))
+    if os.name == "nt" and os.altsep in rest and rest[:1] not in (os.sep, os.altsep) and not drive:
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), target)
+    parts = rest.replace(os.altsep or os.sep, os.sep).split(os.sep)
+    if os.name == "nt":
+        absolute, folded = not parts[0], []
+        for part in parts:
+            if part == os.pardir and folded and folded[-1] != os.pardir:
+                folded.pop()
+            elif part == os.pardir and absolute:
+                continue  # the top folder's parent is itself
+            elif part not in ("", os.curdir):
+                folded.append(part)
+        if not (absolute or folded):
+            folded.append(os.curdir)  # the link's own folder
+        if len(parts) > 1 and not parts[-1]:
+            folded.append("")  # a trailing separator: the target must be a folder
+        parts = [""] * absolute + folded
+    return drive, parts
+
+
+def _resolve_inside(root: str, names: list[str]) -> list[str] | None:
+    """The names below `root`, a real path, of the path `names` from it as the OS resolves it,
+    or None when resolving it leaves `root` or meets a name that is not one entry of a folder.
+    Each name is looked up with lstat in the folder resolved so far, '..' goes to that folder's
     parent, and a link's target is read and resolved in its place, so nothing outside `root`
-    is looked up. The file system must not change while it runs."""
+    is looked up: a '..' above the root leaves it, even when the path comes back into it. A name
+    that cannot be looked up raises the OSError of the lookup, or its ValueError for a name
+    longer than Windows allows; a name after a file raises ENOTDIR, and one more link than
+    MAX_LINKS ELOOP. The file system must not change while it runs."""
     pending, below = names[::-1], []  # names left, last first; the folders resolved so far
     is_dir, links = True, 0
     while pending:
         name = pending.pop()
         if not is_dir:
-            return False  # a name after a file, as the OS fails with ENOTDIR
+            raise NotADirectoryError(errno.ENOTDIR, os.strerror(errno.ENOTDIR),
+                                     os.path.join(root, *below))
         if name in ("", os.curdir):
             continue
         if name == os.pardir:
@@ -75,22 +143,17 @@ def exists_inside(root: str, names: list[str]) -> bool | None:
         if not _entry(name):
             return None
         path = os.path.join(root, *below, name)
-        try:
-            st = os.lstat(path)
-            if not _redirects(st):
-                below.append(name)
-                is_dir = stat.S_ISDIR(st.st_mode)
-                continue
-            target = os.readlink(path)
-        except (OSError, ValueError):  # ValueError: a name longer than Windows allows
-            return False
+        st = os.lstat(path)
+        if _other_surrogate(st):
+            return None
+        if not _redirects(st):
+            below.append(name)
+            is_dir = stat.S_ISDIR(st.st_mode)
+            continue
         links += 1
         if links > MAX_LINKS:
-            return False
-        if target.startswith("\\\\?\\") and target[5:6] == ":":
-            target = target[4:]  # a junction's target on Windows: \\?\C:\...
-        drive, rest = os.path.splitdrive(target)
-        parts = rest.replace(os.altsep or os.sep, os.sep).split(os.sep)
+            raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), path)
+        drive, parts = _target(os.readlink(path))
         if parts[0]:  # relative to the link's folder
             if drive:
                 return None  # 'c:x' on Windows: relative to the current folder of drive c:
@@ -100,7 +163,28 @@ def exists_inside(root: str, names: list[str]) -> bool | None:
                 return None
             below = []
         pending.extend(parts[::-1])
-    return True
+    return below
+
+
+def _ends_in_link(root: str, names: list[str]) -> bool:
+    """Whether the last of `names` from `root`, a real path, is a symlink, as os.path.islink
+    tells, with its folder looked up as _resolve_inside looks it up."""
+    try:
+        folder = _resolve_inside(root, names[:-1])
+        return (folder is not None and _entry(names[-1])
+                and stat.S_ISLNK(os.lstat(os.path.join(root, *folder, names[-1])).st_mode))
+    except (OSError, ValueError):
+        return False
+
+
+def exists_inside(root: str, names: list[str]) -> bool | None:
+    """Whether the path `names` from `root`, a real path, exists as the OS resolves it, or None
+    when resolving it leaves `root` or meets a name that is not one entry of a folder; looked up
+    as _resolve_inside does."""
+    try:
+        return None if _resolve_inside(root, names) is None else True
+    except (OSError, ValueError):
+        return False
 
 
 def stays_inside(root: str, path: str) -> bool:
@@ -204,15 +288,21 @@ def file_state(path: Path, root: Path) -> bool | str:
 
 
 def read(path: Path, root: Path) -> bytes | str:
-    """The bytes of a regular file inside `root`, or why it was not read."""
+    """The bytes of a regular file inside `root`, or why it was not read. The path is resolved
+    name by name from the root, so no name outside the root is looked up: on Windows a link to
+    a network path would make that lookup a network request."""
+    real_root, names = "", None
     try:
-        real = os.path.realpath(path, strict=True)
+        real_root = os.path.realpath(root, strict=True)
+        names = _names(path, root, real_root)
+        below = None if names is None else _resolve_inside(real_root, names)
     except OSError:
-        return "broken symlink" if os.path.islink(path) else "file not found"
+        return "broken symlink" if names and _ends_in_link(real_root, names) else "file not found"
     except ValueError as exc:
         return unresolvable(exc)
-    if not inside(real, os.path.realpath(root)):
+    if below is None:
         return "symlink to a file outside the lint root"
+    real = os.path.join(real_root, *below)
     try:
         if not stat.S_ISREG(os.stat(real).st_mode):
             return "not a regular file"  # a FIFO or a device may never reach end of file
