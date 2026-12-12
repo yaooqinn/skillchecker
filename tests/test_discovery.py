@@ -1,5 +1,4 @@
 """Which files are read: confinement to the lint root, special and large files, binaries."""
-import errno
 import inspect
 import itertools
 import json
@@ -40,7 +39,7 @@ def test_a_symlink_to_a_file_outside_the_root_is_not_read(tree, capsys):
     assert "netrc" not in out and "repo.no-home-path" not in out
     assert found(run(base / "root", ["spec"])) == [
         ("repo.not-checked", ".agents/skills/a/notes.md", None,
-         "not checked: symlink to a file outside the lint root")]
+         "not checked: symlink to a path outside the lint root")]
 
 
 @needs_symlinks
@@ -77,7 +76,7 @@ def test_a_dangling_symlink_whose_target_leaves_the_root_is_outside_it(tree):
     os.symlink(os.path.normpath("../../../../missing.md"), root / ".agents/skills/a/SKILL.md")
     assert found(run(root, ["spec"])) == [
         ("repo.not-checked", ".agents/skills/a/SKILL.md", None,
-         "not checked: symlink to a file outside the lint root")]
+         "not checked: symlink to a path outside the lint root")]
 
 
 OUTSIDE = "symlink to a file outside the lint root"
@@ -330,6 +329,7 @@ def test_a_host_dirs_folder_that_cannot_be_looked_up_exits_2(tree, monkeypatch):
 
 
 LEAVES = "symlink to a path outside the lint root"
+TOO_MANY_LINKS = "not resolvable (Too many levels of symbolic links)"
 
 
 def _walk_folder_link(root, base):
@@ -359,9 +359,10 @@ def _walk_out_and_back(root, base):
 
 def _walk_folder_chain(root, base):
     # More folder links than skillchecker follows, though fewer than Windows does, to outside:
-    # a link that cannot be resolved is a file, and a file with no kind is not listed.
+    # a link that cannot be resolved is a file, and a file with no kind is not listed. The
+    # links from d.5 on reach outside through at most 40.
     link_chain(root / "d", str(base / "outside"), length=45, directory=True)
-    return [], []
+    return [(name, LEAVES) for name in sorted(f"d.{i}" for i in range(5, 45))], []
 
 
 def _walk_folder_link_inside(root, base):
@@ -420,7 +421,7 @@ def _state_out_and_back(root, base):
 
 def _state_folder_chain(root, base):
     link_chain(root / "d", str(base / "outside"), length=45, directory=True)
-    return root / "d/x.yaml", f"not resolvable ({os.strerror(errno.ELOOP)})"
+    return root / "d/x.yaml", TOO_MANY_LINKS
 
 
 def _state_link_inside(root, base):
@@ -446,23 +447,15 @@ def test_a_file_state_looks_up_no_name_outside_the_root(tree, make):
 
 @needs_symlinks
 def test_a_file_state_follows_at_most_40_links(tree):
-    # As the walk and read: Linux follows 40, Windows 63, macOS 32.
+    # As the walk and read: Linux follows 40, Windows 63, macOS 32. The reason is the same on
+    # every OS: Windows' own is "The name of the file cannot be resolved by the system".
     root = tree({"a/real.md": "r"})
     link_chain(root / "a/sibling.md", "real.md", length=45)
+    link_chain(root / "a/far.md", "real.md")
     link_chain(root / "a/near.md", "real.md", length=40)
     assert files.file_state(root / "a/near.md", root) is True
-    assert files.file_state(root / "a/sibling.md", root) == (
-        f"not resolvable ({os.strerror(errno.ELOOP)})")
-
-
-@needs_symlinks
-def test_a_file_state_past_the_link_limit_gives_one_reason_on_every_os(tree):
-    # More links than any OS follows: the reason is the C library's text for ELOOP, which
-    # Linux and macOS give too.
-    root = tree({"a/real.md": "r"})
-    link_chain(root / "a/sibling.md", "real.md")
-    assert files.file_state(root / "a/sibling.md", root) == (
-        f"not resolvable ({os.strerror(errno.ELOOP)})")
+    for name in ("sibling.md", "far.md"):
+        assert files.file_state(root / "a" / name, root) == TOO_MANY_LINKS
 
 
 def _os_reads(path):
@@ -753,26 +746,43 @@ def test_a_directory_symlink_outside_the_root_is_reported(tree):
     os.symlink(base / "outside/a", base / "root/.agents/skills/a", target_is_directory=True)
     assert found(run(base / "root", ["spec"])) == [
         ("repo.not-checked", ".agents/skills/a", None,
-         "not checked: symlink to a directory outside the lint root")]
+         "not checked: symlink to a path outside the lint root")]
+
+
+@needs_symlinks
+@pytest.mark.parametrize("target", ["outside/notes", "outside/notes.md", "outside/missing"])
+def test_a_link_that_leaves_the_root_gives_one_finding_whatever_it_leads_to(tree, target):
+    # Whether it leads to a folder, a file or nothing cannot be told without a lookup outside
+    # the root. No spec rule reads a skill-file, so a file of that name would not be read.
+    base = tree({"outside/notes/a.md": "", "outside/notes.md": "",
+                 "root/.agents/skills/a/SKILL.md": skill("a")})
+    os.symlink(base / target, base / "root/.agents/skills/a/notes-dir.md",
+               target_is_directory=not target.endswith(".md"))
+    assert found(run(base / "root", ["spec"])) == [
+        ("repo.not-checked", ".agents/skills/a/notes-dir.md", None,
+         "not checked: symlink to a path outside the lint root")]
 
 
 @needs_symlinks
 def test_the_walk_skips_a_folder_the_top_level_exclude_leaves_out_whole(tree):
     # A glob that ends in /** and matches the folder's path, from the root or above it, leaves
-    # out every path below it. "docs/*" leaves out only the files right in docs.
+    # out every path below it. "docs/*" leaves out only the files right in docs. A link in such
+    # a folder's place whose name a kind matches could be a file to read, so it is reported.
     base = tree({"outside/a/SKILL.md": skill("a"), "repo/.git/HEAD": "ref: refs/heads/main\n",
                  "repo/pkg/.skillchecker.yaml": {"version": 1, "rules": [TODO_RULE],
                                                  "kinds": {"note": ["**/*.md"]},
                                                  "exclude": ["pkg/.venv/**", "**/node_modules/**",
-                                                             "docs/*"]},
+                                                             "docs/*", "y.md/**"]},
                  "repo/pkg/docs/sub/a.md": "TODO\n", "repo/pkg/docs/b.md": "TODO\n"})
     pkg = base / "repo/pkg"
-    for link in (".venv/lib/link", "node_modules", "x/node_modules/link", "docs/sub/link"):
+    for link in (".venv/lib/link", "node_modules", "x/node_modules/link", "docs/sub/link",
+                 "y.md"):
         (pkg / link).parent.mkdir(parents=True, exist_ok=True)
         os.symlink(base / "outside", pkg / link, target_is_directory=True)
     assert found(run(pkg, ["spec"])) == [
         ("repo.not-checked", "docs/sub/link", None,
-         "not checked: symlink to a directory outside the lint root"),
+         "not checked: symlink to a path outside the lint root"),
+        ("repo.not-checked", "y.md", None, "not checked: symlink to a path outside the lint root"),
         ("repo.todo", "docs/sub/a.md", 1, "todo: 'TODO'")]
     # A lint root inside such a folder, seen from above it, is not walked either, at any depth
     # below it; seen from itself, the root's files are not below it: "*/**" leaves out none

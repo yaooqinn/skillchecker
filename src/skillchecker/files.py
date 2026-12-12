@@ -37,6 +37,9 @@ def _other_surrogate(st: os.stat_result) -> bool:
 
 
 MAX_LINKS = 40  # links one read follows, as Linux does; macOS follows fewer, Windows more
+# Why a lookup past MAX_LINKS fails, as Linux and macOS say it: on Windows os.strerror has no
+# text for ELOOP ("Unknown error").
+TOO_MANY_LINKS = "Too many levels of symbolic links"
 
 
 def _entry(name: str) -> bool:
@@ -152,7 +155,7 @@ def _resolve_inside(root: str, names: list[str]) -> list[str] | None:
             continue
         links += 1
         if links > MAX_LINKS:
-            raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), path)
+            raise OSError(errno.ELOOP, TOO_MANY_LINKS, path)
         drive, parts = _target(os.readlink(path))
         if parts[0]:  # relative to the link's folder
             if drive:
@@ -221,44 +224,62 @@ def stays_inside(root: str, path: str) -> bool:
     return exists_inside(root, names) is not None and exists_inside(root, folded) is not None
 
 
+LEAVES_ROOT = "symlink to a path outside the lint root"
+
+
 def discover(root: Path, kind_of: Callable[[str], str | None],
              skip: Callable[[str], bool] = lambda rel: False
              ) -> tuple[list[tuple[str, str, Path]], list[tuple[str, str]]]:
     """([(relative POSIX path, kind, path to open)], [(relative path, why it was not walked)]).
+    A link is resolved as read resolves a path, so no name outside the root is looked up.
     Directory links that stay inside the root are followed, as hosts follow them; one that
-    leads back up the tree is skipped, and one that leads outside the root is reported. A
-    directory for which `skip` is true, one no path below which can get a kind, is not walked;
-    `skip("")` is asked for the root itself."""
+    leads back up the tree is skipped. A link that leaves the root is reported as LEAVES_ROOT,
+    whatever it leads to, as that cannot be told without a lookup outside, unless the walk
+    leaves out both a directory and a file of its name. A link that does not resolve is a
+    file, which read reports. A directory for which `skip` is true, one no path below which
+    can get a kind, is not walked; `skip("")` is asked for the root itself."""
     real_root = os.path.realpath(root)
     files: list[tuple[str, str, Path]] = []
     problems: list[tuple[str, str]] = []
 
-    # Each open directory's entries left, its prefix and the real paths of it and the folders
-    # above it. A stack, not recursion: a tree can be deeper than Python's recursion limit.
-    stack: list[tuple[Iterator[os.DirEntry], str, frozenset[str]]] = []
+    # Each open directory's entries left, its prefix, its names below the real root, and the
+    # real paths of it and the folders above it. A stack, not recursion: a tree can be deeper
+    # than Python's recursion limit.
+    stack: list[tuple[Iterator[os.DirEntry], str, list[str], frozenset[str]]] = []
 
-    def enter(directory: Path, prefix: str, chain: frozenset[str]) -> None:
+    def enter(below: list[str], prefix: str, chain: frozenset[str]) -> None:
         try:
-            with os.scandir(directory) as it:
+            # By its real path, so the OS follows no link on the way.
+            with os.scandir(os.path.join(real_root, *below)) as it:
                 entries = sorted(it, key=lambda e: e.name)
         except OSError as exc:
             problems.append((prefix.rstrip("/") or ".", f"directory not readable ({exc.strerror})"))
             return
-        stack.append((iter(entries), prefix, chain))
+        stack.append((iter(entries), prefix, below, chain))
 
     if not skip(""):
-        enter(Path(root), "", frozenset({real_root}))
+        enter([], "", frozenset({real_root}))
     while stack:
-        entries, prefix, chain = stack[-1]
+        entries, prefix, below, chain = stack[-1]
         entry = next(entries, None)
         if entry is None:
             stack.pop()
             continue
         rel = prefix + entry.name
+        names: list[str] | None = [*below, entry.name]
         try:
-            is_dir = entry.is_dir()  # follows a link
-        except OSError:
+            st = entry.stat(follow_symlinks=False)
+            if _redirects(st) or _other_surrogate(st):
+                names = _resolve_inside(real_root, names)
+                if names is not None:
+                    st = os.lstat(os.path.join(real_root, *names))  # its last name is no link
+            is_dir = names is not None and stat.S_ISDIR(st.st_mode)
+        except (OSError, ValueError):
             is_dir = False
+        if names is None:
+            if not ((entry.name in SKIP_DIRS or skip(rel)) and kind_of(rel) is None):
+                problems.append((rel, LEAVES_ROOT))
+            continue
         if not is_dir:
             kind = kind_of(rel)
             if kind is not None:
@@ -266,11 +287,9 @@ def discover(root: Path, kind_of: Callable[[str], str | None],
             continue
         if entry.name in SKIP_DIRS or skip(rel):
             continue
-        real = os.path.realpath(entry.path)
-        if not inside(real, real_root):
-            problems.append((rel, "symlink to a directory outside the lint root"))
-        elif real not in chain:  # a link back up the tree would loop
-            enter(Path(entry.path), rel + "/", chain | {real})
+        real = os.path.join(real_root, *names)
+        if real not in chain:  # a link back up the tree would loop
+            enter(names, rel + "/", chain | {real})
     return files, problems
 
 
@@ -282,20 +301,20 @@ def unresolvable(exc: Exception) -> str:
 
 def file_state(path: Path, root: Path) -> bool | str:
     """Whether `path` is a regular file, as a host that follows links sees it: False when it
-    does not exist (a dangling link included) or is not a file, or why it cannot be told inside
-    `root`. The file is not opened."""
+    does not exist (a dangling link inside `root` included) or is not a file, or why it cannot
+    be told inside `root`, such as LEAVES_ROOT for a path that leaves it, whatever it leads to.
+    It is resolved as read resolves a path, so no name outside the root is looked up, and it
+    is not opened."""
     try:
-        # The OS's own lookup: Python's realpath follows more links than the kernel does.
-        mode = os.stat(path).st_mode
+        real = resolve_inside(path, root)
+        if real is None:
+            return LEAVES_ROOT
+        mode = os.lstat(real).st_mode  # its last name is no link
     except FileNotFoundError:
         return False
     except (OSError, ValueError) as exc:
         return unresolvable(exc)
-    if not stat.S_ISREG(mode):
-        return False
-    if not inside(os.path.realpath(path), os.path.realpath(root)):
-        return "symlink to a path outside the lint root"
-    return True
+    return stat.S_ISREG(mode)
 
 
 def read(path: Path, root: Path) -> bytes | str:

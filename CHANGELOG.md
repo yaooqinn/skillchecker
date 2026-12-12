@@ -6,6 +6,79 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Upgrading from 0.10.1
+
+`lint` and `baseline write` now look up no name outside the lint root as they walk it, and as
+they look for a file next to the one checked or for a Claude Code plugin manifest (#251).
+Whether a link whose target leaves the root leads to a folder, to a file or to nothing cannot
+be told without such a lookup, so each such link now gives one `repo.not-checked` finding,
+`symlink to a path outside the lint root`, whatever it leads to. A link is a symlink or, on
+Windows, a junction; it leaves the root as `read` judges since 0.10.0: a `..` above the root
+leaves it, even when the target comes back in, and an absolute target counts as inside only
+when it names the root by its real path, in the same case. And each link is followed through
+at most 40 links, as `read` does, on every OS. These findings change; none other does:
+
+1. **A new message, so a new fingerprint.** A baseline entry that hid one matches nothing: it
+   is reported as `repo.baseline-unused` (info), and the finding is shown again as an error:
+   - a link whose target leaves the root and leads to a folder: `symlink to a directory outside
+     the lint root` is now `symlink to a path outside the lint root`;
+   - a link whose target leaves the root and leads to a file or to nothing, of a kind that a
+     selected rule reads, such as a `SKILL.md` or, with `--hosts codex`, an `AGENTS.md` above
+     the one checked: `symlink to a file outside the lint root` is now `symlink to a path
+     outside the lint root`;
+   - on Windows, a file next to the checked one that a check looks for (see step 2) through
+     more than 63 links: `not resolvable (The name of the file cannot be resolved by the
+     system)` is now `not resolvable (Too many levels of symbolic links)`, as on Linux and
+     macOS.
+2. **New findings.** A run that 0.10.1 passed can fail (`repo.not-checked` is an error):
+   - a link whose target leaves the root and leads to a file or to nothing, whose name no kind
+     matches or of a kind that no selected rule reads, such as a skill's other files with
+     `--hosts spec` or a plugin's `.claude-plugin/plugin.json`. 0.10.1 gave no finding. As
+     before, the walk does not report a link named `.git`, or one where a top-level `exclude`
+     glob ending in `/**` leaves out a folder of its name; it now does when a kind matches
+     its name;
+   - a folder link whose target leaves the root and comes back in, such as through a link
+     outside or by an absolute target that names the root through another link to it: now
+     reported at the link. 0.10.1 walked it, and gave each file below it that a selected rule
+     reads `symlink to a file outside the lint root`; those findings go away;
+   - a file next to the checked one that a check looks for, the `unless-sibling` of a
+     `text-present` or `max-bytes` check, the `file` of a `sibling-absent` check or a name of
+     a `chain-max-bytes` check, such as Codex's `AGENTS.override.md`, that is a link whose
+     target leaves the root and leads to a folder or to nothing, as one to a file outside
+     already was, or that comes back in to a file. 0.10.1 took the former as no file and the
+     latter as a file. The checks that depend on it no longer report the file, such as, with
+     `--hosts codex`, `host.codex.agents-md-empty`, `host.codex.agents-md-max-bytes`,
+     `host.codex.agents-md-combined-max-bytes` and `host.codex.agents-md-overridden`.
+3. **Other findings.**
+   - A Claude Code plugin manifest whose path leaves the root and comes back in no longer makes
+     its folder a plugin, as a manifest outside the root did not: the skills and agents it
+     would load are judged as files of no plugin, so, with `--hosts claude-code`, a skill in
+     its `skills` folder gets `host.claude-code.not-in-root`. Its manifest was not read since
+     0.10.0.
+   - On Windows, which follows 63 links: a folder link through 41 to 63 links is no longer
+     walked, so the files below it give no findings, and it is reported as `broken symlink`
+     only when a selected rule reads a file of its name; a file next to the checked one
+     through 41 to 63 links gives `not resolvable (Too many levels of symbolic links)`, so the
+     checks that depend on it no longer report the file. 0.10.1 followed both.
+   - On macOS, which follows 32 links: a folder link through 33 to 40 links is now walked, and
+     a file next to the checked one through 33 to 40 links is now looked up; 0.10.1 did
+     neither, and gave `not resolvable (Too many levels of symbolic links)` for the file.
+
+To update a baseline, run `skillchecker lint --format json` with the roots, `--config` and
+`--hosts` CI uses, and replace the `fingerprint` of each entry that step 1 left unused with the
+one the report prints for its finding, or accept every current finding again with
+`skillchecker baseline write ... --force`, as the 0.10.0 notes describe.
+
+### Fixed
+
+- The walk of the lint root and the lookup of a file next to the one checked or of a Claude
+  Code plugin manifest now resolve a link one name at a time from the lint root, as `read`
+  does since 0.10.0, so they look up no name outside the root (#251). Before, the walk asked
+  `os.DirEntry.is_dir`, which follows a link, and then `os.path.realpath`, and the file lookup
+  `os.stat` and `os.path.realpath`, before they checked where the link leads, so a link to a
+  network path made a network lookup on Windows. The walk lists a folder by its real path.
+  The upgrade notes above list the findings that change.
+
 ## [0.10.1] - 2026-12-12
 
 ### Upgrading from 0.10.0
