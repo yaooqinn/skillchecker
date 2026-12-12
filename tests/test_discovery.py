@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from helpers import link_chain, needs_fifo, needs_symlinks, skill
-from skillchecker import engine, files
+from skillchecker import config, engine, files
 from skillchecker.cli import main, run
 
 HOME_RULE = [{"id": "repo.no-home-path", "kinds": ["skill", "skill-file"], "severity": "warning",
@@ -125,7 +125,7 @@ def _spy(monkeypatch, looked):
         real = getattr(module, name)
         monkeypatch.setattr(module, name,
                             lambda p, *a, **k: looked.append((name, p)) or real(p, *a, **k))
-    for name in ("lstat", "stat", "readlink", "open", "scandir"):
+    for name in ("lstat", "stat", "readlink", "open", "scandir", "listdir"):
         spy(os, name)
     for name in ("_getfinalpathname", "_nt_readlink", "_findfirstfile", "islink", "isdir",
                  "isfile", "exists", "lexists", "isjunction"):
@@ -134,7 +134,8 @@ def _spy(monkeypatch, looked):
 
 
 # Lookups that follow a link in the last name too.
-FOLLOWING = {"stat", "open", "scandir", "_getfinalpathname", "isdir", "isfile", "exists"}
+FOLLOWING = {"stat", "open", "scandir", "listdir", "_getfinalpathname", "isdir", "isfile",
+             "exists"}
 
 
 @pytest.mark.parametrize("make", [
@@ -148,24 +149,122 @@ def test_a_read_looks_up_no_name_outside_the_root(tree, monkeypatch, make):
     base = tree({"outside/x.yaml": "a: 1\n", "outside/deep/.keep": "",
                  "root/.agents/skills/a/SKILL.md": skill("a")})
     path, root, why = make(base / "root", base, monkeypatch)
-    real_root, looked = os.path.realpath(root), []
+    looked = []
     with pytest.MonkeyPatch.context() as spying:
         _spy(spying, looked)
         assert files.read(path, root) == why
-    # The root's own resolution looks up the root and the folders above it. Any other lookup
-    # names its folder by its real path inside the root, so the OS follows no link on the way,
-    # and one that follows the last name names no link there. Only Windows folds '..' by name.
+    assert _outside(looked, root) == []
+
+
+def _outside(looked, root, also=()):
+    """The lookups in `looked` that may name something outside `root`, other than those inside
+    the folders `also`. The root's own resolution looks up the root and the folders above it.
+    Any other lookup names its folder by its real path inside the root, so the OS follows no
+    link on the way, and one that follows the last name names no link there. Only Windows
+    folds '..' by name."""
     absolute = os.path.abspath if os.name == "nt" else lambda p: os.path.join(os.getcwd(), p)
-    top = absolute(os.fspath(root))
+    top, real_root = absolute(os.fspath(root)), os.path.realpath(root)
 
     def outside(name, path):
         path = absolute(os.fspath(path))
         folder = os.path.dirname(path)
-        return not files.inside(top, path) and not (
-            os.path.realpath(folder) == folder and files.inside(folder, real_root)
-            and (name not in FOLLOWING or os.path.realpath(path) == path))
-    assert [(name, p) for name, p in looked
-            if isinstance(p, (str, os.PathLike)) and outside(name, p)] == []
+        return not files.inside(top, path) and not any(files.inside(path, a) for a in also) \
+            and not (os.path.realpath(folder) == folder and files.inside(folder, real_root)
+                     and (name not in FOLLOWING or os.path.realpath(path) == path))
+    return [(name, p) for name, p in looked
+            if isinstance(p, (str, os.PathLike)) and outside(name, p)]
+
+
+ACME = "host: acme\ntitle: Acme agent\nkinds: {}\n"
+
+
+def _host_dirs_link(root, base):
+    os.symlink(base / "outside/hosts", root / "hosts", target_is_directory=True)
+
+
+def _host_dirs_out_and_back(root, base):
+    # Out of the root and back into it: realpath would end inside.
+    (root / "real/acme").mkdir(parents=True)
+    os.symlink(root / "real", base / "outside/back", target_is_directory=True)
+    os.symlink(base / "outside/back", root / "hosts", target_is_directory=True)
+
+
+def _profile_folder_link(root, base):
+    (root / "hosts").mkdir()
+    os.symlink(base / "outside/hosts/acme", root / "hosts/acme", target_is_directory=True)
+
+
+def _profile_file_link(root, base):
+    # Which a folder link outside cannot be told from without a lookup outside.
+    (root / "hosts/acme").mkdir(parents=True)
+    (root / "hosts/acme/profile.yaml").write_text(ACME)
+    os.symlink(base / "outside/hosts/acme/profile.yaml", root / "hosts/notes.yaml")
+
+
+@needs_symlinks
+@pytest.mark.parametrize("make, error", [
+    (_host_dirs_link, "hosts is outside the lint root"),
+    (_host_dirs_out_and_back, "hosts is outside the lint root"),
+    (_profile_folder_link, "acme/profile.yaml: symlink to a file outside the lint root"),
+    (_profile_file_link, "notes.yaml/profile.yaml: symlink to a file outside the lint root")])
+def test_host_dirs_look_up_no_name_outside_the_root(tree, make, error):
+    # On Windows a link to a network path would make such a lookup a network request.
+    base = tree({"outside/hosts/acme/profile.yaml": ACME, "root/.keep": ""})
+    root = base / "root"
+    make(root, base)
+    looked = []
+    with pytest.MonkeyPatch.context() as spying:
+        _spy(spying, looked)
+        with pytest.raises(config.ConfigError) as exc:
+            config.load_profiles([root / "hosts"], root)
+    assert str(exc.value).replace(os.sep, "/").endswith(error)
+    assert _outside(looked, root, also=[os.path.realpath(config.DATA)]) == []
+
+
+@needs_symlinks
+def test_a_host_dirs_link_inside_the_root_is_followed(tree):
+    root = tree({"real/acme/profile.yaml": ACME, "real/notes.yaml": ""})
+    os.symlink(root / "real", root / "hosts", target_is_directory=True)
+    os.symlink(root / "real/acme", root / "real/acme-link", target_is_directory=True)
+    os.symlink(root / "missing", root / "real/dangling", target_is_directory=True)
+    # A folder link in it is a profile folder; a dangling link and a file are skipped.
+    with pytest.raises(config.ConfigError, match="acme-link: host 'acme' must equal"):
+        config.load_profiles([root / "hosts"], root)
+    os.remove(root / "real/acme-link")
+    assert "acme" in config.load_profiles([root / "hosts"], root)
+
+
+@needs_symlinks
+@pytest.mark.parametrize("verbatim", [False, pytest.param(True, marks=pytest.mark.skipif(
+    os.name != "nt", reason="a Windows extended-length path"))])
+def test_a_host_dirs_folder_is_listed_by_the_real_path_checked(tree, verbatim):
+    root = tree({"real/acme/profile.yaml": ACME, "outside/.keep": ""})
+    os.symlink(root / "real", root / "hosts", target_is_directory=True)
+    os.symlink(root / "outside", root / "other", target_is_directory=True)
+    # Windows folds 'other\..' by name, but the OS does not fold it in an extended-length path.
+    extra = Path("\\\\?\\" + str(root / "other/../hosts")) if verbatim else root / "hosts"
+    looked = []
+    with pytest.MonkeyPatch.context() as spying:
+        _spy(spying, looked)
+        assert [p.name for p in config._host_folders(extra, root)] == ["acme"]
+    assert [os.fspath(p) for name, p in looked if name in ("listdir", "scandir")] == [
+        os.path.join(os.path.realpath(root), "real")]
+
+
+def test_a_host_dirs_folder_that_cannot_be_looked_up_exits_2(tree, monkeypatch):
+    # Not skipped as a missing folder: the run would go on without its profile.
+    root = tree({"hosts/acme/profile.yaml": ACME})
+
+    def refuse(real):
+        def lookup(path, *args, **kwargs):
+            if os.path.basename(path) == "acme":
+                raise PermissionError(13, "Permission denied", path)
+            return real(path, *args, **kwargs)
+        return lookup
+    monkeypatch.setattr(os, "lstat", refuse(os.lstat))
+    monkeypatch.setattr(os, "stat", refuse(os.stat))
+    with pytest.raises(config.ConfigError, match="hosts: Permission denied"):
+        config.load_profiles([root / "hosts"], root)
 
 
 def _os_reads(path):

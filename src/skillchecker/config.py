@@ -1,4 +1,5 @@
 """Load and validate the data: host profiles shipped with the tool and the repository config."""
+import errno
 import json
 import math
 import os
@@ -401,24 +402,59 @@ def load_profile(directory: Path, within: Path | None = None) -> HostProfile:
     return HostProfile(host, kinds, raw.get("yaml", "pyyaml"))
 
 
+def _host_folders(extra: Path, within: Path | None) -> list[Path]:
+    """The folders in the `host-dirs` entry `extra`. A checkout's entry, with `within`, and
+    each name in it are resolved name by name from the lint root, as read_text reads a file,
+    and the entry's real path is listed, so no name outside the root is looked up: on Windows
+    a link to a network path would make that lookup a network request. A name in it that
+    leaves the root counts as a folder, so reading its profile refuses it."""
+    try:
+        top = os.fspath(extra) if within is None else files.resolve_inside(extra, within)
+        is_dir = top is not None and stat.S_ISDIR(os.stat(top).st_mode)
+    except ValueError as exc:  # a NUL, or a path too long for Windows
+        raise ConfigError(f"host-dirs: {extra!r}: {exc}") from exc
+    except OSError as exc:
+        raise ConfigError(f"host-dirs: {extra} is not a directory") from exc
+    if top is None:
+        raise ConfigError(f"host-dirs: {extra} is outside the lint root")
+    if not is_dir:
+        raise ConfigError(f"host-dirs: {extra} is not a directory")
+    folders = []
+    try:
+        # Paths, not names, sort the listing, as before: Windows sorts Paths without case.
+        for path in sorted(extra / name for name in os.listdir(top)):
+            if within is None:
+                is_dir = path.is_dir()  # the user named the config: followed as before
+            else:
+                try:
+                    child = files.resolve_inside(path, within)
+                    is_dir = child is None or stat.S_ISDIR(os.stat(child).st_mode)
+                except ValueError:
+                    is_dir = False
+                except OSError as exc:
+                    if not _ignored(exc):
+                        raise
+                    is_dir = False  # as Path.is_dir: a dangling link is no folder
+            if is_dir:
+                folders.append(path)
+    except OSError as exc:
+        raise ConfigError(f"host-dirs: {extra}: {exc.strerror or exc}") from exc
+    return folders
+
+
+def _ignored(exc: OSError) -> bool:
+    """Whether Path.is_dir of Python 3.10 to 3.13 takes `exc` for 'not a folder' rather than
+    raising it: a missing or looping target, or on Windows a name it cannot resolve. Python
+    3.14 takes every OSError so."""
+    return exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP) \
+        or getattr(exc, "winerror", None) in (21, 123, 1921)
+
+
 def load_profiles(extra_dirs: list[Path], within: Path | None = None) -> dict[str, HostProfile]:
     """The shipped profiles and those in `extra_dirs`, read as read_text reads with `within`."""
     dirs = [(p, None) for p in sorted((DATA / "hosts").iterdir()) if p.is_dir()]
     for extra in extra_dirs:
-        # Where a link leads, before listing it: a listing reads the directory.
-        try:
-            real = os.path.realpath(extra)
-        except (OSError, ValueError) as exc:  # ValueError: a NUL, or a path too long for Windows
-            raise ConfigError(f"host-dirs: {extra!r}: {exc}") from exc
-        if within is not None and not files.inside(real, os.path.realpath(within)):
-            raise ConfigError(f"host-dirs: {extra} is outside the lint root")
-        # Not Path.is_dir, which before Python 3.14 raises for a name too long for the OS.
-        if not os.path.isdir(extra):
-            raise ConfigError(f"host-dirs: {extra} is not a directory")
-        try:
-            dirs += [(p, within) for p in sorted(extra.iterdir()) if p.is_dir()]
-        except OSError as exc:
-            raise ConfigError(f"host-dirs: {extra}: {exc.strerror or exc}") from exc
+        dirs += [(p, within) for p in _host_folders(extra, within)]
     profiles: dict[str, HostProfile] = {}
     for directory, data_root in dirs:
         profile = load_profile(directory, data_root)
