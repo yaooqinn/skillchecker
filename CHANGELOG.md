@@ -14,7 +14,7 @@ All notable changes to this project are listed here. The format follows
   resolved the entry, and listing it followed each link in it to tell a folder, so a link to a
   network path made a network lookup on Windows. New failure modes, each `lint` exit 2:
   - an entry whose path leaves the root and comes back in, by a link or by `..` (such as
-    `../root/hosts` for a root named `root`), is now `outside the lint root`;
+    `../top/hosts` for a lint root named `top`), is now `outside the lint root`;
   - a name in a `host-dirs` folder whose target leaves the root is now taken as a profile
     folder, so its `profile.yaml` gives `symlink to a file outside the lint root`, as a link to
     a folder outside did; before, a link to a file outside, or a dangling one, was skipped;
