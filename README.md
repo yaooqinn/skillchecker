@@ -471,6 +471,12 @@ and the directory name `name-matches-dir` compares with. A `text-absent` rule wi
 quotes its match on any line, frontmatter included; its author chose the pattern, so set
 `redact: true` when a match can be a credential.
 
+Findings on one line that are equal in every field are reported once, compared with the text
+before masking, so that two identical links on one line give one finding and two masked keys
+of one length give two. So the number of findings can show whether two hidden texts on one
+line are equal, such as two link targets that differ only after `?`, but not what either is
+([design](docs/fingerprints.md#fingerprint-v2), De-duplication).
+
 ## Configure a repository
 
 Put `.skillchecker.yaml` at the root you lint. Every key except `version` is optional.
