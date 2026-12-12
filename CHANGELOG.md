@@ -13,10 +13,12 @@ they look for a file next to the one checked or for a Claude Code plugin manifes
 Whether a link whose target leaves the root leads to a folder, to a file or to nothing cannot
 be told without such a lookup, so each such link now gives one `repo.not-checked` finding,
 `symlink to a path outside the lint root`, whatever it leads to. A link is a symlink or, on
-Windows, a junction; it leaves the root as `read` judges since 0.10.0: a `..` above the root
-leaves it, even when the target comes back in, and an absolute target counts as inside only
-when it names the root by its real path, in the same case. And each link is followed through
-at most 40 links, as `read` does, on every OS. These findings change; none other does:
+Windows, a junction or another reparse point that stands for another name, such as a WSL
+symlink, whose target `read` does not read and so refuses since 0.10.0. A link leaves the root
+as `read` judges since 0.10.0: a `..` above the root leaves it, even when the target comes back
+in, and an absolute target counts as inside only when it names the root by its real path, in
+the same case. And each link is followed through at most 40 links, as `read` does, on every
+OS. These findings change; none other does:
 
 1. **A new message, so a new fingerprint.** A baseline entry that hid one matches nothing: it
    is reported as `repo.baseline-unused` (info), and the finding is shown again as an error:
@@ -33,10 +35,11 @@ at most 40 links, as `read` does, on every OS. These findings change; none other
 2. **New findings.** A run that 0.10.1 passed can fail (`repo.not-checked` is an error):
    - a link whose target leaves the root and leads to a file or to nothing, whose name no kind
      matches or of a kind that no selected rule reads, such as a skill's other files with
-     `--hosts spec` or a plugin's `.claude-plugin/plugin.json`. 0.10.1 gave no finding. As
-     before, the walk does not report a link named `.git`, or one where a top-level `exclude`
-     glob ending in `/**` leaves out a folder of its name; it now does when a kind matches
-     its name;
+     `--hosts spec` or a plugin's `.claude-plugin/plugin.json`. 0.10.1 gave no finding;
+   - a link whose target leaves the root and leads to a folder, where a top-level `exclude`
+     glob ending in `/**` leaves out a folder of its name, when a kind matches its name.
+     0.10.1 skipped it. The walk still skips such a link, whatever it leads to, when no kind
+     matches its name, and a link named `.git`;
    - a folder link whose target leaves the root and comes back in, such as through a link
      outside or by an absolute target that names the root through another link to it: now
      reported at the link. 0.10.1 walked it, and gave each file below it that a selected rule

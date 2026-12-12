@@ -155,11 +155,11 @@ class _SpiedEntry:
         return self._entry.is_junction()
 
 
-class _SpiedScandir:
-    """What os.scandir returns, with each entry a _SpiedEntry."""
+class _Listing:
+    """What os.scandir returns, with each entry wrapped by `wrap`."""
 
-    def __init__(self, it, looked):
-        self._it, self._looked = it, looked
+    def __init__(self, it, wrap):
+        self._it, self._wrap = it, wrap
 
     def __enter__(self):
         self._it.__enter__()
@@ -169,7 +169,10 @@ class _SpiedScandir:
         return self._it.__exit__(*exc)
 
     def __iter__(self):
-        return (_SpiedEntry(entry, self._looked) for entry in self._it)
+        return self
+
+    def __next__(self):
+        return self._wrap(next(self._it))
 
     def close(self):
         self._it.close()
@@ -187,7 +190,7 @@ def _spy(monkeypatch, looked):
         spy(os, name)
     scandir = os.scandir
     monkeypatch.setattr(os, "scandir", lambda p=".": looked.append(("scandir", p))
-                        or _SpiedScandir(scandir(p), looked))
+                        or _Listing(scandir(p), lambda entry: _SpiedEntry(entry, looked)))
     for name in ("_getfinalpathname", "_nt_readlink", "_findfirstfile", "islink", "isdir",
                  "isfile", "exists", "lexists", "isjunction"):
         if hasattr(os.path, name):
@@ -219,18 +222,19 @@ def test_a_read_looks_up_no_name_outside_the_root(tree, monkeypatch, make):
 
 def _outside(looked, root, also=()):
     """The lookups in `looked` that may name something outside `root`, other than those inside
-    the folders `also`. The root's own resolution looks up the root and the folders above it.
-    Any other lookup names its folder by its real path inside the root, so the OS follows no
-    link on the way, and one that follows the last name names no link there. Only Windows
-    folds '..' by name."""
+    the folders `also`. The root's own resolution looks up the root and the folders above it,
+    but lists and opens none of them. Any other lookup names its folder by its real path inside
+    the root, or is of the root's real path, so the OS follows no link on the way, and one
+    that follows the last name names no link there. Only Windows folds '..' by name."""
     absolute = os.path.abspath if os.name == "nt" else lambda p: os.path.join(os.getcwd(), p)
     top, real_root = absolute(os.fspath(root)), os.path.realpath(root)
 
     def outside(name, path):
         path = absolute(os.fspath(path))
         folder = os.path.dirname(path)
-        return not files.inside(top, path) and not any(files.inside(path, a) for a in also) \
-            and not (os.path.realpath(folder) == folder and files.inside(folder, real_root)
+        return not (files.inside(top, path) and name not in ("scandir", "listdir", "open")) \
+            and not any(files.inside(path, a) for a in also) \
+            and not (os.path.realpath(folder) == folder and files.inside(path, real_root)
                      and (name not in FOLLOWING or os.path.realpath(path) == path))
     return [(name, p) for name, p in looked
             if isinstance(p, (str, os.PathLike)) and outside(name, p)]
@@ -395,6 +399,31 @@ def test_the_walk_looks_up_no_name_outside_the_root(tree, make):
         listed, why = files.discover(root, lambda rel: "note" if rel.endswith(".md") else None)
     assert _outside(looked, root) == []
     assert (why, sorted(rel for rel, _, _ in listed)) == (problems, sorted(["a/SKILL.md", *more]))
+
+
+@needs_symlinks
+def test_the_walk_of_a_root_given_through_a_link_lists_only_its_real_path(tree):
+    base = tree({"root/a/SKILL.md": "s"})
+    os.symlink(base / "root", base / "link", target_is_directory=True)
+    looked = []
+    with pytest.MonkeyPatch.context() as spying:
+        _spy(spying, looked)
+        listed, why = files.discover(base / "link", lambda rel: "note")
+    assert _outside(looked, base / "link") == []
+    assert [(rel, path) for rel, _, path in listed] == [("a/SKILL.md", base / "link/a/SKILL.md")]
+
+
+@needs_symlinks
+def test_the_walk_counts_the_folder_links_on_the_way_toward_the_link_limit(tree):
+    # As read counts them for the path it is given, so the file is reported once: sub/f.md
+    # reaches target.md through 41 links, real/f.md through 40.
+    root = tree({"real/target.md": "t"})
+    os.symlink("real", root / "sub", target_is_directory=True)
+    link_chain(root / "real/f.md", "target.md", length=40)
+    listed, why = files.discover(root, lambda rel: "note" if rel.endswith("f.md") else None)
+    assert why == []
+    assert {rel: files.read(path, root) for rel, _, path in listed} == {
+        "real/f.md": b"t", "sub/f.md": "broken symlink"}
 
 
 def _state_folder_link(root, base):
@@ -569,19 +598,50 @@ def test_a_link_to_a_file_in_an_extended_length_root_is_read(tree):
 WSL_SYMLINK = 0xA000001D
 
 
+def _tag_as_wsl_symlink(monkeypatch, name):
+    """Make each entry called `name` look, by its lstat and to a walk, like a WSL symlink, as
+    Windows marks one: the walk reads an entry's lstat from its listing."""
+    lstat, scandir = os.lstat, os.scandir
+
+    def tagged(st):
+        return types.SimpleNamespace(st_mode=st.st_mode, st_reparse_tag=WSL_SYMLINK,
+                                     st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+    def tagged_lstat(path, *args, **kwargs):
+        st = lstat(path, *args, **kwargs)
+        return tagged(st) if os.path.basename(path) == name else st
+
+    class Entry:
+        def __init__(self, entry):
+            self._entry = entry
+
+        def __getattr__(self, attr):
+            return getattr(self._entry, attr)
+
+        def stat(self, *, follow_symlinks=True):
+            st = self._entry.stat(follow_symlinks=follow_symlinks)
+            return st if follow_symlinks or self._entry.name != name else tagged(st)
+
+    monkeypatch.setattr(os, "lstat", tagged_lstat)
+    monkeypatch.setattr(os, "scandir", lambda p=".": _Listing(scandir(p), Entry))
+
+
 @pytest.mark.skipif(os.name != "nt", reason="a reparse tag is a Windows file attribute")
 def test_a_windows_name_surrogate_that_is_not_a_link_is_not_followed(tree, monkeypatch):
     base = tree({"top/wsl/f": "f"})
-    lstat = os.lstat
-
-    def tagged(path, *args, **kwargs):
-        st = lstat(path, *args, **kwargs)
-        if os.path.basename(path) != "wsl":
-            return st
-        return types.SimpleNamespace(st_mode=st.st_mode, st_reparse_tag=WSL_SYMLINK,
-                                     st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
-    monkeypatch.setattr(os, "lstat", tagged)
+    _tag_as_wsl_symlink(monkeypatch, "wsl")
     assert files.read(base / "top/wsl/f", base / "top") == OUTSIDE
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a reparse tag is a Windows file attribute")
+@pytest.mark.parametrize("name", ["wsl", "wsl.md"])
+def test_the_walk_reports_a_windows_name_surrogate_that_is_not_a_link(tree, monkeypatch, name):
+    # As read refuses it: where it leads is not read, so it may leave the root.
+    base = tree({"top/wsl/f.md": "f", "top/wsl.md": "f"})
+    _tag_as_wsl_symlink(monkeypatch, name)
+    listed, why = files.discover(base / "top", lambda rel: "note" if rel.endswith(".md") else None)
+    assert (sorted(rel for rel, _, _ in listed), why) == (
+        sorted({"wsl/f.md", "wsl.md"} - {name, f"{name}/f.md"}), [(name, LEAVES)])
 
 
 def _lint_in_subprocess(root, hosts="spec"):

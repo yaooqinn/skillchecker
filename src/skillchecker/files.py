@@ -270,7 +270,9 @@ def discover(root: Path, kind_of: Callable[[str], str | None],
         try:
             st = entry.stat(follow_symlinks=False)
             if _redirects(st) or _other_surrogate(st):
-                names = _resolve_inside(real_root, names)
+                # From the root by `rel`, as read resolves the path it is given: the links on
+                # the way count toward MAX_LINKS.
+                names = _resolve_inside(real_root, rel.split("/"))
                 if names is not None:
                     st = os.lstat(os.path.join(real_root, *names))  # its last name is no link
             is_dir = names is not None and stat.S_ISDIR(st.st_mode)
@@ -283,7 +285,7 @@ def discover(root: Path, kind_of: Callable[[str], str | None],
         if not is_dir:
             kind = kind_of(rel)
             if kind is not None:
-                files.append((rel, kind, Path(entry.path)))
+                files.append((rel, kind, Path(root, *rel.split("/"))))
             continue
         if entry.name in SKIP_DIRS or skip(rel):
             continue
