@@ -249,6 +249,12 @@ hides the finding it was written for.
   (#189). The comparison names each key by its type and text, as the file wrote it. The README
   (Frontmatter text in findings) and `docs/fingerprints.md` now say that whether two findings
   on one line are one can show whether their hidden texts are equal (#188).
+- The Hermes snapshot of `eval trigger --host hermes` stops with exit `2` and
+  `cannot copy (<reason>): <path>`, the reason before the path, at a folder or file of its copy
+  that it cannot make, and at a link of its copy too long for Windows, such as one whose path is
+  too long where the source's path fits, because the temporary folder's path is longer than the
+  skills directory's (#271). Before, such a folder or link ended with a traceback on Windows;
+  elsewhere a folder gave the OS's error with the copy's full path, and a file `cannot be read`.
 
 ## [0.10.1] - 2026-12-12
 

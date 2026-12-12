@@ -168,9 +168,9 @@ def _unlisted(exc: OSError) -> None:
     raise HermesIndexError(f"cannot list {exc.filename}: {exc.strerror}")
 
 
-def _unpassable(failed: str, exc: ValueError, rel: str) -> HermesIndexError:
+def _unpassable(failed: str, reason: ValueError | str | None, rel: str) -> HermesIndexError:
     # The reason before the path, which can be too long to show: a message is cut short.
-    return HermesIndexError(f"{failed} ({exc}): {rel}")
+    return HermesIndexError(f"{failed} ({reason}): {rel}")
 
 
 def _check_file(real_root: str, path: str) -> None:
@@ -191,15 +191,20 @@ def snapshot(root: Path) -> Iterator[Snapshot]:
     walk visits, each SKILL.md it finds, and every file and link in those skills' folders.
     Files keep their bytes and permission bits, which the scanner checks; each link is made
     again at its place in the copy, to the same place in the copy. A file that is not a
-    regular file, directory or link raises HermesIndexError, as do the walk's refusals and a
-    directory that changes while it is copied."""
+    regular file, directory or link raises HermesIndexError, as do the walk's refusals, a
+    directory that changes while it is copied, and a folder, file or link of the copy that
+    cannot be made, such as one whose path is too long where its source's is not."""
     real_root = os.path.realpath(root)
     survey = _survey(real_root)
     with tempfile.TemporaryDirectory(prefix="skillchecker-skills-") as tmp:
         top = os.path.join(tmp, os.path.basename(real_root))
-        os.mkdir(top)
-        for d in survey.dirs:
-            os.makedirs(os.path.join(top, d), exist_ok=True)
+        for d in survey.dirs:  # "." among them: the copy's top too
+            try:
+                os.makedirs(os.path.join(top, d), exist_ok=True)
+            except OSError as exc:
+                raise _unpassable("cannot copy", exc.strerror, d) from None
+            except ValueError as exc:  # a copy's path too long for Windows, where its source's fits
+                raise _unpassable("cannot copy", exc, d) from None
         for f in survey.files:
             _copy(real_root, f, os.path.join(top, f))
         for at, target in survey.links.items():
@@ -209,6 +214,8 @@ def snapshot(root: Path) -> Iterator[Snapshot]:
                            target_is_directory=os.path.isdir(target))
             except OSError as exc:
                 raise HermesIndexError(f"{at}: cannot copy the link: {exc.strerror}") from None
+            except ValueError as exc:
+                raise _unpassable("cannot copy", exc, at) from None
         files = skill_files(Path(top))
         if files != survey.found:
             raise HermesIndexError("the skills directory changed while it was copied")
@@ -246,13 +253,19 @@ def _copy(real_root: str, rel: str, to: str) -> None:
             if not stat.S_ISREG(mode):
                 raise HermesIndexError(f"{rel}: not a regular file, directory or link")
             data = source.read()
+    except OSError as exc:
+        raise HermesIndexError(f"{rel}: cannot be read: {exc.strerror}") from None
+    except ValueError as exc:  # a path too long for Windows
+        raise _unpassable("cannot copy", exc, rel) from None
+    # The copy's path is longer than the source's: it can be too long where the source's is not.
+    try:
         os.makedirs(os.path.dirname(to), exist_ok=True)
         with open(to, "xb") as copy:
             copy.write(data)
         os.chmod(to, stat.S_IMODE(mode))
     except OSError as exc:
-        raise HermesIndexError(f"{rel}: cannot be read: {exc.strerror}") from None
-    except ValueError as exc:  # a path too long for Windows, to read or to write
+        raise _unpassable("cannot copy", exc.strerror, rel) from None
+    except ValueError as exc:
         raise _unpassable("cannot copy", exc, rel) from None
 
 

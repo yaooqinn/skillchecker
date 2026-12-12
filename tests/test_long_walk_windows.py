@@ -152,7 +152,8 @@ COPY_LONGER = len(os.path.join(tempfile.gettempdir(), "skillchecker-skills-12345
 def test_the_hermes_snapshot_stops_at_a_folder_too_long_to_copy():
     # Windows refuses to make a folder 5 characters short of the limit; the copy of one 40
     # short is still over it.
-    assert COPY_LONGER > 40, tempfile.gettempdir()
+    if COPY_LONGER <= 40:
+        pytest.skip(f"the temporary folder is too short: {tempfile.gettempdir()}")
     with drive_top() as top:
         long_folder(top / "d", WINDOWS_PATH_MAX - 40)
         with pytest.raises(HermesIndexError, match=rf"^cannot copy \(mkdir: {TOO_LONG}\): d/"):
@@ -164,7 +165,8 @@ def test_the_hermes_snapshot_stops_at_a_folder_too_long_to_copy():
 @needs_symlinks
 def test_the_hermes_snapshot_stops_at_a_link_too_long_to_copy():
     # The skill's folder fits in the copy, and a link in it with a long name does not.
-    assert COPY_LONGER > 10, tempfile.gettempdir()
+    if COPY_LONGER <= 5:
+        pytest.skip(f"the temporary folder is too short: {tempfile.gettempdir()}")
     with drive_top() as top:
         deep = long_folder(top / "d", WINDOWS_PATH_MAX - 256 - COPY_LONGER + 5)
         with open("\\\\?\\" + str(deep / "SKILL.md"), "w", encoding="utf-8") as f:
