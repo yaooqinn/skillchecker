@@ -272,8 +272,8 @@ own text ([CLI text at run time](#cli-text-at-run-time)). The steps:
       and `true`, `"on"` and `on`); a `:` after a plain scalar in a flow collection that a flow
       indicator follows (`{tags:[release]}`, not `{"tags":[release]}`), which PyYAML reads as a
       key and libyaml rejects. A link the walk meets that leads out of the arm, to a folder that
-      holds it or to nothing, a folder it cannot list, and a `SKILL.md` that is not a regular
-      file, exit `2` too.
+      holds it or to nothing, a folder it cannot list, a path it cannot look up (such as one too
+      long for the OS), and a `SKILL.md` that is not a regular file, exit `2` too.
    2. *Not loaded*, for the reasons the captures pin: no frontmatter; a key given twice; a name
       that is empty, over 64 characters or outside `[A-Za-z0-9][A-Za-z0-9._: -]*`; a name or
       description that is not a string; a description over 1,024 UTF-16 code units;

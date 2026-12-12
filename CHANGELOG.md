@@ -122,6 +122,12 @@ To update a baseline, run `skillchecker lint --format json` with the roots, `--c
 one the report prints for its finding, or accept every current finding again with
 `skillchecker baseline write ... --force`, as the 0.10.0 notes describe.
 
+**`eval trigger --host copilot`: an entry the walk cannot look up (#270).** An entry of a skill
+root that the OS cannot look up for a reason other than a missing target, such as a path too
+long for the OS, a folder without the right to search it, or a link into a loop of links, now
+exits `2` with `a path that cannot be looked up (<the OS's reason>): <path>`. 0.10.1 exited `2`
+too, with `a link that leads to nothing`.
+
 ### Changed
 
 - **Breaking:** a file gets every kind whose globs match it, not the first one, and runs each
@@ -142,6 +148,9 @@ one the report prints for its finding, or accept every current finding again wit
   `os.stat` and `os.path.realpath`, before they checked where the link leads, so a link to a
   network path made a network lookup on Windows. The walk lists a folder by its real path.
   The upgrade notes above list the findings that change.
+- `eval trigger --host copilot` refuses an entry of a skill root that the OS cannot look up,
+  such as one whose path is too long, with the OS's reason, not as a link that leads to nothing
+  (#270).
 
 ## [0.10.1] - 2026-12-12
 

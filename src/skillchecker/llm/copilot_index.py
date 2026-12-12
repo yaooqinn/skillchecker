@@ -79,6 +79,7 @@ class Refusal(Enum):
     LINK_OUTSIDE = "a link that leads outside the arm"
     LINK_CYCLE = "a link into its own path"
     LINK_BROKEN = "a link that leads to nothing"
+    UNREACHABLE = "a path that cannot be looked up"
     UNLISTABLE = "a directory that cannot be listed"
     UNREADABLE = "a file that cannot be read"
 
@@ -237,6 +238,7 @@ def _skill_files(real_arm: str, root: str) -> Iterator[str]:
     SKILL.md is a skill and is not walked further, a folder whose name starts with '.' is not
     walked, and directory links are followed. A SKILL.md at the top makes the root one skill."""
     top, chain = real_arm, {real_arm}  # the real folders on the path down to the root
+    is_dir = True
     for part in root.split("/"):
         try:
             # By its exact spelling: a case-insensitive volume would find `.GITHUB` too.
@@ -248,12 +250,12 @@ def _skill_files(real_arm: str, root: str) -> Iterator[str]:
         if not found:
             return  # a missing root is empty
         top = os.path.join(top, part)
-        _check_entry(real_arm, top)
+        is_dir = _check_entry(real_arm, top)
         real = os.path.realpath(top)
         if _above(real, chain):
             raise CopilotIndexError(_rel(real_arm, top), Refusal.LINK_CYCLE)
         chain.add(real)
-    if not os.path.isdir(top):
+    if not is_dir:
         return
     # Walked with a stack, not os.walk, which recurses once per level before Python 3.12.
     pending = [(top, frozenset(chain))]
@@ -270,8 +272,7 @@ def _skill_files(real_arm: str, root: str) -> Iterator[str]:
             continue
         for name in names:
             path = os.path.join(current, name)
-            _check_entry(real_arm, path)
-            if os.path.isdir(path):
+            if _check_entry(real_arm, path):
                 real = os.path.realpath(path)
                 if _above(real, on_path):
                     raise CopilotIndexError(_rel(real_arm, path), Refusal.LINK_CYCLE)
@@ -286,13 +287,22 @@ def _above(real: str, on_path: Iterable[str]) -> bool:
     return any(_inside(folder, real) for folder in on_path)
 
 
-def _check_entry(real_arm: str, path: str) -> None:
+def _check_entry(real_arm: str, path: str) -> bool:
     """Refuse an entry the walk meets that leads to nothing or out of the arm, by its real
-    path: a Windows junction is not a link to os.path.islink, but the walk enters it."""
-    if not os.path.exists(path):
-        raise CopilotIndexError(_rel(real_arm, path), Refusal.LINK_BROKEN)
+    path: a Windows junction is not a link to os.path.islink, but the walk enters it. An entry
+    the OS cannot look up for another reason, such as a path too long, is refused with it.
+    Whether the entry is a folder, links followed."""
+    try:
+        st = os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        raise CopilotIndexError(_rel(real_arm, path), Refusal.LINK_BROKEN) from None
+    except OSError as exc:
+        raise CopilotIndexError(_rel(real_arm, path), Refusal.UNREACHABLE, exc.strerror or "") from None
+    except ValueError as exc:  # on Windows, a path over 32,767 characters
+        raise CopilotIndexError(_rel(real_arm, path), Refusal.UNREACHABLE, str(exc)) from None
     if not _inside(os.path.realpath(path), real_arm):
         raise CopilotIndexError(_rel(real_arm, path), Refusal.LINK_OUTSIDE)
+    return stat.S_ISDIR(st.st_mode)
 
 
 def _rel(real_arm: str, path: str) -> str:
