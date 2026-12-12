@@ -285,9 +285,13 @@ REQUEST = {"path": "/v1/chat/completions", "fields": ["messages", "model", "tool
 
 
 def template(description: str = "Mine &amp; yours.", name: str = "a",
-             location: str = "project") -> str:
-    """The section of CASE as a fixture keeps it, with the given entry for skill `a`."""
+             location: str = "project", names: str = "") -> str:
+    """The section of CASE as a fixture keeps it, with the given entry for skill `a`, and the
+    names line `names` if any."""
     section, _ = copilot_golden.copilot_cli.redact_section(sent(TEXTS))
+    if names:
+        section = section.replace(copilot_golden.copilot_cli.TAIL, copilot_golden.placeholder(
+            "names-line/prefix") + names + copilot_golden.copilot_cli.TAIL)
     return section.replace("<name>a</name>\n  <description>Mine &amp; yours.</description>\n"
                            "  <location>project</location>",
                            f"<name>{name}</name>\n  <description>{description}</description>\n"
@@ -311,9 +315,11 @@ def run_main(tmp_path, monkeypatch, doc: dict, renderer: str) -> Path:
 
 
 @pytest.mark.parametrize("renderer", ["render", "refuse", "outside"])
-def test_a_capture_keeps_the_probe_text_the_cli_sent(tmp_path, monkeypatch, renderer):
-    out = run_main(tmp_path, monkeypatch, {"section": template()}, renderer)
-    assert json.loads((out / "c.json").read_text(encoding="utf-8"))["section"] == template()
+@pytest.mark.parametrize("section", [template(), template(names="a, pr-stack\n")],
+                         ids=["entries", "names-line"])
+def test_a_capture_keeps_the_probe_text_the_cli_sent(tmp_path, monkeypatch, renderer, section):
+    out = run_main(tmp_path, monkeypatch, {"section": section}, renderer)
+    assert json.loads((out / "c.json").read_text(encoding="utf-8"))["section"] == section
 
 
 FOREIGN = "A note the CLI added"
@@ -323,6 +329,19 @@ FOREIGN = "A note the CLI added"
 @pytest.mark.parametrize("doc", [
     pytest.param({"section": template(f"Mine &amp; yours. {FOREIGN}.")}, id="description"),
     pytest.param({"section": template(FOREIGN)}, id="description-replaced"),
+    # Only the description the probe wrote, as the CLI escapes it, is the probe's text: not
+    # its body, no text, or the same text spelled with another reference.
+    pytest.param({"section": template("Body.")}, id="description-from-the-body"),
+    pytest.param({"section": template("")}, id="description-empty"),
+    pytest.param({"section": template("Mine &#38; yours.")}, id="description-respelled"),
+    # A probe's text is its own entry's, at its own location.
+    pytest.param({"section": template(location="user")}, id="location"),
+    pytest.param({"section": template(names="a, cli-added\n")}, id="names-line"),
+    pytest.param({"section": template().replace(copilot_golden.placeholder(
+        "builtin/pr-stack/description"), FOREIGN)}, id="built-in-description"),
+    pytest.param({"section": template(copilot_golden.placeholder("builtin/cli-added/description"),
+                                      name="cli-added", location="builtin")},
+                 id="built-in-unknown"),
     # A built-in skill sent as a project or personal one keeps its description as text.
     pytest.param({"section": template(FOREIGN, name="pr-stack")}, id="built-in-as-project"),
     pytest.param({"section": template(FOREIGN, name="pr-stack", location="user")},

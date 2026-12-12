@@ -9,12 +9,14 @@ All notable changes to this project are listed here. The format follows
 ### Changed
 
 - `tests/copilot_golden.py`, which records the Copilot CLI captures, now stops before it writes
-  a case's file unless each project or personal entry's description it keeps is that probe
-  skill's own text (its `description` value, or words of its body for a description the CLI
-  derives from the body), and the request's field names, the tool names and the role of the
-  message that holds the section are identifiers (#169). Before, only `render` cases were
-  checked, by `--check-render`, after the file was written. The message shows digests only. New
-  failure mode: a CLI version that writes its own words into such a part stops the capture.
+  a case's file unless each project or personal entry it keeps is one a SKILL.md of the case
+  gives at that location, with its description exactly as the renderer reads and escapes it
+  (or, for a SKILL.md the renderer refuses, as the case states it), each built-in entry and
+  each name on the names line is a known built-in or listed skill's, and the request's field
+  names, the tool names and the role of the message that holds the section are identifiers
+  (#169). Before, only `render` cases were checked, by `--check-render`, after the file was
+  written. The message shows digests only. New failure mode: a CLI version that writes its own
+  words into such a part stops the capture.
 
 ### Fixed
 

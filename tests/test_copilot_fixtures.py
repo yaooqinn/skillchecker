@@ -88,7 +88,6 @@ def test_fixture_holds_cli_text_only_as_digests(name):
 
 @pytest.mark.parametrize("name", sorted(CASES))
 def test_fixture_keeps_only_probe_text_and_names(name):
-    # As the capture checks a request before it writes the fixture.
     doc = json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
     copilot_golden.check_kept(name, CASES[name], doc)
 
