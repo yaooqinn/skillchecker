@@ -10,6 +10,10 @@ MAX_BYTES = 1 << 20  # larger files are not read; skill text files are far small
 
 
 def inside(path: str, root: str) -> bool:
+    """Whether `path` is `root` or below it, both real paths. Compared as the OS spells them,
+    not case-folded: a case-sensitive folder on Windows can hold `ARM` beside `arm`. And by
+    prefix, not by os.path.commonpath, which takes the top of a Windows share, \\\\host\\share
+    with no separator after it, for a relative path."""
     return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
 
 

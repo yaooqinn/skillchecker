@@ -4,6 +4,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -84,6 +86,23 @@ def long_folder(base: Path, length: int) -> Path:
     path += "\\" + "e" * (length - units - 1)
     os.makedirs("\\\\?\\" + path)
     return Path(path)
+
+
+@contextmanager
+def local_share(folder: Path, name: str) -> Iterator[str]:
+    """\\\\localhost\\<name>, a read-only share of `folder`, removed on exit. Skips the test
+    where the folder cannot be shared: Windows lets only an administrator share one."""
+    made = subprocess.run(["powershell", "-NoProfile", "-Command",
+                           f"New-SmbShare -Name {name} -Path '{folder}'"],
+                          capture_output=True, text=True)
+    if made.returncode != 0:
+        pytest.skip(f"cannot share a folder: {made.stderr.strip()[-200:]}")
+    try:
+        yield f"\\\\localhost\\{name}"
+    finally:
+        subprocess.run(["powershell", "-NoProfile", "-Command",
+                        f"Remove-SmbShare -Name {name} -Force -ErrorAction Stop"],
+                       capture_output=True, check=True)
 
 
 def userns() -> bool:

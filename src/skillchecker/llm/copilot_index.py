@@ -29,6 +29,7 @@ from pathlib import Path
 
 import yaml
 
+from ..files import inside as _inside
 from ..frontmatter import _built_key, _load, _PyYAMLLoader
 from .copilot_cli import CLI_VERSION
 from .hermes_index import HermesIndexError, _check_flow_colons
@@ -307,15 +308,6 @@ def _check_entry(real_arm: str, path: str) -> bool:
 
 def _rel(real_arm: str, path: str) -> str:
     return Path(os.path.relpath(path, real_arm)).as_posix()
-
-
-def _inside(path: str, directory: str) -> bool:
-    # Real paths as the OS spells them, not case-folded: a case-sensitive folder on Windows
-    # can hold `ARM` beside `arm`.
-    try:
-        return os.path.commonpath([path, directory]) == directory
-    except ValueError:  # on Windows, another drive
-        return False
 
 
 def _read_skill(real_arm: str, root: str, path: str) -> Loaded | NotLoaded:
