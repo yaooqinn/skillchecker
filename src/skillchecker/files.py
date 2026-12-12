@@ -306,6 +306,22 @@ def unresolvable(exc: Exception) -> str:
     return f"not resolvable ({exc.strerror if isinstance(exc, OSError) else exc})"
 
 
+def _not_resolved(exc: OSError, path: Path, root: Path) -> str:
+    """Why `path` could not be resolved inside `root` (see resolve_inside), which raised `exc`:
+    'broken symlink' when its last name is a link, else 'file not found' or the OS's reason.
+    read and file_state both give it, so a file that a check looks up and the walk lists gets
+    one reason: lint drops only equal findings."""
+    real_root, names = "", None
+    try:
+        real_root = os.path.realpath(root, strict=True)
+        names = _names(path, root, real_root)
+    except (OSError, ValueError):
+        pass
+    if names and _ends_in_link(real_root, names):
+        return "broken symlink"
+    return "file not found" if isinstance(exc, FileNotFoundError) else unresolvable(exc)
+
+
 def file_state(path: Path, root: Path) -> bool | str:
     """Whether `path` is a regular file, as a host that follows links sees it: False when it
     does not exist (a dangling link inside `root` included) or is not a file, or why it cannot
@@ -319,7 +335,9 @@ def file_state(path: Path, root: Path) -> bool | str:
         mode = os.lstat(real).st_mode  # its last name is no link
     except FileNotFoundError:
         return False
-    except (OSError, ValueError) as exc:
+    except OSError as exc:
+        return _not_resolved(exc, path, root)
+    except ValueError as exc:
         return unresolvable(exc)
     return stat.S_ISREG(mode)
 
@@ -328,18 +346,14 @@ def read(path: Path, root: Path) -> bytes | str:
     """The bytes of a regular file inside `root`, or why it was not read. The path is resolved
     name by name from the root, so no name outside the root is looked up: on Windows a link to
     a network path would make that lookup a network request."""
-    real_root, names = "", None
     try:
-        real_root = os.path.realpath(root, strict=True)
-        names = _names(path, root, real_root)
-        below = None if names is None else _resolve_inside(real_root, names)
-    except OSError:
-        return "broken symlink" if names and _ends_in_link(real_root, names) else "file not found"
+        real = resolve_inside(path, root)
+    except OSError as exc:
+        return _not_resolved(exc, path, root)
     except ValueError as exc:
         return unresolvable(exc)
-    if below is None:
+    if real is None:
         return "symlink to a file outside the lint root"
-    real = os.path.join(real_root, *below)
     try:
         if not stat.S_ISREG(os.stat(real).st_mode):
             return "not a regular file"  # a FIFO or a device may never reach end of file

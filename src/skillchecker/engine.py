@@ -15,7 +15,7 @@ import yaml
 from jsonschema import ValidationError
 from jsonschema.protocols import Validator
 
-from .files import LEAVES_ROOT, discover, exists_inside, file_state, inside, read
+from .files import discover, exists_inside, file_state, inside, read
 from .formats import FORMATS, SchemaValidator, strip_nfkc
 from .frontmatter import Document, parse_bytes
 from .model import (Finding, HostProfile, KindGlobs, RepoConfig, Rule, Severity, Unmasked)
@@ -791,14 +791,9 @@ def _read_into(check: dict, ctx: Context, folder: str, chain: Chain) -> Chain:
     if first is None:
         return chain
     if isinstance(first, tuple):
-        # One finding per file: a file named as the one checked is linted itself, and read()
-        # gives the reason, unless it leaves the root, which the walk reports as the lookup
-        # does; another is reported as a sibling, with the lookup's reason.
-        path, why = first
-        if posixpath.basename(path) == posixpath.basename(ctx.path) and why != LEAVES_ROOT:
-            data = read(ctx.root / path, ctx.root)
-            why = data if isinstance(data, str) else why
-        return Finding.make(NOT_CHECKED, path, None, why)
+        # The lookup gives the reason that the walk and read() give, so a file that is also
+        # linted gets one finding.
+        return Finding.make(NOT_CHECKED, first[0], None, first[1])
     left, total = chain
     if left == 0:
         return chain

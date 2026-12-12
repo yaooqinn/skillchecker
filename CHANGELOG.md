@@ -73,10 +73,6 @@ OS. These findings change; none other does:
      selected rule reads, such as a `SKILL.md` or, with `--hosts codex`, an `AGENTS.md` above
      the one checked: `symlink to a file outside the lint root` is now `symlink to a path
      outside the lint root`;
-   - on Windows, a file next to the checked one that a check looks for (see step 2) through
-     more than 63 links: `not resolvable (The name of the file cannot be resolved by the
-     system)` is now `not resolvable (Too many levels of symbolic links)`, as on Linux and
-     macOS.
 2. **New findings.** A run that 0.10.1 passed can fail (`repo.not-checked` is an error):
    - a link whose target leaves the root and leads to a file or to nothing, whose name no kind
      matches or of a kind that no selected rule reads, such as a skill's other files with
@@ -106,8 +102,8 @@ OS. These findings change; none other does:
    - On Windows, which follows 63 links: a folder link through 41 to 63 links is no longer
      walked, so the files below it give no findings, and it is reported as `broken symlink`
      only when a selected rule reads a file of its name; a file next to the checked one
-     through 41 to 63 links gives `not resolvable (Too many levels of symbolic links)`, so the
-     checks that depend on it no longer report the file. 0.10.1 followed both.
+     through 41 to 63 links gives `broken symlink`, so the checks that depend on it no longer
+     report the file. 0.10.1 followed both.
    - On macOS, which follows 32 links: a folder link through 33 to 40 links is now walked, and
      a file next to the checked one through 33 to 40 links is now looked up; 0.10.1 did
      neither, and gave `not resolvable (Too many levels of symbolic links)` for the file.
@@ -117,10 +113,27 @@ OS. These findings change; none other does:
      gave `symlink to a file outside the lint root`, and listed one that Windows marks a file
      as a file, which gave that finding when a selected rule reads its kind.
 
+**One reason for a file that cannot be looked up (#275).** A file that a check looks for next
+to the checked one (see step 2 above), and that the walk also lists, got two
+`repo.not-checked` findings with different reasons when it could not be looked up: one from
+`read` and one from the check. Both now give `read`'s reason for a link and the lookup's for
+another file, so these messages change, and with them the fingerprints:
+
+- a file that a check looks for next to the checked one and that is a link that cannot be
+  followed for a reason other than a missing target, such as one through more than 40 links:
+  `not resolvable (<reason>)`, such as `not resolvable (Too many levels of symbolic links)` or,
+  on Windows past 63 links, `not resolvable (The name of the file cannot be resolved by the
+  system)`, is now `broken symlink`, as the walk and `read` report it;
+- a file that the walk lists, that is not a link, and that cannot be looked up for a reason
+  other than that it is missing, such as one in a folder that can be listed but not searched:
+  `file not found` is now `not resolvable (<reason>)`, such as `not resolvable (Permission
+  denied)`, as the check reports it.
+
 To update a baseline, run `skillchecker lint --format json` with the roots, `--config` and
-`--hosts` CI uses, and replace the `fingerprint` of each entry that step 1 left unused with the
-one the report prints for its finding, or accept every current finding again with
-`skillchecker baseline write ... --force`, as the 0.10.0 notes describe.
+`--hosts` CI uses, and replace the `fingerprint` of each entry that step 1 of #251 or the
+changes of #275 left unused with the one the report prints for its finding, or accept every
+current finding again with `skillchecker baseline write ... --force`, as the 0.10.0 notes
+describe.
 
 **`eval trigger --host copilot`: an entry the walk cannot look up (#270).** An entry of a skill
 root that the OS cannot look up for a reason other than a missing target, such as a path too
@@ -152,6 +165,10 @@ is inside <root>` when `XDG_CACHE_HOME` is below the share's top, as for any oth
   `os.stat` and `os.path.realpath`, before they checked where the link leads, so a link to a
   network path made a network lookup on Windows. The walk lists a folder by its real path.
   The upgrade notes above list the findings that change.
+- A file next to the checked one that the walk also lists and that cannot be looked up, such
+  as a link through more than 40 links, got two `repo.not-checked` findings with different
+  reasons, one from the walk and one from the check that looks for it. Both now give the same
+  reason, so it gets one (#275).
 - `eval trigger --host copilot` refuses an entry of a skill root that the OS cannot look up,
   such as one whose path is too long, with the OS's reason, not as a link that leads to nothing
   (#270).

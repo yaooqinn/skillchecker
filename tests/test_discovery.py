@@ -114,7 +114,7 @@ def _absolute_path_for_a_relative_root(root, base, monkeypatch):
 def _folder_chain(root, base, monkeypatch):
     # More folder links than skillchecker follows, though fewer than Windows does, to outside.
     link_chain(root / "d", str(base / "outside"), length=45, directory=True)
-    return root / "d/x.yaml", root, "file not found"
+    return root / "d/x.yaml", root, TOO_MANY_LINKS
 
 
 class _SpiedEntry:
@@ -426,6 +426,41 @@ def test_the_walk_counts_the_folder_links_on_the_way_toward_the_link_limit(tree)
         "real/f.md": b"t", "sub/f.md": "broken symlink"}
 
 
+@needs_symlinks
+@pytest.mark.parametrize("check", [
+    {"type": "sibling-absent", "file": "target.md"},
+    {"type": "max-bytes", "max": 0, "unless-sibling": "target.md"},
+    {"type": "chain-max-bytes", "max": 10, "names": ["target.md", "main.md"],
+     "markers": [".skillchecker.yaml"]}])
+def test_a_sibling_the_walk_lists_gets_one_not_checked_finding(tree, check):
+    # The walk lists target.md and read reports it, and the sibling lookup reports it too:
+    # lint drops only equal findings, so both must give the same reason.
+    rule = {"id": "repo.sibling", "kinds": ["note"], "severity": "warning", "message": "sibling",
+            "source": "https://example.test", "check": check}
+    root = tree({".skillchecker.yaml": {"version": 1, "kinds": {"note": ["*.md"]},
+                                        "rules": [rule]},
+                 "main.md": "m", "real.md": "r"})
+    link_chain(root / "target.md", "real.md", length=41)
+    assert found(run(root, ["spec"])) == [
+        ("repo.not-checked", "target.md", None, "not checked: broken symlink")]
+
+
+def test_a_file_that_cannot_be_looked_up_gets_one_reason_from_read_and_file_state(
+        tree, monkeypatch):
+    # Not a link, so the reason is the lookup's: the walk lists such a file in a folder that
+    # can be listed but not searched, and a check may look for it as a sibling.
+    root = tree({"a/f.md": "f"})
+    lstat = os.lstat
+
+    def refuse(path, *args, **kwargs):
+        if os.path.basename(path) == "f.md":
+            raise PermissionError(13, "Permission denied", path)
+        return lstat(path, *args, **kwargs)
+    monkeypatch.setattr(os, "lstat", refuse)
+    assert files.read(root / "a/f.md", root) == files.file_state(root / "a/f.md", root) == (
+        "not resolvable (Permission denied)")
+
+
 def _state_folder_link(root, base):
     os.symlink(base / "outside/deep", root / "a/sibling.md", target_is_directory=True)
     return root / "a/sibling.md", LEAVES
@@ -476,15 +511,15 @@ def test_a_file_state_looks_up_no_name_outside_the_root(tree, make):
 
 @needs_symlinks
 def test_a_file_state_follows_at_most_40_links(tree):
-    # As the walk and read: Linux follows 40, Windows 63, macOS 32. The reason is the same on
-    # every OS: Windows' own is "The name of the file cannot be resolved by the system".
+    # As the walk and read: Linux follows 40, Windows 63, macOS 32. The reason is read's, the
+    # same on every OS.
     root = tree({"a/real.md": "r"})
     link_chain(root / "a/sibling.md", "real.md", length=45)
     link_chain(root / "a/far.md", "real.md")
     link_chain(root / "a/near.md", "real.md", length=40)
     assert files.file_state(root / "a/near.md", root) is True
     for name in ("sibling.md", "far.md"):
-        assert files.file_state(root / "a" / name, root) == TOO_MANY_LINKS
+        assert files.file_state(root / "a" / name, root) == "broken symlink"
 
 
 def _os_reads(path):
