@@ -444,6 +444,17 @@ def test_a_file_state_looks_up_no_name_outside_the_root(tree, make):
     assert got == state
 
 
+@needs_symlinks
+def test_a_file_state_follows_at_most_40_links(tree):
+    # As the walk and read: Linux follows 40, Windows 63, macOS 32.
+    root = tree({"a/real.md": "r"})
+    link_chain(root / "a/sibling.md", "real.md", length=45)
+    link_chain(root / "a/near.md", "real.md", length=40)
+    assert files.file_state(root / "a/near.md", root) is True
+    assert files.file_state(root / "a/sibling.md", root) == (
+        f"not resolvable ({os.strerror(errno.ELOOP)})")
+
+
 def _os_reads(path):
     try:
         with open(path, "rb") as handle:
