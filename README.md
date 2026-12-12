@@ -73,13 +73,14 @@ directory the host does not load.
 skillchecker: 19 files checked (14 skill, 1 skill-file, 2 agents-md, 2 agent); hosts: spec, claude-code, copilot, hermes; rule packs: none; 36 findings, 0 accepted by the baseline
 ```
 
-It counts, over every `PATH`, the files of each kind that a selected rule or schema checked (a
-kind with none is left out), the hosts and rule packs that ran, the findings printed, and the
-findings a baseline hid. `0 files checked` usually means a wrong `PATH`, `exclude`, `kinds` or
-`--hosts`. In `github` and `azure` output it is a plain log line, not an annotation or a
-logging command.
-`json` output has the same counts in a `summary` object next to `findings`, with every kind of
-the config; `sarif` has them in the run's `properties`. For the line above:
+It counts, over every `PATH`, the files that a selected rule or schema checked and, in
+parentheses, how many of them it checked as each kind (a kind with none is left out; a file of
+two kinds counts under each, and once in the total), the hosts and rule packs that ran, the
+findings printed, and the findings a baseline hid. `0 files checked` usually means a wrong
+`PATH`, `exclude`, `kinds` or `--hosts`. In `github` and `azure` output it is a plain log line,
+not an annotation or a logging command.
+`json` output has the counts per kind in a `summary` object next to `findings`, with every kind
+of the config; `sarif` has them in the run's `properties`. For the line above:
 
 ```json
 {
@@ -352,20 +353,27 @@ folder, declare it under `host-roots`.
 
 ## Files it checks
 
-Each file gets one kind: the first kind whose glob matches its path from the root or, as for
-location rules, from a directory above the root. So linting `.github/agents` itself finds its
-plain `*.md` agents. The defaults:
+Each file gets every kind whose globs match its path from the root or, as for location rules,
+from a directory above the root. So linting `.github/agents` itself finds its plain `*.md`
+agents. Some files are read in two roles: Claude Code reads `.claude/agents/AGENTS.md` as a
+file of its subagents folder and Codex as an `AGENTS.md`, and a `*.agent.md` in a skill folder
+is an agent and a file of the skill. Such a file runs, for each of its kinds, each selected
+host's rules for that kind and the repository rules that name it; a rule that two of its kinds
+share runs once. The order of the kinds does not matter (#32). The defaults:
 
 | Kind | Glob |
 |---|---|
 | `skill` | `**/SKILL.md` (any `SKILL.md`; each host's location rule says whether it loads from there) |
 | `agent` | `**/*.agent.md`, and any `*.md` under `.github/agents` or `.claude/agents` |
 | `agents-md` | `**/AGENTS.md` |
-| `skill-file` | `**/skills/*/**` (other files in a skill directory), but not a `*.instructions.md` under `.github/instructions` |
+| `skill-file` | `**/skills/*/**` (the other files in a skill directory), but not a `SKILL.md`, nor a `*.instructions.md` under `.github/instructions` |
 | `instructions` | `**/*.instructions.md` (VS Code custom instructions files), but not under `.claude/rules` |
-| `plugin-agent` | `{claude-plugin: agents}`: any other file a Claude Code plugin loads as a subagent |
+| `plugin-agent` | `{claude-plugin: agents}`: any file a Claude Code plugin loads as a subagent |
 
-A non-empty `kinds` map in the config replaces this list. `**/` matches any number of directories,
+A non-empty `kinds` map in the config replaces this list, and its files get every kind of it
+that matches them too: a map that once relied on its order to keep a file out of a later kind,
+such as `docs: ["**/*.md"]` after `skill`, needs that kind to exclude it (`docs: {globs:
+["**/*.md"], exclude: ["**/SKILL.md"]}`). `**/` matches any number of directories,
 `**` matches anything, and `*` matches within one path segment.
 A kind can also exclude paths: `{globs: [...], exclude: [...]}` in place of its list of globs. A
 file has the kind when its path, from the root or from a directory above it, matches one of
@@ -383,7 +391,7 @@ for `.venv/**` or `a/node_modules` for `**/node_modules/**`, so a link there who
 leaves the root is not reported, unless a kind matches its name, nor one it cannot read; a lint
 root inside such a folder, at any depth, is not walked either. It still enters a folder that
 other globs leave out only in part, such as `docs` for `docs/*`. A kind's own `exclude` never
-stops the walk, since a file it leaves out can still get a later kind.
+stops the walk, since a file it leaves out can still get another kind.
 
 `{claude-plugin: agents}` in a kind's list is not a glob. It stands for the files that a Claude
 Code plugin inside the lint root loads as subagents. A plugin is a directory of the lint root that
@@ -422,7 +430,7 @@ schema, `repo.frontmatter-unchecked` (an error) reports it and names the hosts w
 not run (`repo` for repository rules), so the file cannot pass unchecked: once for the file,
 unless the hosts' parsers fail differently. Only the hosts whose `in-root` rules accept the
 file count here: one whose location warning the file gets is not named, and its rule for the
-error does not report it.
+error does not report it. For a file of two kinds this holds for each kind.
 
 YAML reads some keys as another type than a string, such as `1`, `true` or `null`. A schema
 pattern (`patternProperties`) cannot be matched against such a key, so a schema check that meets
@@ -505,7 +513,8 @@ drive or has a `..` name, is a config error.
 
 Add an entry to `rules`. The id starts with `repo.` and is not the id of a finding
 skillchecker reports itself, such as `repo.not-checked`: such an id is a config error that
-lists those ids. Each rule names the kinds it applies
+lists those ids. Two rules with one id, here, in a rule pack or in a host profile, must name
+the same kinds: a file of two kinds runs both (#32). Each rule names the kinds it applies
 to, a severity (`error`, `warning` or `info`), a message, a source and a check. The source
 starts with what it cites: an `http://` or `https://` URL, or the relative path, from the
 config's directory, of a file in the repository, such as `docs/skills.md#L12`. Any text may
@@ -676,8 +685,8 @@ for files a plugin loads under rules of its own.
 A host that reads one kind of file in two formats, by location, gives each format an entry
 under `kinds`. An entry checks the files of its `kind` (by default, the entry's own name) that
 match its `paths` (by default, all of them); `paths` are globs matched as `in-root` roots are.
-Each file gets the first entry that checks it, so list an entry with `paths` before the
-entry it narrows:
+Each file gets, for each of its kinds, the first entry that checks it, so list an entry with
+`paths` before the entry it narrows:
 
 ```yaml
 kinds:
@@ -922,14 +931,12 @@ keeps the old values.
   can be reported that fits once one of them leaves the next file only blank text to keep. It
   assumes a trusted project and Codex's defaults: `.git` as the only project root marker, no
   `project_doc_fallback_filenames`, and one selected environment.
-- A file that a Claude Code plugin loads as a subagent gets the plugin subagent rules only when
-  no other kind claims it, since a file has one kind (#32). So the `claude-code` host does not
-  apply them to a `*.agent.md` (an `agent`, which the subagent rules skip in a plugin), an
-  `AGENTS.md` (`agents-md`), a `SKILL.md` (`skill`), or a file under a `skills/<name>/` folder
-  (`skill-file`) that a plugin loads as a subagent. The other hosts and rule packs read those
-  files as before. Of the manifest schema, only `name` and `agents` are checked.
-- Each file has one kind, so `.claude/agents/AGENTS.md` gets the agent rules but not the Codex
-  `AGENTS.md` rules.
+- Of a Claude Code plugin manifest's schema, only `name` and `agents` are checked.
+- A `*.instructions.md` in a skill folder outside `.github/instructions` is a `skill-file` and
+  an `instructions` file, so the `vscode` host warns that it is not where VS Code loads
+  instructions, as for one in any other folder. A kind's `exclude` cannot take it out of
+  `instructions` without also taking out one in a `skills/<name>/` folder under
+  `.github/instructions`, which VS Code loads.
 - The `vscode` host checks `.claude/agents` files against VS Code's Claude agent format table,
   which gives no type to `skills`, `disallowedTools` or `mcpServers`, so their values are not
   checked. `model`, `permissionMode` and `memory` must be strings, but their values are not
@@ -974,7 +981,8 @@ python -m venv .venv
 ```
 
 `tests/fixtures/repo` is a sample tree. `tests/fixtures/repo.expected.json` lists every
-finding it must produce, and nothing else.
+finding it must produce, and nothing else; `tests/fixtures/repo.output.<format>` holds the
+output of each format with every host.
 
 ## License
 

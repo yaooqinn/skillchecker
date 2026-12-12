@@ -32,7 +32,9 @@ Pin it to a version or a commit where you can. A rule without a public source is
 accepted.
 
 Add a test for each rule you add or change. If the sample tree in `tests/fixtures/repo`
-gives a different set of findings, update `tests/fixtures/repo.expected.json`.
+gives a different set of findings, update `tests/fixtures/repo.expected.json`, and each
+`tests/fixtures/repo.output.<format>`: in `tests/fixtures`, run `skillchecker lint repo --hosts
+spec,claude-code,codex,copilot,hermes,vscode --format <format> --fail-on never` into it.
 
 ## Fix a bug
 

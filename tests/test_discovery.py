@@ -396,7 +396,7 @@ def test_the_walk_looks_up_no_name_outside_the_root(tree, make):
     looked = []
     with pytest.MonkeyPatch.context() as spying:
         _spy(spying, looked)
-        listed, why = files.discover(root, lambda rel: "note" if rel.endswith(".md") else None)
+        listed, why = files.discover(root, lambda rel: ("note",) if rel.endswith(".md") else ())
     assert _outside(looked, root) == []
     assert (why, sorted(rel for rel, _, _ in listed)) == (problems, sorted(["a/SKILL.md", *more]))
 
@@ -408,7 +408,7 @@ def test_the_walk_of_a_root_given_through_a_link_lists_only_its_real_path(tree):
     looked = []
     with pytest.MonkeyPatch.context() as spying:
         _spy(spying, looked)
-        listed, why = files.discover(base / "link", lambda rel: "note")
+        listed, why = files.discover(base / "link", lambda rel: ("note",))
     assert _outside(looked, base / "link") == []
     assert [(rel, path) for rel, _, path in listed] == [("a/SKILL.md", base / "link/a/SKILL.md")]
 
@@ -420,7 +420,7 @@ def test_the_walk_counts_the_folder_links_on_the_way_toward_the_link_limit(tree)
     root = tree({"real/target.md": "t"})
     os.symlink("real", root / "sub", target_is_directory=True)
     link_chain(root / "real/f.md", "target.md", length=40)
-    listed, why = files.discover(root, lambda rel: "note" if rel.endswith("f.md") else None)
+    listed, why = files.discover(root, lambda rel: ("note",) if rel.endswith("f.md") else ())
     assert why == []
     assert {rel: files.read(path, root) for rel, _, path in listed} == {
         "real/f.md": b"t", "sub/f.md": "broken symlink"}
@@ -639,7 +639,7 @@ def test_the_walk_reports_a_windows_name_surrogate_that_is_not_a_link(tree, monk
     # As read refuses it: where it leads is not read, so it may leave the root.
     base = tree({"top/wsl/f.md": "f", "top/wsl.md": "f"})
     _tag_as_wsl_symlink(monkeypatch, name)
-    listed, why = files.discover(base / "top", lambda rel: "note" if rel.endswith(".md") else None)
+    listed, why = files.discover(base / "top", lambda rel: ("note",) if rel.endswith(".md") else ())
     assert (sorted(rel for rel, _, _ in listed), why) == (
         sorted({"wsl/f.md", "wsl.md"} - {name, f"{name}/f.md"}), [(name, LEAVES)])
 
@@ -882,10 +882,10 @@ def test_the_walk_reaches_a_folder_deeper_than_the_recursion_limit(tmp_path):
     limit = sys.getrecursionlimit()
     sys.setrecursionlimit(len(inspect.stack(0)) + 30)
     try:
-        listed = files.discover(tmp_path, lambda rel: "agents" if rel.endswith(".md") else None)
+        listed = files.discover(tmp_path, lambda rel: ("agents",) if rel.endswith(".md") else ())
     finally:
         sys.setrecursionlimit(limit)
-    assert listed == ([("d/" * 60 + "AGENTS.md", "agents", agents)], [])
+    assert listed == ([("d/" * 60 + "AGENTS.md", ("agents",), agents)], [])
 
 
 def _data_file_cases():

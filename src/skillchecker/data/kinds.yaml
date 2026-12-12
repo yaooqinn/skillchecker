@@ -1,19 +1,25 @@
 # Default file kinds: kind -> globs matched against the path from the linted root and from
-# each directory above it. The first kind whose glob matches a file wins, so order matters.
-# A repository config 'kinds' map replaces this map.
+# each directory above it. A file gets every kind whose globs match it and whose `exclude`
+# does not, so the order of the kinds does not matter (#32): each selected host's rules for
+# each of its kinds run on it. A repository config 'kinds' map replaces this map.
 # Every SKILL.md is a skill, wherever it is: each host's in-root rule says if it loads from there.
 skill: ["**/SKILL.md"]
 # Copilot CLI also reads a plain <name>.md in an agents folder ('copilot help agents'), and
 # Claude Code reads every .md under .claude/agents, whatever its name or folder.
 agent: ["**/*.agent.md", "**/.github/agents/**/*.md", "**/.claude/agents/**/*.md"]
+# Codex reads an AGENTS.md in any folder from the project root down to where it runs, so one
+# among subagents or in a skill folder is also an agents-md.
 agents-md: ["**/AGENTS.md"]
-# VS Code reads the instructions files in .github/instructions and its subfolders, a
-# skills/<name>/ subfolder too.
-skill-file: {globs: ["**/skills/*/**"], exclude: ["**/.github/instructions/**/*.instructions.md"]}
-# VS Code custom instructions files. One in a skill directory is a file of that skill, which
-# VS Code does not read as instructions, so skill-file comes first. VS Code reads every .md file
-# under .claude/rules in the Claude rules format instead, whatever its name.
+# The other files of a skill: its SKILL.md is a skill. VS Code reads the instructions files in
+# .github/instructions and its subfolders, a skills/<name>/ subfolder too.
+skill-file:
+  globs: ["**/skills/*/**"]
+  exclude: ["**/SKILL.md", "**/.github/instructions/**/*.instructions.md"]
+# VS Code custom instructions files. One in a skill folder elsewhere is also a skill-file, which
+# VS Code does not load as instructions: its in-root rule says so, as for any other folder.
+# VS Code reads every .md file under .claude/rules in the Claude rules format instead, whatever
+# its name.
 instructions: {globs: ["**/*.instructions.md"], exclude: ["**/.claude/rules/**"]}
 # {claude-plugin: agents} is not a glob: it stands for the files a Claude Code plugin inside the
-# lint root loads as subagents. Last, so a file that another kind claims keeps that kind (#32).
+# lint root loads as subagents, whatever other kinds they have.
 plugin-agent: [{claude-plugin: agents}]

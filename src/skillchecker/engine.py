@@ -116,16 +116,17 @@ def prefixes(root: Path) -> tuple[str, ...]:
     return tuple(out)
 
 
-def kind_of(rel: str, above: tuple[str, ...], kinds: dict[str, KindGlobs],
-            plugins: "Plugins") -> str | None:
-    """The first kind whose globs match the file's path from the root or a directory above it
-    (`above`: the root's prefixes), or, for a kind of plugin subagents, that a plugin loads;
-    and whose `exclude` matches none of the paths from the root or above it."""
+def kinds_of(rel: str, above: tuple[str, ...], kinds: dict[str, KindGlobs],
+             plugins: "Plugins") -> tuple[str, ...]:
+    """Every kind, in the order of `kinds`, whose globs match the file's path from the root or
+    a directory above it (`above`: the root's prefixes), or, for a kind of plugin subagents,
+    that a plugin loads; and whose `exclude` matches none of the paths from the root or above
+    it. A host or a skill may read one file in several roles (#32)."""
     paths = [p + rel for p in above]
-    return next((k for k, spec in kinds.items()
+    return tuple(k for k, spec in kinds.items()
                  if (spec.globs and any(matches(p, spec.globs) for p in paths)
                      or spec.plugin_agents and plugins.loads_agent(rel))
-                 and not any(matches(p, spec.exclude) for p in paths)), None)
+                 and not any(matches(p, spec.exclude) for p in paths))
 
 
 def whole_dirs(exclude: tuple[str, ...]) -> tuple[str, ...]:
@@ -155,9 +156,9 @@ class Context:
     validators: dict[int, Validator]
     # The paths each (extension manifest, contribution point) lists, read once per lint run.
     contributions: dict[tuple[Path, str], frozenset[str]]
-    # The skill folders of each plugin by its path from the root, filled as files need them:
-    # a manifest is read once per lint run, however many skills it loads.
-    plugins: dict[str, "PluginSkills"]
+    # The Claude Code plugins inside the root, their manifests and skill folders, filled as
+    # files need them: a manifest is read once per lint run, however many files it loads.
+    plugins: "Plugins"
     host_roots: tuple[str, ...]  # the config's more roots for the in-root rules being run
     # The budget left after each folder by (id() of a chain-max-bytes check, folder from the
     # root), filled as files need them: the files above a folder are counted once per lint run,
@@ -422,13 +423,12 @@ def _plugin_manifest(plugin: Path, root: Path) -> dict | None:
     return manifest if isinstance(name, str) and name else None
 
 
-def _plugin_skills(plugin: Path, root: Path) -> PluginSkills:
-    """The skills that the manifest of `plugin` loads: the folders its `skills` key lists
-    (paths that start with './', or '.') and that resolve inside the plugin, each holding one
-    SKILL.md or <name>/SKILL.md folders; or, with no `skills` key and no skills/ folder, the
-    SKILL.md at the plugin root. A manifest Claude Code does not install, or a `skills` value
-    that is not a list of such paths, loads none."""
-    manifest = _plugin_manifest(plugin, root)
+def _plugin_skills(plugin: Path, manifest: dict | None) -> PluginSkills:
+    """The skills that `manifest`, the manifest of `plugin`, loads: the folders its `skills`
+    key lists (paths that start with './', or '.') and that resolve inside the plugin, each
+    holding one SKILL.md or <name>/SKILL.md folders; or, with no `skills` key and no skills/
+    folder, the SKILL.md at the plugin root. A manifest Claude Code does not install (None), or
+    a `skills` value that is not a list of such paths, loads none."""
     if manifest is None:
         return PluginSkills()
     if "skills" not in manifest:
@@ -462,12 +462,12 @@ def _plugin_skill(ctx: Context) -> bool:
         return False
     for i in range(len(parts)):
         plugin = "/".join(parts[:i])
-        if plugin not in ctx.plugins:
+        if plugin not in ctx.plugins.skills:
             path = ctx.root.joinpath(*parts[:i])
-            ctx.plugins[plugin] = (_plugin_skills(path, ctx.root)
-                                   if file_state(path / PLUGIN_MANIFEST, ctx.root) is True
-                                   else PluginSkills())
-        skills = ctx.plugins[plugin]
+            ctx.plugins.skills[plugin] = (_plugin_skills(path, ctx.plugins.manifest(plugin))
+                                          if file_state(path / PLUGIN_MANIFEST, ctx.root) is True
+                                          else PluginSkills())
+        skills = ctx.plugins.skills[plugin]
         folder = posixpath.dirname("/".join(parts[i:])) or "."
         if folder in skills.direct or (posixpath.dirname(folder) or ".") in skills.parents:
             return True
@@ -482,8 +482,7 @@ class PluginAgents:
     listed: frozenset[str] = frozenset()
 
 
-def _plugin_agents(plugin: Path, root: Path) -> PluginAgents:
-    manifest = _plugin_manifest(plugin, root)
+def _plugin_agents(plugin: Path, manifest: dict | None) -> PluginAgents:
     if manifest is None:
         return PluginAgents(False)
     if "agents" not in manifest:
@@ -502,12 +501,22 @@ def _plugin_agents(plugin: Path, root: Path) -> PluginAgents:
 
 class Plugins:
     """The Claude Code plugins inside the lint root, found as the files ask: each directory is
-    looked at once, and each manifest is read once."""
+    looked at once, and each manifest is read once, for its skills and its subagents alike."""
 
     def __init__(self, root: Path):
         self.root = root
         self._above: dict[str, tuple[str, ...]] = {}  # directory -> plugin roots at or above it
+        self._manifests: dict[str, dict | None] = {}
         self._agents: dict[str, PluginAgents] = {}
+        # The skill folders of each plugin by its path from the root, filled as files need them.
+        self.skills: dict[str, PluginSkills] = {}
+
+    def manifest(self, plugin: str) -> dict | None:
+        """The manifest of the plugin at `plugin` from the root (see _plugin_manifest)."""
+        if plugin not in self._manifests:
+            self._manifests[plugin] = _plugin_manifest(self.root.joinpath(*plugin.split("/")),
+                                                       self.root)
+        return self._manifests[plugin]
 
     def roots(self, directory: str) -> tuple[str, ...]:
         missing = []
@@ -529,7 +538,7 @@ class Plugins:
         for plugin in self.roots(posixpath.dirname(rel)):
             if plugin not in self._agents:
                 self._agents[plugin] = _plugin_agents(self.root.joinpath(*plugin.split("/")),
-                                                      self.root)
+                                                      self.manifest(plugin))
             agents, path = self._agents[plugin], rel[len(plugin) + 1:] if plugin else rel
             if path in agents.listed or agents.scan and path.startswith("agents/"):
                 return True
@@ -1363,8 +1372,8 @@ def _run_checks(rules: tuple[Rule, ...], ctx: Context, reported: set[Finding]) -
                     yield hit
 
 
-# (validator, rule by id) of a host's schema
-SchemaCheck = tuple[Validator, dict[str, Rule]]
+# (validator, rule by id, the keys the config allows in the kind it checks) of a host's schema
+SchemaCheck = tuple[Validator, dict[str, Rule], frozenset[str]]
 # (host or "repo", rules, schema check, parser, the config's more in-root roots for the rules)
 Owner = tuple[str, tuple[Rule, ...], SchemaCheck | None, str, tuple[str, ...]]
 
@@ -1407,55 +1416,66 @@ def _entry(profile: HostProfile, kind: str, rel: str, above: tuple[str, ...]) ->
 
 
 def lint(root: Path, config: RepoConfig,
-         profiles: dict[str, HostProfile]) -> tuple[list[Finding], Counter[str]]:
-    """The findings of `root`, numbered (see model.number), and the number of files of each
-    kind that a selected rule or schema checked. A host named twice gives each of its findings
-    twice: they are one."""
+         profiles: dict[str, HostProfile]) -> tuple[list[Finding], Counter[str], int]:
+    """The findings of `root`, numbered (see model.number); the number of files of each kind
+    that a selected rule or schema checked, where a file of two kinds counts under each; and
+    the number of those files. A host named twice gives each of its findings twice: they are
+    one."""
     checked: Counter[str] = Counter()
-    found = _lint(root, config, profiles, checked)
+    found, files = _lint(root, config, profiles, checked)
     by_line = sorted(dict.fromkeys(found), key=lambda f: f.line or 0)  # stable: yield order
-    return sorted(number_findings(by_line), key=Finding.sort_key), checked
+    return sorted(number_findings(by_line), key=Finding.sort_key), checked, files
 
 
 def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile],
-          checked: Counter[str]) -> list[Finding]:
+          checked: Counter[str]) -> tuple[list[Finding], int]:
     selected = [profiles[h] for h in config.hosts]
     validators: dict[tuple[str, str], SchemaCheck] = {
         (p.host, name): (SchemaValidator(kp.schema, format_checker=FORMATS),
-                         {r.id: r for r in kp.rules})
+                         {r.id: r for r in kp.rules},
+                         config.allowed_keys.get(kp.kind, frozenset()))
         for p in selected for name, kp in p.kinds.items() if kp.schema is not None}
     checks = {id(r.check): r.validator
               for rules in [*(kp.rules for p in selected for kp in p.kinds.values()),
                             *config.rules.values()]
               for r in rules if r.validator is not None}
     above, real_root = prefixes(root), os.path.realpath(root)
-    plugins: dict[str, PluginSkills] = {}
-    claude_plugins = Plugins(root)
-    pruned = whole_dirs(config.exclude)  # matched from the root and above it, as kind_of does
+    plugins = Plugins(root)
+    pruned = whole_dirs(config.exclude)  # matched from the root and above it, as kinds_of does
     files, problems = discover(
-        root, lambda rel: kind_of(rel, above, config.kinds, claude_plugins),
+        root, lambda rel: kinds_of(rel, above, config.kinds, plugins),
         lambda rel: bool(pruned) and any(matches(d, pruned) for d in _dir_paths(rel, above)))
     findings = [Finding.make(NOT_CHECKED, rel, None, reason) for rel, reason in problems]
     reported: set[Finding] = set()
     contributions: dict[tuple[Path, str], frozenset[str]] = {}
     chains: dict[tuple[int, str], Chain] = {}
-    for rel, kind, path in files:
-        entries = [(p, name) for p in selected
-                   if (name := _entry(p, kind, rel, above)) is not None]
-        by_host: list[Owner] = [
-            (p.host, p.kinds[name].rules, validators.get((p.host, name)),
-             p.kinds[name].parser or p.parser, config.host_roots.get(p.host, ()))
-            for p, name in entries if not _in_plugin(p.kinds[name].skip_in_plugin, rel, root)]
-        repo: list[Owner] = ([("repo", config.rules[kind], None, "pyyaml", ())]
-                             if config.rules.get(kind) else [])
+    read_files = 0
+    for rel, kinds, path in files:
+        # Each selected host's rules for each of the file's kinds, in the order of the kinds,
+        # so the rules of the kind that came first when a file had one kind still run first.
+        by_kind: dict[str, list[Owner]] = {}
+        for kind in kinds:
+            entries = [(p, name) for p in selected
+                       if (name := _entry(p, kind, rel, above)) is not None]
+            by_kind[kind] = [
+                (p.host, p.kinds[name].rules, validators.get((p.host, name)),
+                 p.kinds[name].parser or p.parser, config.host_roots.get(p.host, ()))
+                for p, name in entries if not _in_plugin(p.kinds[name].skip_in_plugin, rel, root)]
+        by_host = [owner for owners in by_kind.values() for owner in owners]
+        # A repository rule that two of the kinds name runs once.
+        shared = tuple({id(r): r for kind in kinds for r in config.rules.get(kind, ())}.values())
+        repo: list[Owner] = [("repo", shared, None, "pyyaml", ())] if shared else []
         if not by_host and not repo:
             continue  # no selected rule reads this file, so it is never opened
         data = read(path, root)
         if isinstance(data, str):
             findings.append(Finding.make(NOT_CHECKED, rel, None, data))
             continue
-        if any(rules or schema for _, rules, schema, _, _ in by_host + repo):
-            checked[kind] += 1  # a host may load the kind with no rule or schema for it
+        # A host may load a kind with no rule or schema for it.
+        roles = [kind for kind, owners in by_kind.items() if config.rules.get(kind)
+                 or any(rules or schema for _, rules, schema, _, _ in owners)]
+        checked.update(roles)
+        read_files += bool(roles)
         docs = {parser: parse_bytes(data, parser) for parser in {o[3] for o in by_host + repo}}
 
         def context(owner: Owner) -> Context:
@@ -1464,8 +1484,8 @@ def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile],
 
         owners: list[Owner] = []
         for owner in by_host:
-            # A host that does not load the file gets its location finding and no other: its
-            # other rules describe how it reads a file it never reads.
+            # A host that does not load the file in a role gets its location finding for that
+            # role and no other rule of it: they describe how it reads a file it never reads.
             host, rules, *rest = owner
             located = tuple(r for r in rules if r.check and r.check["type"] == "in-root")
             elsewhere = list(_run_checks(located, context(owner), reported))
@@ -1483,8 +1503,7 @@ def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile],
             # A profile that reports a missing frontmatter does not also report each missing key.
             reports_absent = any(r.check and r.check["type"] == "frontmatter-present" for r in rules)
             if schema is not None and doc.error is None and (doc.present or not reports_absent):
-                validator, by_id = schema
-                allowed = config.allowed_keys.get(kind, frozenset())
+                validator, by_id, allowed = schema
                 for hit in _schema_errors(validator, doc, allowed, rel):
                     if isinstance(hit, Finding):  # once per file, whatever schema stopped
                         if hit not in reported:
@@ -1495,4 +1514,4 @@ def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile],
                     findings.append(Finding.make(by_id[_x_rule(err)], rel, line, detail,
                                                  unmasked))
             findings.extend(_run_checks(rules, context(owner), reported))
-    return findings
+    return findings, read_files

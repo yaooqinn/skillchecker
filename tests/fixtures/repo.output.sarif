@@ -1,0 +1,1552 @@
+{
+ "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+ "version": "2.1.0",
+ "runs": [
+  {
+   "tool": {
+    "driver": {
+     "name": "skillchecker",
+     "rules": [
+      {
+       "id": "host.claude-code.agent-not-in-root",
+       "shortDescription": {
+        "text": "Claude Code does not load a subagent outside .claude/agents"
+       },
+       "defaultConfiguration": {
+        "level": "warning"
+       },
+       "properties": {
+        "host": "claude-code",
+        "source": "https://code.claude.com/docs/en/sub-agents#choose-the-subagent-scope (project subagents: .claude/agents/, every one between the working directory and the repository root; scanned recursively, so subfolders such as agents/review/ load)"
+       }
+      },
+      {
+       "id": "host.claude-code.not-in-root",
+       "shortDescription": {
+        "text": "Claude Code does not load a skill outside .claude/skills or a plugin's skills"
+       },
+       "defaultConfiguration": {
+        "level": "warning"
+       },
+       "properties": {
+        "host": "claude-code",
+        "source": "https://code.claude.com/docs/en/skills#where-skills-live (project: .claude/skills/<skill-name>/SKILL.md; nested: <subdir>/.claude/skills/<skill-name>/SKILL.md; plugin: <plugin>/skills/<skill-name>/SKILL.md); https://code.claude.com/docs/en/plugins/components#skills (a plugin's manifest is .claude-plugin/plugin.json; each skill in its own directory under skills/; the skills manifest key adds directories to the skills/ scan; with no skills/ directory and no skills key, a SKILL.md at the plugin root loads as one skill); https://code.claude.com/docs/en/plugins/manifest-reference#fields (skills: a path or array of paths, each a directory of <name>/SKILL.md folders or one folder holding SKILL.md directly; '.' names the plugin root); https://code.claude.com/docs/en/plugins/manifest-reference#path-rules (every component path is relative to the plugin root and must start with ./, and skills also accepts '.'); https://code.claude.com/docs/en/plugins/manifest-reference#containment-and-existence (a path that resolves outside the plugin root doesn't load); https://code.claude.com/docs/en/plugins/troubleshooting#plugin-has-a-corrupt-manifest-file-or-has-an-invalid-manifest-file (a manifest that isn't valid JSON or fails the schema, such as a missing name, is not installed); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/claude-code.yaml#L10-L11 (CC-ROOT; CC-GROUPING: grouping folders are not searched)"
+       }
+      },
+      {
+       "id": "host.codex.description-cut",
+       "shortDescription": {
+        "text": "Codex cuts a description over 1,024 code points in the skill list"
+       },
+       "defaultConfiguration": {
+        "level": "warning"
+       },
+       "properties": {
+        "host": "codex",
+        "source": "https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/codex.yaml#L11 (CX-DESC-CUT, degraded)"
+       }
+      },
+      {
+       "id": "host.codex.dmi-ignored",
+       "shortDescription": {
+        "text": "Codex ignores disable-model-invocation; the model can still pick this skill"
+       },
+       "defaultConfiguration": {
+        "level": "note"
+       },
+       "properties": {
+        "host": "codex",
+        "source": "https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/codex.yaml#L25 (CX-DMI-IGNORED, degraded, unless agents/openai.yaml sets policy.allow_implicit_invocation false); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/overlay.py#L412-L413 (true or 'true')"
+       }
+      },
+      {
+       "id": "host.codex.not-in-root",
+       "shortDescription": {
+        "text": "Codex does not load a project skill outside .agents/skills or .codex/skills, or in a hidden folder there"
+       },
+       "defaultConfiguration": {
+        "level": "warning"
+       },
+       "properties": {
+        "host": "codex",
+        "source": "https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/codex.yaml#L10 (CX-ROOT, not loaded); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/codex.yaml#L16-L17 (CX-NESTED, CX-DEPTH: a skill at most 5 grouping folders below the root loads); https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/ext/skills/src/host_roots.rs#L125-L131 and #L225-L244 (.codex/skills, in a project config layer's folder, https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/config/src/state.rs#L226, and .agents/skills are host roots of repo scope); https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/ext/skills/src/loader/host.rs#L104-L110 (a host root that is not a plugin's is scanned in recursive mode); https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/ext/skills/src/loader/discovery.rs#L142-L155 (in that mode every file named SKILL.md that the walk lists is a skill, one directly in the root included); https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/ext/skills/src/loader/host.rs#L173-L180 (a host root is scanned with hidden directories skipped); https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/ext/skills/src/loader/discovery.rs#L115-L123 and #L179-L191 (an entry with a folder below the root whose name starts with '.' is skipped)"
+       }
+      },
+      {
+       "id": "host.copilot.agent-not-in-root",
+       "shortDescription": {
+        "text": "Copilot CLI does not load an agent outside .github/agents or .claude/agents"
+       },
+       "defaultConfiguration": {
+        "level": "warning"
+       },
+       "properties": {
+        "host": "copilot",
+        "source": "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#custom-agent-locations (project agents: .github/agents and .claude/agents, from the working directory up to the Git root)"
+       }
+      },
+      {
+       "id": "host.copilot.agent-unknown-key",
+       "shortDescription": {
+        "text": "key not in the Copilot CLI agent fields; the CLI warns and does not use it"
+       },
+       "defaultConfiguration": {
+        "level": "warning"
+       },
+       "properties": {
+        "host": "copilot",
+        "source": "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#custom-agent-frontmatter-fields (field table); https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#sidekick-agents (sidekick, on any agent); Copilot CLI 1.0.121 'copilot help agents' (the kebab-case spellings; the CLI warns about any other field and does not use it)"
+       }
+      },
+      {
+       "id": "host.hermes.description-max-length",
+       "shortDescription": {
+        "text": "description over 1,024 characters; rejected on write"
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       },
+       "properties": {
+        "host": "hermes",
+        "source": "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_manager_tool.py#L162-L164 (str(description) over 1,024 characters is rejected on write)"
+       }
+      },
+      {
+       "id": "host.hermes.description-over-60",
+       "shortDescription": {
+        "text": "description over 60 characters; rejected on write when new or changed, and the skill index clips it"
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       },
+       "properties": {
+        "host": "hermes",
+        "source": "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_manager_tool.py#L170-L182 (a new or changed description over SKILL_PROMPT_DESC_LIMIT is rejected; an unchanged one is kept); https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L846 (limit 60) and https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_linter.py#L93-L98 (measured on str(description) without surrounding spaces and quotes)"
+       }
+      },
+      {
+       "id": "host.hermes.dmi-ignored",
+       "shortDescription": {
+        "text": "Hermes ignores disable-model-invocation; the model can still pick this skill"
+       },
+       "defaultConfiguration": {
+        "level": "note"
+       },
+       "properties": {
+        "host": "hermes",
+        "source": "https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/hermes.yaml#L28 (HM-DMI-IGNORED, effect degraded); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/overlay.py#L412-L413 (true or 'true'); hermes-agent reads no disable-model-invocation key"
+       }
+      },
+      {
+       "id": "host.hermes.name-format",
+       "shortDescription": {
+        "text": "name must be lowercase letters, digits, hyphens and underscores"
+       },
+       "defaultConfiguration": {
+        "level": "warning"
+       },
+       "properties": {
+        "host": "hermes",
+        "source": "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_linter.py#L84-L87 (name-format on str(name).strip(), skipped when empty; advisory)"
+       }
+      },
+      {
+       "id": "host.hermes.name-matches-dir",
+       "shortDescription": {
+        "text": "str(name) differs from the skill directory"
+       },
+       "defaultConfiguration": {
+        "level": "warning"
+       },
+       "properties": {
+        "host": "hermes",
+        "source": "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_linter.py#L84-L90 (name-dir-mismatch on str(name).strip(), skipped when empty; advisory)"
+       }
+      },
+      {
+       "id": "host.hermes.not-in-root",
+       "shortDescription": {
+        "text": "Hermes does not load a project skill outside .hermes/skills or .agents/skills, or in a folder it skips there"
+       },
+       "defaultConfiguration": {
+        "level": "warning"
+       },
+       "properties": {
+        "host": "hermes",
+        "source": "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L511-L517 (project roots .hermes/skills and .agents/skills); https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L878-L887 (the root and every depth below it is walked, but for EXCLUDED_SKILL_DIRS and, in a folder with a SKILL.md, SKILL_SUPPORT_DIRS); https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L26-L36 (the two lists); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/hermes.yaml#L12 (HM-ROOT)"
+       }
+      },
+      {
+       "id": "host.vscode.agent-not-in-root",
+       "shortDescription": {
+        "text": "not in a default agent location (.github/agents, .claude/agents); VS Code loads it from elsewhere only if chat.agentFilesLocations lists its folder or a plugin provides it"
+       },
+       "defaultConfiguration": {
+        "level": "warning"
+       },
+       "properties": {
+        "host": "vscode",
+        "source": "https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_custom-agent-file-locations (workspace: the .github/agents folder, .agent.md or .md files; the .claude/agents folder, .md files in the Claude agent format); https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_local-harness-locations-and-migration (the chat.agentFilesLocations setting remains supported; the editor forwards agents from additional configured locations); https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_harness-compatibility (plugin-provided agents); https://code.visualstudio.com/docs/agent-customization/overview#_use-customizations-in-a-monorepo (a subfolder of a repository can be the workspace folder)"
+       }
+      },
+      {
+       "id": "host.vscode.agent-unknown-key",
+       "shortDescription": {
+        "text": "key not in the VS Code custom agent field table"
+       },
+       "defaultConfiguration": {
+        "level": "note"
+       },
+       "properties": {
+        "host": "vscode",
+        "source": "https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_header-fields (field table; the fields of the VS Code format)"
+       }
+      },
+      {
+       "id": "host.vscode.description-max-length",
+       "shortDescription": {
+        "text": "description is over 1024 characters"
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       },
+       "properties": {
+        "host": "vscode",
+        "source": "https://code.visualstudio.com/docs/agents/reference/agent-skills-reference#_header-required (description: maximum 1024 characters)"
+       }
+      },
+      {
+       "id": "host.vscode.name-matches-dir",
+       "shortDescription": {
+        "text": "name does not match the skill directory"
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       },
+       "properties": {
+        "host": "vscode",
+        "source": "https://code.visualstudio.com/docs/agents/reference/agent-skills-reference#_header-required (name: must match the parent directory name); https://code.visualstudio.com/docs/agents/reference/agent-skills-reference#_register-the-skill-in-packagejson (if the name does not match, the skill is not loaded)"
+       }
+      },
+      {
+       "id": "host.vscode.required-field",
+       "shortDescription": {
+        "text": "name and description are required, each a non-empty string"
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       },
+       "properties": {
+        "host": "vscode",
+        "source": "https://code.visualstudio.com/docs/agents/reference/agent-skills-reference#_header-required (name: Required Yes, only lowercase letters, numbers, and hyphens, maximum 64 characters; description: Required Yes, a description of what the skill does and when to use it, maximum 1024 characters)"
+       }
+      },
+      {
+       "id": "repo.description-trigger",
+       "shortDescription": {
+        "text": "description has no 'Use when' or 'Apply when' trigger"
+       },
+       "defaultConfiguration": {
+        "level": "warning"
+       },
+       "properties": {
+        "host": "repo",
+        "source": "https://github.com/yaooqinn/skillchecker#add-a-repository-rule"
+       }
+      },
+      {
+       "id": "repo.governance-value",
+       "shortDescription": {
+        "text": "governance must be 'platform-team'"
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       },
+       "properties": {
+        "host": "repo",
+        "source": "https://github.com/yaooqinn/skillchecker#add-a-repository-rule"
+       }
+      },
+      {
+       "id": "repo.no-home-path",
+       "shortDescription": {
+        "text": "home directory path in the text"
+       },
+       "defaultConfiguration": {
+        "level": "warning"
+       },
+       "properties": {
+        "host": "repo",
+        "source": "https://github.com/yaooqinn/skillchecker#add-a-repository-rule"
+       }
+      },
+      {
+       "id": "spec.description-max-length",
+       "shortDescription": {
+        "text": "description over 1,024 characters"
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       },
+       "properties": {
+        "host": "spec",
+        "source": "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L93-L94 (1-1024 characters)"
+       }
+      },
+      {
+       "id": "spec.frontmatter-yaml",
+       "shortDescription": {
+        "text": "frontmatter is not a closed YAML mapping"
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       },
+       "properties": {
+        "host": "spec",
+        "source": "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L20 (SKILL.md must contain YAML frontmatter); https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/parser.py#L52-L59 (strictyaml.load, which rejects flow style, anchors, aliases, tags and sibling mappings indented differently; the result must be a mapping); https://github.com/crdoconnor/strictyaml/blob/1.7.3/strictyaml/parser.py#L113-L134 (strictyaml 1.7.3 compares the columns of the values of one mapping that are mappings); https://github.com/crdoconnor/strictyaml/blob/1.7.3/strictyaml/ruamel/resolver.py#L70-L73 and https://github.com/crdoconnor/strictyaml/blob/1.7.3/strictyaml/ruamel/constructor.py#L1419-L1472 (a plain '<<' is a merge key, whose value must be a mapping or a list of mappings); https://github.com/crdoconnor/strictyaml/blob/1.7.3/strictyaml/parser.py#L294-L296 (an empty document loads as its text, a string)"
+       }
+      },
+      {
+       "id": "spec.metadata-string-map",
+       "shortDescription": {
+        "text": "metadata must map string keys to string values"
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       },
+       "properties": {
+        "host": "spec",
+        "source": "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L147-L151 (a map from string keys to string values)"
+       }
+      },
+      {
+       "id": "spec.name-matches-dir",
+       "shortDescription": {
+        "text": "name differs from the parent directory"
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       },
+       "properties": {
+        "host": "spec",
+        "source": "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L65 (must match the parent directory name); https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/validator.py#L37 (the name stripped and NFKC-normalized), #L60-L62 (compared with the NFKC-normalized directory name)"
+       }
+      },
+      {
+       "id": "spec.name-type",
+       "shortDescription": {
+        "text": "name must be a string"
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       },
+       "properties": {
+        "host": "spec",
+        "source": "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L58-L65 (1-64 lowercase alphanumeric characters and hyphens)"
+       }
+      },
+      {
+       "id": "spec.skill-md-max-lines",
+       "shortDescription": {
+        "text": "SKILL.md is not under 500 lines"
+       },
+       "defaultConfiguration": {
+        "level": "warning"
+       },
+       "properties": {
+        "host": "spec",
+        "source": "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L224 (keep your main SKILL.md under 500 lines)"
+       }
+      },
+      {
+       "id": "spec.unknown-key",
+       "shortDescription": {
+        "text": "key not in the specification field table"
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       },
+       "properties": {
+        "host": "spec",
+        "source": "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L25-L32 (field table); https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/validator.py#L15-L21 (the reference validator rejects other fields)"
+       }
+      }
+     ]
+    }
+   },
+   "results": [
+    {
+     "ruleId": "host.claude-code.not-in-root",
+     "ruleIndex": 1,
+     "level": "warning",
+     "message": {
+      "text": "[claude-code] Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/clean-skill/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "b9030964f42aa30b-1"
+     },
+     "properties": {
+      "host": "claude-code"
+     }
+    },
+    {
+     "ruleId": "host.claude-code.not-in-root",
+     "ruleIndex": 1,
+     "level": "warning",
+     "message": {
+      "text": "[claude-code] Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/dmi-skill/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "f856402dd473cd1a-1"
+     },
+     "properties": {
+      "host": "claude-code"
+     }
+    },
+    {
+     "ruleId": "host.codex.dmi-ignored",
+     "ruleIndex": 3,
+     "level": "note",
+     "message": {
+      "text": "[codex] Codex ignores disable-model-invocation; the model can still pick this skill: disable-model-invocation"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/dmi-skill/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "region": {
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "f7fedf478cebc346-1"
+     },
+     "properties": {
+      "host": "codex"
+     }
+    },
+    {
+     "ruleId": "host.hermes.dmi-ignored",
+     "ruleIndex": 9,
+     "level": "note",
+     "message": {
+      "text": "[hermes] Hermes ignores disable-model-invocation; the model can still pick this skill: disable-model-invocation"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/dmi-skill/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "region": {
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "b2eb0e091297c083-1"
+     },
+     "properties": {
+      "host": "hermes"
+     }
+    },
+    {
+     "ruleId": "spec.unknown-key",
+     "ruleIndex": 27,
+     "level": "error",
+     "message": {
+      "text": "[spec] key not in the specification field table: 'disa***' (24 characters)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/dmi-skill/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "region": {
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "9a065f19b77679ea-1"
+     },
+     "properties": {
+      "host": "spec"
+     }
+    },
+    {
+     "ruleId": "host.claude-code.not-in-root",
+     "ruleIndex": 1,
+     "level": "warning",
+     "message": {
+      "text": "[claude-code] Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/governed-bad/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "b83aa6cb57cf6cb4-1"
+     },
+     "properties": {
+      "host": "claude-code"
+     }
+    },
+    {
+     "ruleId": "repo.governance-value",
+     "ruleIndex": 19,
+     "level": "error",
+     "message": {
+      "text": "[repo] governance must be 'platform-team': governance (const)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/governed-bad/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "region": {
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "a1a92e0f347890e1-1"
+     },
+     "properties": {
+      "host": "repo"
+     }
+    },
+    {
+     "ruleId": "host.claude-code.not-in-root",
+     "ruleIndex": 1,
+     "level": "warning",
+     "message": {
+      "text": "[claude-code] Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/governed/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "baea2c2f3aa6cf67-1"
+     },
+     "properties": {
+      "host": "claude-code"
+     }
+    },
+    {
+     "ruleId": "host.claude-code.not-in-root",
+     "ruleIndex": 1,
+     "level": "warning",
+     "message": {
+      "text": "[claude-code] Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/hermes-meta/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "25f22062de49b357-1"
+     },
+     "properties": {
+      "host": "claude-code"
+     }
+    },
+    {
+     "ruleId": "spec.metadata-string-map",
+     "ruleIndex": 23,
+     "level": "error",
+     "message": {
+      "text": "[spec] metadata must map string keys to string values: 'meta***' (15 characters) (type)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/hermes-meta/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "region": {
+         "startLine": 5
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "70b1ca0a0b08f282-1"
+     },
+     "properties": {
+      "host": "spec"
+     }
+    },
+    {
+     "ruleId": "host.claude-code.not-in-root",
+     "ruleIndex": 1,
+     "level": "warning",
+     "message": {
+      "text": "[claude-code] Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/home-path-ref/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "3d62cf4a1fd016fb-1"
+     },
+     "properties": {
+      "host": "claude-code"
+     }
+    },
+    {
+     "ruleId": "repo.no-home-path",
+     "ruleIndex": 20,
+     "level": "warning",
+     "message": {
+      "text": "[repo] home directory path in the text: '/home/alice/'"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/home-path-ref/references/setup.md",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "region": {
+         "startLine": 3
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "d9e41bd9fabe87ed-1"
+     },
+     "properties": {
+      "host": "repo"
+     }
+    },
+    {
+     "ruleId": "host.claude-code.not-in-root",
+     "ruleIndex": 1,
+     "level": "warning",
+     "message": {
+      "text": "[claude-code] Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/long-body/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "3c18b26f9d2e7b39-1"
+     },
+     "properties": {
+      "host": "claude-code"
+     }
+    },
+    {
+     "ruleId": "spec.skill-md-max-lines",
+     "ruleIndex": 26,
+     "level": "warning",
+     "message": {
+      "text": "[spec] SKILL.md is not under 500 lines: 620 lines, limit 499"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/long-body/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "region": {
+         "startLine": 500
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "10b2284538320cc7-1"
+     },
+     "properties": {
+      "host": "spec"
+     }
+    },
+    {
+     "ruleId": "host.claude-code.not-in-root",
+     "ruleIndex": 1,
+     "level": "warning",
+     "message": {
+      "text": "[claude-code] Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/long-description/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "1dab2a35efbed1c2-1"
+     },
+     "properties": {
+      "host": "claude-code"
+     }
+    },
+    {
+     "ruleId": "host.codex.description-cut",
+     "ruleIndex": 2,
+     "level": "warning",
+     "message": {
+      "text": "[codex] Codex cuts a description over 1,024 code points in the skill list: description (maxLength)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/long-description/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "region": {
+         "startLine": 3
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "05595424e748f0bb-1"
+     },
+     "properties": {
+      "host": "codex"
+     }
+    },
+    {
+     "ruleId": "host.hermes.description-max-length",
+     "ruleIndex": 7,
+     "level": "error",
+     "message": {
+      "text": "[hermes] description over 1,024 characters; rejected on write: 1,110 characters, limit 1,024"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/long-description/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "region": {
+         "startLine": 3
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "7c01fd3d5b98e254-1"
+     },
+     "properties": {
+      "host": "hermes"
+     }
+    },
+    {
+     "ruleId": "host.hermes.description-over-60",
+     "ruleIndex": 8,
+     "level": "error",
+     "message": {
+      "text": "[hermes] description over 60 characters; rejected on write when new or changed, and the skill index clips it: 1,110 characters, limit 60"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/long-description/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "region": {
+         "startLine": 3
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "14cd143be574c24f-1"
+     },
+     "properties": {
+      "host": "hermes"
+     }
+    },
+    {
+     "ruleId": "spec.description-max-length",
+     "ruleIndex": 21,
+     "level": "error",
+     "message": {
+      "text": "[spec] description over 1,024 characters: description (maxLength)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/long-description/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "region": {
+         "startLine": 3
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "ccc8ad7a49f0a132-1"
+     },
+     "properties": {
+      "host": "spec"
+     }
+    },
+    {
+     "ruleId": "host.vscode.description-max-length",
+     "ruleIndex": 15,
+     "level": "error",
+     "message": {
+      "text": "[vscode] description is over 1024 characters: 1,110 characters, limit 1,024"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/long-description/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "region": {
+         "startLine": 3
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "3f01ec27dff6ddee-1"
+     },
+     "properties": {
+      "host": "vscode"
+     }
+    },
+    {
+     "ruleId": "host.claude-code.not-in-root",
+     "ruleIndex": 1,
+     "level": "warning",
+     "message": {
+      "text": "[claude-code] Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/name-mismatch/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "6822f0c56df99980-1"
+     },
+     "properties": {
+      "host": "claude-code"
+     }
+    },
+    {
+     "ruleId": "host.hermes.name-matches-dir",
+     "ruleIndex": 11,
+     "level": "warning",
+     "message": {
+      "text": "[hermes] str(name) differs from the skill directory: '***' (10 characters) vs directory 'name-mismatch'"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/name-mismatch/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "region": {
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "3fadd66cc5ed7c2f-1"
+     },
+     "properties": {
+      "host": "hermes"
+     }
+    },
+    {
+     "ruleId": "spec.name-matches-dir",
+     "ruleIndex": 24,
+     "level": "error",
+     "message": {
+      "text": "[spec] name differs from the parent directory: '***' (10 characters) vs directory 'name-mismatch'"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/name-mismatch/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "region": {
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "7f0b31c670018a50-1"
+     },
+     "properties": {
+      "host": "spec"
+     }
+    },
+    {
+     "ruleId": "host.vscode.name-matches-dir",
+     "ruleIndex": 16,
+     "level": "error",
+     "message": {
+      "text": "[vscode] name does not match the skill directory: '***' (10 characters) vs directory 'name-mismatch'"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/name-mismatch/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "region": {
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "eab556ec99e08436-1"
+     },
+     "properties": {
+      "host": "vscode"
+     }
+    },
+    {
+     "ruleId": "host.claude-code.not-in-root",
+     "ruleIndex": 1,
+     "level": "warning",
+     "message": {
+      "text": "[claude-code] Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/no-trigger/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "a3f431e81da36e7a-1"
+     },
+     "properties": {
+      "host": "claude-code"
+     }
+    },
+    {
+     "ruleId": "repo.description-trigger",
+     "ruleIndex": 18,
+     "level": "warning",
+     "message": {
+      "text": "[repo] description has no 'Use when' or 'Apply when' trigger: description (pattern)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/no-trigger/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "region": {
+         "startLine": 3
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "fb8501b92e34658e-1"
+     },
+     "properties": {
+      "host": "repo"
+     }
+    },
+    {
+     "ruleId": "host.claude-code.not-in-root",
+     "ruleIndex": 1,
+     "level": "warning",
+     "message": {
+      "text": "[claude-code] Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/platforms-flow/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "010269953d851bc8-1"
+     },
+     "properties": {
+      "host": "claude-code"
+     }
+    },
+    {
+     "ruleId": "spec.frontmatter-yaml",
+     "ruleIndex": 22,
+     "level": "error",
+     "message": {
+      "text": "[spec] frontmatter is not a closed YAML mapping: strictyaml does not allow flow style ({...} or [...])"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/platforms-flow/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "region": {
+         "startLine": 4
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "f850502d3d54a6b8-1"
+     },
+     "properties": {
+      "host": "spec"
+     }
+    },
+    {
+     "ruleId": "host.claude-code.not-in-root",
+     "ruleIndex": 1,
+     "level": "warning",
+     "message": {
+      "text": "[claude-code] Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/type-error/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "0e3ef6c80ef07ad9-1"
+     },
+     "properties": {
+      "host": "claude-code"
+     }
+    },
+    {
+     "ruleId": "host.hermes.name-format",
+     "ruleIndex": 10,
+     "level": "warning",
+     "message": {
+      "text": "[hermes] name must be lowercase letters, digits, hyphens and underscores: \"['ty***\" (14 characters)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/type-error/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "region": {
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "e4568a941bf425f8-1"
+     },
+     "properties": {
+      "host": "hermes"
+     }
+    },
+    {
+     "ruleId": "host.hermes.name-matches-dir",
+     "ruleIndex": 11,
+     "level": "warning",
+     "message": {
+      "text": "[hermes] str(name) differs from the skill directory: \"['ty***\" (14 characters) vs directory 'type-error'"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/type-error/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "region": {
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "fd7fc01edf62c411-1"
+     },
+     "properties": {
+      "host": "hermes"
+     }
+    },
+    {
+     "ruleId": "spec.name-type",
+     "ruleIndex": 25,
+     "level": "error",
+     "message": {
+      "text": "[spec] name must be a string: name (type)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/type-error/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "region": {
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "3c1a83924302bba0-1"
+     },
+     "properties": {
+      "host": "spec"
+     }
+    },
+    {
+     "ruleId": "host.vscode.required-field",
+     "ruleIndex": 17,
+     "level": "error",
+     "message": {
+      "text": "[vscode] name and description are required, each a non-empty string: name (type)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.agents/skills/type-error/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "region": {
+         "startLine": 2
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "f3c32c861d96cab5-1"
+     },
+     "properties": {
+      "host": "vscode"
+     }
+    },
+    {
+     "ruleId": "host.codex.not-in-root",
+     "ruleIndex": 4,
+     "level": "warning",
+     "message": {
+      "text": "[codex] Codex does not load a project skill outside .agents/skills or .codex/skills, or in a hidden folder there: roots .agents/skills/SKILL.md, .agents/skills/*/SKILL.md, .agents/skills/*/*/SKILL.md, .agents/skills/*/*/*/SKILL.md, .agents/skills/*/*/*/*/SKILL.md, .agents/skills/*/*/*/*/*/SKILL.md, .agents/skills/*/*/*/*/*/*/SKILL.md, .codex/skills/SKILL.md, .codex/skills/*/SKILL.md, .codex/skills/*/*/SKILL.md, .codex/skills/*/*/*/SKILL.md, .codex/skills/*/*/*/*/SKILL.md, .codex/skills/*/*/*/*/*/SKILL.md, .codex/skills/*/*/*/*/*/*/SKILL.md"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.claude/skills/cc-root-skill/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "0728c89633b1504c-1"
+     },
+     "properties": {
+      "host": "codex"
+     }
+    },
+    {
+     "ruleId": "host.hermes.not-in-root",
+     "ruleIndex": 12,
+     "level": "warning",
+     "message": {
+      "text": "[hermes] Hermes does not load a project skill outside .hermes/skills or .agents/skills, or in a folder it skips there: roots .hermes/skills/**/SKILL.md, .agents/skills/**/SKILL.md"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.claude/skills/cc-root-skill/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "d8b31eb8313dba52-1"
+     },
+     "properties": {
+      "host": "hermes"
+     }
+    },
+    {
+     "ruleId": "host.claude-code.agent-not-in-root",
+     "ruleIndex": 0,
+     "level": "warning",
+     "message": {
+      "text": "[claude-code] Claude Code does not load a subagent outside .claude/agents: roots **/.claude/agents/**"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.github/agents/bar.agent.md",
+         "uriBaseId": "%SRCROOT%"
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "3ef778a9c6a5c418-1"
+     },
+     "properties": {
+      "host": "claude-code"
+     }
+    },
+    {
+     "ruleId": "host.copilot.agent-unknown-key",
+     "ruleIndex": 6,
+     "level": "warning",
+     "message": {
+      "text": "[copilot] key not in the Copilot CLI agent fields; the CLI warns and does not use it: '***' (11 characters)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.github/agents/bar.agent.md",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "region": {
+         "startLine": 6
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "199ab44cadc6013a-1"
+     },
+     "properties": {
+      "host": "copilot"
+     }
+    },
+    {
+     "ruleId": "host.vscode.agent-unknown-key",
+     "ruleIndex": 14,
+     "level": "note",
+     "message": {
+      "text": "[vscode] key not in the VS Code custom agent field table: '***' (11 characters)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.github/agents/bar.agent.md",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "region": {
+         "startLine": 6
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "5ac21d74c0401a2c-1"
+     },
+     "properties": {
+      "host": "vscode"
+     }
+    },
+    {
+     "ruleId": "host.claude-code.not-in-root",
+     "ruleIndex": 1,
+     "level": "warning",
+     "message": {
+      "text": "[claude-code] Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.github/skills/gh-skill/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "d7abaf7ddc5019fc-1"
+     },
+     "properties": {
+      "host": "claude-code"
+     }
+    },
+    {
+     "ruleId": "host.codex.not-in-root",
+     "ruleIndex": 4,
+     "level": "warning",
+     "message": {
+      "text": "[codex] Codex does not load a project skill outside .agents/skills or .codex/skills, or in a hidden folder there: roots .agents/skills/SKILL.md, .agents/skills/*/SKILL.md, .agents/skills/*/*/SKILL.md, .agents/skills/*/*/*/SKILL.md, .agents/skills/*/*/*/*/SKILL.md, .agents/skills/*/*/*/*/*/SKILL.md, .agents/skills/*/*/*/*/*/*/SKILL.md, .codex/skills/SKILL.md, .codex/skills/*/SKILL.md, .codex/skills/*/*/SKILL.md, .codex/skills/*/*/*/SKILL.md, .codex/skills/*/*/*/*/SKILL.md, .codex/skills/*/*/*/*/*/SKILL.md, .codex/skills/*/*/*/*/*/*/SKILL.md"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.github/skills/gh-skill/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "e4e1084f9a4acc9c-1"
+     },
+     "properties": {
+      "host": "codex"
+     }
+    },
+    {
+     "ruleId": "host.hermes.not-in-root",
+     "ruleIndex": 12,
+     "level": "warning",
+     "message": {
+      "text": "[hermes] Hermes does not load a project skill outside .hermes/skills or .agents/skills, or in a folder it skips there: roots .hermes/skills/**/SKILL.md, .agents/skills/**/SKILL.md"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/.github/skills/gh-skill/SKILL.md",
+         "uriBaseId": "%SRCROOT%"
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "c3dd7db8410dbce2-1"
+     },
+     "properties": {
+      "host": "hermes"
+     }
+    },
+    {
+     "ruleId": "repo.no-home-path",
+     "ruleIndex": 20,
+     "level": "warning",
+     "message": {
+      "text": "[repo] home directory path in the text: '/home/alice/'"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/docs/team/AGENTS.md",
+         "uriBaseId": "%SRCROOT%"
+        },
+        "region": {
+         "startLine": 3
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "eaa5bdc9b9281694-1"
+     },
+     "properties": {
+      "host": "repo"
+     }
+    },
+    {
+     "ruleId": "host.claude-code.agent-not-in-root",
+     "ruleIndex": 0,
+     "level": "warning",
+     "message": {
+      "text": "[claude-code] Claude Code does not load a subagent outside .claude/agents: roots **/.claude/agents/**"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/misc/agents/foo.agent.md",
+         "uriBaseId": "%SRCROOT%"
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "3ca283e885e321be-1"
+     },
+     "properties": {
+      "host": "claude-code"
+     }
+    },
+    {
+     "ruleId": "host.copilot.agent-not-in-root",
+     "ruleIndex": 5,
+     "level": "warning",
+     "message": {
+      "text": "[copilot] Copilot CLI does not load an agent outside .github/agents or .claude/agents: roots **/.github/agents/**, **/.claude/agents/**"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/misc/agents/foo.agent.md",
+         "uriBaseId": "%SRCROOT%"
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "8ca6b71cef340745-1"
+     },
+     "properties": {
+      "host": "copilot"
+     }
+    },
+    {
+     "ruleId": "host.vscode.agent-not-in-root",
+     "ruleIndex": 13,
+     "level": "warning",
+     "message": {
+      "text": "[vscode] not in a default agent location (.github/agents, .claude/agents); VS Code loads it from elsewhere only if chat.agentFilesLocations lists its folder or a plugin provides it: roots **/.github/agents/**"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "repo/misc/agents/foo.agent.md",
+         "uriBaseId": "%SRCROOT%"
+        }
+       }
+      }
+     ],
+     "partialFingerprints": {
+      "skillchecker/v2": "b4415b78ae750ef6-1"
+     },
+     "properties": {
+      "host": "vscode"
+     }
+    }
+   ],
+   "properties": {
+    "files": {
+     "skill": 14,
+     "skill-file": 1,
+     "agents-md": 2,
+     "agent": 2
+    },
+    "hosts": [
+     "spec",
+     "claude-code",
+     "codex",
+     "copilot",
+     "hermes",
+     "vscode"
+    ],
+    "packs": [],
+    "findings": 45,
+    "accepted": 0
+   }
+  }
+ ]
+}

@@ -363,6 +363,16 @@ def schema_rule_ids(node: object) -> set[str]:
     return found
 
 
+def _same_kinds(seen: dict[str, frozenset[str]], rule_id: str, kinds: frozenset[str],
+                where: str) -> None:
+    """Two rules with one id must check the same kinds: a file of two kinds runs the rules of
+    both, and two such rules give findings of one fingerprint, so the rule of a kind the file
+    gained could take the number of a finding it had (#32)."""
+    if seen.setdefault(rule_id, kinds) != kinds:
+        raise ConfigError(f"{where}rule {rule_id}: another rule with this id checks other kinds "
+                          f"({sorted(seen[rule_id])}, not {sorted(kinds)}); give it its own id")
+
+
 def load_profile(directory: Path, within: Path | None = None) -> HostProfile:
     """The host profile in `directory`; `within` as for read_text."""
     raw = read_yaml(directory / "profile.yaml", within)
@@ -372,6 +382,7 @@ def load_profile(directory: Path, within: Path | None = None) -> HostProfile:
         raise ConfigError(f"{directory}: host '{host}' must equal the directory name")
     prefix = "spec." if host == "spec" else f"host.{host}."
     kinds = {}
+    ids: dict[str, frozenset[str]] = {}
     check_sources([r for spec in raw["kinds"].values() for r in spec["rules"]], directory, within,
                   str(directory))
     for name, spec in raw["kinds"].items():
@@ -379,6 +390,8 @@ def load_profile(directory: Path, within: Path | None = None) -> HostProfile:
         stray = [r.id for r in rules if not r.id.startswith(prefix)]
         if stray:
             raise ConfigError(f"{directory}: rule ids must start with '{prefix}': {stray}")
+        for rule in rules:
+            _same_kinds(ids, rule.id, frozenset({spec.get("kind", name)}), f"{directory}: ")
         schema = None
         if "schema" in spec:
             schema_path = directory / spec["schema"]
@@ -542,11 +555,13 @@ def load_config(root: Path, path: Path | None = None) -> RepoConfig:
     check_sources(raw.get("rules", []), path.parent, in_root, str(path))
     # One id has one SARIF rule descriptor, so a rule must not share a built-in finding's id.
     reserved = _built_in_ids() if raw.get("rules") or packs else frozenset()
+    ids: dict[str, frozenset[str]] = {}
     for item in raw.get("rules", []) + packs:
         rule = _rule(item, "repo", "")
         if rule.id in reserved:
             raise ConfigError(f"{path}: rule {rule.id}: the id of a built-in rule; built-in ids: "
                               f"{sorted(reserved)}")
+        _same_kinds(ids, rule.id, frozenset(item["kinds"]), f"{path}: ")
         for kind in item["kinds"]:
             if kind not in rules:
                 raise ConfigError(f"rule {rule.id}: unknown kind '{kind}' (known: {list(kinds)})")

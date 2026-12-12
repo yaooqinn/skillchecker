@@ -8,7 +8,52 @@ All notable changes to this project are listed here. The format follows
 
 ### Upgrading from 0.10.1
 
-`lint` and `baseline write` now look up no name outside the lint root as they walk it, and as
+**Files read in more than one role (#32).** Giving a file every kind changes no fingerprint of
+a finding that 0.10.1 reports, and, but for the two rare cases at the end of step 1, no `-N` of
+one, and no such finding goes away. It reports more findings on files read in more than one
+role, so a run that 0.10.1 passed can fail. Before you upgrade a project:
+
+1. **New findings on files of two kinds.** A file now gets every kind whose globs match it, and
+   the rules of each. With the default kinds, these files get the findings of a second role:
+   - an `AGENTS.md` under `.claude/agents` or `.github/agents`: the `codex` `AGENTS.md` rules,
+     such as `host.codex.agents-md-max-bytes`;
+   - an `AGENTS.md` or a `*.agent.md` in a `skills/<name>/` folder: the repository rules for
+     `skill-file` (the `security` pack names both kinds, so its rules run once, as before);
+   - a `SKILL.md` under `.claude/agents` or `.github/agents`: the agent rules of `claude-code`,
+     `copilot` and `vscode`, such as `host.claude-code.agent-not-in-root` for one under
+     `.github/agents`;
+   - a `*.instructions.md` in a `skills/<name>/` folder outside `.github/instructions`, or under
+     `.claude/agents` or `.github/agents`: `host.vscode.instructions-not-in-root`;
+   - a file that a Claude Code plugin loads as a subagent and that has another kind, such as a
+     `*.agent.md` in the plugin's `agents/` folder: the `claude-code` plugin subagent rules.
+
+   A `repo.frontmatter-unchecked` finding on such a file can name one more host, or `repo`;
+   its fingerprint does not change. Two rare cases change it: when the new role has a rule of
+   its own for the parse error, such as `host.claude-code.plugin-agent-frontmatter-yaml` for a
+   plugin inside `.claude/agents`, that rule's finding replaces it and its baseline entry is
+   reported unused; and when the new role's parser fails differently, a second one can take
+   its `-N` (`docs/multi-role-files.md`, Baselines). Run `skillchecker lint --format json` of
+   this release with the roots, config and hosts CI uses, and fix each new finding or add an
+   entry for its `fingerprint`, with a reason, to the baseline. `skillchecker baseline write
+   --force` writes an entry for every finding, but replaces each existing entry's reason with
+   `--reason`.
+2. **A repository `kinds` map.** Its order no longer picks one kind for a file. A map that kept
+   files out of a kind by listing another kind first must now exclude them from it: for
+   `skill: ["**/SKILL.md"]` before `skill-file: ["**/skills/*/**"]`, write `skill-file:
+   {globs: ["**/skills/*/**"], exclude: ["**/SKILL.md"]}`, as the default does. Otherwise the
+   later kind's rules also run on those files, and the summary counts them under it too.
+3. **The summary.** A file of two kinds counts under each kind and once in `N files checked`,
+   so the counts by kind in the summary line and in `json` and `sarif` can add up to more than
+   the files checked.
+4. **Rules that share an id.** Two rules with one id, in a host profile or among a config's
+   rules and rule packs, must check the same kinds, else `lint` exits `2` and names the rule:
+   on a file of both kinds, the rule of the kind it gained could take the `-N` of a finding it
+   had. The check does not ask whether a file can have both kinds, since a host profile meets
+   every repository's `kinds` map, so it also refuses two such rules for kinds that never
+   overlap. No shipped profile or pack has such rules; give one of them its own id.
+
+**Links whose target leaves the lint root (#251).** `lint` and `baseline write` now look up no
+name outside the lint root as they walk it, and as
 they look for a file next to the one checked or for a Claude Code plugin manifest (#251).
 Whether a link whose target leaves the root leads to a folder, to a file or to nothing cannot
 be told without such a lookup, so each such link now gives one `repo.not-checked` finding,
@@ -76,6 +121,17 @@ To update a baseline, run `skillchecker lint --format json` with the roots, `--c
 `--hosts` CI uses, and replace the `fingerprint` of each entry that step 1 left unused with the
 one the report prints for its finding, or accept every current finding again with
 `skillchecker baseline write ... --force`, as the 0.10.0 notes describe.
+
+### Changed
+
+- **Breaking:** a file gets every kind whose globs match it, not the first one, and runs each
+  selected host's rules and the repository rules for each of its kinds; a rule that two of its
+  kinds share runs once (#32). `.claude/agents/AGENTS.md` gets the Codex `AGENTS.md` rules
+  besides the Claude Code subagent rules, and a `*.agent.md` in a skill folder is an `agent`
+  and a `skill-file`. The default `skill-file` kind excludes `**/SKILL.md`. Design:
+  `docs/multi-role-files.md`.
+- A Claude Code plugin's manifest is read once per run for its skills and its subagents
+  together, not once for each.
 
 ### Fixed
 

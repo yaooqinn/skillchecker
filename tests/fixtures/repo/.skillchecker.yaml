@@ -1,9 +1,9 @@
 # Example repository config: the four hosts this fixture tree targets plus three repo rules.
 version: 1
 hosts: [spec, claude-code, copilot, hermes]
-kinds:  # first matching kind wins
+kinds:  # a file gets every kind that matches it
   skill: ["**/skills/*/SKILL.md"]
-  skill-file: ["**/skills/*/**"]
+  skill-file: {globs: ["**/skills/*/**"], exclude: ["**/SKILL.md"]}
   agents-md: ["**/AGENTS.md"]
   agent: ["**/*.agent.md"]
 allowed-keys:

@@ -44,7 +44,7 @@ class _Version(argparse.Action):
 def run(root: Path, hosts: list[str] | None = None, config: Path | None = None) -> list[Finding]:
     """Lint `root` for the selected hosts (default: the config's), after the baseline.
     Finding paths are relative to `root`."""
-    findings, cfg, _ = _lint(root, hosts, config)
+    findings, cfg, _, _ = _lint(root, hosts, config)
     if cfg.baseline is None:
         return findings
     return baseline.apply(findings, root, (config or root / CONFIG_NAME).parent, cfg.baseline,
@@ -52,9 +52,9 @@ def run(root: Path, hosts: list[str] | None = None, config: Path | None = None) 
 
 
 def _lint(root: Path, hosts: list[str] | None,
-          config: Path | None) -> tuple[list[Finding], RepoConfig, Counter[str]]:
-    """Lint `root` as run() does, before the baseline; the config it applied; and the files of
-    each kind it checked."""
+          config: Path | None) -> tuple[list[Finding], RepoConfig, Counter[str], int]:
+    """Lint `root` as run() does, before the baseline; the config it applied; the files of
+    each kind it checked; and the number of files it checked."""
     _check_directory(root)
     cfg = load_config(root, config)
     if hosts:
@@ -69,8 +69,8 @@ def _lint(root: Path, hosts: list[str] | None,
     if unknown:
         raise ConfigError(f"{config or root / CONFIG_NAME}: host-roots: unknown host "
                           f"{unknown[0]!r}; known: {sorted(profiles)}")
-    findings, checked = lint(root, cfg, profiles)
-    return findings, cfg, checked
+    findings, checked, files = lint(root, cfg, profiles)
+    return findings, cfg, checked, files
 
 
 def _check_directory(root: Path) -> None:
@@ -126,7 +126,7 @@ def _by_baseline(paths: list[Path], hosts: list[str] | None,
     _no_overlap(paths)
     baselines: dict[tuple, tuple[Path, Path, Path | None, Runs]] = {}
     for root in paths:
-        found, cfg, _ = _lint(root, hosts, config)
+        found, cfg, _, _ = _lint(root, hosts, config)
         if cfg.baseline is None:
             raise ConfigError(f"{config or root / CONFIG_NAME}: names no baseline; add "
                               "'baseline: FILE' to it")
@@ -215,8 +215,9 @@ def _lint_all(paths: list[Path], hosts: list[str] | None,
     checked."""
     _no_overlap(paths)
     findings: list[Finding] = []
-    # Over every root: files per kind, and hosts and packs as ordered sets.
+    # Over every root: files per kind and in all, and hosts and packs as ordered sets.
     files: dict[str, int] = {}
+    checked_files = 0
     hosts_run: dict[str, None] = {}
     packs: dict[str, None] = {}
     accepted = 0
@@ -226,7 +227,8 @@ def _lint_all(paths: list[Path], hosts: list[str] | None,
     # config names a baseline in that root (data_root), which no other root reads.
     baselines: dict[tuple, tuple[Path, baseline.Baseline, dict[str, int | None]]] = {}
     for root in paths:
-        found, cfg, checked = _lint(root, hosts, config)
+        found, cfg, checked, read = _lint(root, hosts, config)
+        checked_files += read
         for kind in cfg.kinds:  # YAML may read a kind name as a number or a date
             files[str(kind)] = files.get(str(kind), 0) + checked[kind]
         hosts_run.update(dict.fromkeys(cfg.hosts))
@@ -246,7 +248,7 @@ def _lint_all(paths: list[Path], hosts: list[str] | None,
         home = (config or root / CONFIG_NAME).parent
         findings += [_under(root, f) for f in base.reports(root, home, matched)]
     findings.sort(key=Finding.sort_key)
-    return findings, Summary(files, tuple(hosts_run), tuple(packs), accepted)
+    return findings, Summary(files, checked_files, tuple(hosts_run), tuple(packs), accepted)
 
 
 def main(argv: list[str] | None = None) -> int:
