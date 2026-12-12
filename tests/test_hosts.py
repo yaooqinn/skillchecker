@@ -496,8 +496,10 @@ def test_claude_code_reads_a_plugin_manifest_only_inside_the_root(tree):
                  "root/plugins/p/skills/a/SKILL.md": skill("a")})
     (base / "root/plugins/p/.claude-plugin").mkdir()
     os.symlink(base / "outside/plugin.json", base / "root/plugins/p/.claude-plugin/plugin.json")
+    # The walk reports the link: whether it leads to a file cannot be told inside the root.
     assert found(run(base / "root", ["claude-code"])) == [
-        ("host.claude-code.not-in-root", "plugins/p/skills/a/SKILL.md", None)]
+        ("host.claude-code.not-in-root", "plugins/p/skills/a/SKILL.md", None),
+        ("repo.not-checked", "plugins/p/.claude-plugin/plugin.json", None)]
 
 
 @needs_symlinks
@@ -989,7 +991,7 @@ def test_codex_combined_budget_reports_a_file_above_it_that_it_cannot_read(tree)
     os.symlink(os.path.normpath("../shared.md"), base / "repo/AGENTS.md")
     got = [(f.id, f.path, f.message) for f in run(base / "repo", ["codex"])]
     assert got == [("repo.not-checked", "AGENTS.md",
-                    "not checked: symlink to a file outside the lint root")]
+                    "not checked: symlink to a path outside the lint root")]
 
 
 @needs_symlinks
@@ -1072,12 +1074,13 @@ def test_codex_override_link_the_os_cannot_follow_is_not_checked(tree):
 
 
 @needs_symlinks
-def test_codex_skips_an_override_link_to_a_directory_outside_the_root(tree):
-    # Codex skips a candidate that is not a file and reads AGENTS.md; discovery reports the link.
+def test_codex_override_link_to_a_directory_outside_the_root_is_not_checked(tree):
+    # Codex skips a candidate that is not a file and reads AGENTS.md, but whether the link leads
+    # to a folder cannot be told without a lookup outside the root: it is reported once, by the
+    # walk and as the override, and the AGENTS.md checks it decides are skipped.
     base = tree({"pkg/AGENTS.md": ""})
     os.symlink("..", base / "pkg/AGENTS.override.md", target_is_directory=True)
-    assert found(run(base / "pkg", ["codex"])) == [("host.codex.agents-md-empty", "AGENTS.md", None),
-                                                    ("repo.not-checked", "AGENTS.override.md", None)]
+    assert found(run(base / "pkg", ["codex"])) == [("repo.not-checked", "AGENTS.override.md", None)]
 
 
 def test_codex_does_not_read_an_overridden_agents_md_so_its_size_and_text_do_not_matter(tree):

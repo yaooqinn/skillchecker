@@ -379,11 +379,11 @@ included, so a repository need not copy the `kinds` map to add one: `exclude:
 ["features/*/spike/**", ".venv/**"]`. Its globs are written and matched as a kind's `exclude`.
 A glob that is absolute, names a drive or has a `..` name is a config error, as in `host-roots`.
 The walk does not enter a folder that a glob ending in `/**` leaves out whole, such as `.venv`
-for `.venv/**` or `a/node_modules` for `**/node_modules/**`, so a link there to a directory
-outside the root is not reported, nor one it cannot read; a lint root inside such a folder, at
-any depth, is not walked either. It still enters a folder that other globs leave out only in
-part, such as `docs` for `docs/*`. A kind's own `exclude` never stops the walk, since a file
-it leaves out can still get a later kind.
+for `.venv/**` or `a/node_modules` for `**/node_modules/**`, so a link there whose target
+leaves the root is not reported, unless a kind matches its name, nor one it cannot read; a lint
+root inside such a folder, at any depth, is not walked either. It still enters a folder that
+other globs leave out only in part, such as `docs` for `docs/*`. A kind's own `exclude` never
+stops the walk, since a file it leaves out can still get a later kind.
 
 `{claude-plugin: agents}` in a kind's list is not a glob. It stands for the files that a Claude
 Code plugin inside the lint root loads as subagents. A plugin is a directory of the lint root that
@@ -399,11 +399,14 @@ files inside the root are read, up to 1 MiB. Before a file is read, its path is 
 name at a time from the root's real path, so the read looks up no name outside the root. A
 link is followed only while its target stays inside: a `..` above the root leaves it, even
 when the target comes back in, and an absolute target counts as inside only when it names the
-root by its real path, in the same case. Directory links inside the root are followed, as
-hosts follow them. Anything else is reported as `repo.not-checked` (an error) and not read: a
-link to a file or directory outside the root, a broken link, a path through more than 40
-links (skillchecker's limit, which is Linux's; macOS follows fewer, Windows more), a special
-file such as a FIFO, a file over 1 MiB, or a directory that cannot be listed.
+root by its real path, in the same case. The walk resolves each link it meets the same way.
+Directory links inside the root are followed, as hosts follow them. A link whose target leaves
+the root is reported as `repo.not-checked` (an error), `symlink to a path outside the lint
+root`, whatever it leads to: a folder, a file or nothing cannot be told apart without a lookup
+outside the root. Anything else is reported as `repo.not-checked` and not read: a broken link,
+a path through more than 40 links (skillchecker's limit, which is Linux's; macOS follows fewer,
+Windows more), a special file such as a FIFO, a file over 1 MiB, or a directory that cannot be
+listed.
 
 A file that is not UTF-8 text, or holds a NUL byte, is treated as binary: text rules skip it,
 and a file whose frontmatter rules apply gets a parse error.
@@ -581,10 +584,11 @@ regular file of that name next to it is not reported, as when the host reads tha
 A file name in a check holds no `/`, `\`, `:` or NUL and is not `.` or `..`, so it is one name
 in the checked file's folder, not a path or a drive; any other value is a config error.
 
-The sibling is followed if it is a link, as hosts follow it; a directory counts as no file. A
-link to a file outside the root, or a sibling the OS cannot look up for a reason other than a
-missing target (such as too many links), is reported as `repo.not-checked`, and the checks that
-depend on it do not report the file.
+The sibling is followed if it is a link, as hosts follow it; a directory counts as no file. It
+is looked up as a file is read, so no name outside the root is looked up. A link whose target
+leaves the root, whatever it leads to, or a sibling that cannot be looked up for a reason other
+than a missing target (such as more than 40 links), is reported as `repo.not-checked`, and the
+checks that depend on it do not report the file.
 
 The `name-matches-dir` and `field-*` checks take an optional `coerce`, which reads the field the
 way a host's Python code does: `none` (default; a non-string value is skipped), `str`
