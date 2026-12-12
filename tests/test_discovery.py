@@ -1,4 +1,5 @@
 """Which files are read: confinement to the lint root, special and large files, binaries."""
+import errno
 import inspect
 import itertools
 import json
@@ -117,6 +118,64 @@ def _folder_chain(root, base, monkeypatch):
     return root / "d/x.yaml", root, "file not found"
 
 
+class _SpiedEntry:
+    """An os.DirEntry whose lookups are recorded as the os function each may call: one that
+    follows a link as stat, one that does not as lstat. The entry's own data often answers
+    without a lookup, but not for a link that is followed."""
+
+    def __init__(self, entry, looked):
+        self._entry, self._looked = entry, looked
+
+    def __getattr__(self, name):
+        return getattr(self._entry, name)
+
+    def __fspath__(self):
+        return self._entry.path
+
+    def _record(self, follow):
+        self._looked.append(("stat" if follow else "lstat", self._entry.path))
+
+    def is_dir(self, *, follow_symlinks=True):
+        self._record(follow_symlinks)
+        return self._entry.is_dir(follow_symlinks=follow_symlinks)
+
+    def is_file(self, *, follow_symlinks=True):
+        self._record(follow_symlinks)
+        return self._entry.is_file(follow_symlinks=follow_symlinks)
+
+    def stat(self, *, follow_symlinks=True):
+        self._record(follow_symlinks)
+        return self._entry.stat(follow_symlinks=follow_symlinks)
+
+    def is_symlink(self):
+        self._record(False)
+        return self._entry.is_symlink()
+
+    def is_junction(self):
+        self._record(False)
+        return self._entry.is_junction()
+
+
+class _SpiedScandir:
+    """What os.scandir returns, with each entry a _SpiedEntry."""
+
+    def __init__(self, it, looked):
+        self._it, self._looked = it, looked
+
+    def __enter__(self):
+        self._it.__enter__()
+        return self
+
+    def __exit__(self, *exc):
+        return self._it.__exit__(*exc)
+
+    def __iter__(self):
+        return (_SpiedEntry(entry, self._looked) for entry in self._it)
+
+    def close(self):
+        self._it.close()
+
+
 def _spy(monkeypatch, looked):
     """Record (function, path) for each lookup Python makes, Windows' own included: there
     ntpath's realpath, and in newer Pythons islink, isdir and exists, call nt functions, not
@@ -125,8 +184,11 @@ def _spy(monkeypatch, looked):
         real = getattr(module, name)
         monkeypatch.setattr(module, name,
                             lambda p, *a, **k: looked.append((name, p)) or real(p, *a, **k))
-    for name in ("lstat", "stat", "readlink", "open", "scandir", "listdir"):
+    for name in ("lstat", "stat", "readlink", "open", "listdir"):
         spy(os, name)
+    scandir = os.scandir
+    monkeypatch.setattr(os, "scandir", lambda p=".": looked.append(("scandir", p))
+                        or _SpiedScandir(scandir(p), looked))
     for name in ("_getfinalpathname", "_nt_readlink", "_findfirstfile", "islink", "isdir",
                  "isfile", "exists", "lexists", "isjunction"):
         if hasattr(os.path, name):
@@ -265,6 +327,121 @@ def test_a_host_dirs_folder_that_cannot_be_looked_up_exits_2(tree, monkeypatch):
     monkeypatch.setattr(os, "stat", refuse(os.stat))
     with pytest.raises(config.ConfigError, match="hosts: Permission denied"):
         config.load_profiles([root / "hosts"], root)
+
+
+LEAVES = "symlink to a path outside the lint root"
+
+
+def _walk_folder_link(root, base):
+    # A name a file could have: whether it leads to a folder or a file is not looked up.
+    os.symlink(base / "outside", root / "a/notes-dir.md", target_is_directory=True)
+    return [("a/notes-dir.md", LEAVES)], []
+
+
+def _walk_file_link(root, base):
+    os.symlink(base / "outside/x.yaml", root / "a/notes.md")
+    return [("a/notes.md", LEAVES)], []
+
+
+def _walk_dangling_link(root, base):
+    os.symlink(os.path.normpath("../../missing.md"), root / "a/gone.md")
+    return [("a/gone.md", LEAVES)], []
+
+
+def _walk_out_and_back(root, base):
+    # Out of the root and back into it: realpath would end inside.
+    (root / "real").mkdir()
+    (root / "real/n.md").write_text("n")
+    os.symlink(root / "real", base / "outside/back", target_is_directory=True)
+    os.symlink(base / "outside/back", root / "a/back", target_is_directory=True)
+    return [("a/back", LEAVES)], ["real/n.md"]
+
+
+def _walk_folder_chain(root, base):
+    # More folder links than skillchecker follows, though fewer than Windows does, to outside:
+    # a link that cannot be resolved is a file, and a file with no kind is not listed.
+    link_chain(root / "d", str(base / "outside"), length=45, directory=True)
+    return [], []
+
+
+def _walk_folder_link_inside(root, base):
+    (root / "shared").mkdir()
+    (root / "shared/n.md").write_text("n")
+    os.symlink(root / "shared", root / "a/shared", target_is_directory=True)
+    return [], ["a/shared/n.md", "shared/n.md"]
+
+
+def _walk_junction(root, base):
+    import _winapi
+    _winapi.CreateJunction(str(base / "outside"), str(root / "a/junction"))
+    return [("a/junction", LEAVES)], []
+
+
+@needs_symlinks
+@pytest.mark.parametrize("make", [
+    _walk_folder_link, _walk_file_link, _walk_dangling_link, _walk_out_and_back,
+    _walk_folder_chain, _walk_folder_link_inside,
+    pytest.param(_walk_junction, marks=pytest.mark.skipif(
+        os.name != "nt", reason="directory junctions are Windows only"))])
+def test_the_walk_looks_up_no_name_outside_the_root(tree, make):
+    # On Windows a link to a network path would make such a lookup a network request.
+    base = tree({"outside/x.yaml": "a: 1\n", "outside/deep/.keep": "", "root/a/SKILL.md": "s"})
+    root = base / "root"
+    problems, more = make(root, base)
+    looked = []
+    with pytest.MonkeyPatch.context() as spying:
+        _spy(spying, looked)
+        listed, why = files.discover(root, lambda rel: "note" if rel.endswith(".md") else None)
+    assert _outside(looked, root) == []
+    assert (why, sorted(rel for rel, _, _ in listed)) == (problems, sorted(["a/SKILL.md", *more]))
+
+
+def _state_folder_link(root, base):
+    os.symlink(base / "outside/deep", root / "a/sibling.md", target_is_directory=True)
+    return root / "a/sibling.md", LEAVES
+
+
+def _state_file_link(root, base):
+    os.symlink(base / "outside/x.yaml", root / "a/sibling.md")
+    return root / "a/sibling.md", LEAVES
+
+
+def _state_dangling_link(root, base):
+    os.symlink(os.path.normpath("../../missing.md"), root / "a/sibling.md")
+    return root / "a/sibling.md", LEAVES
+
+
+def _state_out_and_back(root, base):
+    (root / "real.md").write_text("r")
+    os.symlink(root / "real.md", base / "outside/back.md")
+    os.symlink(base / "outside/back.md", root / "a/sibling.md")
+    return root / "a/sibling.md", LEAVES
+
+
+def _state_folder_chain(root, base):
+    link_chain(root / "d", str(base / "outside"), length=45, directory=True)
+    return root / "d/x.yaml", f"not resolvable ({os.strerror(errno.ELOOP)})"
+
+
+def _state_link_inside(root, base):
+    os.symlink(os.path.normpath("../a/SKILL.md"), root / "a/sibling.md")
+    return root / "a/sibling.md", True
+
+
+@needs_symlinks
+@pytest.mark.parametrize("make", [_state_folder_link, _state_file_link, _state_dangling_link,
+                                  _state_out_and_back, _state_folder_chain, _state_link_inside])
+def test_a_file_state_looks_up_no_name_outside_the_root(tree, make):
+    # As a sibling file or a plugin manifest is looked up.
+    base = tree({"outside/x.yaml": "a: 1\n", "outside/deep/.keep": "", "root/a/SKILL.md": "s"})
+    root = base / "root"
+    path, state = make(root, base)
+    looked = []
+    with pytest.MonkeyPatch.context() as spying:
+        _spy(spying, looked)
+        got = files.file_state(path, root)
+    assert _outside(looked, root) == []
+    assert got == state
 
 
 def _os_reads(path):
