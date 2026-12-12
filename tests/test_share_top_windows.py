@@ -68,6 +68,27 @@ def test_the_hermes_index_walks_the_top_of_a_share(share):
 
 
 @needs_shares
+@needs_git
+def test_eval_trigger_with_its_arms_at_the_tops_of_two_shares(tmp_path, capsys, monkeypatch):
+    # The trusted root \\localhost holds the top of each share, and the two do not overlap.
+    base, cand = tmp_path / "base", tmp_path / "pr"
+    write_tree(base, BASE)
+    write_tree(cand, CAND)
+    requests = tmp_path / "requests.jsonl"
+    requests.write_text(rows(SHOULD + NONE), encoding="utf-8", newline="\n")
+    hermes = _fake_hermes(tmp_path, monkeypatch, _scanner("'safe'"))
+    monkeypatch.setenv("TRIGGER_KEY", KEY)
+    with local_share(base, f"sc{uuid.uuid4().hex[:8]}") as base_unc, \
+            local_share(cand, f"sc{uuid.uuid4().hex[:8]}") as cand_unc:
+        world = World(Path("\\\\localhost"), Path(base_unc), Path(cand_unc), requests,
+                      tmp_path / "run", hermes)
+        code = main(world.argv("http://127.0.0.1:9", "--dry-run"))
+    err = capsys.readouterr().err
+    assert code == 0, err[-500:]
+    assert "127.0.0.1: 12 calls planned" in err
+
+
+@needs_shares
 def test_a_copilot_cache_below_the_top_of_a_share_it_must_stay_out_of_is_refused(share,
                                                                                   monkeypatch):
     _, unc = share
