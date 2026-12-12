@@ -173,6 +173,9 @@ def _walk(directory: str, shown: str, owner: str | None, found: dict,
             entries = sorted(it, key=lambda e: e.name)
     except OSError as exc:
         raise JudgeError(f"cannot list {shown or '.'}: {exc.strerror}") from None
+    except ValueError as exc:  # a path too long for Windows
+        # The reason before the path, which can be too long to show: a message is cut short.
+        raise JudgeError(f"cannot list ({exc}): {shown or '.'}") from None
     for entry in entries:
         if is_link(entry.stat(follow_symlinks=False)):
             raise JudgeError(f"{_join(shown, entry.name)} is a symlink; nothing below PATH may "
