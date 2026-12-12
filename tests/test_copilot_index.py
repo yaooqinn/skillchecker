@@ -427,6 +427,16 @@ def test_a_junction_out_of_the_arm_is_refused(tmp_path):
     assert refused(root.parent.parent) == (f"{GH}/out", Refusal.LINK_OUTSIDE)
 
 
+@pytest.mark.skipif(os.name != "nt", reason="directory junctions are Windows only")
+def test_a_junction_to_nothing_is_a_link_to_nothing(tmp_path):
+    import _winapi
+    root = arm(tmp_path, {f"{GH}/k/SKILL.md": skill("k", "d.")})
+    (tmp_path / "gone").mkdir()
+    _winapi.CreateJunction(str(tmp_path / "gone"), str(root / GH / "out"))
+    (tmp_path / "gone").rmdir()
+    assert refused(root) == (f"{GH}/out", Refusal.LINK_BROKEN)
+
+
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs a FIFO")
 def test_a_skill_file_that_is_not_a_regular_file_is_refused(tmp_path):
     root = arm(tmp_path, {f"{GH}/a/README.md": "x\n"})
