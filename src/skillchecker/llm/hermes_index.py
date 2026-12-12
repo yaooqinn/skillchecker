@@ -142,6 +142,15 @@ def _walk(real_root: str, top: str, prune: bool) -> Iterator[tuple[str, list[str
         on_path = above.pop(current)
         for name in dirs:
             path = os.path.join(current, name)
+            try:
+                # os.walk hands only an OSError to onerror: the ValueError Python raises for a
+                # path too long for Windows would end the walk with a traceback when it lists
+                # this folder, so the path is passed to the OS here first.
+                os.lstat(path)
+            except (OSError, ValueError) as exc:
+                raise HermesIndexError(f"cannot list {_rel(real_root, path)}: "
+                                       f"{exc.strerror if isinstance(exc, OSError) else exc}"
+                                       ) from None
             real = os.path.realpath(path)
             if not _inside(real, real_root):
                 raise HermesIndexError(f"{_rel(real_root, path)}: the link leads out of the skills directory")

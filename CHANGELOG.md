@@ -21,6 +21,13 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- On Windows, `skillchecker security --judge` and `skillchecker eval trigger --host hermes` now
+  exit 2 with `cannot list <folder>: <call>: path too long for Windows` for a folder below
+  `PATH` or an arm root whose path, as the walk builds it, is over 32,767 characters, instead of
+  ending with a traceback (#259). A local tree holds no such path, but a share can: through
+  `\\server\<share>`, a tree that the server keeps under a shorter folder has longer paths. The
+  `eval trigger --host copilot` walk already exits 2 there. New failure mode: none; such a run
+  failed before too, with a traceback.
 - A `host-dirs` entry of a config in the lint root, and each name in it, is now resolved one
   name at a time from the lint root, as a file is read since 0.10.0, and the entry's real path
   is listed, so no name outside the root is looked up (#251). Before, `os.path.realpath`
