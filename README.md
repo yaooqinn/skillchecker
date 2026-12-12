@@ -397,10 +397,11 @@ stops the walk, since a file it leaves out can still get another kind.
 Code plugin inside the lint root loads as subagents. A plugin is a directory of the lint root that
 holds `.claude-plugin/plugin.json` as a regular file inside the root. Its manifest is read, up to
 1 MiB and once per run. The plugin's subagents are the paths its `agents` key lists, which must
-start with `./`. A path that resolves outside the plugin, a link included, is dropped. Without the
-key, they are every `*.md` under its `agents/` folder. A manifest that Claude Code does not install
-loads no subagent: one that is not a JSON object, has no string `name`, or has an `agents` value
-that is not a path or a list of such paths.
+start with `./`. A path that resolves outside the plugin, a link included, is dropped, as is one
+whose link leaves the lint root; one the OS cannot resolve, such as a dangling link, is kept, and
+reported as not checked. Without the key, they are every `*.md` under its `agents/` folder. A
+manifest that Claude Code does not install loads no subagent: one that is not a JSON object, has
+no string `name`, or has an `agents` value that is not a path or a list of such paths.
 
 A file is opened only if a selected host or repository rule applies to its kind. Only regular
 files inside the root are read, up to 1 MiB. Before a file is read, its path is resolved one
@@ -570,7 +571,7 @@ Check types:
 | `body-present` | Closed frontmatter with nothing but whitespace after it. |
 | `text-present` | A file that is empty or holds only whitespace: Unicode White_Space, as Rust's `str::trim()` strips it (not a BOM). An optional `budget`, with the `max`, `names` and `markers` of `chain-max-bytes`, leaves out a file that the host loads because the budget left before it cuts it inside a character, whose part decodes to U+FFFD. |
 | `max-bytes` | A file larger than `max` bytes. |
-| `chain-max-bytes` | A file that a host reads after others, one per folder from a project root down to the file's folder, and cuts or skips because they leave less than its size of a budget of `max` bytes. In each folder the host reads the first of `names` that is a regular file; the project root is the nearest folder at or above the file's that holds one of `markers` (any entry, links followed), and without one only the file's folder is read. A file is cut to the bytes left and loaded, using them, only when the text it keeps is not blank (Rust's `str::trim()`); once nothing is left, the next files are skipped unread. The finding shows the whole bytes of the files loaded on the way, its own included. A file over `max` alone, a blank one, or one that another of `names` in its folder replaces, is not reported; a blank file of at most `max` bytes that is cut inside one of its characters is, as the part kept decodes to U+FFFD and is loaded. Folders above the lint root are not read: a marker there starts the count at the root. |
+| `chain-max-bytes` | A file that a host reads after others, one per folder from a project root down to the file's folder, and cuts or skips because they leave less than its size of a budget of `max` bytes. In each folder the host reads the first of `names` that is a regular file; the project root is the nearest folder at or above the file's that holds one of `markers` (any entry, links followed; in the lint root, a link whose target leaves it counts, as where it leads is not looked up), and without one only the file's folder is read. A file is cut to the bytes left and loaded, using them, only when the text it keeps is not blank (Rust's `str::trim()`); once nothing is left, the next files are skipped unread. The finding shows the whole bytes of the files loaded on the way, its own included. A file over `max` alone, a blank one, or one that another of `names` in its folder replaces, is not reported; a blank file of at most `max` bytes that is cut inside one of its characters is, as the part kept decodes to U+FFFD and is loaded. Folders above the lint root are not read: a marker there starts the count at the root. |
 | `sibling-absent` | A file with a regular file named `file` next to it (it is not read). `file` is a file name, not a path. |
 
 With `extension-contributes: chatSkills`, `in-root` also accepts a file that an entry of
@@ -588,8 +589,10 @@ and accepts a `SKILL.md`:
 
 - in a folder that the manifest's `skills` key lists, or one folder below it. A listed path
   starts with `./`, or is `.` for the plugin root; one that resolves outside the plugin, a link
-  included, is dropped;
+  included, or whose link leaves the lint root, is dropped;
 - at the plugin root, when the plugin has no `skills/` folder and the manifest no `skills` key.
+  A `skills` link whose target leaves the lint root counts as a folder, as where it leads is
+  not looked up.
 
 A manifest that Claude Code does not install adds no skill: one that is not a JSON object,
 has no string `name`, or has a `skills` value that is not a path or a list of such paths.

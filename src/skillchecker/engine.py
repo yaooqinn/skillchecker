@@ -3,6 +3,7 @@ import json
 import os
 import posixpath
 import re
+import stat
 import unicodedata
 from collections import Counter
 from collections.abc import Callable, Hashable, Iterable, Iterator
@@ -15,7 +16,7 @@ import yaml
 from jsonschema import ValidationError
 from jsonschema.protocols import Validator
 
-from .files import discover, exists_inside, file_state, inside, read
+from .files import discover, exists_inside, file_state, inside, read, resolve_inside
 from .formats import FORMATS, SchemaValidator, strip_nfkc
 from .frontmatter import Document, parse_bytes
 from .model import (Finding, HostProfile, KindGlobs, RepoConfig, Rule, Severity, Unmasked)
@@ -108,12 +109,23 @@ def prefixes(root: Path) -> tuple[str, ...]:
     the names and whether .git exists are used (and, for an in-root check's `support-dirs`,
     whether a folder holds a SKILL.md)."""
     out, prefix, directory = [""], "", Path(os.path.abspath(root))
-    # exists(), not lexists(): a dangling .git link is neither a Git directory nor a .git file.
-    while not os.path.exists(directory / ".git") and directory.parent != directory:
+    # exists(), not lexists(): a dangling .git link is neither a Git directory nor a .git file,
+    # but one whose target leaves the root counts (see _present). The root's own .git is looked
+    # up inside it, those above it by their path.
+    found = _present(os.path.realpath(root), [".git"])
+    while not found and directory.parent != directory:
         prefix = f"{directory.name}/{prefix}"
         out.append(prefix)
         directory = directory.parent
+        found = os.path.exists(directory / ".git")
     return tuple(out)
+
+
+def _present(real_root: str, names: list[str]) -> bool:
+    """Whether the path `names` from `real_root` exists, as os.path.exists tells, looked up as
+    read looks up a path, so no name outside the root is looked up. A link whose target leaves
+    the root is taken as present, as where it leads cannot be told."""
+    return exists_inside(real_root, names) is not False
 
 
 def kinds_of(rel: str, above: tuple[str, ...], kinds: dict[str, KindGlobs],
@@ -420,7 +432,7 @@ def _plugin_manifest(plugin: Path, root: Path) -> dict | None:
     return manifest if isinstance(name, str) and name else None
 
 
-def _plugin_skills(plugin: Path, manifest: dict | None) -> PluginSkills:
+def _plugin_skills(plugin: Path, manifest: dict | None, root: Path) -> PluginSkills:
     """The skills that `manifest`, the manifest of `plugin`, loads: the folders its `skills`
     key lists (paths that start with './', or '.') and that resolve inside the plugin, each
     holding one SKILL.md or <name>/SKILL.md folders; or, with no `skills` key and no skills/
@@ -429,7 +441,8 @@ def _plugin_skills(plugin: Path, manifest: dict | None) -> PluginSkills:
     if manifest is None:
         return PluginSkills()
     if "skills" not in manifest:
-        has_folder = os.path.isdir(plugin / "skills")
+        # A skills link whose target leaves the root is taken as the folder its name says.
+        has_folder = _is_dir(plugin / "skills", root) is not False
         return PluginSkills() if has_folder else PluginSkills(frozenset({"."}))
     listed = manifest["skills"]
     listed = [listed] if isinstance(listed, str) else listed
@@ -437,19 +450,34 @@ def _plugin_skills(plugin: Path, manifest: dict | None) -> PluginSkills:
             isinstance(p, str) and (p == "." or p.startswith("./")) for p in listed):
         return PluginSkills()
     # Containment is checked on the resolved path: a listed link out of the plugin is dropped.
-    real = os.path.realpath(plugin)
     folders = frozenset(folder for folder in map(posixpath.normpath, listed)
-                        if _resolves_inside(plugin / folder, real))
+                        if _resolves_inside(plugin / folder, plugin, root))
     return PluginSkills(folders, folders)
 
 
-def _resolves_inside(path: Path, real: str) -> bool:
-    """Whether `path` resolves inside the real path `real`: not when Python cannot resolve it,
-    as on Windows a path longer than it allows."""
+def _is_dir(path: Path, root: Path) -> bool | None:
+    """Whether `path` is a folder once links are followed, as os.path.isdir tells, looked up
+    as read looks up a path, so no name outside `root` is looked up; None when that cannot be
+    told inside the root, as for a link whose target leaves it."""
     try:
-        return inside(os.path.realpath(path), real)
+        real = resolve_inside(path, root)
+        return None if real is None else stat.S_ISDIR(os.lstat(real).st_mode)
+    except (OSError, ValueError):
+        return False
+
+
+def _resolves_inside(path: Path, folder: Path, root: Path) -> bool:
+    """Whether `path` resolves inside `folder`, both looked up as read looks up a path, so no
+    name outside `root` is looked up: not when it leaves the root, even to come back, nor when
+    Python cannot resolve it, as on Windows a path longer than it allows; but when the OS
+    cannot, such as a dangling link, which read reports when the walk lists it."""
+    try:
+        real, top = resolve_inside(path, root), resolve_inside(folder, root)
+    except OSError:
+        return True
     except ValueError:
         return False
+    return real is not None and top is not None and inside(real, top)
 
 
 def _plugin_skill(ctx: Context) -> bool:
@@ -461,7 +489,8 @@ def _plugin_skill(ctx: Context) -> bool:
         plugin = "/".join(parts[:i])
         if plugin not in ctx.plugins.skills:
             path = ctx.root.joinpath(*parts[:i])
-            ctx.plugins.skills[plugin] = (_plugin_skills(path, ctx.plugins.manifest(plugin))
+            ctx.plugins.skills[plugin] = (_plugin_skills(path, ctx.plugins.manifest(plugin),
+                                                         ctx.root)
                                           if file_state(path / PLUGIN_MANIFEST, ctx.root) is True
                                           else PluginSkills())
         skills = ctx.plugins.skills[plugin]
@@ -479,7 +508,7 @@ class PluginAgents:
     listed: frozenset[str] = frozenset()
 
 
-def _plugin_agents(plugin: Path, manifest: dict | None) -> PluginAgents:
+def _plugin_agents(plugin: Path, manifest: dict | None, root: Path) -> PluginAgents:
     if manifest is None:
         return PluginAgents(False)
     if "agents" not in manifest:
@@ -490,10 +519,9 @@ def _plugin_agents(plugin: Path, manifest: dict | None) -> PluginAgents:
             isinstance(p, str) and p.startswith("./") for p in listed):
         return PluginAgents(False)
     # A listed path that resolves outside the plugin, through '..' or a link, is dropped.
-    real = os.path.realpath(plugin)
     return PluginAgents(False, frozenset(
         path for path in map(posixpath.normpath, listed)
-        if _resolves_inside(plugin / path, real)))
+        if _resolves_inside(plugin / path, plugin, root)))
 
 
 class Plugins:
@@ -535,7 +563,7 @@ class Plugins:
         for plugin in self.roots(posixpath.dirname(rel)):
             if plugin not in self._agents:
                 self._agents[plugin] = _plugin_agents(self.root.joinpath(*plugin.split("/")),
-                                                      self.manifest(plugin))
+                                                      self.manifest(plugin), self.root)
             agents, path = self._agents[plugin], rel[len(plugin) + 1:] if plugin else rel
             if path in agents.listed or agents.scan and path.startswith("agents/"):
                 return True
@@ -549,17 +577,26 @@ def _scanned_from(glob: str) -> str:
     return "" if first in ("**/", "**", "*") else first[:first.rfind("/") + 1]
 
 
-def _holds_skill_md(folder: Path) -> bool:
+def _holds_skill_md(folder: Path, root: Path | None) -> bool:
     """Whether a walk of `folder` lists a SKILL.md among its files, as os.walk does: an entry
     that is not a directory once links are followed, a dangling link included. The entry is
     found by its exact name in the listing: a lookup of the path would also find `skill.md` on
-    a file system that ignores case."""
+    a file system that ignores case. A folder inside the lint root `root` is looked up inside
+    it, as read looks up a path, so no name outside the root is looked up; one above the root
+    (`root` None) by its path."""
     entry = None
     try:
-        with os.scandir(folder) as entries:
+        real = folder if root is None else resolve_inside(folder, root)
+        if real is None:
+            return False
+        with os.scandir(real) as entries:
             entry = next((e for e in entries if e.name == "SKILL.md"), None)
-            return entry is not None and not entry.is_dir()
-    except OSError:  # os.walk lists an entry whose type it cannot tell among the files
+            if entry is None or root is None:
+                return entry is not None and not entry.is_dir()
+            # One whose target leaves the root is listed among the files, as below.
+            return _is_dir(folder / "SKILL.md", root) is not True
+    except (OSError, ValueError):
+        # os.walk lists an entry whose type it cannot tell among the files.
         return entry is not None
 
 
@@ -579,15 +616,24 @@ def _skipped_folder(check: dict, ctx: Context, prefix: str, glob: str) -> str | 
     SKILL.md; or None."""
     start = _scanned_from(glob)
     names = (prefix + ctx.path)[len(start):].split("/")[:-1]
-    base = _directory_of(ctx, prefix)
     folder = start.rstrip("/")
     for name in names:
         parent, folder = folder, f"{folder}/{name}" if folder else name
         if any(glob_match(pattern, name) for pattern in check.get("skip-dirs", ())):
             return f"it skips the folder {folder}"
-        if name in check.get("support-dirs", ()) and _holds_skill_md(base / parent):
+        if name in check.get("support-dirs", ()) and _holds_skill_md(
+                *_folder_at(ctx, prefix, parent)):
             return f"it skips the folder {folder}, a support folder of the skill {parent or '.'}"
     return None
+
+
+def _folder_at(ctx: Context, prefix: str, folder: str) -> tuple[Path, Path | None]:
+    """The path of `folder`, a path from the directory that `prefix` turns a path from, and the
+    lint root when the folder is at or below it, else None."""
+    below = f"{folder}/" if folder else ""
+    if below.startswith(prefix):
+        return ctx.root.joinpath(*below[len(prefix):].split("/")[:-1]), ctx.root
+    return _directory_of(ctx, prefix) / folder, None
 
 
 def check_in_root(check: dict, ctx: Context) -> Iterator[Hit]:
@@ -773,9 +819,11 @@ def _first_file(check: dict, ctx: Context, folder: str) -> str | tuple[str, str]
     return None
 
 
-def _marked(folder: Path, markers: list[str]) -> bool:
-    # exists(): a dangling link is no marker, as its metadata is not found.
-    return any(os.path.exists(folder / marker) for marker in markers)
+def _marked(ctx: Context, folder: str, markers: list[str]) -> bool:
+    # exists(): a dangling link is no marker, as its metadata is not found, but one whose target
+    # leaves the root is (see _present).
+    names = folder.split("/") if folder else []
+    return any(_present(ctx.real_root, [*names, marker]) for marker in markers)
 
 
 def _read_into(check: dict, ctx: Context, folder: str, chain: Chain) -> Chain:
@@ -811,14 +859,17 @@ def _chain_to(check: dict, ctx: Context, folder: str) -> Chain:
     full = (check["max"], 0)
     needed = []  # the folders above `folder` to read, nearest first
     while True:
-        if _marked(ctx.root / folder, check["markers"]):
+        if _marked(ctx, folder, check["markers"]):
             chain: Chain = full
             break
         if not folder:
             key = (id(check), "..")  # not a folder name: a path from the root has no '..'
             if key not in ctx.chains:
-                ctx.chains[key] = full if any(_marked(directory, check["markers"]) for directory
-                                              in Path(os.path.abspath(ctx.root)).parents) else None
+                # Above the root, by their path.
+                ctx.chains[key] = full if any(
+                    os.path.exists(directory / marker)
+                    for directory in Path(os.path.abspath(ctx.root)).parents
+                    for marker in check["markers"]) else None
             chain = ctx.chains[key]
             break
         folder = posixpath.dirname(folder)

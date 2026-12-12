@@ -779,6 +779,17 @@ def test_claude_code_checks_no_listed_subagent_that_resolves_outside_the_plugin(
         ("host.claude-code.plugin-agent-ignored-key", "plug/in/b.md", 4)]
 
 
+@needs_symlinks
+def test_claude_code_checks_a_listed_subagent_link_that_cannot_be_followed(tree):
+    # Where a dangling link leads cannot be told, so it is loaded, and read reports it.
+    root = tree({"plug/.claude-plugin/plugin.json":
+                 '{"name": "plug", "agents": ["./a.md", "./b.md"]}\n'})
+    os.symlink("missing.md", root / "plug/a.md")
+    os.symlink(os.path.normpath("../missing.md"), root / "plug/b.md")
+    assert found(run(root, ["claude-code"])) == [("repo.not-checked", "plug/a.md", None),
+                                                 ("repo.not-checked", "plug/b.md", None)]
+
+
 def test_claude_code_checks_no_subagent_of_a_plugin_manifest_that_fails_validation(tree):
     root = tree({"plug/.claude-plugin/plugin.json": '{"agents": "./custom/a.md"}\n',
                  "plug/custom/a.md": agent("a", "hooks: {}"),

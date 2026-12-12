@@ -401,6 +401,92 @@ def test_the_walk_looks_up_no_name_outside_the_root(tree, make):
     assert (why, sorted(rel for rel, _, _ in listed)) == (problems, sorted(["a/SKILL.md", *more]))
 
 
+PLUGIN_MANIFEST = "p/.claude-plugin/plugin.json"
+
+
+def _lint_plugin_skills_folder(root, base):
+    # With no `skills` key, the plugin's own SKILL.md loads only when it has no skills folder.
+    (root / "p/.claude-plugin").mkdir(parents=True)
+    (root / PLUGIN_MANIFEST).write_text('{"name": "p"}\n')
+    (root / "p/SKILL.md").write_text(skill("p"))
+    os.symlink(base / "outside/deep", root / "p/skills", target_is_directory=True)
+    # A link whose target leaves the root is taken as the folder its name stands for.
+    return ["claude-code"], [("host.claude-code.not-in-root", "p/SKILL.md"),
+                             ("repo.not-checked", "p/skills")]
+
+
+def _lint_plugin_listed_skills(root, base):
+    # A SKILL.md of the plugin makes the lint look at the folders its manifest lists.
+    (root / "p/.claude-plugin").mkdir(parents=True)
+    (root / PLUGIN_MANIFEST).write_text('{"name": "p", "skills": ["./s"]}\n')
+    (root / "p/x").mkdir()
+    (root / "p/x/SKILL.md").write_text(skill("x"))
+    os.symlink(base / "outside/deep", root / "p/s", target_is_directory=True)
+    return ["claude-code"], [("host.claude-code.not-in-root", "p/x/SKILL.md"),
+                             ("repo.not-checked", "p/s")]
+
+
+def _lint_plugin_listed_agent(root, base):
+    # A .md file of the plugin makes the lint look at the agents its manifest lists.
+    (root / "p/.claude-plugin").mkdir(parents=True)
+    (root / PLUGIN_MANIFEST).write_text('{"name": "p", "agents": ["./a.md"]}\n')
+    (root / "p/b.md").write_text("b\n")
+    os.symlink(base / "outside/x.yaml", root / "p/a.md")
+    return ["claude-code"], [("repo.not-checked", "p/a.md")]
+
+
+def _lint_marker(root, base):
+    # A marker in a/ starts the chain there, so the budget is not spent on the root's file.
+    rule = {"id": "repo.chain", "kinds": ["note"], "severity": "warning", "message": "chain",
+            "source": "https://example.test",
+            "check": {"type": "chain-max-bytes", "max": 3, "names": ["AGENTS.md"],
+                      "markers": ["MARK"]}}
+    (root / ".skillchecker.yaml").write_text(json.dumps(
+        {"version": 1, "kinds": {"note": ["**/AGENTS.md"]}, "rules": [rule]}))
+    (root / "MARK").write_text("")
+    (root / "AGENTS.md").write_text("ab")
+    (root / "a").mkdir()
+    (root / "a/AGENTS.md").write_text("ab")
+    os.symlink(base / "outside/deep", root / "a/MARK", target_is_directory=True)
+    return ["spec"], [("repo.not-checked", "a/MARK")]
+
+
+def _lint_git_link(root, base):
+    # The root's own .git: the Git root for the walk up and Codex's project root marker.
+    shutil.rmtree(root / ".git")
+    os.symlink(base / "outside/deep", root / ".git", target_is_directory=True)
+    (root / "AGENTS.md").write_text("# Root\n")
+    return ["codex", "copilot"], []
+
+
+def _lint_support_folder(root, base):
+    # Hermes skips a support folder of a skill: one directly in a folder with a SKILL.md.
+    (root / ".agents/skills/x/scripts/y").mkdir(parents=True)
+    os.symlink(base / "outside/x.yaml", root / ".agents/skills/x/SKILL.md")
+    (root / ".agents/skills/x/scripts/y/SKILL.md").write_text(skill("y"))
+    return ["hermes"], [("host.hermes.not-in-root", ".agents/skills/x/scripts/y/SKILL.md"),
+                        ("repo.not-checked", ".agents/skills/x/SKILL.md")]
+
+
+@needs_symlinks
+@pytest.mark.parametrize("make", [
+    _lint_plugin_skills_folder, _lint_plugin_listed_skills, _lint_plugin_listed_agent,
+    _lint_marker, _lint_git_link, _lint_support_folder])
+def test_lint_looks_up_no_name_outside_the_root(tree, make):
+    # On Windows a link to a network path would make such a lookup a network request. A .git
+    # in the root stops the walk up for a Git root, which looks above the root.
+    base = tree({"outside/x.yaml": "a: 1\n", "outside/deep/.keep": "",
+                 "root/.git/HEAD": "ref: refs/heads/main\n"})
+    root = base / "root"
+    hosts, expected = make(root, base)
+    looked = []
+    with pytest.MonkeyPatch.context() as spying:
+        _spy(spying, looked)
+        got = run(root, hosts)
+    assert _outside(looked, root, also=[os.path.realpath(config.DATA)]) == []
+    assert sorted((f.id, f.path) for f in got) == expected
+
+
 @needs_symlinks
 def test_the_walk_of_a_root_given_through_a_link_lists_only_its_real_path(tree):
     base = tree({"root/a/SKILL.md": "s"})

@@ -135,11 +135,39 @@ the lint root or a `profile.yaml` in a `host-dirs` folder: `<path>: file not fou
 `<path>: not resolvable (<reason>)` when the file is not a link and cannot be looked up for a
 reason other than that a name is missing.
 
+**Other lookups through links (#274).** `lint` and `baseline write` now also look up no name
+outside the lint root as they look for a Claude Code plugin's `skills` folder and the folders
+and subagents its manifest lists, for a `chain-max-bytes` marker such as Codex's `.git`, for
+the root's own `.git`, and for the `SKILL.md` next to a Hermes support folder. Where 0.10.1
+followed a link that leaves the root, it is now taken as what its name says: a plugin's
+`skills` link as a folder, a marker or `.git` as present, a `SKILL.md` as a file. No message
+or fingerprint changes. These findings can come or go:
+
+- a plugin with no `skills` key whose `skills` is a link that leaves the root and leads to a
+  file or to nothing: its own `SKILL.md` is no longer loaded, so, with `--hosts claude-code`,
+  it gets `host.claude-code.not-in-root`;
+- a subagent path that a plugin manifest lists and that is a link the lookup cannot follow,
+  such as one to nothing or through more than 40 links, whose target is outside the plugin:
+  now loaded, as one whose target is inside it was, so it gets `repo.not-checked` (`broken
+  symlink`) when no other kind matches it;
+- a marker of a `chain-max-bytes` check or of a `budget`, such as Codex's `.git`, or the
+  lint root's own `.git`, that is a link that leaves the root and leads to nothing: now a
+  marker, so the host's budget starts in its folder, and the root is the Git root that ends
+  the search above it for an `in-root` check; the findings of the files they decide change,
+  such as `host.codex.agents-md-combined-max-bytes`;
+- a `SKILL.md` that is a link that leaves the root and leads to a folder, next to a Hermes
+  support folder (`references`, `templates`, `assets`, `scripts`): now a skill's `SKILL.md`,
+  so a `SKILL.md` below the support folder gets `host.hermes.not-in-root`;
+- as for the walk (#251), each such lookup follows at most 40 links on every OS, so on
+  Windows a link through 41 to 63 links, and on macOS one through 33 to 40, is taken as one
+  that cannot be followed or one that can, as on Linux.
+
 To update a baseline, run `skillchecker lint --format json` with the roots, `--config` and
-`--hosts` CI uses, and replace the `fingerprint` of each entry that step 1 of #251 or the
-changes of #275 left unused with the one the report prints for its finding, or accept every
-current finding again with `skillchecker baseline write ... --force`, as the 0.10.0 notes
-describe.
+`--hosts` CI uses. Replace the `fingerprint` of each entry that step 1 of #251 or the changes of
+#275 left unused with the one the report prints for its finding; fix each new finding, such as
+those of #274, or add an entry for it, and remove an entry left unused because its finding went
+away. Or accept every current finding again with `skillchecker baseline write ... --force`, as
+the 0.10.0 notes describe.
 
 **`eval trigger --host copilot`: an entry the walk cannot look up (#270).** An entry of a skill
 root that the OS cannot look up for a reason other than a missing target, such as a path too
@@ -192,6 +220,12 @@ hides the finding it was written for.
   as a link through more than 40 links, got two `repo.not-checked` findings with different
   reasons, one from the walk and one from the check that looks for it. Both now give the same
   reason, so it gets one (#275).
+- The lookups of a Claude Code plugin's `skills` folder and of the folders and subagents its
+  manifest lists, of a `chain-max-bytes` marker, of the lint root's own `.git` and of the
+  `SKILL.md` next to a Hermes support folder now resolve a link one name at a time from the
+  lint root, as the walk does, so they look up no name outside the root (#274). Before, they
+  called `os.path.isdir`, `os.path.realpath`, `os.path.exists` or `os.DirEntry.is_dir`, which
+  follow a link before anything checks where it leads.
 - `eval trigger --host copilot` refuses an entry of a skill root that the OS cannot look up,
   such as one whose path is too long, with the OS's reason, not as a link that leads to nothing
   (#270).
