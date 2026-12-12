@@ -22,9 +22,11 @@ All notable changes to this project are listed here. The format follows
 ### Fixed
 
 - On Windows, `skillchecker security --judge` and `skillchecker eval trigger --host hermes` now
-  exit 2 with `cannot list <folder>: <call>: path too long for Windows` for a folder below
-  `PATH` or an arm root whose path, as the walk builds it, is over 32,767 characters, instead of
-  ending with a traceback (#259). A local tree holds no such path, but a share can: through
+  exit 2 with `cannot list (<call>: path too long for Windows): <folder>` for a folder below
+  `PATH` or an arm root whose path, as the walk builds it, is over 32,767 characters, and
+  `eval trigger --host hermes` with `cannot read (...): <file>` for such a file it copies,
+  instead of ending with a traceback (#259). The reason comes first: the message is cut to
+  300 characters. A local tree holds no such path, but a share can: through
   `\\server\<share>`, a tree that the server keeps under a shorter folder has longer paths. The
   `eval trigger --host copilot` walk already exits 2 there. New failure mode: none; such a run
   failed before too, with a traceback.

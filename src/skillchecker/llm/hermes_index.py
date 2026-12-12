@@ -147,10 +147,10 @@ def _walk(real_root: str, top: str, prune: bool) -> Iterator[tuple[str, list[str
                 # path too long for Windows would end the walk with a traceback when it lists
                 # this folder, so the path is passed to the OS here first.
                 os.lstat(path)
-            except (OSError, ValueError) as exc:
-                raise HermesIndexError(f"cannot list {_rel(real_root, path)}: "
-                                       f"{exc.strerror if isinstance(exc, OSError) else exc}"
-                                       ) from None
+            except OSError:  # reported by os.walk, if it lists the folder
+                pass
+            except ValueError as exc:
+                raise _unpassable("cannot list", exc, _rel(real_root, path)) from None
             real = os.path.realpath(path)
             if not _inside(real, real_root):
                 raise HermesIndexError(f"{_rel(real_root, path)}: the link leads out of the skills directory")
@@ -162,6 +162,11 @@ def _walk(real_root: str, top: str, prune: bool) -> Iterator[tuple[str, list[str
 
 def _unlisted(exc: OSError) -> None:
     raise HermesIndexError(f"cannot list {exc.filename}: {exc.strerror}")
+
+
+def _unpassable(failed: str, exc: ValueError, rel: str) -> HermesIndexError:
+    # The reason before the path, which can be too long to show: a message is cut short.
+    return HermesIndexError(f"{failed} ({exc}): {rel}")
 
 
 def _check_file(real_root: str, path: str) -> None:
@@ -243,6 +248,8 @@ def _copy(real_root: str, rel: str, to: str) -> None:
         os.chmod(to, stat.S_IMODE(mode))
     except OSError as exc:
         raise HermesIndexError(f"{rel}: cannot be read: {exc.strerror}") from None
+    except ValueError as exc:  # a path too long for Windows
+        raise _unpassable("cannot read", exc, rel) from None
 
 
 def _rel(real_root: str, path: str) -> str:
