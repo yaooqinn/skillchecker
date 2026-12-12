@@ -260,16 +260,28 @@ _EACH_KEY_FAILS = {"propertyNames": {"not": {}}}
     (_schema({"additionalProperties": {"additionalProperties": {"type": "string"}}}),
      "owners: {a: {b.c: 1}, a.b: {c: 1}}"),
     ({"type": "duplicate-keys"}, "owners: {a: {b.c: 1, b.c: 2}, a.b: {c: 1, c: 2}}"),
-], ids=["property-names", "schema-error", "duplicate-keys"])
+    # As #168, for a key that `required` misses: its message names neither parent.
+    (_schema({"additionalProperties": {"type": "object", "required": ["x"]}}),
+     "owners: {a: {}, b: {}}"),
+], ids=["property-names", "schema-error", "duplicate-keys", "required"])
 def test_findings_at_two_key_paths_on_one_line_are_two(tree, check, line):
     assert [p[-2:] for p in _owners(tree, check, line)] == ["-1", "-2"]
+
+
+def test_one_key_reached_through_equal_schema_keys_of_two_types_is_one_finding(tree):
+    # A YAML schema's `properties` puts its own key in the path: here 1 and true, both equal
+    # to the file's key 1. Which type the schema wrote is not the file's text.
+    branches = [{"properties": {key: _EACH_KEY_FAILS}} for key in (1, True)]
+    assert len(_owners(tree, _schema({"allOf": branches}), "owners: {1: {x: 0}}")) == 1
 
 
 @pytest.mark.parametrize("check, line, count", [
     # #189: a null key next to them, which the validator leaves out of paths, merged them.
     (_schema(_EACH_KEY_FAILS), "owners: {null: x, 1: a, '1': b}", 3),
+    (_schema({"additionalProperties": {"type": "string"}}), "owners: {null: x, 1: 2, '1': 3}", 2),
+    (_schema({"additionalProperties": {"type": "string"}}), "null: x\nowners: {1: 2, '1': 3}", 2),
     ({"type": "duplicate-keys"}, "owners: {1: x, 1: y, '1': x, '1': y}", 2),
-], ids=["property-names-next-to-null", "duplicate-keys"])
+], ids=["property-names-next-to-null", "type-next-to-null", "type-below-null", "duplicate-keys"])
 def test_keys_1_and_quoted_1_on_one_line_are_two_findings(tree, check, line, count):
     prints = _owners(tree, check, line)
     assert len(prints) == len(set(prints)) == count

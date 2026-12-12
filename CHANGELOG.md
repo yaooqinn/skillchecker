@@ -155,12 +155,12 @@ is inside <root>` when `XDG_CACHE_HOME` is below the share's top, as for any oth
 no finding goes away. Findings on one line that 0.10.1 reported as one, because their key
 paths read alike, are now one each:
 
-- a key that fails a schema's `propertyNames` under two parent keys, as in
-  `owners: {a: {x: 0}, b: {x: 0}}` (#168);
+- a key that fails a schema's `propertyNames`, or that its `required` misses, under two parent
+  keys, as in `owners: {a: {x: 0}, b: {x: 0}}` (#168);
 - two schema findings, or two `duplicate-keys` findings, whose key paths read alike once joined
   with dots, such as `a` > `b.c` and `a.b` > `c`;
-- keys `1` and `'1'` that fail `propertyNames` in a mapping that also has a null key (#189), or
-  that are each written twice in one flow mapping (`duplicate-keys`).
+- keys `1` and `'1'` that fail a schema in a mapping that has a null key or lies below one
+  (#189), or that are each written twice in one flow mapping (`duplicate-keys`).
 
 A run that 0.10.1 passed can fail. The new finding shares the 16 hex digits of the one 0.10.1
 reported, so either can take the other's `-N`, and so can a lookalike later in the file (same
@@ -210,11 +210,11 @@ hides the finding it was written for.
   gave Windows' error with the full path, and `--host copilot` says `a path that cannot be
   looked up` (#270).
 - Findings on one line whose key paths differ but read alike are no longer reported as one: a
-  key that fails `propertyNames` under two parents (#168), paths such as `a` > `b.c` and `a.b` >
-  `c`, and keys `1` and `'1'` next to a null key (#189). The comparison names each key by its
-  type and text. The README (Frontmatter text in findings) and `docs/fingerprints.md` now say
-  that whether two findings on one line are one can show whether their hidden texts are equal
-  (#188).
+  key that fails `propertyNames`, or that `required` misses, under two parents (#168), paths
+  such as `a` > `b.c` and `a.b` > `c`, and keys `1` and `'1'` next to or below a null key
+  (#189). The comparison names each key by its type and text, as the file wrote it. The README
+  (Frontmatter text in findings) and `docs/fingerprints.md` now say that whether two findings
+  on one line are one can show whether their hidden texts are equal (#188).
 
 ## [0.10.1] - 2026-12-12
 

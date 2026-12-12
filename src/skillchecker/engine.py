@@ -255,10 +255,31 @@ def _key_path(path: Iterable[Hashable]) -> str:
     return json.dumps([(type(key).__name__, str(key)) for key in path])
 
 
+def _document_path(frontmatter: object, path: tuple, mappings: dict[int, dict]) -> tuple:
+    """`path` with each key the document's: `properties` puts the schema's key in the path,
+    which in a YAML schema may be an equal key of another type, as true is to 1. From a key the
+    document does not hold on, such as one below a null key, which the validator leaves out of
+    paths, the path's own keys. `mappings` holds each mapping's keys, by id."""
+    node, keys = frontmatter, []
+    for key in path:
+        if isinstance(node, dict):
+            if id(node) not in mappings:
+                mappings[id(node)] = {k: k for k in node}
+            if key not in mappings[id(node)]:
+                break
+            key = mappings[id(node)][key]
+        elif not (isinstance(node, list) and isinstance(key, int) and 0 <= key < len(node)):
+            break
+        keys.append(key)
+        node = node[key]
+    return (*keys, *path[len(keys):])
+
+
 def _schema_errors(validator: Validator, doc: Document, allowed: frozenset[str],
                    rel: str) -> Iterator[tuple[ValidationError, int, str, Unmasked] | Finding]:
     """(error, line, detail, the detail before masking). A key that the schema does not name is
-    masked in the detail; the detail before masking names the key path as _key_path does.
+    masked in the detail; the detail before masking names the path by the document's keys (see
+    _document_path), as _key_path does.
 
     jsonschema matches the patterns of patternProperties with `re`, which raises a TypeError on
     a key that is not a string, such as YAML's 1 or true. Then the check reports only a
@@ -271,6 +292,7 @@ def _schema_errors(validator: Validator, doc: Document, allowed: frozenset[str],
             raise
         yield Finding.make(SCHEMA_UNCHECKED, rel, None)
         return
+    mappings: dict[int, dict] = {}
     for err in errors:
         path = tuple(err.absolute_path)
         if "propertyNames" in _keywords(err):
@@ -278,16 +300,16 @@ def _schema_errors(validator: Validator, doc: Document, allowed: frozenset[str],
             if not path and err.instance in allowed:
                 continue
             path += (err.instance,)
-            detail = _key_path(path)
-            shown = redact(str(err.instance))
+            shown, what = redact(str(err.instance)), ""
         elif err.validator == "required":
-            detail = shown = err.message
+            shown = what = err.message
         else:
             field = ".".join(map(str, path)) or "frontmatter"
-            detail = f"{_key_path(path)} ({err.validator})"
             shown = f"{field if _named(err) else redact(field)} ({err.validator})"
+            what = f"({err.validator})"
+        keys = _key_path(_document_path(doc.frontmatter, path, mappings))
         line = doc.line_of(path)
-        yield err, line, shown, Unmasked(detail)
+        yield err, line, shown, Unmasked(f"{keys} {what}")
 
 
 def _x_rule(err: ValidationError) -> str:
