@@ -222,28 +222,33 @@ def test_host_dirs_look_up_no_name_outside_the_root(tree, make, error):
 
 
 @needs_symlinks
-@pytest.mark.parametrize("verbatim", [False, pytest.param(True, marks=pytest.mark.skipif(
-    os.name != "nt", reason="a Windows extended-length path"))])
-def test_a_host_dirs_link_inside_the_root_is_followed(tree, verbatim):
-    root = tree({"real/acme/profile.yaml": ACME, "real/notes.yaml": "", "outside/.keep": ""})
+def test_a_host_dirs_link_inside_the_root_is_followed(tree):
+    root = tree({"real/acme/profile.yaml": ACME, "real/notes.yaml": ""})
     os.symlink(root / "real", root / "hosts", target_is_directory=True)
     os.symlink(root / "real/acme", root / "real/acme-link", target_is_directory=True)
     os.symlink(root / "missing", root / "real/dangling", target_is_directory=True)
+    # A folder link in it is a profile folder; a dangling link and a file are skipped.
+    with pytest.raises(config.ConfigError, match="acme-link: host 'acme' must equal"):
+        config.load_profiles([root / "hosts"], root)
+    os.remove(root / "real/acme-link")
+    assert "acme" in config.load_profiles([root / "hosts"], root)
+
+
+@needs_symlinks
+@pytest.mark.parametrize("verbatim", [False, pytest.param(True, marks=pytest.mark.skipif(
+    os.name != "nt", reason="a Windows extended-length path"))])
+def test_a_host_dirs_folder_is_listed_by_the_real_path_checked(tree, verbatim):
+    root = tree({"real/acme/profile.yaml": ACME, "outside/.keep": ""})
+    os.symlink(root / "real", root / "hosts", target_is_directory=True)
     os.symlink(root / "outside", root / "other", target_is_directory=True)
     # Windows folds 'other\..' by name, but the OS does not fold it in an extended-length path.
     extra = Path("\\\\?\\" + str(root / "other/../hosts")) if verbatim else root / "hosts"
     looked = []
-    # A folder link in it is a profile folder; a dangling link and a file are skipped.
     with pytest.MonkeyPatch.context() as spying:
         _spy(spying, looked)
-        with pytest.raises(config.ConfigError, match="acme-link: host 'acme' must equal"):
-            config.load_profiles([extra], root)
-    # The folder listed is the one checked, by its real path.
-    assert [p for name, p in looked if name in ("listdir", "scandir")
-            and not files.inside(os.fspath(p), os.path.realpath(config.DATA))] == [
+        assert [p.name for p in config._host_folders(extra, root)] == ["acme"]
+    assert [os.fspath(p) for name, p in looked if name in ("listdir", "scandir")] == [
         os.path.join(os.path.realpath(root), "real")]
-    os.remove(root / "real/acme-link")
-    assert "acme" in config.load_profiles([root / "hosts"], root)
 
 
 def test_a_host_dirs_folder_that_cannot_be_looked_up_exits_2(tree, monkeypatch):

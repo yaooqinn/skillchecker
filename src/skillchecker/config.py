@@ -408,10 +408,8 @@ def _host_folders(extra: Path, within: Path | None) -> list[Path]:
     and the entry's real path is listed, so no name outside the root is looked up: on Windows
     a link to a network path would make that lookup a network request. A name in it that
     leaves the root counts as a folder, so reading its profile refuses it."""
-    def real(path: Path) -> str | None:
-        return os.fspath(path) if within is None else files.resolve_inside(path, within)
     try:
-        top = real(extra)
+        top = os.fspath(extra) if within is None else files.resolve_inside(extra, within)
         is_dir = top is not None and stat.S_ISDIR(os.stat(top).st_mode)
     except ValueError as exc:  # a NUL, or a path too long for Windows
         raise ConfigError(f"host-dirs: {extra!r}: {exc}") from exc
@@ -423,19 +421,33 @@ def _host_folders(extra: Path, within: Path | None) -> list[Path]:
         raise ConfigError(f"host-dirs: {extra} is not a directory")
     folders = []
     try:
-        for path in sorted(extra / name for name in os.listdir(top)):  # sorted as Paths sort
-            try:
-                child = real(path)
-                if child is None or stat.S_ISDIR(os.stat(child).st_mode):
-                    folders.append(path)
-            except (FileNotFoundError, NotADirectoryError, ValueError):
-                pass  # as Path.is_dir: a dangling link is no folder
-            except OSError as exc:
-                if exc.errno != errno.ELOOP:
-                    raise
+        # Paths, not names, sort the listing, as before: Windows sorts Paths without case.
+        for path in sorted(extra / name for name in os.listdir(top)):
+            if within is None:
+                is_dir = path.is_dir()  # the user named the config: followed as before
+            else:
+                try:
+                    child = files.resolve_inside(path, within)
+                    is_dir = child is None or stat.S_ISDIR(os.stat(child).st_mode)
+                except ValueError:
+                    is_dir = False
+                except OSError as exc:
+                    if not _ignored(exc):
+                        raise
+                    is_dir = False  # as Path.is_dir: a dangling link is no folder
+            if is_dir:
+                folders.append(path)
     except OSError as exc:
         raise ConfigError(f"host-dirs: {extra}: {exc.strerror or exc}") from exc
     return folders
+
+
+def _ignored(exc: OSError) -> bool:
+    """Whether Path.is_dir of Python 3.10 to 3.13 takes `exc` for 'not a folder' rather than
+    raising it: a missing or looping target, or on Windows a name it cannot resolve. Python
+    3.14 takes every OSError so."""
+    return exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP) \
+        or getattr(exc, "winerror", None) in (21, 123, 1921)
 
 
 def load_profiles(extra_dirs: list[Path], within: Path | None = None) -> dict[str, HostProfile]:
