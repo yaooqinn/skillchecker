@@ -51,7 +51,6 @@ def long_share(below: str, length: int, name: str = "SKILL.md") -> Iterator[tupl
 
 
 def _judge(unc: str, out: Path) -> int:
-    # The trusted root is a folder of the share, not its top (#265).
     return main(["security", "--judge", "local:m", "--endpoint",
                  "local=openai-chat,http://127.0.0.1:9,key=JUDGE_KEY,cap=max_tokens",
                  "--trusted-root", unc + "\\ws", "--out", str(out), unc + "\\ws\\skills"])

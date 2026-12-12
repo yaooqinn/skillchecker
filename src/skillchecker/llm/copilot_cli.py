@@ -629,10 +629,8 @@ def _check_cache_path(path: Path, protected: Iterable[Path]) -> None:
 
 
 def _contains(folder: str, path: str) -> bool:
-    try:
-        return os.path.commonpath([path, folder]) == folder
-    except ValueError:  # on Windows, another drive
-        return False
+    # files.inside, which this module cannot import: it also runs as a script.
+    return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
 
 
 # Whether the OS can open a folder relative to another without following a link, which the

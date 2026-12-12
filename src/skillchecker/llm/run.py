@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Generic, Literal, Protocol, TextIO, TypeVar
 
 from ..emit import plain
+from ..files import inside
 from . import hermes_source
 from .client import DEFAULT_MAX_OUTPUT_TOKENS, Client, Endpoint
 from .transport import Attempt, Attempts, BaseURL, Keyring, LLMError, Policy, SetupError
@@ -178,13 +179,6 @@ def clients(models: list[Model], label: str, args, keyring: Keyring, policy: Pol
 
 
 # -- inputs and trust ------------------------------------------------------------------------
-
-
-def inside(path: str, root: str) -> bool:
-    try:
-        return os.path.commonpath([path, root]) == root
-    except ValueError:  # another drive, on Windows
-        return False
 
 
 def resolve(option: str, path: Path) -> str:

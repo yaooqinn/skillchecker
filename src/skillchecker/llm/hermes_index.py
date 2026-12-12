@@ -40,6 +40,7 @@ from pathlib import Path
 
 import yaml
 
+from ..files import inside as _inside
 from ..frontmatter import _load, _WrittenInt
 from .hermes_source import HERMES_COMMIT, HermesIndexError, HermesSource  # noqa: F401 (re-exported)
 
@@ -254,10 +255,6 @@ def _copy(real_root: str, rel: str, to: str) -> None:
 
 def _rel(real_root: str, path: str) -> str:
     return Path(os.path.relpath(path, real_root)).as_posix()
-
-
-def _inside(path: str, directory: str) -> bool:
-    return os.path.commonpath([path, directory]) == directory
 
 
 @dataclass(frozen=True)

@@ -128,6 +128,10 @@ long for the OS, a folder without the right to search it, or a link into a loop 
 exits `2` with `a path that cannot be looked up (<the OS's reason>): <path>`. 0.10.1 exited `2`
 too, with `a link that leads to nothing`.
 
+**`eval trigger --host copilot` with a trusted root at the top of a Windows share (#265).**
+Such a run, which 0.10.1 refused as outside the trusted root, now exits `2` with `the cache path
+is inside <root>` when `XDG_CACHE_HOME` is below the share's top, as for any other trusted root.
+
 ### Changed
 
 - **Breaking:** a file gets every kind whose globs match it, not the first one, and runs each
@@ -151,6 +155,14 @@ too, with `a link that leads to nothing`.
 - `eval trigger --host copilot` refuses an entry of a skill root that the OS cannot look up,
   such as one whose path is too long, with the OS's reason, not as a link that leads to nothing
   (#270).
+- On Windows, the top of a share, such as `\\host\share`, is a folder that holds the paths below
+  it (#265): as `--trusted-root` of `security --judge` and `eval trigger`, as the skills
+  directory of the Hermes index, as an arm of the Copilot index, and as a folder the Copilot
+  cache must stay out of. Before, the checks took its real path, which ends in the share's name
+  with no separator after it, for a relative path: `security --judge` and `eval trigger`
+  refused every path below it as outside the trusted root, the Hermes index ended with a
+  traceback, the Copilot index refused its roots as links that lead outside the arm, and a
+  Copilot cache path below it was not refused. `lint` already took it as its root.
 
 ## [0.10.1] - 2026-12-12
 
