@@ -401,24 +401,44 @@ def load_profile(directory: Path, within: Path | None = None) -> HostProfile:
     return HostProfile(host, kinds, raw.get("yaml", "pyyaml"))
 
 
+def _host_folders(extra: Path, within: Path | None) -> list[Path]:
+    """The folders in the `host-dirs` entry `extra`. A checkout's entry, with `within`, and
+    each name in it are looked up name by name from the lint root, as read_text reads a file,
+    so no name outside the root is looked up: on Windows a link to a network path would make
+    that lookup a network request. A link in it that leaves the root counts as a folder, so
+    reading its profile refuses it."""
+    def status(path: Path) -> os.stat_result | None:
+        return os.stat(path) if within is None else files.stat_inside(path, within)
+    try:
+        st = status(extra)
+    except ValueError as exc:  # a NUL, or a path too long for Windows
+        raise ConfigError(f"host-dirs: {extra!r}: {exc}") from exc
+    except OSError as exc:
+        raise ConfigError(f"host-dirs: {extra} is not a directory") from exc
+    if st is None:
+        raise ConfigError(f"host-dirs: {extra} is outside the lint root")
+    if not stat.S_ISDIR(st.st_mode):
+        raise ConfigError(f"host-dirs: {extra} is not a directory")
+    try:
+        names = sorted(extra.iterdir())
+    except OSError as exc:
+        raise ConfigError(f"host-dirs: {extra}: {exc.strerror or exc}") from exc
+    folders = []
+    for path in names:
+        try:
+            st = status(path)
+        except (OSError, ValueError):
+            continue  # as Path.is_dir: a dangling link is no folder
+        if st is None or stat.S_ISDIR(st.st_mode):
+            folders.append(path)
+    return folders
+
+
 def load_profiles(extra_dirs: list[Path], within: Path | None = None) -> dict[str, HostProfile]:
     """The shipped profiles and those in `extra_dirs`, read as read_text reads with `within`."""
     dirs = [(p, None) for p in sorted((DATA / "hosts").iterdir()) if p.is_dir()]
     for extra in extra_dirs:
-        # Where a link leads, before listing it: a listing reads the directory.
-        try:
-            real = os.path.realpath(extra)
-        except (OSError, ValueError) as exc:  # ValueError: a NUL, or a path too long for Windows
-            raise ConfigError(f"host-dirs: {extra!r}: {exc}") from exc
-        if within is not None and not files.inside(real, os.path.realpath(within)):
-            raise ConfigError(f"host-dirs: {extra} is outside the lint root")
-        # Not Path.is_dir, which before Python 3.14 raises for a name too long for the OS.
-        if not os.path.isdir(extra):
-            raise ConfigError(f"host-dirs: {extra} is not a directory")
-        try:
-            dirs += [(p, within) for p in sorted(extra.iterdir()) if p.is_dir()]
-        except OSError as exc:
-            raise ConfigError(f"host-dirs: {extra}: {exc.strerror or exc}") from exc
+        dirs += [(p, within) for p in _host_folders(extra, within)]
     profiles: dict[str, HostProfile] = {}
     for directory, data_root in dirs:
         profile = load_profile(directory, data_root)

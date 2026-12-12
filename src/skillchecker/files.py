@@ -187,6 +187,18 @@ def exists_inside(root: str, names: list[str]) -> bool | None:
         return False
 
 
+def stat_inside(path: Path, root: Path) -> os.stat_result | None:
+    """The status of `path` as os.stat gives it, looked up as read looks up a file, so no name
+    outside `root` is looked up; None when resolving it leaves the root or meets a name that is
+    not one entry of a folder. Raises the OSError or ValueError of a lookup, as _resolve_inside
+    does."""
+    real_root = os.path.realpath(root, strict=True)
+    names = _names(path, root, real_root)
+    below = None if names is None else _resolve_inside(real_root, names)
+    # The last name is no link: _resolve_inside has followed it.
+    return None if below is None else os.lstat(os.path.join(real_root, *below))
+
+
 def stays_inside(root: str, path: str) -> bool:
     """Whether the relative `path`, names joined by '/' (or the OS's own separator), names a
     file inside `root`, a real path, however the OS reads it: it is not rooted by the rules of

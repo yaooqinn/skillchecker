@@ -6,6 +6,18 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A `host-dirs` entry of a config in the lint root, and each name in it, is now looked up one
+  name at a time from the lint root, as a file is read since 0.10.0, so no name outside the
+  root is looked up (#251). Before, `os.path.realpath` resolved the entry, and listing it
+  followed each link in it to tell a folder, so a link to a network path made a network lookup
+  on Windows. A `host-dirs` entry whose link goes out of the root and back into it is now
+  `outside the lint root`. New failure mode: a link in a `host-dirs` folder whose target leaves
+  the root is now taken as a profile folder, so `lint` exits 2 with `<link>/profile.yaml:
+  symlink to a file outside the lint root`, as it did for a link to a folder outside; before,
+  a link to a file outside or a dangling one was skipped. No finding or fingerprint changes.
+
 ## [0.10.0] - 2026-12-12
 
 ### Upgrading from 0.9.2
