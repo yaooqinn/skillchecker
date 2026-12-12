@@ -248,8 +248,8 @@ def _copy(real_root: str, rel: str, to: str) -> None:
         os.chmod(to, stat.S_IMODE(mode))
     except OSError as exc:
         raise HermesIndexError(f"{rel}: cannot be read: {exc.strerror}") from None
-    except ValueError as exc:  # a path too long for Windows
-        raise _unpassable("cannot read", exc, rel) from None
+    except ValueError as exc:  # a path too long for Windows, to read or to write
+        raise _unpassable("cannot copy", exc, rel) from None
 
 
 def _rel(real_root: str, path: str) -> str:

@@ -56,9 +56,10 @@ def long_share(below: str, length: int, name: str = "SKILL.md") -> Iterator[tupl
             yield unc, deep_unc
         finally:
             subprocess.run(["powershell", "-NoProfile", "-Command",
-                            f"Remove-SmbShare -Name {share} -Force"], capture_output=True)
+                            f"Remove-SmbShare -Name {share} -Force -ErrorAction Stop"],
+                           capture_output=True, check=True)
     finally:
-        shutil.rmtree("\\\\?\\" + str(top), ignore_errors=True)
+        shutil.rmtree("\\\\?\\" + str(top))
 
 
 def _judge(unc: str, out: Path) -> int:
@@ -89,17 +90,18 @@ def test_the_hermes_index_stops_at_a_folder_too_long_to_list_through_a_share():
 
 
 @needs_windows
-def test_the_hermes_snapshot_stops_at_a_file_too_long_to_read_through_a_share():
+def test_the_hermes_snapshot_stops_at_a_file_too_long_to_copy_through_a_share():
     # A skill's other files are copied too: one with a long name, in a folder the walk lists.
     with long_share("skills", WINDOWS_PATH_MAX - 180, "f" * 200) as (unc, _):
-        with pytest.raises(HermesIndexError, match=rf"^cannot read \(open: {TOO_LONG}\): d/"):
+        with pytest.raises(HermesIndexError, match=rf"^cannot copy \(open: {TOO_LONG}\): d/"):
             with hermes_index.snapshot(Path(unc + "\\skills")):
                 pass
 
 
 @needs_windows
 def test_the_copilot_index_stops_at_a_folder_too_long_to_list_through_a_share():
-    with long_share("arm\\.github\\skills", WINDOWS_PATH_MAX + 19) as (unc, _):
+    with long_share("arm\\.github\\skills", WINDOWS_PATH_MAX + 19) as (unc, deep):
         with pytest.raises(copilot_index.CopilotIndexError) as refused:
             copilot_index.read_arm(Path(unc + "\\arm"))
-    assert refused.value.path.startswith(".github/skills/d/"), refused.value
+    # The folder too long, not one above it. Its reason is #270.
+    assert refused.value.path == Path(deep[len(unc + "\\arm\\"):]).as_posix(), refused.value
