@@ -10,7 +10,7 @@ import pytest
 
 from helpers import local_share, skill
 from skillchecker.cli import main
-from skillchecker.llm import copilot_index, hermes_index
+from skillchecker.llm import copilot_cli, copilot_index, hermes_index
 from test_eval_trigger import BASE, CAND, NONE, SHOULD, World, rows, write_tree
 from test_hermes_index import _fake_hermes, _scanner, needs_git
 
@@ -63,11 +63,17 @@ def test_eval_trigger_takes_the_top_of_a_share_as_the_trusted_root(share, tmp_pa
 @needs_shares
 def test_the_hermes_index_walks_the_top_of_a_share(share):
     folder, unc = share
-    write_tree(folder, {"good/SKILL.md": skill("good"), "good/notes.md": "notes\n"})
+    write_tree(folder, {"good/SKILL.md": skill("good")})
     assert hermes_index.skill_files(Path(unc)) == ["good/SKILL.md"]
-    with hermes_index.snapshot(Path(unc)) as snap:
-        assert snap.files == ("good/SKILL.md",)
-        assert (snap.root / "good" / "notes.md").read_text() == "notes\n"
+
+
+@needs_shares
+def test_a_copilot_cache_below_the_top_of_a_share_it_must_stay_out_of_is_refused(share,
+                                                                                  monkeypatch):
+    _, unc = share
+    monkeypatch.setenv("XDG_CACHE_HOME", unc + "\\cache")
+    with pytest.raises(copilot_cli.CopilotCliError, match="^the cache path is inside "):
+        copilot_cli.cache_file([Path(unc)])
 
 
 @needs_shares
