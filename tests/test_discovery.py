@@ -125,7 +125,7 @@ def _spy(monkeypatch, looked):
         real = getattr(module, name)
         monkeypatch.setattr(module, name,
                             lambda p, *a, **k: looked.append((name, p)) or real(p, *a, **k))
-    for name in ("lstat", "stat", "readlink", "open", "scandir"):
+    for name in ("lstat", "stat", "readlink", "open", "scandir", "listdir"):
         spy(os, name)
     for name in ("_getfinalpathname", "_nt_readlink", "_findfirstfile", "islink", "isdir",
                  "isfile", "exists", "lexists", "isjunction"):
@@ -134,7 +134,8 @@ def _spy(monkeypatch, looked):
 
 
 # Lookups that follow a link in the last name too.
-FOLLOWING = {"stat", "open", "scandir", "_getfinalpathname", "isdir", "isfile", "exists"}
+FOLLOWING = {"stat", "open", "scandir", "listdir", "_getfinalpathname", "isdir", "isfile",
+             "exists"}
 
 
 @pytest.mark.parametrize("make", [
@@ -221,16 +222,44 @@ def test_host_dirs_look_up_no_name_outside_the_root(tree, make, error):
 
 
 @needs_symlinks
-def test_a_host_dirs_link_inside_the_root_is_followed(tree):
-    root = tree({"real/acme/profile.yaml": ACME, "real/notes.yaml": ""})
+@pytest.mark.parametrize("verbatim", [False, pytest.param(True, marks=pytest.mark.skipif(
+    os.name != "nt", reason="a Windows extended-length path"))])
+def test_a_host_dirs_link_inside_the_root_is_followed(tree, verbatim):
+    root = tree({"real/acme/profile.yaml": ACME, "real/notes.yaml": "", "outside/.keep": ""})
     os.symlink(root / "real", root / "hosts", target_is_directory=True)
     os.symlink(root / "real/acme", root / "real/acme-link", target_is_directory=True)
     os.symlink(root / "missing", root / "real/dangling", target_is_directory=True)
+    os.symlink(root / "outside", root / "other", target_is_directory=True)
+    # Windows folds 'other\..' by name, but the OS does not fold it in an extended-length path.
+    extra = Path("\\\\?\\" + str(root / "other/../hosts")) if verbatim else root / "hosts"
+    looked = []
     # A folder link in it is a profile folder; a dangling link and a file are skipped.
-    with pytest.raises(config.ConfigError, match="acme-link: host 'acme' must equal"):
-        config.load_profiles([root / "hosts"], root)
+    with pytest.MonkeyPatch.context() as spying:
+        _spy(spying, looked)
+        with pytest.raises(config.ConfigError, match="acme-link: host 'acme' must equal"):
+            config.load_profiles([extra], root)
+    # The folder listed is the one checked, by its real path.
+    assert [p for name, p in looked if name in ("listdir", "scandir")
+            and not files.inside(os.fspath(p), os.path.realpath(config.DATA))] == [
+        os.path.join(os.path.realpath(root), "real")]
     os.remove(root / "real/acme-link")
     assert "acme" in config.load_profiles([root / "hosts"], root)
+
+
+def test_a_host_dirs_folder_that_cannot_be_looked_up_exits_2(tree, monkeypatch):
+    # Not skipped as a missing folder: the run would go on without its profile.
+    root = tree({"hosts/acme/profile.yaml": ACME})
+
+    def refuse(real):
+        def lookup(path, *args, **kwargs):
+            if os.path.basename(path) == "acme":
+                raise PermissionError(13, "Permission denied", path)
+            return real(path, *args, **kwargs)
+        return lookup
+    monkeypatch.setattr(os, "lstat", refuse(os.lstat))
+    monkeypatch.setattr(os, "stat", refuse(os.stat))
+    with pytest.raises(config.ConfigError, match="hosts: Permission denied"):
+        config.load_profiles([root / "hosts"], root)
 
 
 def _os_reads(path):

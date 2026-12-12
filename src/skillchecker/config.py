@@ -1,4 +1,5 @@
 """Load and validate the data: host profiles shipped with the tool and the repository config."""
+import errno
 import json
 import math
 import os
@@ -403,34 +404,37 @@ def load_profile(directory: Path, within: Path | None = None) -> HostProfile:
 
 def _host_folders(extra: Path, within: Path | None) -> list[Path]:
     """The folders in the `host-dirs` entry `extra`. A checkout's entry, with `within`, and
-    each name in it are looked up name by name from the lint root, as read_text reads a file,
-    so no name outside the root is looked up: on Windows a link to a network path would make
-    that lookup a network request. A link in it that leaves the root counts as a folder, so
-    reading its profile refuses it."""
-    def status(path: Path) -> os.stat_result | None:
-        return os.stat(path) if within is None else files.stat_inside(path, within)
+    each name in it are resolved name by name from the lint root, as read_text reads a file,
+    and the entry's real path is listed, so no name outside the root is looked up: on Windows
+    a link to a network path would make that lookup a network request. A name in it that
+    leaves the root counts as a folder, so reading its profile refuses it."""
+    def real(path: Path) -> str | None:
+        return os.fspath(path) if within is None else files.resolve_inside(path, within)
     try:
-        st = status(extra)
+        top = real(extra)
+        is_dir = top is not None and stat.S_ISDIR(os.stat(top).st_mode)
     except ValueError as exc:  # a NUL, or a path too long for Windows
         raise ConfigError(f"host-dirs: {extra!r}: {exc}") from exc
     except OSError as exc:
         raise ConfigError(f"host-dirs: {extra} is not a directory") from exc
-    if st is None:
+    if top is None:
         raise ConfigError(f"host-dirs: {extra} is outside the lint root")
-    if not stat.S_ISDIR(st.st_mode):
+    if not is_dir:
         raise ConfigError(f"host-dirs: {extra} is not a directory")
+    folders = []
     try:
-        names = sorted(extra.iterdir())
+        for path in sorted(extra / name for name in os.listdir(top)):  # sorted as Paths sort
+            try:
+                child = real(path)
+                if child is None or stat.S_ISDIR(os.stat(child).st_mode):
+                    folders.append(path)
+            except (FileNotFoundError, NotADirectoryError, ValueError):
+                pass  # as Path.is_dir: a dangling link is no folder
+            except OSError as exc:
+                if exc.errno != errno.ELOOP:
+                    raise
     except OSError as exc:
         raise ConfigError(f"host-dirs: {extra}: {exc.strerror or exc}") from exc
-    folders = []
-    for path in names:
-        try:
-            st = status(path)
-        except (OSError, ValueError):
-            continue  # as Path.is_dir: a dangling link is no folder
-        if st is None or stat.S_ISDIR(st.st_mode):
-            folders.append(path)
     return folders
 
 

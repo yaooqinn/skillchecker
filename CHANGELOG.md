@@ -8,15 +8,21 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
-- A `host-dirs` entry of a config in the lint root, and each name in it, is now looked up one
-  name at a time from the lint root, as a file is read since 0.10.0, so no name outside the
-  root is looked up (#251). Before, `os.path.realpath` resolved the entry, and listing it
-  followed each link in it to tell a folder, so a link to a network path made a network lookup
-  on Windows. A `host-dirs` entry whose link goes out of the root and back into it is now
-  `outside the lint root`. New failure mode: a link in a `host-dirs` folder whose target leaves
-  the root is now taken as a profile folder, so `lint` exits 2 with `<link>/profile.yaml:
-  symlink to a file outside the lint root`, as it did for a link to a folder outside; before,
-  a link to a file outside or a dangling one was skipped. No finding or fingerprint changes.
+- A `host-dirs` entry of a config in the lint root, and each name in it, is now resolved one
+  name at a time from the lint root, as a file is read since 0.10.0, and the entry's real path
+  is listed, so no name outside the root is looked up (#251). Before, `os.path.realpath`
+  resolved the entry, and listing it followed each link in it to tell a folder, so a link to a
+  network path made a network lookup on Windows. New failure modes, each `lint` exit 2:
+  - an entry whose path leaves the root and comes back in, by a link or by `..` (such as
+    `../root/hosts` for a root named `root`), is now `outside the lint root`;
+  - a name in a `host-dirs` folder whose target leaves the root is now taken as a profile
+    folder, so its `profile.yaml` gives `symlink to a file outside the lint root`, as a link to
+    a folder outside did; before, a link to a file outside, or a dangling one, was skipped;
+  - a name in a `host-dirs` folder that cannot be looked up for a reason other than a missing
+    target or too many links, such as `Permission denied`, now gives `host-dirs: <entry>:
+    <reason>`; before, Python 3.14 skipped it.
+
+  No finding or fingerprint changes.
 
 ## [0.10.0] - 2026-12-12
 
