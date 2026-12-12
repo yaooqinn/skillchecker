@@ -117,8 +117,8 @@ def test_a_top_level_exclude_takes_a_file_out_of_every_default_kind(tree):
 
 
 def test_a_top_level_exclude_joins_the_exclude_of_each_kind_in_the_config(tree):
-    # A file the top-level exclude matches gets no kind, rather than the next kind that matches;
-    # a kind's own exclude still passes a file on to the next kind.
+    # A file the top-level exclude matches gets no kind; a kind's own exclude takes a file out
+    # of that kind only.
     rules = [{**TODO_RULE, "id": f"repo.todo-{kind}", "kinds": [kind]} for kind in ("notes", "rest")]
     root = tree({".git/HEAD": "ref: refs/heads/main\n",
                  ".skillchecker.yaml": {"version": 1, "exclude": ["fixtures/**"], "rules": rules,
@@ -127,6 +127,7 @@ def test_a_top_level_exclude_joins_the_exclude_of_each_kind_in_the_config(tree):
                                                   "rest": ["**/*.md"]}},
                  "a.md": "TODO\n", "local/b.md": "TODO\n", "fixtures/c.md": "TODO\n"})
     assert found(run(root, ["spec"])) == [("repo.todo-notes", "a.md", 1),
+                                          ("repo.todo-rest", "a.md", 1),
                                           ("repo.todo-rest", "local/b.md", 1)]
 
 
@@ -155,6 +156,134 @@ def test_the_globs_after_the_one_that_matches_a_file_are_not_tried(tree, monkeyp
         "version": 1, "kinds": {"note": {"globs": globs, "exclude": ["vendor/**"]}}}})
     run(root, ["spec"])
     assert [glob for path, glob in tried if path == "a.md"] == ["**/*.md", "vendor/**"]
+
+
+# --- a file read in more than one role gets every kind that matches it (#32) ----------------
+
+GIT = {".git/HEAD": "ref: refs/heads/main\n"}
+
+
+def _repo_rule(rule_id: str, kinds: list[str], check: dict) -> dict:
+    return {"id": rule_id, "kinds": kinds, "severity": "warning", "message": rule_id,
+            "source": "https://example.test", "check": check}
+
+
+def test_an_agents_md_among_subagents_gets_the_codex_agents_md_rules_too(tree):
+    # Claude Code reads it as a subagent file, Codex as the AGENTS.md of that folder.
+    path = ".claude/agents/AGENTS.md"
+    root = tree({**GIT, path: "# Subagent format\n" + "x" * 40_535 + "\n"})
+    assert (root / path).stat().st_size > 32_768  # Codex's limit
+    ids = {f.id for f in run(root, ["claude-code", "codex"]) if f.path == path}
+    assert {"host.claude-code.agent-name-required", "host.codex.agents-md-max-bytes"} <= ids
+
+
+def test_an_agent_file_in_a_skill_folder_is_an_agent_and_a_skill_file(tree):
+    path = ".agents/skills/a/helper.agent.md"
+    rule = _repo_rule("repo.todo", ["skill-file"], {"type": "text-absent", "pattern": "TODO"})
+    root = tree({**GIT, ".agents/skills/a/SKILL.md": skill("a"),
+                 path: "---\ndescription: Helper.\n---\nTODO\n",
+                 ".skillchecker.yaml": {"version": 1, "rules": [rule]}})
+    assert found(run(root, ["copilot"])) == [("host.copilot.agent-not-in-root", path, None),
+                                             ("repo.todo", path, 4)]
+
+
+def test_a_skill_file_rule_reads_an_agents_md_of_a_skill_but_not_its_skill_md(tree):
+    rule = _repo_rule("repo.skill-file-max-lines", ["skill-file"], {"type": "max-lines", "max": 1000})
+    root = tree({**GIT, "skills/x/SKILL.md": skill("x", body="x\n" * 1001),
+                 "skills/x/AGENTS.md": "x\n" * 1001,
+                 ".skillchecker.yaml": {"version": 1, "rules": [rule]}})
+    assert [(f.id, f.path) for f in run(root, ["codex"]) if f.id.startswith("repo.")] == [
+        ("repo.skill-file-max-lines", "skills/x/AGENTS.md")]
+
+
+def test_a_rule_that_two_kinds_of_a_file_share_reports_each_hit_once(tree):
+    path = "skills/x/AGENTS.md"
+    rule = _repo_rule("repo.todo", ["agents-md", "skill-file"],
+                      {"type": "text-absent", "pattern": "TODO"})
+    root = tree({**GIT, path: "TODO one\nTODO two\n",
+                 ".skillchecker.yaml": {"version": 1, "rules": [rule]}})
+    got = [(f.line, f.fingerprint) for f in run(root, ["spec"])]
+    assert got == [(1, v2("repo.todo", path, "repo", "'TODO'", 1)),
+                   (2, v2("repo.todo", path, "repo", "'TODO'", 2))]
+
+
+def test_a_baseline_entry_still_hides_a_finding_on_a_file_that_gains_a_kind(tree):
+    path = "skills/x/AGENTS.md"
+    one_kind = tree({**GIT, path: " \n",
+                     ".skillchecker.yaml": {"version": 1, "kinds": {"agents-md": ["**/AGENTS.md"]}}})
+    [empty] = run(one_kind, ["codex"])
+    assert empty.id == "host.codex.agents-md-empty"
+    rule = _repo_rule("repo.space", ["skill-file"], {"type": "text-absent", "pattern": " "})
+    root = tree({**GIT, path: " \n",
+                 ".skillchecker.yaml": {"version": 1, "rules": [rule], "baseline": "baseline.yaml"},
+                 "baseline.yaml": f"entries:\n  - fingerprint: {empty.fingerprint}\n"
+                                  "    reason: reviewed\n"})
+    assert found(run(root, ["codex"])) == [("repo.space", path, 1)]
+
+
+TWO_IDS = """host: acme
+title: Acme agent
+kinds:
+  skill:
+    rules:
+      - {id: host.acme.todo, severity: warning, message: todo, source: https://example.test,
+         check: {type: text-absent, pattern: TODO}}
+  agent:
+    rules:
+      - {id: host.acme.todo, severity: warning, message: todo, source: https://example.test,
+         check: {type: text-absent, pattern: TODO}}
+"""
+
+
+def test_two_rules_with_one_id_must_check_the_same_kinds(tree):
+    # Else on a file of both kinds the rule of the kind it gained could take the number of a
+    # finding it had.
+    todo = {"type": "text-absent", "pattern": "TODO"}
+    rules = [_repo_rule("repo.todo", ["agents-md"], todo), _repo_rule("repo.todo", ["skill-file"], todo)]
+    root = tree({**GIT, ".skillchecker.yaml": {"version": 1, "rules": rules}})
+    with pytest.raises(ConfigError, match="rule repo.todo: another rule with this id checks other"):
+        run(root, ["spec"])
+    root = tree({"hosts/acme/profile.yaml": TWO_IDS,
+                 ".skillchecker.yaml": {"version": 1, "host-dirs": ["hosts"]}})
+    with pytest.raises(ConfigError, match="rule host.acme.todo: another rule with this id"):
+        run(root, ["acme"])
+
+
+def test_an_unchecked_frontmatter_keeps_its_fingerprint_when_its_file_gains_an_owner(tree):
+    # A Copilot agent and, from this release, a skill file: the repository rule's schema check
+    # is one more check the parse error stops. The finding names it and keeps its 16 digits.
+    path = ".github/agents/skills/x/y.agent.md"
+    rule = _repo_rule("repo.owner", ["skill-file"], {"type": "schema",
+                                                     "schema": {"required": ["owner"]}})
+    root = tree({**GIT, path: "---\nname: y\ndescription: [unclosed\n---\nBody\n",
+                 ".skillchecker.yaml": {"version": 1, "rules": [rule]}})
+    [unchecked] = run(root, ["copilot"])
+    assert unchecked.fingerprint == v2("repo.frontmatter-unchecked", path, "repo",
+                                       "frontmatter not checked")
+    assert unchecked.message.endswith("(copilot, repo)")
+
+
+def test_a_host_that_does_not_load_a_file_in_one_role_still_checks_its_other_role(tree):
+    # Claude Code reads a SKILL.md among its subagents as a subagent, not as a skill.
+    path = ".claude/agents/x/SKILL.md"
+    root = tree({**GIT, path: "---\ndescription: Use when x.\n---\nBody\n"})
+    assert {f.id for f in run(root, ["claude-code"])} == {
+        "host.claude-code.not-in-root", "host.claude-code.agent-name-required"}
+
+
+def test_each_role_validates_with_the_allowed_keys_of_its_own_kind(tree):
+    path = ".claude/agents/x/SKILL.md"
+    root = tree({**GIT, path: "---\nname: x\ndescription: Use when x.\nteam: core\n---\nBody\n",
+                 ".skillchecker.yaml": {"version": 1, "allowed-keys": {"agent": ["team"]}}})
+    assert {f.id for f in run(root, ["spec", "claude-code"]) if f.id.endswith("unknown-key")} == {
+        "spec.unknown-key"}
+
+
+def test_a_plugin_subagent_of_another_kind_gets_the_plugin_subagent_rules(tree):
+    root = tree({**GIT, "p/.claude-plugin/plugin.json": '{"name": "p"}\n',
+                 "p/agents/a.agent.md": "---\nname: a\ndescription: A.\npermissionMode: plan\n---\n"})
+    assert found(run(root, ["claude-code"])) == [
+        ("host.claude-code.plugin-agent-ignored-key", "p/agents/a.agent.md", 4)]
 
 
 def test_a_new_host_is_data_only(tree):
@@ -1148,7 +1277,7 @@ def test_a_schema_rule_builds_its_validator_once_per_config(tree, monkeypatch, t
     profiles = load_profiles([root / "hosts"] if where == "host" else [])
     assert built.count(schema) == 1
     for _ in range(2):
-        findings, _ = engine.lint(root, config, profiles)
+        findings, _, _ = engine.lint(root, config, profiles)
         assert [f.id for f in findings] == [rule["id"]]
     assert built.count(schema) == 1
 

@@ -32,6 +32,15 @@ def test_human_formats_end_with_one_summary_line(tree, capsys, fmt):
                          "rule packs: security; 1 finding, 1 accepted by the baseline")
 
 
+@pytest.mark.parametrize("fmt", HUMAN)
+def test_a_file_of_two_kinds_is_one_file_counted_under_each_kind(tree, capsys, fmt):
+    # Claude Code reads it as a subagent file, Codex as an AGENTS.md (#32).
+    root = tree({".git/HEAD": "ref: refs/heads/main\n", ".claude/agents/AGENTS.md": "# Agents\n"})
+    main(["lint", str(root), "--hosts", "claude-code,codex", "--format", fmt])
+    assert capsys.readouterr().out.splitlines()[-1].startswith(
+        "skillchecker: 1 file checked (1 agent, 1 agents-md); ")
+
+
 def test_json_has_a_summary_object(tree, capsys):
     assert main(["lint", str(_repo(tree)), "--format", "json"]) == 1
     data = json.loads(capsys.readouterr().out)

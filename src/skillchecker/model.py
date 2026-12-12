@@ -54,7 +54,8 @@ class KindGlobs:
 @dataclass(frozen=True)
 class HostProfile:
     host: str
-    kinds: dict[str, KindProfile]  # ordered: a file gets the first entry that checks it
+    kinds: dict[str, KindProfile]  # ordered: for each of its kinds, a file gets the first entry
+    # that checks it
     parser: str = "pyyaml"  # a key of frontmatter.PARSERS: the YAML parser the host uses
 
 
@@ -62,7 +63,7 @@ class HostProfile:
 class RepoConfig:
     hosts: tuple[str, ...]
     host_dirs: tuple[Path, ...]  # like the baseline, relative to the config file's directory
-    kinds: dict[str, KindGlobs]  # ordered: the first matching kind wins
+    kinds: dict[str, KindGlobs]  # a file gets every kind that matches it (#32), in this order
     allowed_keys: dict[str, frozenset[str]]
     host_roots: dict[str, tuple[str, ...]]  # host profile -> more roots of its in-root rules
     rules: dict[str, tuple[Rule, ...]]  # kind -> repository rules
@@ -79,6 +80,7 @@ class RepoConfig:
 class Summary:
     """What a lint run checked, over every root; its findings are counted where they print."""
     files: dict[str, int]  # kind name -> files a selected rule or schema checked; every kind
+    checked: int  # those files, a file of two kinds once
     hosts: tuple[str, ...]
     packs: tuple[str, ...]
     accepted: int  # findings a baseline hid

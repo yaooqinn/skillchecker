@@ -37,7 +37,7 @@ def _summary_line(findings: list[Finding], summary: Summary) -> str:
     runner reads it as a command; kind names come from the checkout's config, so it is
     plain."""
     kinds = ", ".join(f"{n} {kind}" for kind, n in summary.files.items() if n)
-    files = _count(sum(summary.files.values()), "file") + " checked"
+    files = _count(summary.checked, "file") + " checked"
     if kinds:
         files += f" ({kinds})"
     return plain(f"{TOOL}: {files}; hosts: {', '.join(summary.hosts)}; "

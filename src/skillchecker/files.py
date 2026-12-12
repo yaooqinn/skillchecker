@@ -227,10 +227,11 @@ def stays_inside(root: str, path: str) -> bool:
 LEAVES_ROOT = "symlink to a path outside the lint root"
 
 
-def discover(root: Path, kind_of: Callable[[str], str | None],
+def discover(root: Path, kinds_of: Callable[[str], tuple[str, ...]],
              skip: Callable[[str], bool] = lambda rel: False
-             ) -> tuple[list[tuple[str, str, Path]], list[tuple[str, str]]]:
-    """([(relative POSIX path, kind, path to open)], [(relative path, why it was not walked)]).
+             ) -> tuple[list[tuple[str, tuple[str, ...], Path]], list[tuple[str, str]]]:
+    """([(relative POSIX path, its kinds, path to open)], [(relative path, why it was not
+    walked)]); a file with no kind is left out.
     A link is resolved as read resolves a path, so no name outside the root is looked up.
     Directory links that stay inside the root are followed, as hosts follow them; one that
     leads back up the tree is skipped. A link that leaves the root is reported as LEAVES_ROOT,
@@ -239,7 +240,7 @@ def discover(root: Path, kind_of: Callable[[str], str | None],
     file, which read reports. A directory for which `skip` is true, one no path below which
     can get a kind, is not walked; `skip("")` is asked for the root itself."""
     real_root = os.path.realpath(root)
-    files: list[tuple[str, str, Path]] = []
+    files: list[tuple[str, tuple[str, ...], Path]] = []
     problems: list[tuple[str, str]] = []
 
     # Each open directory's entries left, its prefix, its names below the real root, and the
@@ -279,13 +280,13 @@ def discover(root: Path, kind_of: Callable[[str], str | None],
         except (OSError, ValueError):
             is_dir = False
         if names is None:
-            if not ((entry.name in SKIP_DIRS or skip(rel)) and kind_of(rel) is None):
+            if not ((entry.name in SKIP_DIRS or skip(rel)) and not kinds_of(rel)):
                 problems.append((rel, LEAVES_ROOT))
             continue
         if not is_dir:
-            kind = kind_of(rel)
-            if kind is not None:
-                files.append((rel, kind, Path(root, *rel.split("/"))))
+            kinds = kinds_of(rel)
+            if kinds:
+                files.append((rel, kinds, Path(root, *rel.split("/"))))
             continue
         if entry.name in SKIP_DIRS or skip(rel):
             continue

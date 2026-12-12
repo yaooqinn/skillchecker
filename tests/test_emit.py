@@ -4,7 +4,7 @@ from skillchecker.emit import to_azure, to_github, to_json, to_sarif, to_text
 from skillchecker.model import Finding, Rule, Severity, Summary
 
 # The run summary ends every format people read; tests/test_summary.py checks it.
-SUMMARY = Summary({"skill": 1}, ("spec",), (), 0)
+SUMMARY = Summary({"skill": 1}, 1, ("spec",), (), 0)
 
 
 def _finding(severity: Severity, line, message="bad key", path="a b/SKILL.md") -> Finding:

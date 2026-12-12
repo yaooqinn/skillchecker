@@ -480,9 +480,11 @@ def test_claude_code_loads_only_a_skill_md_from_a_listed_plugin_folder(tree):
 
 
 def test_claude_code_finds_a_plugin_by_a_manifest_it_does_not_read(tree, monkeypatch):
+    # Only the skill kind: the plugin-agent kind reads a manifest to learn its subagents.
     big = '{"name": "p", "description": "' + "x" * (1 << 20) + '"}\n'  # valid, over 1 MiB
     root = tree({"plugins/p/.claude-plugin/plugin.json": big,
-                 "plugins/p/skills/a/SKILL.md": skill("a")})
+                 "plugins/p/skills/a/SKILL.md": skill("a"),
+                 ".skillchecker.yaml": {"version": 1, "kinds": {"skill": ["**/SKILL.md"]}}})
     reads = []
     real = engine.read
     monkeypatch.setattr(engine, "read", lambda path, at: reads.append(path) or real(path, at))
@@ -746,7 +748,7 @@ def test_claude_code_does_not_quote_frontmatter_values_when_plugin_yaml_does_not
 
 
 def test_plugin_subagents_keep_the_findings_other_hosts_and_packs_have(tree):
-    # A file another kind claims keeps that kind (one kind per file, #32).
+    # A file of another kind keeps that kind's findings, and also gets the plugin subagent rules.
     root = tree({**PLUGIN, ".skillchecker.yaml": {"version": 1, "rule-packs": ["security"]},
                  "plug/agents/AGENTS.md": "",
                  "plug/agents/skills/helper/guide.md": "Read\u200bme.\n"})
@@ -1590,7 +1592,9 @@ def test_vscode_reports_an_instructions_key_outside_the_field_table_as_info(tree
     assert got == [("host.vscode.instructions-unknown-key", 2, "info")]
 
 
-def test_vscode_reads_an_instructions_file_in_a_skill_folder_as_a_file_of_the_skill(tree):
+def test_an_instructions_file_in_a_skill_folder_is_a_skill_file_vscode_does_not_load(tree):
+    # It has both kinds (#32): the skill-file rules run, and VS Code's rules for instructions
+    # say only that it does not load the file from there, as for one in any other folder.
     rule = {"id": "repo.skill-file", "kinds": ["skill-file"], "severity": "info",
             "message": "skill file", "source": "https://example.test",
             "check": {"type": "text-absent", "pattern": "applyTo"}}
@@ -1598,6 +1602,7 @@ def test_vscode_reads_an_instructions_file_in_a_skill_folder_as_a_file_of_the_sk
                  ".github/skills/a/python.instructions.md": vsc_agent("applyTo: [x]"),
                  ".skillchecker.yaml": {"version": 1, "rules": [rule]}})
     assert found(run(root, ["vscode"])) == [
+        ("host.vscode.instructions-not-in-root", ".github/skills/a/python.instructions.md", None),
         ("repo.skill-file", ".github/skills/a/python.instructions.md", 2)]
 
 

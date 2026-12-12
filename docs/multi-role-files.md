@@ -1,6 +1,8 @@
 # Files read in more than one role: design
 
-Status: step 1 of [Delivery](#delivery), exclusions in kinds, is implemented; step 2 is not.
+Status: implemented. Step 1 of [Delivery](#delivery), exclusions in kinds, shipped in 0.7.0;
+step 2, every matching kind, is in 0.11.0, with the questions this design left open settled in
+[Step 2 decisions](#step-2-decisions).
 Tracks issue #32. External pages were fetched, and the commands below were run with
 skillchecker at `9cc5d33` (the runs in [Baselines](#baselines) at `1594c16`), on 2026-12-08.
 
@@ -63,8 +65,8 @@ vercel/skills/vercel-optimize/lib/verify-claim.mjs:1001: warning repo.skill-file
 The three missed files are the `AGENTS.md` of `react-best-practices` (3,810 lines),
 `react-native-skills` (2,897) and `react-view-transitions` (1,380), counted with `wc -l`.
 
-The README lists the first case under Limitations. The issue also names a `*.agent.md` in a
-skill folder, which is an `agent` and not a `skill-file` today.
+Before step 2, the README listed the first case under Limitations. The issue also names a
+`*.agent.md` in a skill folder, which was an `agent` and not a `skill-file`.
 
 ## Design at a glance
 
@@ -84,18 +86,23 @@ skill folder, which is an `agent` and not a `skill-file` today.
 ## Where the kinds overlap
 
 Under the default [`kinds.yaml`](../src/skillchecker/data/kinds.yaml), these paths match more
-than one kind. "Today" is the kind that wins now.
+than one kind. "Today" is the kind that won before step 2. The last three rows were found when
+step 2 was built; they were not in the first version of this table.
 
 | Path | Matching kinds | Today | Rules that do not run today |
 |---|---|---|---|
 | `.claude/agents/AGENTS.md`, `.github/agents/AGENTS.md` | `agent`, `agents-md` | `agent` | `codex` `agents-md` rules |
 | `skills/x/AGENTS.md` | `agents-md`, `skill-file` | `agents-md` | repository `skill-file` rules |
 | `skills/x/y.agent.md` | `agent`, `skill-file` | `agent` | repository `skill-file` rules |
-| `.claude/agents/x/SKILL.md` | `skill`, `agent` | `skill` | agent rules of `claude-code`, `copilot` and `vscode` |
+| `.claude/agents/x/SKILL.md`, `.github/agents/x/SKILL.md` | `skill`, `agent` | `skill` | agent rules of `claude-code`, `copilot` and `vscode` |
 | `skills/x/SKILL.md` | `skill`, `skill-file` | `skill` | none: `skill-file` means the other files |
+| `skills/x/y.instructions.md` outside `.github/instructions` | `skill-file`, `instructions` | `skill-file` | `vscode` instructions rules |
+| `.github/agents/y.instructions.md`, `.claude/agents/y.instructions.md` | `agent`, `instructions` | `agent` | `vscode` instructions rules |
+| a file a Claude Code plugin loads as a subagent, such as `p/agents/y.agent.md` | `plugin-agent` and another | the other | `claude-code` plugin subagent rules |
 
-The last row is why the order matters today: `**/skills/*/**` also matches `SKILL.md`, and only
-the order keeps `SKILL.md` out of `skill-file`. Any design that drops the order must say this
+The `skills/x/SKILL.md` row is why the order mattered: `**/skills/*/**` also matches
+`SKILL.md`, and only the order kept `SKILL.md` out of `skill-file`. Any design that drops the
+order must say this
 exclusion some other way.
 
 The `security` pack names all four kinds, so it already reads each of these files once. No
@@ -207,15 +214,72 @@ Each step works and is tested on its own:
    matches one of `exclude`. The other glob lists do not change. Paths come from the
    checkout, so matching a glob takes time linear in the length of the path. The kind order
    is unchanged, so default runs give the same findings.
-2. **Every matching kind.** `kind_of` returns all matching kinds; the engine runs the owners of
-   each and runs a rule that two of them share once. The default `skill-file` kind excludes
-   `**/SKILL.md`. README ("Files it checks", "Limitations"), the `kinds.yaml` comment, the
-   changelog entry for the breaking change, and the tests above.
+2. **Every matching kind.** `kinds_of` (before, `kind_of`) returns all matching kinds; the
+   engine runs the owners of each and runs a rule that two of them share once. The default
+   `skill-file` kind excludes `**/SKILL.md`. README ("Files it checks", "Limitations"), the
+   `kinds.yaml` comment, the changelog entry for the breaking change, and the tests above.
+
+## Step 2 decisions
+
+The design above left these questions open. Each is settled by its principles: each role a
+path has gets its rules, the order of `kinds` means nothing, and findings, fingerprints and
+output formats keep their shape.
+
+- **Location rules are per role.** A host's `in-root` rule for one kind decides only that
+  kind's rules. A host that does not load a file in one role gets that role's location finding
+  and none of that role's other rules, as before; its rules for another role in which it does
+  load the file still run. `.github/agents/x/SKILL.md` with `--hosts claude-code` gets
+  `host.claude-code.not-in-root` for the skill role and `host.claude-code.agent-not-in-root`
+  for the agent role.
+- **What runs once.** A repository rule, or a rule pack's, that names two kinds of a file runs
+  once on it. A host rule belongs to one entry of its profile, and an entry checks one kind, so
+  no host rule is shared; for each kind, a host gives the file its first entry that checks that
+  kind, as before.
+- **Schemas and `allowed-keys`.** Each role's schema validates the frontmatter with the
+  `allowed-keys` of its own kind.
+- **`repo.frontmatter-unchecked`.** One finding per parse error, over every role of the file,
+  as over every host before. It names one host or `repo` for each owner whose checks did not
+  run, as before, when a host named twice in `--hosts` is named twice; so a host that lost
+  checks in two roles is named twice. With the shipped profiles that takes a host folder
+  nested in another, such as `.github/agents/.github/skills/a/SKILL.md` with `vscode`
+  (`claude-code` reports a parse error in its agent role itself). Its fingerprint hashes the
+  fixed text, so a file that gains a role keeps the finding's 16 hex digits
+  ([Baselines](#baselines)).
+- **Fingerprints and `-N`.** The fingerprint hashes no kind, so a finding that 0.10.1 reports
+  keeps it. The owners of a file's kinds run in the order of `kinds`, so those of the kind
+  that won before run first, and the repository rules last, as before. The new findings come
+  from rules the file did not run before, and a shared rule runs once, so no new finding shares
+  16 hex digits with an old one and no old finding is renumbered. Two rules with one id would
+  break this, so they must check the same kinds: in a host profile, and among a config's rules
+  and rule packs, two that do not are a config error. The check does not ask whether the kinds
+  can overlap: a host profile meets every repository's `kinds` map, and an id is cheap to
+  change. Two exceptions remain, both of
+  `repo.frontmatter-unchecked`: the one in [Baselines](#baselines), a second finding from a new
+  role's parser that fails differently, which can take the first one's number; and a new role
+  with a rule of its own for the parse error, such as the plugin subagent rules of
+  `claude-code`, whose finding replaces this one.
+- **The summary.** A file counts under each kind it was checked as, and once in `N files
+  checked`. The `json` and `sarif` counts by kind keep their shape and get no total, so they can
+  add up to more than the files checked.
+- **Instructions files in a skill folder.** `kinds.yaml` kept a `*.instructions.md` in a skill
+  folder out of `instructions` by listing `skill-file` first: VS Code does not load it as
+  instructions. An `exclude` cannot say that: `**/skills/*/**` would also take out a
+  `skills/<name>/` folder under `.github/instructions`, which VS Code loads, and which a test
+  pins. Dropping a role VS Code reads is a loss this design removes; an extra role gives only a
+  location warning. So `instructions` keeps its globs, and such a file is a `skill-file` and an
+  `instructions` file: the `vscode` host warns that it is not where VS Code loads instructions,
+  as for one in any other folder. A `*.instructions.md` among agents gets the same warning. The
+  [Recommendation](#recommendation)'s "a `kinds` map gets the same files with `exclude`" does
+  not hold for this one case.
+- **Plugin subagents.** `plugin-agent` was last so that another kind kept a file it claimed.
+  Now a file a plugin loads as a subagent gets the plugin subagent rules whatever its other
+  kinds. The `claude-code` agent entry's `skip-in-plugin: [agents/**]` keeps it from checking a
+  file in a plugin's `agents/` folder twice, in two formats. A plugin's manifest is read once
+  per run for its skills and its subagents.
 
 ## Out of scope
 
 - Roles a host gives a file by its content or by a setting, such as Codex's
   `project_doc_fallback_filenames`.
-- Kinds that hosts read but skillchecker does not model yet, such as `CLAUDE.md` and
-  `*.instructions.md`.
+- Kinds that hosts read but skillchecker does not model yet, such as `CLAUDE.md`.
 - Showing a finding's kind in the output.

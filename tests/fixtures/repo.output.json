@@ -1,0 +1,474 @@
+{
+ "tool": "skillchecker",
+ "findings": [
+  {
+   "id": "host.claude-code.not-in-root",
+   "path": "repo/.agents/skills/clean-skill/SKILL.md",
+   "line": null,
+   "host": "claude-code",
+   "severity": "warning",
+   "source": "https://code.claude.com/docs/en/skills#where-skills-live (project: .claude/skills/<skill-name>/SKILL.md; nested: <subdir>/.claude/skills/<skill-name>/SKILL.md; plugin: <plugin>/skills/<skill-name>/SKILL.md); https://code.claude.com/docs/en/plugins/components#skills (a plugin's manifest is .claude-plugin/plugin.json; each skill in its own directory under skills/; the skills manifest key adds directories to the skills/ scan; with no skills/ directory and no skills key, a SKILL.md at the plugin root loads as one skill); https://code.claude.com/docs/en/plugins/manifest-reference#fields (skills: a path or array of paths, each a directory of <name>/SKILL.md folders or one folder holding SKILL.md directly; '.' names the plugin root); https://code.claude.com/docs/en/plugins/manifest-reference#path-rules (every component path is relative to the plugin root and must start with ./, and skills also accepts '.'); https://code.claude.com/docs/en/plugins/manifest-reference#containment-and-existence (a path that resolves outside the plugin root doesn't load); https://code.claude.com/docs/en/plugins/troubleshooting#plugin-has-a-corrupt-manifest-file-or-has-an-invalid-manifest-file (a manifest that isn't valid JSON or fails the schema, such as a missing name, is not installed); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/claude-code.yaml#L10-L11 (CC-ROOT; CC-GROUPING: grouping folders are not searched)",
+   "message": "Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md",
+   "fingerprint": "b9030964f42aa30b-1"
+  },
+  {
+   "id": "host.claude-code.not-in-root",
+   "path": "repo/.agents/skills/dmi-skill/SKILL.md",
+   "line": null,
+   "host": "claude-code",
+   "severity": "warning",
+   "source": "https://code.claude.com/docs/en/skills#where-skills-live (project: .claude/skills/<skill-name>/SKILL.md; nested: <subdir>/.claude/skills/<skill-name>/SKILL.md; plugin: <plugin>/skills/<skill-name>/SKILL.md); https://code.claude.com/docs/en/plugins/components#skills (a plugin's manifest is .claude-plugin/plugin.json; each skill in its own directory under skills/; the skills manifest key adds directories to the skills/ scan; with no skills/ directory and no skills key, a SKILL.md at the plugin root loads as one skill); https://code.claude.com/docs/en/plugins/manifest-reference#fields (skills: a path or array of paths, each a directory of <name>/SKILL.md folders or one folder holding SKILL.md directly; '.' names the plugin root); https://code.claude.com/docs/en/plugins/manifest-reference#path-rules (every component path is relative to the plugin root and must start with ./, and skills also accepts '.'); https://code.claude.com/docs/en/plugins/manifest-reference#containment-and-existence (a path that resolves outside the plugin root doesn't load); https://code.claude.com/docs/en/plugins/troubleshooting#plugin-has-a-corrupt-manifest-file-or-has-an-invalid-manifest-file (a manifest that isn't valid JSON or fails the schema, such as a missing name, is not installed); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/claude-code.yaml#L10-L11 (CC-ROOT; CC-GROUPING: grouping folders are not searched)",
+   "message": "Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md",
+   "fingerprint": "f856402dd473cd1a-1"
+  },
+  {
+   "id": "host.codex.dmi-ignored",
+   "path": "repo/.agents/skills/dmi-skill/SKILL.md",
+   "line": 4,
+   "host": "codex",
+   "severity": "info",
+   "source": "https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/codex.yaml#L25 (CX-DMI-IGNORED, degraded, unless agents/openai.yaml sets policy.allow_implicit_invocation false); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/overlay.py#L412-L413 (true or 'true')",
+   "message": "Codex ignores disable-model-invocation; the model can still pick this skill: disable-model-invocation",
+   "fingerprint": "f7fedf478cebc346-1"
+  },
+  {
+   "id": "host.hermes.dmi-ignored",
+   "path": "repo/.agents/skills/dmi-skill/SKILL.md",
+   "line": 4,
+   "host": "hermes",
+   "severity": "info",
+   "source": "https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/hermes.yaml#L28 (HM-DMI-IGNORED, effect degraded); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/overlay.py#L412-L413 (true or 'true'); hermes-agent reads no disable-model-invocation key",
+   "message": "Hermes ignores disable-model-invocation; the model can still pick this skill: disable-model-invocation",
+   "fingerprint": "b2eb0e091297c083-1"
+  },
+  {
+   "id": "spec.unknown-key",
+   "path": "repo/.agents/skills/dmi-skill/SKILL.md",
+   "line": 4,
+   "host": "spec",
+   "severity": "error",
+   "source": "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L25-L32 (field table); https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/validator.py#L15-L21 (the reference validator rejects other fields)",
+   "message": "key not in the specification field table: 'disa***' (24 characters)",
+   "fingerprint": "9a065f19b77679ea-1"
+  },
+  {
+   "id": "host.claude-code.not-in-root",
+   "path": "repo/.agents/skills/governed-bad/SKILL.md",
+   "line": null,
+   "host": "claude-code",
+   "severity": "warning",
+   "source": "https://code.claude.com/docs/en/skills#where-skills-live (project: .claude/skills/<skill-name>/SKILL.md; nested: <subdir>/.claude/skills/<skill-name>/SKILL.md; plugin: <plugin>/skills/<skill-name>/SKILL.md); https://code.claude.com/docs/en/plugins/components#skills (a plugin's manifest is .claude-plugin/plugin.json; each skill in its own directory under skills/; the skills manifest key adds directories to the skills/ scan; with no skills/ directory and no skills key, a SKILL.md at the plugin root loads as one skill); https://code.claude.com/docs/en/plugins/manifest-reference#fields (skills: a path or array of paths, each a directory of <name>/SKILL.md folders or one folder holding SKILL.md directly; '.' names the plugin root); https://code.claude.com/docs/en/plugins/manifest-reference#path-rules (every component path is relative to the plugin root and must start with ./, and skills also accepts '.'); https://code.claude.com/docs/en/plugins/manifest-reference#containment-and-existence (a path that resolves outside the plugin root doesn't load); https://code.claude.com/docs/en/plugins/troubleshooting#plugin-has-a-corrupt-manifest-file-or-has-an-invalid-manifest-file (a manifest that isn't valid JSON or fails the schema, such as a missing name, is not installed); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/claude-code.yaml#L10-L11 (CC-ROOT; CC-GROUPING: grouping folders are not searched)",
+   "message": "Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md",
+   "fingerprint": "b83aa6cb57cf6cb4-1"
+  },
+  {
+   "id": "repo.governance-value",
+   "path": "repo/.agents/skills/governed-bad/SKILL.md",
+   "line": 4,
+   "host": "repo",
+   "severity": "error",
+   "source": "https://github.com/yaooqinn/skillchecker#add-a-repository-rule",
+   "message": "governance must be 'platform-team': governance (const)",
+   "fingerprint": "a1a92e0f347890e1-1"
+  },
+  {
+   "id": "host.claude-code.not-in-root",
+   "path": "repo/.agents/skills/governed/SKILL.md",
+   "line": null,
+   "host": "claude-code",
+   "severity": "warning",
+   "source": "https://code.claude.com/docs/en/skills#where-skills-live (project: .claude/skills/<skill-name>/SKILL.md; nested: <subdir>/.claude/skills/<skill-name>/SKILL.md; plugin: <plugin>/skills/<skill-name>/SKILL.md); https://code.claude.com/docs/en/plugins/components#skills (a plugin's manifest is .claude-plugin/plugin.json; each skill in its own directory under skills/; the skills manifest key adds directories to the skills/ scan; with no skills/ directory and no skills key, a SKILL.md at the plugin root loads as one skill); https://code.claude.com/docs/en/plugins/manifest-reference#fields (skills: a path or array of paths, each a directory of <name>/SKILL.md folders or one folder holding SKILL.md directly; '.' names the plugin root); https://code.claude.com/docs/en/plugins/manifest-reference#path-rules (every component path is relative to the plugin root and must start with ./, and skills also accepts '.'); https://code.claude.com/docs/en/plugins/manifest-reference#containment-and-existence (a path that resolves outside the plugin root doesn't load); https://code.claude.com/docs/en/plugins/troubleshooting#plugin-has-a-corrupt-manifest-file-or-has-an-invalid-manifest-file (a manifest that isn't valid JSON or fails the schema, such as a missing name, is not installed); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/claude-code.yaml#L10-L11 (CC-ROOT; CC-GROUPING: grouping folders are not searched)",
+   "message": "Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md",
+   "fingerprint": "baea2c2f3aa6cf67-1"
+  },
+  {
+   "id": "host.claude-code.not-in-root",
+   "path": "repo/.agents/skills/hermes-meta/SKILL.md",
+   "line": null,
+   "host": "claude-code",
+   "severity": "warning",
+   "source": "https://code.claude.com/docs/en/skills#where-skills-live (project: .claude/skills/<skill-name>/SKILL.md; nested: <subdir>/.claude/skills/<skill-name>/SKILL.md; plugin: <plugin>/skills/<skill-name>/SKILL.md); https://code.claude.com/docs/en/plugins/components#skills (a plugin's manifest is .claude-plugin/plugin.json; each skill in its own directory under skills/; the skills manifest key adds directories to the skills/ scan; with no skills/ directory and no skills key, a SKILL.md at the plugin root loads as one skill); https://code.claude.com/docs/en/plugins/manifest-reference#fields (skills: a path or array of paths, each a directory of <name>/SKILL.md folders or one folder holding SKILL.md directly; '.' names the plugin root); https://code.claude.com/docs/en/plugins/manifest-reference#path-rules (every component path is relative to the plugin root and must start with ./, and skills also accepts '.'); https://code.claude.com/docs/en/plugins/manifest-reference#containment-and-existence (a path that resolves outside the plugin root doesn't load); https://code.claude.com/docs/en/plugins/troubleshooting#plugin-has-a-corrupt-manifest-file-or-has-an-invalid-manifest-file (a manifest that isn't valid JSON or fails the schema, such as a missing name, is not installed); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/claude-code.yaml#L10-L11 (CC-ROOT; CC-GROUPING: grouping folders are not searched)",
+   "message": "Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md",
+   "fingerprint": "25f22062de49b357-1"
+  },
+  {
+   "id": "spec.metadata-string-map",
+   "path": "repo/.agents/skills/hermes-meta/SKILL.md",
+   "line": 5,
+   "host": "spec",
+   "severity": "error",
+   "source": "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L147-L151 (a map from string keys to string values)",
+   "message": "metadata must map string keys to string values: 'meta***' (15 characters) (type)",
+   "fingerprint": "70b1ca0a0b08f282-1"
+  },
+  {
+   "id": "host.claude-code.not-in-root",
+   "path": "repo/.agents/skills/home-path-ref/SKILL.md",
+   "line": null,
+   "host": "claude-code",
+   "severity": "warning",
+   "source": "https://code.claude.com/docs/en/skills#where-skills-live (project: .claude/skills/<skill-name>/SKILL.md; nested: <subdir>/.claude/skills/<skill-name>/SKILL.md; plugin: <plugin>/skills/<skill-name>/SKILL.md); https://code.claude.com/docs/en/plugins/components#skills (a plugin's manifest is .claude-plugin/plugin.json; each skill in its own directory under skills/; the skills manifest key adds directories to the skills/ scan; with no skills/ directory and no skills key, a SKILL.md at the plugin root loads as one skill); https://code.claude.com/docs/en/plugins/manifest-reference#fields (skills: a path or array of paths, each a directory of <name>/SKILL.md folders or one folder holding SKILL.md directly; '.' names the plugin root); https://code.claude.com/docs/en/plugins/manifest-reference#path-rules (every component path is relative to the plugin root and must start with ./, and skills also accepts '.'); https://code.claude.com/docs/en/plugins/manifest-reference#containment-and-existence (a path that resolves outside the plugin root doesn't load); https://code.claude.com/docs/en/plugins/troubleshooting#plugin-has-a-corrupt-manifest-file-or-has-an-invalid-manifest-file (a manifest that isn't valid JSON or fails the schema, such as a missing name, is not installed); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/claude-code.yaml#L10-L11 (CC-ROOT; CC-GROUPING: grouping folders are not searched)",
+   "message": "Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md",
+   "fingerprint": "3d62cf4a1fd016fb-1"
+  },
+  {
+   "id": "repo.no-home-path",
+   "path": "repo/.agents/skills/home-path-ref/references/setup.md",
+   "line": 3,
+   "host": "repo",
+   "severity": "warning",
+   "source": "https://github.com/yaooqinn/skillchecker#add-a-repository-rule",
+   "message": "home directory path in the text: '/home/alice/'",
+   "fingerprint": "d9e41bd9fabe87ed-1"
+  },
+  {
+   "id": "host.claude-code.not-in-root",
+   "path": "repo/.agents/skills/long-body/SKILL.md",
+   "line": null,
+   "host": "claude-code",
+   "severity": "warning",
+   "source": "https://code.claude.com/docs/en/skills#where-skills-live (project: .claude/skills/<skill-name>/SKILL.md; nested: <subdir>/.claude/skills/<skill-name>/SKILL.md; plugin: <plugin>/skills/<skill-name>/SKILL.md); https://code.claude.com/docs/en/plugins/components#skills (a plugin's manifest is .claude-plugin/plugin.json; each skill in its own directory under skills/; the skills manifest key adds directories to the skills/ scan; with no skills/ directory and no skills key, a SKILL.md at the plugin root loads as one skill); https://code.claude.com/docs/en/plugins/manifest-reference#fields (skills: a path or array of paths, each a directory of <name>/SKILL.md folders or one folder holding SKILL.md directly; '.' names the plugin root); https://code.claude.com/docs/en/plugins/manifest-reference#path-rules (every component path is relative to the plugin root and must start with ./, and skills also accepts '.'); https://code.claude.com/docs/en/plugins/manifest-reference#containment-and-existence (a path that resolves outside the plugin root doesn't load); https://code.claude.com/docs/en/plugins/troubleshooting#plugin-has-a-corrupt-manifest-file-or-has-an-invalid-manifest-file (a manifest that isn't valid JSON or fails the schema, such as a missing name, is not installed); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/claude-code.yaml#L10-L11 (CC-ROOT; CC-GROUPING: grouping folders are not searched)",
+   "message": "Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md",
+   "fingerprint": "3c18b26f9d2e7b39-1"
+  },
+  {
+   "id": "spec.skill-md-max-lines",
+   "path": "repo/.agents/skills/long-body/SKILL.md",
+   "line": 500,
+   "host": "spec",
+   "severity": "warning",
+   "source": "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L224 (keep your main SKILL.md under 500 lines)",
+   "message": "SKILL.md is not under 500 lines: 620 lines, limit 499",
+   "fingerprint": "10b2284538320cc7-1"
+  },
+  {
+   "id": "host.claude-code.not-in-root",
+   "path": "repo/.agents/skills/long-description/SKILL.md",
+   "line": null,
+   "host": "claude-code",
+   "severity": "warning",
+   "source": "https://code.claude.com/docs/en/skills#where-skills-live (project: .claude/skills/<skill-name>/SKILL.md; nested: <subdir>/.claude/skills/<skill-name>/SKILL.md; plugin: <plugin>/skills/<skill-name>/SKILL.md); https://code.claude.com/docs/en/plugins/components#skills (a plugin's manifest is .claude-plugin/plugin.json; each skill in its own directory under skills/; the skills manifest key adds directories to the skills/ scan; with no skills/ directory and no skills key, a SKILL.md at the plugin root loads as one skill); https://code.claude.com/docs/en/plugins/manifest-reference#fields (skills: a path or array of paths, each a directory of <name>/SKILL.md folders or one folder holding SKILL.md directly; '.' names the plugin root); https://code.claude.com/docs/en/plugins/manifest-reference#path-rules (every component path is relative to the plugin root and must start with ./, and skills also accepts '.'); https://code.claude.com/docs/en/plugins/manifest-reference#containment-and-existence (a path that resolves outside the plugin root doesn't load); https://code.claude.com/docs/en/plugins/troubleshooting#plugin-has-a-corrupt-manifest-file-or-has-an-invalid-manifest-file (a manifest that isn't valid JSON or fails the schema, such as a missing name, is not installed); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/claude-code.yaml#L10-L11 (CC-ROOT; CC-GROUPING: grouping folders are not searched)",
+   "message": "Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md",
+   "fingerprint": "1dab2a35efbed1c2-1"
+  },
+  {
+   "id": "host.codex.description-cut",
+   "path": "repo/.agents/skills/long-description/SKILL.md",
+   "line": 3,
+   "host": "codex",
+   "severity": "warning",
+   "source": "https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/codex.yaml#L11 (CX-DESC-CUT, degraded)",
+   "message": "Codex cuts a description over 1,024 code points in the skill list: description (maxLength)",
+   "fingerprint": "05595424e748f0bb-1"
+  },
+  {
+   "id": "host.hermes.description-max-length",
+   "path": "repo/.agents/skills/long-description/SKILL.md",
+   "line": 3,
+   "host": "hermes",
+   "severity": "error",
+   "source": "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_manager_tool.py#L162-L164 (str(description) over 1,024 characters is rejected on write)",
+   "message": "description over 1,024 characters; rejected on write: 1,110 characters, limit 1,024",
+   "fingerprint": "7c01fd3d5b98e254-1"
+  },
+  {
+   "id": "host.hermes.description-over-60",
+   "path": "repo/.agents/skills/long-description/SKILL.md",
+   "line": 3,
+   "host": "hermes",
+   "severity": "error",
+   "source": "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_manager_tool.py#L170-L182 (a new or changed description over SKILL_PROMPT_DESC_LIMIT is rejected; an unchanged one is kept); https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L846 (limit 60) and https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_linter.py#L93-L98 (measured on str(description) without surrounding spaces and quotes)",
+   "message": "description over 60 characters; rejected on write when new or changed, and the skill index clips it: 1,110 characters, limit 60",
+   "fingerprint": "14cd143be574c24f-1"
+  },
+  {
+   "id": "spec.description-max-length",
+   "path": "repo/.agents/skills/long-description/SKILL.md",
+   "line": 3,
+   "host": "spec",
+   "severity": "error",
+   "source": "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L93-L94 (1-1024 characters)",
+   "message": "description over 1,024 characters: description (maxLength)",
+   "fingerprint": "ccc8ad7a49f0a132-1"
+  },
+  {
+   "id": "host.vscode.description-max-length",
+   "path": "repo/.agents/skills/long-description/SKILL.md",
+   "line": 3,
+   "host": "vscode",
+   "severity": "error",
+   "source": "https://code.visualstudio.com/docs/agents/reference/agent-skills-reference#_header-required (description: maximum 1024 characters)",
+   "message": "description is over 1024 characters: 1,110 characters, limit 1,024",
+   "fingerprint": "3f01ec27dff6ddee-1"
+  },
+  {
+   "id": "host.claude-code.not-in-root",
+   "path": "repo/.agents/skills/name-mismatch/SKILL.md",
+   "line": null,
+   "host": "claude-code",
+   "severity": "warning",
+   "source": "https://code.claude.com/docs/en/skills#where-skills-live (project: .claude/skills/<skill-name>/SKILL.md; nested: <subdir>/.claude/skills/<skill-name>/SKILL.md; plugin: <plugin>/skills/<skill-name>/SKILL.md); https://code.claude.com/docs/en/plugins/components#skills (a plugin's manifest is .claude-plugin/plugin.json; each skill in its own directory under skills/; the skills manifest key adds directories to the skills/ scan; with no skills/ directory and no skills key, a SKILL.md at the plugin root loads as one skill); https://code.claude.com/docs/en/plugins/manifest-reference#fields (skills: a path or array of paths, each a directory of <name>/SKILL.md folders or one folder holding SKILL.md directly; '.' names the plugin root); https://code.claude.com/docs/en/plugins/manifest-reference#path-rules (every component path is relative to the plugin root and must start with ./, and skills also accepts '.'); https://code.claude.com/docs/en/plugins/manifest-reference#containment-and-existence (a path that resolves outside the plugin root doesn't load); https://code.claude.com/docs/en/plugins/troubleshooting#plugin-has-a-corrupt-manifest-file-or-has-an-invalid-manifest-file (a manifest that isn't valid JSON or fails the schema, such as a missing name, is not installed); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/claude-code.yaml#L10-L11 (CC-ROOT; CC-GROUPING: grouping folders are not searched)",
+   "message": "Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md",
+   "fingerprint": "6822f0c56df99980-1"
+  },
+  {
+   "id": "host.hermes.name-matches-dir",
+   "path": "repo/.agents/skills/name-mismatch/SKILL.md",
+   "line": 2,
+   "host": "hermes",
+   "severity": "warning",
+   "source": "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_linter.py#L84-L90 (name-dir-mismatch on str(name).strip(), skipped when empty; advisory)",
+   "message": "str(name) differs from the skill directory: '***' (10 characters) vs directory 'name-mismatch'",
+   "fingerprint": "3fadd66cc5ed7c2f-1"
+  },
+  {
+   "id": "spec.name-matches-dir",
+   "path": "repo/.agents/skills/name-mismatch/SKILL.md",
+   "line": 2,
+   "host": "spec",
+   "severity": "error",
+   "source": "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L65 (must match the parent directory name); https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/validator.py#L37 (the name stripped and NFKC-normalized), #L60-L62 (compared with the NFKC-normalized directory name)",
+   "message": "name differs from the parent directory: '***' (10 characters) vs directory 'name-mismatch'",
+   "fingerprint": "7f0b31c670018a50-1"
+  },
+  {
+   "id": "host.vscode.name-matches-dir",
+   "path": "repo/.agents/skills/name-mismatch/SKILL.md",
+   "line": 2,
+   "host": "vscode",
+   "severity": "error",
+   "source": "https://code.visualstudio.com/docs/agents/reference/agent-skills-reference#_header-required (name: must match the parent directory name); https://code.visualstudio.com/docs/agents/reference/agent-skills-reference#_register-the-skill-in-packagejson (if the name does not match, the skill is not loaded)",
+   "message": "name does not match the skill directory: '***' (10 characters) vs directory 'name-mismatch'",
+   "fingerprint": "eab556ec99e08436-1"
+  },
+  {
+   "id": "host.claude-code.not-in-root",
+   "path": "repo/.agents/skills/no-trigger/SKILL.md",
+   "line": null,
+   "host": "claude-code",
+   "severity": "warning",
+   "source": "https://code.claude.com/docs/en/skills#where-skills-live (project: .claude/skills/<skill-name>/SKILL.md; nested: <subdir>/.claude/skills/<skill-name>/SKILL.md; plugin: <plugin>/skills/<skill-name>/SKILL.md); https://code.claude.com/docs/en/plugins/components#skills (a plugin's manifest is .claude-plugin/plugin.json; each skill in its own directory under skills/; the skills manifest key adds directories to the skills/ scan; with no skills/ directory and no skills key, a SKILL.md at the plugin root loads as one skill); https://code.claude.com/docs/en/plugins/manifest-reference#fields (skills: a path or array of paths, each a directory of <name>/SKILL.md folders or one folder holding SKILL.md directly; '.' names the plugin root); https://code.claude.com/docs/en/plugins/manifest-reference#path-rules (every component path is relative to the plugin root and must start with ./, and skills also accepts '.'); https://code.claude.com/docs/en/plugins/manifest-reference#containment-and-existence (a path that resolves outside the plugin root doesn't load); https://code.claude.com/docs/en/plugins/troubleshooting#plugin-has-a-corrupt-manifest-file-or-has-an-invalid-manifest-file (a manifest that isn't valid JSON or fails the schema, such as a missing name, is not installed); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/claude-code.yaml#L10-L11 (CC-ROOT; CC-GROUPING: grouping folders are not searched)",
+   "message": "Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md",
+   "fingerprint": "a3f431e81da36e7a-1"
+  },
+  {
+   "id": "repo.description-trigger",
+   "path": "repo/.agents/skills/no-trigger/SKILL.md",
+   "line": 3,
+   "host": "repo",
+   "severity": "warning",
+   "source": "https://github.com/yaooqinn/skillchecker#add-a-repository-rule",
+   "message": "description has no 'Use when' or 'Apply when' trigger: description (pattern)",
+   "fingerprint": "fb8501b92e34658e-1"
+  },
+  {
+   "id": "host.claude-code.not-in-root",
+   "path": "repo/.agents/skills/platforms-flow/SKILL.md",
+   "line": null,
+   "host": "claude-code",
+   "severity": "warning",
+   "source": "https://code.claude.com/docs/en/skills#where-skills-live (project: .claude/skills/<skill-name>/SKILL.md; nested: <subdir>/.claude/skills/<skill-name>/SKILL.md; plugin: <plugin>/skills/<skill-name>/SKILL.md); https://code.claude.com/docs/en/plugins/components#skills (a plugin's manifest is .claude-plugin/plugin.json; each skill in its own directory under skills/; the skills manifest key adds directories to the skills/ scan; with no skills/ directory and no skills key, a SKILL.md at the plugin root loads as one skill); https://code.claude.com/docs/en/plugins/manifest-reference#fields (skills: a path or array of paths, each a directory of <name>/SKILL.md folders or one folder holding SKILL.md directly; '.' names the plugin root); https://code.claude.com/docs/en/plugins/manifest-reference#path-rules (every component path is relative to the plugin root and must start with ./, and skills also accepts '.'); https://code.claude.com/docs/en/plugins/manifest-reference#containment-and-existence (a path that resolves outside the plugin root doesn't load); https://code.claude.com/docs/en/plugins/troubleshooting#plugin-has-a-corrupt-manifest-file-or-has-an-invalid-manifest-file (a manifest that isn't valid JSON or fails the schema, such as a missing name, is not installed); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/claude-code.yaml#L10-L11 (CC-ROOT; CC-GROUPING: grouping folders are not searched)",
+   "message": "Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md",
+   "fingerprint": "010269953d851bc8-1"
+  },
+  {
+   "id": "spec.frontmatter-yaml",
+   "path": "repo/.agents/skills/platforms-flow/SKILL.md",
+   "line": 4,
+   "host": "spec",
+   "severity": "error",
+   "source": "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L20 (SKILL.md must contain YAML frontmatter); https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/parser.py#L52-L59 (strictyaml.load, which rejects flow style, anchors, aliases, tags and sibling mappings indented differently; the result must be a mapping); https://github.com/crdoconnor/strictyaml/blob/1.7.3/strictyaml/parser.py#L113-L134 (strictyaml 1.7.3 compares the columns of the values of one mapping that are mappings); https://github.com/crdoconnor/strictyaml/blob/1.7.3/strictyaml/ruamel/resolver.py#L70-L73 and https://github.com/crdoconnor/strictyaml/blob/1.7.3/strictyaml/ruamel/constructor.py#L1419-L1472 (a plain '<<' is a merge key, whose value must be a mapping or a list of mappings); https://github.com/crdoconnor/strictyaml/blob/1.7.3/strictyaml/parser.py#L294-L296 (an empty document loads as its text, a string)",
+   "message": "frontmatter is not a closed YAML mapping: strictyaml does not allow flow style ({...} or [...])",
+   "fingerprint": "f850502d3d54a6b8-1"
+  },
+  {
+   "id": "host.claude-code.not-in-root",
+   "path": "repo/.agents/skills/type-error/SKILL.md",
+   "line": null,
+   "host": "claude-code",
+   "severity": "warning",
+   "source": "https://code.claude.com/docs/en/skills#where-skills-live (project: .claude/skills/<skill-name>/SKILL.md; nested: <subdir>/.claude/skills/<skill-name>/SKILL.md; plugin: <plugin>/skills/<skill-name>/SKILL.md); https://code.claude.com/docs/en/plugins/components#skills (a plugin's manifest is .claude-plugin/plugin.json; each skill in its own directory under skills/; the skills manifest key adds directories to the skills/ scan; with no skills/ directory and no skills key, a SKILL.md at the plugin root loads as one skill); https://code.claude.com/docs/en/plugins/manifest-reference#fields (skills: a path or array of paths, each a directory of <name>/SKILL.md folders or one folder holding SKILL.md directly; '.' names the plugin root); https://code.claude.com/docs/en/plugins/manifest-reference#path-rules (every component path is relative to the plugin root and must start with ./, and skills also accepts '.'); https://code.claude.com/docs/en/plugins/manifest-reference#containment-and-existence (a path that resolves outside the plugin root doesn't load); https://code.claude.com/docs/en/plugins/troubleshooting#plugin-has-a-corrupt-manifest-file-or-has-an-invalid-manifest-file (a manifest that isn't valid JSON or fails the schema, such as a missing name, is not installed); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/claude-code.yaml#L10-L11 (CC-ROOT; CC-GROUPING: grouping folders are not searched)",
+   "message": "Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md",
+   "fingerprint": "0e3ef6c80ef07ad9-1"
+  },
+  {
+   "id": "host.hermes.name-format",
+   "path": "repo/.agents/skills/type-error/SKILL.md",
+   "line": 2,
+   "host": "hermes",
+   "severity": "warning",
+   "source": "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_linter.py#L84-L87 (name-format on str(name).strip(), skipped when empty; advisory)",
+   "message": "name must be lowercase letters, digits, hyphens and underscores: \"['ty***\" (14 characters)",
+   "fingerprint": "e4568a941bf425f8-1"
+  },
+  {
+   "id": "host.hermes.name-matches-dir",
+   "path": "repo/.agents/skills/type-error/SKILL.md",
+   "line": 2,
+   "host": "hermes",
+   "severity": "warning",
+   "source": "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/tools/skill_linter.py#L84-L90 (name-dir-mismatch on str(name).strip(), skipped when empty; advisory)",
+   "message": "str(name) differs from the skill directory: \"['ty***\" (14 characters) vs directory 'type-error'",
+   "fingerprint": "fd7fc01edf62c411-1"
+  },
+  {
+   "id": "spec.name-type",
+   "path": "repo/.agents/skills/type-error/SKILL.md",
+   "line": 2,
+   "host": "spec",
+   "severity": "error",
+   "source": "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx#L58-L65 (1-64 lowercase alphanumeric characters and hyphens)",
+   "message": "name must be a string: name (type)",
+   "fingerprint": "3c1a83924302bba0-1"
+  },
+  {
+   "id": "host.vscode.required-field",
+   "path": "repo/.agents/skills/type-error/SKILL.md",
+   "line": 2,
+   "host": "vscode",
+   "severity": "error",
+   "source": "https://code.visualstudio.com/docs/agents/reference/agent-skills-reference#_header-required (name: Required Yes, only lowercase letters, numbers, and hyphens, maximum 64 characters; description: Required Yes, a description of what the skill does and when to use it, maximum 1024 characters)",
+   "message": "name and description are required, each a non-empty string: name (type)",
+   "fingerprint": "f3c32c861d96cab5-1"
+  },
+  {
+   "id": "host.codex.not-in-root",
+   "path": "repo/.claude/skills/cc-root-skill/SKILL.md",
+   "line": null,
+   "host": "codex",
+   "severity": "warning",
+   "source": "https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/codex.yaml#L10 (CX-ROOT, not loaded); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/codex.yaml#L16-L17 (CX-NESTED, CX-DEPTH: a skill at most 5 grouping folders below the root loads); https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/ext/skills/src/host_roots.rs#L125-L131 and #L225-L244 (.codex/skills, in a project config layer's folder, https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/config/src/state.rs#L226, and .agents/skills are host roots of repo scope); https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/ext/skills/src/loader/host.rs#L104-L110 (a host root that is not a plugin's is scanned in recursive mode); https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/ext/skills/src/loader/discovery.rs#L142-L155 (in that mode every file named SKILL.md that the walk lists is a skill, one directly in the root included); https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/ext/skills/src/loader/host.rs#L173-L180 (a host root is scanned with hidden directories skipped); https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/ext/skills/src/loader/discovery.rs#L115-L123 and #L179-L191 (an entry with a folder below the root whose name starts with '.' is skipped)",
+   "message": "Codex does not load a project skill outside .agents/skills or .codex/skills, or in a hidden folder there: roots .agents/skills/SKILL.md, .agents/skills/*/SKILL.md, .agents/skills/*/*/SKILL.md, .agents/skills/*/*/*/SKILL.md, .agents/skills/*/*/*/*/SKILL.md, .agents/skills/*/*/*/*/*/SKILL.md, .agents/skills/*/*/*/*/*/*/SKILL.md, .codex/skills/SKILL.md, .codex/skills/*/SKILL.md, .codex/skills/*/*/SKILL.md, .codex/skills/*/*/*/SKILL.md, .codex/skills/*/*/*/*/SKILL.md, .codex/skills/*/*/*/*/*/SKILL.md, .codex/skills/*/*/*/*/*/*/SKILL.md",
+   "fingerprint": "0728c89633b1504c-1"
+  },
+  {
+   "id": "host.hermes.not-in-root",
+   "path": "repo/.claude/skills/cc-root-skill/SKILL.md",
+   "line": null,
+   "host": "hermes",
+   "severity": "warning",
+   "source": "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L511-L517 (project roots .hermes/skills and .agents/skills); https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L878-L887 (the root and every depth below it is walked, but for EXCLUDED_SKILL_DIRS and, in a folder with a SKILL.md, SKILL_SUPPORT_DIRS); https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L26-L36 (the two lists); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/hermes.yaml#L12 (HM-ROOT)",
+   "message": "Hermes does not load a project skill outside .hermes/skills or .agents/skills, or in a folder it skips there: roots .hermes/skills/**/SKILL.md, .agents/skills/**/SKILL.md",
+   "fingerprint": "d8b31eb8313dba52-1"
+  },
+  {
+   "id": "host.claude-code.agent-not-in-root",
+   "path": "repo/.github/agents/bar.agent.md",
+   "line": null,
+   "host": "claude-code",
+   "severity": "warning",
+   "source": "https://code.claude.com/docs/en/sub-agents#choose-the-subagent-scope (project subagents: .claude/agents/, every one between the working directory and the repository root; scanned recursively, so subfolders such as agents/review/ load)",
+   "message": "Claude Code does not load a subagent outside .claude/agents: roots **/.claude/agents/**",
+   "fingerprint": "3ef778a9c6a5c418-1"
+  },
+  {
+   "id": "host.copilot.agent-unknown-key",
+   "path": "repo/.github/agents/bar.agent.md",
+   "line": 6,
+   "host": "copilot",
+   "severity": "warning",
+   "source": "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#custom-agent-frontmatter-fields (field table); https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#sidekick-agents (sidekick, on any agent); Copilot CLI 1.0.121 'copilot help agents' (the kebab-case spellings; the CLI warns about any other field and does not use it)",
+   "message": "key not in the Copilot CLI agent fields; the CLI warns and does not use it: '***' (11 characters)",
+   "fingerprint": "199ab44cadc6013a-1"
+  },
+  {
+   "id": "host.vscode.agent-unknown-key",
+   "path": "repo/.github/agents/bar.agent.md",
+   "line": 6,
+   "host": "vscode",
+   "severity": "info",
+   "source": "https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_header-fields (field table; the fields of the VS Code format)",
+   "message": "key not in the VS Code custom agent field table: '***' (11 characters)",
+   "fingerprint": "5ac21d74c0401a2c-1"
+  },
+  {
+   "id": "host.claude-code.not-in-root",
+   "path": "repo/.github/skills/gh-skill/SKILL.md",
+   "line": null,
+   "host": "claude-code",
+   "severity": "warning",
+   "source": "https://code.claude.com/docs/en/skills#where-skills-live (project: .claude/skills/<skill-name>/SKILL.md; nested: <subdir>/.claude/skills/<skill-name>/SKILL.md; plugin: <plugin>/skills/<skill-name>/SKILL.md); https://code.claude.com/docs/en/plugins/components#skills (a plugin's manifest is .claude-plugin/plugin.json; each skill in its own directory under skills/; the skills manifest key adds directories to the skills/ scan; with no skills/ directory and no skills key, a SKILL.md at the plugin root loads as one skill); https://code.claude.com/docs/en/plugins/manifest-reference#fields (skills: a path or array of paths, each a directory of <name>/SKILL.md folders or one folder holding SKILL.md directly; '.' names the plugin root); https://code.claude.com/docs/en/plugins/manifest-reference#path-rules (every component path is relative to the plugin root and must start with ./, and skills also accepts '.'); https://code.claude.com/docs/en/plugins/manifest-reference#containment-and-existence (a path that resolves outside the plugin root doesn't load); https://code.claude.com/docs/en/plugins/troubleshooting#plugin-has-a-corrupt-manifest-file-or-has-an-invalid-manifest-file (a manifest that isn't valid JSON or fails the schema, such as a missing name, is not installed); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/claude-code.yaml#L10-L11 (CC-ROOT; CC-GROUPING: grouping folders are not searched)",
+   "message": "Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md",
+   "fingerprint": "d7abaf7ddc5019fc-1"
+  },
+  {
+   "id": "host.codex.not-in-root",
+   "path": "repo/.github/skills/gh-skill/SKILL.md",
+   "line": null,
+   "host": "codex",
+   "severity": "warning",
+   "source": "https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/codex.yaml#L10 (CX-ROOT, not loaded); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/codex.yaml#L16-L17 (CX-NESTED, CX-DEPTH: a skill at most 5 grouping folders below the root loads); https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/ext/skills/src/host_roots.rs#L125-L131 and #L225-L244 (.codex/skills, in a project config layer's folder, https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/config/src/state.rs#L226, and .agents/skills are host roots of repo scope); https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/ext/skills/src/loader/host.rs#L104-L110 (a host root that is not a plugin's is scanned in recursive mode); https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/ext/skills/src/loader/discovery.rs#L142-L155 (in that mode every file named SKILL.md that the walk lists is a skill, one directly in the root included); https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/ext/skills/src/loader/host.rs#L173-L180 (a host root is scanned with hidden directories skipped); https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/ext/skills/src/loader/discovery.rs#L115-L123 and #L179-L191 (an entry with a folder below the root whose name starts with '.' is skipped)",
+   "message": "Codex does not load a project skill outside .agents/skills or .codex/skills, or in a hidden folder there: roots .agents/skills/SKILL.md, .agents/skills/*/SKILL.md, .agents/skills/*/*/SKILL.md, .agents/skills/*/*/*/SKILL.md, .agents/skills/*/*/*/*/SKILL.md, .agents/skills/*/*/*/*/*/SKILL.md, .agents/skills/*/*/*/*/*/*/SKILL.md, .codex/skills/SKILL.md, .codex/skills/*/SKILL.md, .codex/skills/*/*/SKILL.md, .codex/skills/*/*/*/SKILL.md, .codex/skills/*/*/*/*/SKILL.md, .codex/skills/*/*/*/*/*/SKILL.md, .codex/skills/*/*/*/*/*/*/SKILL.md",
+   "fingerprint": "e4e1084f9a4acc9c-1"
+  },
+  {
+   "id": "host.hermes.not-in-root",
+   "path": "repo/.github/skills/gh-skill/SKILL.md",
+   "line": null,
+   "host": "hermes",
+   "severity": "warning",
+   "source": "https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L511-L517 (project roots .hermes/skills and .agents/skills); https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L878-L887 (the root and every depth below it is walked, but for EXCLUDED_SKILL_DIRS and, in a folder with a SKILL.md, SKILL_SUPPORT_DIRS); https://github.com/NousResearch/hermes-agent/blob/caafe5389ae585ef77387a962aee05b1bcf17029/agent/skill_utils.py#L26-L36 (the two lists); https://github.com/NVIDIA/SkillEvaluator/blob/v1.3.1/src/skillevaluator/harness/profiles/hermes.yaml#L12 (HM-ROOT)",
+   "message": "Hermes does not load a project skill outside .hermes/skills or .agents/skills, or in a folder it skips there: roots .hermes/skills/**/SKILL.md, .agents/skills/**/SKILL.md",
+   "fingerprint": "c3dd7db8410dbce2-1"
+  },
+  {
+   "id": "repo.no-home-path",
+   "path": "repo/docs/team/AGENTS.md",
+   "line": 3,
+   "host": "repo",
+   "severity": "warning",
+   "source": "https://github.com/yaooqinn/skillchecker#add-a-repository-rule",
+   "message": "home directory path in the text: '/home/alice/'",
+   "fingerprint": "eaa5bdc9b9281694-1"
+  },
+  {
+   "id": "host.claude-code.agent-not-in-root",
+   "path": "repo/misc/agents/foo.agent.md",
+   "line": null,
+   "host": "claude-code",
+   "severity": "warning",
+   "source": "https://code.claude.com/docs/en/sub-agents#choose-the-subagent-scope (project subagents: .claude/agents/, every one between the working directory and the repository root; scanned recursively, so subfolders such as agents/review/ load)",
+   "message": "Claude Code does not load a subagent outside .claude/agents: roots **/.claude/agents/**",
+   "fingerprint": "3ca283e885e321be-1"
+  },
+  {
+   "id": "host.copilot.agent-not-in-root",
+   "path": "repo/misc/agents/foo.agent.md",
+   "line": null,
+   "host": "copilot",
+   "severity": "warning",
+   "source": "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#custom-agent-locations (project agents: .github/agents and .claude/agents, from the working directory up to the Git root)",
+   "message": "Copilot CLI does not load an agent outside .github/agents or .claude/agents: roots **/.github/agents/**, **/.claude/agents/**",
+   "fingerprint": "8ca6b71cef340745-1"
+  },
+  {
+   "id": "host.vscode.agent-not-in-root",
+   "path": "repo/misc/agents/foo.agent.md",
+   "line": null,
+   "host": "vscode",
+   "severity": "warning",
+   "source": "https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_custom-agent-file-locations (workspace: the .github/agents folder, .agent.md or .md files; the .claude/agents folder, .md files in the Claude agent format); https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_local-harness-locations-and-migration (the chat.agentFilesLocations setting remains supported; the editor forwards agents from additional configured locations); https://code.visualstudio.com/docs/agents/reference/custom-agent-file-reference#_harness-compatibility (plugin-provided agents); https://code.visualstudio.com/docs/agent-customization/overview#_use-customizations-in-a-monorepo (a subfolder of a repository can be the workspace folder)",
+   "message": "not in a default agent location (.github/agents, .claude/agents); VS Code loads it from elsewhere only if chat.agentFilesLocations lists its folder or a plugin provides it: roots **/.github/agents/**",
+   "fingerprint": "b4415b78ae750ef6-1"
+  }
+ ],
+ "summary": {
+  "files": {
+   "skill": 14,
+   "skill-file": 1,
+   "agents-md": 2,
+   "agent": 2
+  },
+  "hosts": [
+   "spec",
+   "claude-code",
+   "codex",
+   "copilot",
+   "hermes",
+   "vscode"
+  ],
+  "packs": [],
+  "findings": 45,
+  "accepted": 0
+ }
+}
