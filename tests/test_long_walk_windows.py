@@ -4,9 +4,14 @@ as for any folder it cannot list or file it cannot read, instead of ending with 
 
 On the drive the tree's paths fit: Windows creates no file whose path is longer. Through
 \\\\localhost\\<share>, whose name is longer than the folder's on the drive, the same folders have
-longer paths, and the walk builds them."""
+longer paths, and the walk builds them.
+
+The Hermes snapshot copies a skills directory into a temporary folder, whose path can be longer
+than the directory's: a folder or link of the copy too long for Windows stops the snapshot the
+same way."""
 import os
 import shutil
+import tempfile
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -14,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import WINDOWS_PATH_MAX, local_share, long_folder, needs_windows, skill
+from helpers import WINDOWS_PATH_MAX, local_share, long_folder, needs_symlinks, needs_windows, skill
 from skillchecker.cli import main
 from skillchecker.llm import copilot_index, hermes_index
 from skillchecker.llm.hermes_source import HermesIndexError
@@ -124,3 +129,45 @@ def test_the_copilot_index_stops_with_the_reason_at_a_path_windows_refuses_throu
         copilot_index.read_arm(tmp_path)
     assert refused.value.path.startswith(f".github/skills/{JUNCTION}/d"), refused.value
     assert refused.value.reason.value == "a path that cannot be looked up", refused.value
+
+
+@contextmanager
+def drive_top() -> Iterator[Path]:
+    """A new folder at the top of the drive. The Hermes snapshot copies it into a temporary
+    folder, so each path of the copy is longer than its source's by the difference of the two."""
+    top = Path(f"C:\\sc{uuid.uuid4().hex[:8]}")
+    top.mkdir()
+    try:
+        yield top
+    finally:
+        shutil.rmtree("\\\\?\\" + str(top))
+
+
+# How much longer a path of the snapshot's copy is than its source below drive_top(): the copy
+# is <temporary folder>\skillchecker-skills-<8 characters>\<the folder's name>.
+COPY_LONGER = len(os.path.join(tempfile.gettempdir(), "skillchecker-skills-12345678")) - len("C:")
+
+
+@needs_windows
+def test_the_hermes_snapshot_stops_at_a_folder_too_long_to_copy():
+    assert COPY_LONGER > 10, tempfile.gettempdir()
+    with drive_top() as top:
+        long_folder(top / "d", WINDOWS_PATH_MAX - 5)
+        with pytest.raises(HermesIndexError, match=rf"^cannot copy \(mkdir: {TOO_LONG}\): d/"):
+            with hermes_index.snapshot(top):
+                pass
+
+
+@needs_windows
+@needs_symlinks
+def test_the_hermes_snapshot_stops_at_a_link_too_long_to_copy():
+    # The skill's folder fits in the copy, and a link in it with a long name does not.
+    assert COPY_LONGER > 10, tempfile.gettempdir()
+    with drive_top() as top:
+        deep = long_folder(top / "d", WINDOWS_PATH_MAX - 256 - COPY_LONGER + 5)
+        with open("\\\\?\\" + str(deep / "SKILL.md"), "w", encoding="utf-8") as f:
+            f.write(skill("e"))
+        os.symlink("SKILL.md", "\\\\?\\" + str(deep / ("l" * 255)))
+        with pytest.raises(HermesIndexError, match=rf"^cannot copy \(symlink: {TOO_LONG}\): d/"):
+            with hermes_index.snapshot(top):
+                pass
