@@ -35,6 +35,7 @@ into an empty directory, and compares that directory with tests/fixtures/copilot
 import argparse
 import hashlib
 import json
+import posixpath
 import re
 import shutil
 import subprocess
@@ -94,7 +95,8 @@ def listed(case) -> dict:
     SKILL.md of the case or one the renderer does not refuse."""
     from skillchecker.llm import copilot_index
     out: dict = {}
-    files = {p: t for p, t in case.files.items() if p.endswith("/SKILL.md") and isinstance(t, str)}
+    files = {p: t for p in case.files
+             if p.endswith("/SKILL.md") and isinstance(t := _text(case, p), str)}
     if stray := sorted(set(case.listed) - set(files)):
         raise ValueError(f"Case.listed names no SKILL.md of the case: {stray}")
     with tempfile.TemporaryDirectory(prefix="copilot-listed-") as tmp:
@@ -111,6 +113,15 @@ def listed(case) -> dict:
     for path, (entry, description) in case.listed.items():
         out.setdefault((_location(path), entry), set()).add(description)
     return {key: {copilot_index._escape(d) for d in found} for key, found in out.items()}
+
+
+def _text(case, path: str) -> str | None:
+    """The text of `path` in `case`, a file link followed within the case's files."""
+    seen = set()
+    while isinstance(content := case.files.get(path), Link) and path not in seen:
+        seen.add(path)
+        path = posixpath.normpath(posixpath.join(posixpath.dirname(path), content.target))
+    return content if isinstance(content, str) else None
 
 
 def _location(path: str) -> str:
