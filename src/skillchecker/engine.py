@@ -10,6 +10,7 @@ from collections.abc import Callable, Hashable, Iterable, Iterator
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any
 from urllib.parse import unquote
 
 import yaml
@@ -269,22 +270,18 @@ def _key_path(path: Iterable[Hashable]) -> str:
 
 def _document_path(frontmatter: object, path: tuple, mappings: dict[int, dict]) -> tuple:
     """`path` with each key the document's: `properties` puts the schema's key in the path,
-    which in a YAML schema may be an equal key of another type, as true is to 1. From a key the
-    document does not hold on, such as one below a null key, which the validator leaves out of
-    paths, the path's own keys. `mappings` holds each mapping's keys, by id."""
-    node, keys = frontmatter, []
+    which in a YAML schema may be an equal key of another type, as true is to 1. `mappings`
+    holds each mapping's keys, by id."""
+    node: Any = frontmatter  # the path's keys are the document's, so node[key] is found
+    keys = []
     for key in path:
         if isinstance(node, dict):
             if id(node) not in mappings:
                 mappings[id(node)] = {k: k for k in node}
-            if key not in mappings[id(node)]:
-                break
             key = mappings[id(node)][key]
-        elif not (isinstance(node, list) and isinstance(key, int) and 0 <= key < len(node)):
-            break
         keys.append(key)
         node = node[key]
-    return (*keys, *path[len(keys):])
+    return tuple(keys)
 
 
 def _schema_errors(validator: Validator, doc: Document, allowed: frozenset[str],

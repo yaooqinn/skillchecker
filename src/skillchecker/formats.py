@@ -74,10 +74,14 @@ def _additional_properties(validator: Any, additional: Any, instance: Any,
     """jsonschema's additionalProperties, with a subschema checked on the other keys in the
     mapping's order. jsonschema checks them in a set's order, which follows the hash of each key
     and so of text a finding may hide; that order numbers findings that show alike (see
-    model.number)."""
+    model.number). An error under a null key has that key in its path, which jsonschema's
+    descend leaves out, as it reads a path of None as no path (#283)."""
     if validator.is_type(instance, "object") and validator.is_type(additional, "object"):
         for extra in find_additional_properties(instance, schema):
-            yield from validator.descend(instance[extra], additional, path=extra)
+            for error in validator.descend(instance[extra], additional, path=extra):
+                if extra is None:
+                    error.path.appendleft(None)
+                yield error
     else:
         yield from _JSONSCHEMA_ADDITIONAL_PROPERTIES(validator, additional, instance, schema)
 

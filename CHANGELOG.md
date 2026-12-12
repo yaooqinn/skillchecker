@@ -196,6 +196,23 @@ rule, path, host and shown detail). Run `skillchecker lint --format json` with t
 `--config` and `--hosts` CI uses, and check that each baseline entry for such a finding still
 hides the finding it was written for.
 
+**Schema findings through a null key (#283).** A schema finding, of a host's rules or of a
+repository rule, whose key path passes through a YAML null key now holds that key in its path:
+0.10.1 left it out. No finding whose path holds no null key changes its 16 hex digits. A finding
+through a null key changes, as its shown path does: `owners: {null: 2}` under a schema whose
+`owners` takes string values only gave `'***' (6 characters) (type)`, for `owners`, on the
+`owners` line, and now gives `'***' (11 characters) (type)`, for `owners.None`, on the line of
+the null key. Two findings that 0.10.1 reported as one, because their paths differed only by a
+null key, are now two: `owners: {null: {x: 0}, x: 0}`, where each value must be a mapping of
+strings, gives `owners` > null > `x` and `owners` > `x` a finding each.
+
+A run that 0.10.1 passed can fail, and a baseline entry for a finding through a null key is
+reported unused, since the finding's fingerprint changed. A finding through no null key keeps
+its 16 hex digits, but its `-N` can change: one through a null key that showed like it in
+0.10.1 and came before it no longer takes a number from it, and one that now shows like it can.
+Run `skillchecker lint --format json` with the roots, `--config` and `--hosts` CI uses, and fix
+each new finding or replace its entry in the baseline.
+
 ### Changed
 
 - **Breaking:** a file gets every kind whose globs match it, not the first one, and runs each
@@ -259,6 +276,11 @@ hides the finding it was written for.
   (#189). The comparison names each key by its type and text, as the file wrote it. The README
   (Frontmatter text in findings) and `docs/fingerprints.md` now say that whether two findings
   on one line are one can show whether their hidden texts are equal (#188).
+- A schema finding whose key path passes through a YAML null key holds that key in its path, so
+  it is shown, compared and placed on its line with it (#283). jsonschema adds no step to an
+  error's path for a key of `None`, so such a finding named its path without the null key, and
+  two findings whose paths differed only by it were one. `docs/fingerprints.md` no longer names
+  it as an exception.
 - The Hermes snapshot of `eval trigger --host hermes` stops with exit `2` and
   `cannot copy (<reason>): <path>`, the reason before the path, at a folder or file of its copy
   that it cannot make, and at a link of its copy too long for Windows, such as one whose path is

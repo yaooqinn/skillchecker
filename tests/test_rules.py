@@ -1101,8 +1101,9 @@ def test_a_type_error_that_is_not_jsonschema_searching_a_key_is_raised(call):
 
 
 @pytest.mark.parametrize("schema, line, found", [
+    # From 0.11.0 the path holds the null key, owners.None, and its line (#283).
     ({"additionalProperties": {"type": "string"}}, "  null: 2",
-     [(4, "'***' (6 characters) (type)")]),
+     [(5, "'***' (11 characters) (type)")]),
     ({"allOf": [{"propertyNames": {"type": "string"}, "additionalProperties": {"type": "string"}}],
       "unevaluatedProperties": {"not": {}}}, "  1: x",
      [(4, "owners (unevaluatedProperties)"), (5, "'***' (1 characters)")]),
@@ -1113,6 +1114,16 @@ def test_a_schema_without_patterns_checks_a_key_that_is_not_a_string_as_before(t
     findings = run(_owners_rule(tree, schema, line), ["spec"])
     assert [(f.line, f.message) for f in findings] == [
         (n, f"owners: {detail}") for n, detail in found]
+    assert [f.fingerprint for f in findings] == _v2_of_shown(findings)
+
+
+def test_a_schema_finding_through_a_null_key_shows_it_and_its_line(tree):
+    # The null key is shown as str() shows each key, so as None (#283).
+    findings = run(_owners_rule(tree, {"additionalProperties": {
+        "type": "object", "additionalProperties": {"type": "string"}}},
+        "  null:", "    x: 0", "  x: 0"), ["spec"])
+    assert [(f.line, f.message) for f in findings] == [
+        (6, "owners: 'owne***' (13 characters) (type)"), (7, "owners: '***' (8 characters) (type)")]
     assert [f.fingerprint for f in findings] == _v2_of_shown(findings)
 
 
@@ -1381,15 +1392,14 @@ def test_findings_under_keys_that_differ_only_in_type_get_distinct_fingerprints(
 
 
 @pytest.mark.parametrize("schema, frontmatter, count", [
-    # The validator leaves a null key out of an error's path.
+    # The null key and the key 'None' show alike, as None.
     ({"properties": {"owners": {"additionalProperties": {
         "properties": {"x": {"type": "string"}}}}}},
      "owners: {null: {x: 0}, 'None': {x: 0}}", 2),
     # The path holds the schema's int key, an object equal to the document's key, not it.
     ({"properties": {"owners": {"properties": {1000: {"type": "string"}}}}},
      "owners: {1000: 12345}", 1),
-    # The finding is under the null key, so its path is owners.1 and the walk would end in
-    # the wrong mapping.
+    # The finding's path, owners > null > 1, leads through the null key's mapping, not key 1's.
     (_LEAVES, "owners: {null: {1: 0}, 1: {}, '1': {}}", 1),
 ])
 def test_a_key_that_is_not_a_string_alone_with_its_text_gets_a_fingerprint_of_what_it_shows(
