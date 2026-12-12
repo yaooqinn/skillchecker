@@ -327,7 +327,6 @@ def test_a_case_states_entries_only_for_skill_files_the_renderer_refuses():
     files = {**CASE["c"].files, refused: "---\n- a list\n---\nA & B.\n"}
     assert copilot_golden.listed(Case(files, listed={refused: ("r", "A & B.")})) == {
         ("project", "a"): {"Mine &amp; yours."}, ("project", "r"): {"A &amp; B."}}
-    # A SKILL.md that is a link to a file of the case is read as that file.
     linked = {"repo/probe.md": skill("linked", "Linked."),
               "repo/.github/skills/alias/SKILL.md": Link("../../../probe.md")}
     assert copilot_golden.listed(Case(linked)) == {("project", "linked"): {"Linked."}}
