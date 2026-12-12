@@ -163,6 +163,11 @@ is inside <root>` when `XDG_CACHE_HOME` is below the share's top, as for any oth
   and `eval trigger` refused every path below it as outside the trusted root, the Hermes index
   ended with a traceback, the Copilot index refused its roots as links that lead outside the
   arm, and a Copilot cache path below it was not refused. `lint` already took it as its root.
+- On Windows, a walk of `eval trigger` that follows a junction stops with exit `2` and the
+  reason where Windows refuses a path through it, which it does once the part below the
+  junction is some 8,400 characters long (#266): `--host hermes` says `cannot list (The data
+  present in the reparse point buffer is invalid): <path>`, where it ended with a traceback, and
+  `--host copilot` says `a path that cannot be looked up` (#270).
 
 ## [0.10.1] - 2026-12-12
 
