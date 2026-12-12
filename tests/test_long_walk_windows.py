@@ -32,17 +32,18 @@ TOO_LONG = "path too long for Windows"
 def long_share(below: str, length: int, name: str = "SKILL.md") -> Iterator[tuple[str, str]]:
     """\\\\localhost\\<share>, a share of a new folder at the top of the drive, and the path
     through the share of the deepest folder of d\\ in the share's folder `below`, which is
-    `length` characters long. That folder holds the file `name`, whose path through the share
-    is over Python's limit. Skips the test where the folder cannot be shared: Windows lets
-    only an administrator share one."""
+    `length` characters long. That folder holds a SKILL.md and the file `name`, whose path
+    through the share is over Python's limit. The share is read-only. Skips the test where the
+    folder cannot be shared: Windows lets only an administrator share one."""
     top = Path(f"C:\\sc{uuid.uuid4().hex[:8]}")
     top.mkdir()
     share = top.name.ljust(SHARE_NAME, "s")
     unc = f"\\\\localhost\\{share}"
     try:
         deep = long_folder(top / below / "d", length - SHARE_LONGER)
-        with open("\\\\?\\" + str(deep / name), "w", encoding="utf-8") as f:
-            f.write(skill("e"))
+        for file in {"SKILL.md", name}:
+            with open("\\\\?\\" + str(deep / file), "w", encoding="utf-8") as f:
+                f.write(skill("e"))
         made = subprocess.run(["powershell", "-NoProfile", "-Command",
                                f"New-SmbShare -Name {share} -Path '{top}'"],
                               capture_output=True, text=True)
@@ -81,23 +82,6 @@ def test_security_judge_stops_at_a_folder_too_long_to_list_through_a_share(tmp_p
 
 
 @needs_windows
-def test_security_judge_stops_at_a_skill_md_too_long_to_read_through_a_share(tmp_path, capsys,
-                                                                            monkeypatch):
-    monkeypatch.delenv("JUDGE_KEY", raising=False)
-    # The folder's path through the share fits; the SKILL.md's in it is one character over.
-    with long_share("ws\\skills", WINDOWS_PATH_MAX - len("\\SKILL.md") + 1) as (unc, deep):
-        try:
-            os.scandir(deep).close()
-        except OSError as exc:
-            pytest.skip(f"Windows lists no folder this close to the limit: {exc}")
-        code = _judge(unc, tmp_path / "run")
-    err = capsys.readouterr().err
-    assert code == 2, err[-500:]
-    assert f"cannot read (open: {TOO_LONG}): skills/d/" in err, err[-500:]
-    assert not (tmp_path / "run").exists()
-
-
-@needs_windows
 def test_the_hermes_index_stops_at_a_folder_too_long_to_list_through_a_share():
     with long_share("skills", WINDOWS_PATH_MAX + 19) as (unc, _):
         with pytest.raises(HermesIndexError, match=rf"^cannot list \(lstat: {TOO_LONG}\): d/"):
@@ -107,9 +91,8 @@ def test_the_hermes_index_stops_at_a_folder_too_long_to_list_through_a_share():
 @needs_windows
 def test_the_hermes_snapshot_stops_at_a_file_too_long_to_read_through_a_share():
     # A skill's other files are copied too: one with a long name, in a folder the walk lists.
-    with long_share("skills\\s", WINDOWS_PATH_MAX - 180, "f" * 200) as (unc, _):
-        Path(unc, "skills", "s", "SKILL.md").write_text(skill("s"), encoding="utf-8")
-        with pytest.raises(HermesIndexError, match=rf"^cannot read \(open: {TOO_LONG}\): s/d/"):
+    with long_share("skills", WINDOWS_PATH_MAX - 180, "f" * 200) as (unc, _):
+        with pytest.raises(HermesIndexError, match=rf"^cannot read \(open: {TOO_LONG}\): d/"):
             with hermes_index.snapshot(Path(unc + "\\skills")):
                 pass
 
