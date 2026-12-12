@@ -16,7 +16,8 @@ All notable changes to this project are listed here. The format follows
   names, the tool names and the role of the message that holds the section are identifiers
   (#169). Before, only `render` cases were checked, by `--check-render`, after the file was
   written. The message shows digests only. New failure mode: a CLI version that writes its own
-  words into such a part stops the capture.
+  text into an entry or the names line stops the capture; one that writes an identifier into
+  the request's names does not.
 
 ### Fixed
 

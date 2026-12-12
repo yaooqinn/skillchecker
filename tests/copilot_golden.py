@@ -54,7 +54,7 @@ from copilot_cases import (CASES, CLI_PACKAGE, CLI_SHA256, CLI_TEXT, CLI_VERSION
 # The structure a text is taken by, the stand-in provider, the CLI's environment and the git
 # repository are the run-time capture's (skillchecker.llm.copilot_cli), so both run the CLI alike.
 from skillchecker.llm import copilot_cli  # noqa: E402
-from skillchecker.llm.copilot_cli import CopilotCliError, digest, placeholder  # noqa: E402,F401
+from skillchecker.llm.copilot_cli import CopilotCliError, digest, placeholder  # noqa: E402
 
 OUT = HERE / "fixtures" / "copilot-index"
 PORT = 18080
@@ -89,25 +89,28 @@ KEPT_ENTRY = re.compile(r"<skill>\n  <name>([^<\n]+)</name>\n  <description>([^<
 def listed(case) -> dict:
     """{(location, name): {description}}: the project and personal entries the CLI may list
     for `case`, each description as written in the section. A SKILL.md the renderer reads gives
-    its name and description as the renderer reads them (the CLI's); one it cannot read gives
-    its entry in `case.listed`, if any."""
+    its name and description as the renderer reads them (the CLI's); one it refuses gives its
+    entry in `case.listed`, if any. Raises ValueError on a `case.listed` path that is no
+    SKILL.md of the case or one the renderer does not refuse."""
     from skillchecker.llm import copilot_index
     out: dict = {}
+    files = {p: t for p, t in case.files.items() if p.endswith("/SKILL.md") and isinstance(t, str)}
+    if stray := sorted(set(case.listed) - set(files)):
+        raise ValueError(f"Case.listed names no SKILL.md of the case: {stray}")
     with tempfile.TemporaryDirectory(prefix="copilot-listed-") as tmp:
-        write_tree(Path(tmp), case.files)
-        for path in case.files:
-            if not path.endswith("/SKILL.md") or path in case.listed:
-                continue
+        write_tree(Path(tmp), files)  # read one by one, so no link is needed
+        for path in files:
             try:
                 skill = copilot_index._read_skill(tmp, "", path)
             except copilot_index.CopilotIndexError:
                 continue
+            if path in case.listed:
+                raise ValueError(f"Case.listed names {path}, which the renderer does not refuse")
             if isinstance(skill, copilot_index.Loaded):
-                out.setdefault((_location(path), skill.name), set()).add(
-                    copilot_index._escape(skill.description))
+                out.setdefault((_location(path), skill.name), set()).add(skill.description)
     for path, (entry, description) in case.listed.items():
         out.setdefault((_location(path), entry), set()).add(description)
-    return out
+    return {key: {copilot_index._escape(d) for d in found} for key, found in out.items()}
 
 
 def _location(path: str) -> str:

@@ -36,9 +36,9 @@ class Case:
     refusals: dict = field(default_factory=dict)
     section: bool = True
     env: dict = field(default_factory=dict)
-    # For a SKILL.md the renderer cannot read as the CLI does but the CLI lists: the entry it
-    # lists, (name, description as it is written in the section, XML-escaped). The capture
-    # keeps a project or personal entry only when it is one the renderer reads or one of these.
+    # For a SKILL.md the renderer refuses but the CLI lists: the entry it lists, (name,
+    # description). The capture keeps a project or personal entry only when it is one the
+    # renderer reads or one of these.
     listed: dict = field(default_factory=dict)
 
 

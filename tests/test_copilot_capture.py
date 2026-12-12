@@ -322,6 +322,16 @@ def test_a_capture_keeps_the_probe_text_the_cli_sent(tmp_path, monkeypatch, rend
     assert json.loads((out / "c.json").read_text(encoding="utf-8"))["section"] == section
 
 
+def test_a_case_states_entries_only_for_skill_files_the_renderer_refuses():
+    refused = "repo/.github/skills/r/SKILL.md"  # frontmatter that is not a mapping
+    files = {**CASE["c"].files, refused: "---\n- a list\n---\nA & B.\n"}
+    assert copilot_golden.listed(Case(files, listed={refused: ("r", "A & B.")})) == {
+        ("project", "a"): {"Mine &amp; yours."}, ("project", "r"): {"A &amp; B."}}
+    for path in ("repo/.github/skills/absent/SKILL.md", "repo/.github/skills/a/SKILL.md"):
+        with pytest.raises(ValueError, match=re.escape(path)):
+            copilot_golden.listed(Case(files, listed={path: ("x", "X.")}))
+
+
 FOREIGN = "A note the CLI added"
 
 
