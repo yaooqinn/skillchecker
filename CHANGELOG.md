@@ -243,6 +243,14 @@ hides the finding it was written for.
   (The data present in the reparse point buffer is invalid): <path below the arm>`, where it
   gave Windows' error with the full path, and `--host copilot` says `a path that cannot be
   looked up` (#270).
+- The Hermes index of `eval trigger --host hermes` stops with exit `2` and `cannot look up
+  (<reason>): <path>` at an entry of a skill's folder or a folder it walks that the OS cannot
+  look up for another reason than a missing target, such as a link into a loop of links or a
+  name in a folder without the right to search it (#286), as the Copilot index does since #270.
+  Before, such a link was refused as `the link leads to nothing`, and such a file as one that
+  `cannot be read`. A folder it cannot list now says `cannot list (<reason>): <path below the
+  root>`, where it gave the full path before the reason, and a link of the snapshot's copy that
+  cannot be made says `cannot copy (<reason>): <path>`.
 - Findings on one line whose key paths differ but read alike are no longer reported as one: a
   key that fails `propertyNames`, or that `required` misses, under two parents (#168), paths
   such as `a` > `b.c` and `a.b` > `c`, and keys `1` and `'1'` next to or below a null key

@@ -572,8 +572,9 @@ reads in full, support and excluded directories included. So does a directory li
 path is already on the path walked down to it, a cycle; two links to one directory are fine.
 So does a link the OS cannot follow, to a missing file or through a missing directory as in
 `absent/../notes.md`: a path computed from its text would reach `notes.md`, which Hermes cannot
-read through the link. A directory the walk cannot list exits `2` too, the arm root included,
-so a missing arm is not read as an empty one.
+read through the link. An entry the OS cannot look up for another reason, such as a link into a
+loop of links, exits `2` with that reason. A directory the walk cannot list exits `2` too, the
+arm root included, so a missing arm is not read as an empty one.
 
 After these checks the run copies each arm once into a private temporary directory: the
 directories the walk visits, each `SKILL.md` it finds, and every file and link in those
