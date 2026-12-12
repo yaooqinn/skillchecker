@@ -21,7 +21,11 @@ digest in place of each of its two descriptions; for a load message, the path it
 digest (of the text after the path for an error, of the whole message for a warning).
 `section_digest` is the digest of the section as sent. The capture stops when a text with a
 pinned id is not the one CLI_TEXT pins, when the section or the tool holds anything else, or
-when a load message names no SKILL.md of the case. A failed run shows the CLI's output by digest.
+when a load message names no SKILL.md of the case. Before it writes a case's file, it also
+stops unless each project or personal entry is one a SKILL.md of the case gives, with its
+description exactly, each name on the names line is a listed or built-in skill's, and the
+request's field names, the tool names and the section's role are identifiers (check_kept), so
+no other text the CLI wrote is kept. A failed run shows the CLI's output by digest.
 
 With `--check-render`, the script then renders each `render` case with skillchecker's renderer
 and the texts the CLI wrote, and stops unless the result is the section the CLI sent (its
@@ -31,6 +35,7 @@ into an empty directory, and compares that directory with tests/fixtures/copilot
 import argparse
 import hashlib
 import json
+import posixpath
 import re
 import shutil
 import subprocess
@@ -50,7 +55,7 @@ from copilot_cases import (CASES, CLI_PACKAGE, CLI_SHA256, CLI_TEXT, CLI_VERSION
 # The structure a text is taken by, the stand-in provider, the CLI's environment and the git
 # repository are the run-time capture's (skillchecker.llm.copilot_cli), so both run the CLI alike.
 from skillchecker.llm import copilot_cli  # noqa: E402
-from skillchecker.llm.copilot_cli import CopilotCliError, digest, placeholder  # noqa: E402,F401
+from skillchecker.llm.copilot_cli import CopilotCliError, digest, placeholder  # noqa: E402
 
 OUT = HERE / "fixtures" / "copilot-index"
 PORT = 18080
@@ -72,6 +77,98 @@ def stopping(name: str) -> Iterator[None]:
         yield
     except CopilotCliError as exc:
         sys.exit(f"{name}: {exc}")
+
+
+# A request's field name, a tool's name and a message's role, as a fixture keeps them.
+IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# An entry of a kept section: a built-in one holds its description's placeholder.
+KEPT_ENTRY = re.compile(r"<skill>\n  <name>([^<\n]+)</name>\n  <description>([^<]*|"
+                        r"<cli-text id=\"[^\"]+\"/>)</description>\n"
+                        r"  <location>(project|user|builtin)</location>\n</skill>\n")
+
+
+def listed(case) -> dict:
+    """{(location, name): {description}}: the project and personal entries the CLI may list
+    for `case`, each description as written in the section. A SKILL.md the renderer reads gives
+    its name and description as the renderer reads them (the CLI's); one it refuses gives its
+    entry in `case.listed`, if any. Raises ValueError on a `case.listed` path that is no
+    SKILL.md of the case or one the renderer does not refuse."""
+    from skillchecker.llm import copilot_index
+    out: dict = {}
+    files = {p: t for p in case.files
+             if p.endswith("/SKILL.md") and isinstance(t := _text(case, p), str)}
+    if stray := sorted(set(case.listed) - set(files)):
+        raise ValueError(f"Case.listed names no SKILL.md of the case: {stray}")
+    with tempfile.TemporaryDirectory(prefix="copilot-listed-") as tmp:
+        write_tree(Path(tmp), files)  # read one by one, so no link is needed
+        for path in files:
+            try:
+                skill = copilot_index._read_skill(tmp, "", path)
+            except copilot_index.CopilotIndexError:
+                continue
+            if path in case.listed:
+                raise ValueError(f"Case.listed names {path}, which the renderer does not refuse")
+            if isinstance(skill, copilot_index.Loaded):
+                out.setdefault((_location(path), skill.name), set()).add(skill.description)
+    for path, (entry, description) in case.listed.items():
+        out.setdefault((_location(path), entry), set()).add(description)
+    return {key: {copilot_index._escape(d) for d in found} for key, found in out.items()}
+
+
+def _text(case, path: str) -> str | None:
+    """The text of `path` in `case`, a file link followed within the case's files."""
+    seen = set()
+    while isinstance(content := case.files.get(path), Link) and path not in seen:
+        seen.add(path)
+        path = posixpath.normpath(posixpath.join(posixpath.dirname(path), content.target))
+    return content if isinstance(content, str) else None
+
+
+def _location(path: str) -> str:
+    return "user" if path.startswith("home/") else "project"
+
+
+def check_kept(name: str, case, doc: dict) -> None:
+    """Stop unless each part `doc` keeps as the CLI sent it is the probe's own or a name: every
+    project or personal entry is one the CLI may list for the case (`listed`), with its
+    description as written; every name on the names line is a listed or built-in skill's; and
+    the request's field names, the tool names and the section's role are identifiers. Only a
+    built-in description and the names line's prefix are the CLI's, as placeholders. The
+    message shows digests only."""
+    from skillchecker.llm import copilot_index
+    request = doc["request"]
+    names = [*request["fields"], *request["tools"],
+             *([request["section_in"]["role"]] if request["section_in"] else [])]
+    for kept in names:
+        if not isinstance(kept, str) or not IDENTIFIER.fullmatch(kept):
+            sys.exit(f"{name}: the request keeps a name that is not an identifier: "
+                     f"{digest(str(kept))}")
+    section = doc["section"]
+    if section is None:
+        return
+    if not (section.startswith(copilot_cli.HEAD) and section.endswith(copilot_cli.TAIL)):
+        sys.exit(f"{name}: the kept section has another wrapper: {digest(section)}")
+    body, pos, allowed = section[len(copilot_cli.HEAD):-len(copilot_cli.TAIL)], 0, listed(case)
+    while m := KEPT_ENTRY.match(body, pos):
+        entry, description, location = m.groups()
+        if location == "builtin":
+            if (entry not in copilot_index.BUILTINS
+                    or description != placeholder(f"builtin/{entry}/description")):
+                sys.exit(f"{name}: a built-in entry {digest(entry)} is not a known one, or "
+                         f"keeps its description: {digest(description)}")
+        elif description not in allowed.get((location, entry), ()):
+            sys.exit(f"{name}: a {location} entry {digest(entry)} is not one the case lists, "
+                     f"or its description is not the probe's: {digest(description)}")
+        pos = m.end()
+    rest, prefix = body[pos:], placeholder("names-line/prefix")
+    if rest and not (rest.startswith(prefix) and copilot_cli.NAMES.fullmatch(rest[len(prefix):])):
+        sys.exit(f"{name}: the kept section holds other text, at offset "
+                 f"{len(copilot_cli.HEAD) + pos}: {digest(rest)}")
+    known = {entry for _, entry in allowed} | set(copilot_index.BUILTINS)
+    for entry in rest[len(prefix):-1].split(", ") if rest else ():
+        if entry not in known:
+            sys.exit(f"{name}: the names line keeps a name no skill of the case has: "
+                     f"{digest(entry)}")
 
 
 def skill_paths(case) -> set:
@@ -259,6 +356,7 @@ def main() -> None:
     try:
         for name in args.only or CASES:
             docs[name], found = capture(name, CASES[name], args.copilot.resolve(), cache)
+            check_kept(name, CASES[name], docs[name])
             texts.update(found)  # each is its pinned text (check_pinned), whichever case gave it
             (args.out / f"{name}.json").write_text(json.dumps(docs[name], indent=1) + "\n",
                                                   encoding="utf-8")

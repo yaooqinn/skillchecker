@@ -21,7 +21,7 @@ import yaml
 
 import copilot_fetch
 import copilot_golden
-from copilot_cases import CLI_PACKAGE, CLI_TARBALL, CLI_VERSION, Case, skill
+from copilot_cases import CLI_PACKAGE, CLI_TARBALL, CLI_VERSION, Case, Link, skill
 from helpers import REQUIRE_USERNS, needs_userns
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -259,7 +259,7 @@ def test_main_checks_every_render_case_it_captured(tmp_path, monkeypatch, capsys
     monkeypatch.setattr(copilot_golden, "CLI_SHA256", hashlib.sha256(b"stand-in").hexdigest())
     monkeypatch.setattr(copilot_golden, "CASES", cases)
     monkeypatch.setattr(copilot_golden, "capture", lambda name, case, copilot, cache: (
-        {"section": None, "load_errors": [],
+        {"section": None, "load_errors": [], "request": REQUEST,
          "section_digest": copilot_golden.digest(sections[name])}, TEXTS))
     out = tmp_path / "captures"
     argv = ["copilot_golden.py", "--copilot", str(cli), "--out", str(out)]
@@ -276,6 +276,104 @@ def test_main_checks_every_render_case_it_captured(tmp_path, monkeypatch, capsys
 def test_the_render_check_skips_cases_the_renderer_does_not_render():
     cases = {"c": Case(CASE["c"].files, renderer="outside")}
     copilot_golden.check_render({"c": {"section_digest": None}}, TEXTS, cases)
+
+
+# --- The parts a capture keeps as the CLI sent them ---
+
+REQUEST = {"path": "/v1/chat/completions", "fields": ["messages", "model", "tools"],
+           "section_in": {"message": 0, "role": "system"}, "tools": ["bash", "skill"]}
+
+
+def template(description: str = "Mine &amp; yours.", name: str = "a",
+             location: str = "project", names: str = "") -> str:
+    """The section of CASE as a fixture keeps it, with the given entry for skill `a`, and the
+    names line `names` if any."""
+    section, _ = copilot_golden.copilot_cli.redact_section(sent(TEXTS))
+    if names:
+        section = section.replace(copilot_golden.copilot_cli.TAIL, copilot_golden.placeholder(
+            "names-line/prefix") + names + copilot_golden.copilot_cli.TAIL)
+    return section.replace("<name>a</name>\n  <description>Mine &amp; yours.</description>\n"
+                           "  <location>project</location>",
+                           f"<name>{name}</name>\n  <description>{description}</description>\n"
+                           f"  <location>{location}</location>")
+
+
+def run_main(tmp_path, monkeypatch, doc: dict, renderer: str) -> Path:
+    """Run the script on CASE, with `renderer`, as if the CLI sent what `doc` keeps; the
+    folder it writes to."""
+    cli = tmp_path / "copilot"
+    cli.write_bytes(b"stand-in")
+    monkeypatch.setattr(copilot_golden, "CLI_SHA256", hashlib.sha256(b"stand-in").hexdigest())
+    monkeypatch.setattr(copilot_golden, "CASES", {"c": Case(CASE["c"].files, renderer=renderer)})
+    monkeypatch.setattr(copilot_golden, "capture", lambda name, case, copilot, cache: (
+        {"request": REQUEST, "load_errors": [], **doc}, TEXTS))
+    out = tmp_path / "captures"
+    monkeypatch.setattr(sys, "argv",
+                        ["copilot_golden.py", "--copilot", str(cli), "--out", str(out)])
+    copilot_golden.main()
+    return out
+
+
+@pytest.mark.parametrize("renderer", ["render", "refuse", "outside"])
+@pytest.mark.parametrize("section", [template(), template(names="a, pr-stack\n")],
+                         ids=["entries", "names-line"])
+def test_a_capture_keeps_the_probe_text_the_cli_sent(tmp_path, monkeypatch, renderer, section):
+    out = run_main(tmp_path, monkeypatch, {"section": section}, renderer)
+    assert json.loads((out / "c.json").read_text(encoding="utf-8"))["section"] == section
+
+
+def test_a_case_states_entries_only_for_skill_files_the_renderer_refuses():
+    refused = "repo/.github/skills/r/SKILL.md"  # frontmatter that is not a mapping
+    files = {**CASE["c"].files, refused: "---\n- a list\n---\nA & B.\n"}
+    assert copilot_golden.listed(Case(files, listed={refused: ("r", "A & B.")})) == {
+        ("project", "a"): {"Mine &amp; yours."}, ("project", "r"): {"A &amp; B."}}
+    linked = {"repo/probe.md": skill("linked", "Linked."),
+              "repo/.github/skills/alias/SKILL.md": Link("../../../probe.md")}
+    assert copilot_golden.listed(Case(linked)) == {("project", "linked"): {"Linked."}}
+    for path in ("repo/.github/skills/absent/SKILL.md", "repo/.github/skills/a/SKILL.md"):
+        with pytest.raises(ValueError, match=re.escape(path)):
+            copilot_golden.listed(Case(files, listed={path: ("x", "X.")}))
+
+
+FOREIGN = "A note the CLI added"
+
+
+@pytest.mark.parametrize("renderer", ["render", "refuse", "outside"])
+@pytest.mark.parametrize("doc", [
+    pytest.param({"section": template(f"Mine &amp; yours. {FOREIGN}.")}, id="description"),
+    pytest.param({"section": template(FOREIGN)}, id="description-replaced"),
+    # Only the description the probe wrote, as the CLI escapes it, is the probe's text: not
+    # its body, no text, or the same text spelled with another reference.
+    pytest.param({"section": template("Body.")}, id="description-from-the-body"),
+    pytest.param({"section": template("")}, id="description-empty"),
+    pytest.param({"section": template("Mine &#38; yours.")}, id="description-respelled"),
+    # A probe's text is its own entry's, at its own location.
+    pytest.param({"section": template(location="user")}, id="location"),
+    pytest.param({"section": template(names="a, cli-added\n")}, id="names-line"),
+    pytest.param({"section": template().replace(copilot_golden.placeholder(
+        "builtin/pr-stack/description"), FOREIGN)}, id="built-in-description"),
+    pytest.param({"section": template(copilot_golden.placeholder("builtin/cli-added/description"),
+                                      name="cli-added", location="builtin")},
+                 id="built-in-unknown"),
+    # A built-in skill sent as a project or personal one keeps its description as text.
+    pytest.param({"section": template(FOREIGN, name="pr-stack")}, id="built-in-as-project"),
+    pytest.param({"section": template(FOREIGN, name="pr-stack", location="user")},
+                 id="built-in-as-personal"),
+    pytest.param({"section": template(), "request": {**REQUEST, "fields": ["messages", FOREIGN]}},
+                 id="field"),
+    pytest.param({"section": template(), "request": {**REQUEST, "tools": ["bash", FOREIGN]}},
+                 id="tool"),
+    pytest.param({"section": template(),
+                  "request": {**REQUEST, "section_in": {"message": 0, "role": FOREIGN}}},
+                 id="role")])
+def test_a_capture_stops_before_writing_text_the_probe_did_not_write(tmp_path, monkeypatch,
+                                                                     capsys, doc, renderer):
+    with pytest.raises(SystemExit) as stop:
+        run_main(tmp_path, monkeypatch, doc, renderer)
+    message = str(stop.value) + "".join(capsys.readouterr())
+    assert message.startswith("c: ") and FOREIGN not in message
+    assert re.search(r"'sha256': '[0-9a-f]{64}'", message), message  # shown by digest
+    assert not (tmp_path / "captures" / "c.json").exists()
 
 
 # --- A failed capture shows no CLI output ---

@@ -36,6 +36,17 @@ class Case:
     refusals: dict = field(default_factory=dict)
     section: bool = True
     env: dict = field(default_factory=dict)
+    # For a SKILL.md the renderer refuses but the CLI lists: the entry it lists, (name,
+    # description). The capture keeps a project or personal entry only when it is one the
+    # renderer reads or one of these.
+    listed: dict = field(default_factory=dict)
+
+
+def from_body(text: str) -> str:
+    """The description the CLI takes from a SKILL.md body when the frontmatter gives none:
+    headings dropped, lines joined, cut at 1,024 characters."""
+    lines = [line for line in text.split("\n") if line and not line.startswith("#")]
+    return " ".join(" ".join(lines).split())[:1024]
 
 
 AG, CL = "repo/.agents/skills", "repo/.claude/skills"
@@ -168,6 +179,11 @@ LEVELS = {
     "home/.copilot/skills/m1/SKILL.md": skill("m1", "from ~/.copilot/skills."),
 }
 
+# The bodies of the body-description case's skills, which have no description.
+BODIES = {"body-heading": "# Heading\n\nFirst para line one\nline two\n\nSecond para.\n",
+          "body-long": " ".join(f"w{i:04d}" for i in range(400)) + "\n",
+          "body-only-heading": "# Only a heading\n"}
+
 CASES = {
     "project-roots": Case(ROOTS),
     # A SKILL.md at the top of a root makes the root one skill; its subfolders are not skills.
@@ -213,7 +229,7 @@ CASES = {
         f"{GH}/colon/SKILL.md": "YAML that PyYAML cannot read",
         f"{GH}/surrogate/SKILL.md": "a lone surrogate escape",
         f"{GH}/merged/SKILL.md": "a merge key",
-    }),
+    }, listed={f"{GH}/merged/SKILL.md": ("merged", "A body.")}),
     # The CLI reads `yes` and `on` as strings, as YAML 1.2 does, so a flag spelled `yes` is a
     # load error and a name or description spelled so is text. PyYAML reads them as booleans,
     # as YAML 1.1 does; the renderer exits 2 on them.
@@ -224,7 +240,9 @@ CASES = {
         f"{GH}/name-on/SKILL.md": skill("on", "Name on."),
     }, renderer="refuse", refusals={
         f"{GH}/{n}/SKILL.md": "a YAML 1.1 boolean" for n in ("ui-yes", "dmi-yes", "desc-yes",
-                                                               "name-on")}),
+                                                               "name-on")},
+        listed={f"{GH}/desc-yes/SKILL.md": ("desc-yes", "yes"),
+                f"{GH}/name-on/SKILL.md": ("on", "Name on.")}),
     # With no skill to list, the request has no skill section and no skill tool.
     "empty": Case({f"{GH}/{n}/SKILL.md": skill(n, "Hidden.", "disable-model-invocation: true\n")
                    for n in ("customize-cloud-agent", "github-pr-media", "pr-stack")},
@@ -235,17 +253,14 @@ CASES = {
     # With no description, the CLI takes one from the body: headings dropped, lines joined,
     # cut at 1,024 characters. Frontmatter that is a list or a scalar counts as no fields.
     "body-description": Case({
-        f"{GH}/body-heading/SKILL.md": skill("body-heading", None, body="# Heading\n\nFirst "
-                                             "para line one\nline two\n\nSecond para.\n"),
-        f"{GH}/body-long/SKILL.md": skill("body-long", None, body=" ".join(
-            f"w{i:04d}" for i in range(400)) + "\n"),
-        f"{GH}/body-only-heading/SKILL.md": skill("body-only-heading", None,
-                                                  body="# Only a heading\n"),
+        **{f"{GH}/{n}/SKILL.md": skill(n, None, body=body) for n, body in BODIES.items()},
         f"{GH}/front-list/SKILL.md": "---\n- one\n- two\n---\nBody of a list.\n",
         f"{GH}/front-scalar/SKILL.md": "---\njust text\n---\nBody of a scalar.\n",
     }, renderer="refuse", refusals={
-        **{f"{GH}/{n}/SKILL.md": "no description key"
-           for n in ("body-heading", "body-long", "body-only-heading")},
+        **{f"{GH}/{n}/SKILL.md": "no description key" for n in BODIES},
         **{f"{GH}/{n}/SKILL.md": "frontmatter that is not a mapping"
-           for n in ("front-list", "front-scalar")}}),
+           for n in ("front-list", "front-scalar")}}, listed={
+        **{f"{GH}/{n}/SKILL.md": (n, from_body(body)) for n, body in BODIES.items()},
+        f"{GH}/front-list/SKILL.md": ("front-list", "Body of a list."),
+        f"{GH}/front-scalar/SKILL.md": ("front-scalar", "Body of a scalar.")}),
 }
