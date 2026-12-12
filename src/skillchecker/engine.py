@@ -109,8 +109,9 @@ def prefixes(root: Path) -> tuple[str, ...]:
     the names and whether .git exists are used (and, for an in-root check's `support-dirs`,
     whether a folder holds a SKILL.md)."""
     out, prefix, directory = [""], "", Path(os.path.abspath(root))
-    # exists(), not lexists(): a dangling .git link is neither a Git directory nor a .git file.
-    # The root's own .git is looked up inside it (see _present), those above it by their path.
+    # exists(), not lexists(): a dangling .git link is neither a Git directory nor a .git file,
+    # but one whose target leaves the root counts (see _present). The root's own .git is looked
+    # up inside it, those above it by their path.
     found = _present(os.path.realpath(root), [".git"])
     while not found and directory.parent != directory:
         prefix = f"{directory.name}/{prefix}"
@@ -819,7 +820,8 @@ def _first_file(check: dict, ctx: Context, folder: str) -> str | tuple[str, str]
 
 
 def _marked(ctx: Context, folder: str, markers: list[str]) -> bool:
-    # exists(): a dangling link is no marker, as its metadata is not found.
+    # exists(): a dangling link is no marker, as its metadata is not found, but one whose target
+    # leaves the root is (see _present).
     names = folder.split("/") if folder else []
     return any(_present(ctx.real_root, [*names, marker]) for marker in markers)
 

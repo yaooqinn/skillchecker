@@ -397,10 +397,11 @@ stops the walk, since a file it leaves out can still get another kind.
 Code plugin inside the lint root loads as subagents. A plugin is a directory of the lint root that
 holds `.claude-plugin/plugin.json` as a regular file inside the root. Its manifest is read, up to
 1 MiB and once per run. The plugin's subagents are the paths its `agents` key lists, which must
-start with `./`. A path that resolves outside the plugin, a link included, is dropped. Without the
-key, they are every `*.md` under its `agents/` folder. A manifest that Claude Code does not install
-loads no subagent: one that is not a JSON object, has no string `name`, or has an `agents` value
-that is not a path or a list of such paths.
+start with `./`. A path that resolves outside the plugin, a link included, is dropped, as is one
+whose link leaves the lint root; one the OS cannot resolve, such as a dangling link, is kept, and
+reported as not checked. Without the key, they are every `*.md` under its `agents/` folder. A
+manifest that Claude Code does not install loads no subagent: one that is not a JSON object, has
+no string `name`, or has an `agents` value that is not a path or a list of such paths.
 
 A file is opened only if a selected host or repository rule applies to its kind. Only regular
 files inside the root are read, up to 1 MiB. Before a file is read, its path is resolved one
@@ -588,8 +589,10 @@ and accepts a `SKILL.md`:
 
 - in a folder that the manifest's `skills` key lists, or one folder below it. A listed path
   starts with `./`, or is `.` for the plugin root; one that resolves outside the plugin, a link
-  included, is dropped;
+  included, or whose link leaves the lint root, is dropped;
 - at the plugin root, when the plugin has no `skills/` folder and the manifest no `skills` key.
+  A `skills` link whose target leaves the lint root counts as a folder, as where it leads is
+  not looked up.
 
 A manifest that Claude Code does not install adds no skill: one that is not a JSON object,
 has no string `name`, or has a `skills` value that is not a path or a list of such paths.

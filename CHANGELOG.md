@@ -163,10 +163,11 @@ or fingerprint changes. These findings can come or go:
   that cannot be followed or one that can, as on Linux.
 
 To update a baseline, run `skillchecker lint --format json` with the roots, `--config` and
-`--hosts` CI uses, and replace the `fingerprint` of each entry that step 1 of #251 or the
-changes of #275 left unused with the one the report prints for its finding, or accept every
-current finding again with `skillchecker baseline write ... --force`, as the 0.10.0 notes
-describe.
+`--hosts` CI uses. Replace the `fingerprint` of each entry that step 1 of #251 or the changes of
+#275 left unused with the one the report prints for its finding; fix each new finding, such as
+those of #274, or add an entry for it, and remove an entry left unused because its finding went
+away. Or accept every current finding again with `skillchecker baseline write ... --force`, as
+the 0.10.0 notes describe.
 
 **`eval trigger --host copilot`: an entry the walk cannot look up (#270).** An entry of a skill
 root that the OS cannot look up for a reason other than a missing target, such as a path too
