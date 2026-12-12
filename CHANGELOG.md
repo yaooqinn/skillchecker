@@ -6,6 +6,16 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `tests/copilot_golden.py`, which records the Copilot CLI captures, now stops before it writes
+  a case's file unless each project or personal entry's description it keeps is that probe
+  skill's own text (its `description` value, or words of its body for a description the CLI
+  derives from the body), and the request's field names, the tool names and the role of the
+  message that holds the section are identifiers (#169). Before, only `render` cases were
+  checked, by `--check-render`, after the file was written. The message shows digests only. New
+  failure mode: a CLI version that writes its own words into such a part stops the capture.
+
 ### Fixed
 
 - A `host-dirs` entry of a config in the lint root, and each name in it, is now resolved one

@@ -21,7 +21,10 @@ digest in place of each of its two descriptions; for a load message, the path it
 digest (of the text after the path for an error, of the whole message for a warning).
 `section_digest` is the digest of the section as sent. The capture stops when a text with a
 pinned id is not the one CLI_TEXT pins, when the section or the tool holds anything else, or
-when a load message names no SKILL.md of the case. A failed run shows the CLI's output by digest.
+when a load message names no SKILL.md of the case. Before it writes a case's file, it also
+stops unless each project or personal entry's description is its probe's text and the
+request's field names, the tool names and the section's role are identifiers (check_kept), so
+no other text the CLI wrote is kept. A failed run shows the CLI's output by digest.
 
 With `--check-render`, the script then renders each `render` case with skillchecker's renderer
 and the texts the CLI wrote, and stops unless the result is the section the CLI sent (its
@@ -30,6 +33,7 @@ into an empty directory, and compares that directory with tests/fixtures/copilot
 """
 import argparse
 import hashlib
+import html
 import json
 import re
 import shutil
@@ -40,6 +44,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+
+import yaml
 
 HERE = Path(__file__).resolve().parent
 # The checkout's package, whether or not it is installed: the provider process this script
@@ -72,6 +78,68 @@ def stopping(name: str) -> Iterator[None]:
         yield
     except CopilotCliError as exc:
         sys.exit(f"{name}: {exc}")
+
+
+# A request's field name, a tool's name and a message's role, as a fixture keeps them.
+IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _frontmatter(text: str) -> tuple[list, str]:
+    """A SKILL.md's frontmatter as PyYAML reads it, with YAML 1.1 types and as plain text,
+    each that is a mapping; and the text after it (the whole text when there is none)."""
+    lines = text.lstrip("\ufeff").split("\n")
+    end = next((i for i, line in enumerate(lines[1:], 1) if line.rstrip() == "---"), None)
+    if lines[0].rstrip() != "---" or end is None:
+        return [], text
+    block, maps = "\n".join(lines[1:end]), []
+    for loader in (yaml.SafeLoader, yaml.BaseLoader):  # BaseLoader keeps `yes` and `on` text
+        try:
+            value = yaml.load(block, Loader=loader)
+        except yaml.YAMLError:
+            continue
+        if isinstance(value, dict):
+            maps.append(value)
+    return maps, "\n".join(lines[end + 1:])
+
+
+def _probe_text(case, name: str, description: str) -> bool:
+    """Whether `description` is the text a SKILL.md of `case` named `name` (by its folder or
+    its `name`) gives: its `description` value, or, for one the CLI derives from the body,
+    made only of whole words of the text after the frontmatter, the last perhaps cut."""
+    for path, text in case.files.items():
+        if not path.endswith("/SKILL.md") or not isinstance(text, str):
+            continue
+        maps, body = _frontmatter(text)
+        if name not in {path.split("/")[-2], *(m.get("name") for m in maps)}:
+            continue
+        if any(m.get("description") == description for m in maps):
+            return True
+        words, have = description.split(), body.split()
+        if all(w in have for w in words[:-1]) and (
+                not words or any(h.startswith(words[-1]) for h in have)):
+            return True
+    return False
+
+
+def check_kept(name: str, case, doc: dict) -> None:
+    """Stop unless each part `doc` keeps as the CLI sent it is the probe's own or a name: every
+    project or personal entry's description is its probe's text (_probe_text), and the
+    request's field names, the tool names and the section's role are identifiers. Only a
+    built-in description is the CLI's, as a placeholder. The message shows digests only."""
+    request = doc["request"]
+    names = [*request["fields"], *request["tools"],
+             *([request["section_in"]["role"]] if request["section_in"] else [])]
+    for kept in names:
+        if not isinstance(kept, str) or not IDENTIFIER.fullmatch(kept):
+            sys.exit(f"{name}: the request keeps a name that is not an identifier: "
+                     f"{digest(str(kept))}")
+    section = doc["section"] or ""
+    for m in copilot_cli.ENTRY.finditer(section):
+        entry, description, location = m.groups()
+        if location != "builtin" and not _probe_text(case, html.unescape(entry),
+                                                     html.unescape(description)):
+            sys.exit(f"{name}: a {location} entry {digest(entry)} has a description that is "
+                     f"not its probe's text: {digest(description)}")
 
 
 def skill_paths(case) -> set:
@@ -259,6 +327,7 @@ def main() -> None:
     try:
         for name in args.only or CASES:
             docs[name], found = capture(name, CASES[name], args.copilot.resolve(), cache)
+            check_kept(name, CASES[name], docs[name])  # before the fixture is written
             texts.update(found)  # each is its pinned text (check_pinned), whichever case gave it
             (args.out / f"{name}.json").write_text(json.dumps(docs[name], indent=1) + "\n",
                                                   encoding="utf-8")
