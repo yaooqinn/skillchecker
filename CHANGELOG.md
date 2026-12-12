@@ -129,6 +129,12 @@ another file, so these messages change, and with them the fingerprints:
   `file not found` is now `not resolvable (<reason>)`, such as `not resolvable (Permission
   denied)`, as the check reports it.
 
+The same reason shows when `lint` or `baseline write` stops, with exit `2`, on a file of the
+checkout that it reads, such as the `baseline` file named by a `.skillchecker.yaml` found in
+the lint root or a `profile.yaml` in a `host-dirs` folder: `<path>: file not found` is now
+`<path>: not resolvable (<reason>)` when the file is not a link and cannot be looked up for a
+reason other than that a name is missing.
+
 To update a baseline, run `skillchecker lint --format json` with the roots, `--config` and
 `--hosts` CI uses, and replace the `fingerprint` of each entry that step 1 of #251 or the
 changes of #275 left unused with the one the report prints for its finding, or accept every
