@@ -56,10 +56,12 @@ def long_share(below: str) -> Iterator[str]:
 def test_security_judge_stops_at_a_folder_too_long_to_list_through_a_share(tmp_path, capsys,
                                                                             monkeypatch):
     monkeypatch.delenv("JUDGE_KEY", raising=False)
-    with long_share("skills") as unc:
+    # The trusted root is a folder of the share, not its top (#265).
+    with long_share("ws\\skills") as unc:
         code = main(["security", "--judge", "local:m", "--endpoint",
                      "local=openai-chat,http://127.0.0.1:9,key=JUDGE_KEY,cap=max_tokens",
-                     "--trusted-root", unc, "--out", str(tmp_path / "run"), unc + "\\skills"])
+                     "--trusted-root", unc + "\\ws", "--out", str(tmp_path / "run"),
+                     unc + "\\ws\\skills"])
     err = capsys.readouterr().err
     assert code == 2, err[-500:]
     assert "cannot list skills/d/" in err, err[-500:]
