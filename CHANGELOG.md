@@ -157,12 +157,12 @@ is inside <root>` when `XDG_CACHE_HOME` is below the share's top, as for any oth
   (#270).
 - On Windows, the top of a share, such as `\\host\share`, is a folder that holds the paths below
   it (#265): as `--trusted-root` of `security --judge` and `eval trigger`, as the skills
-  directory of the Hermes index, as an arm of the Copilot index, and as a folder the Copilot
-  cache must stay out of. Before, the checks took its real path, which ends in the share's name
-  with no separator after it, for a relative path: `security --judge` and `eval trigger`
-  refused every path below it as outside the trusted root, the Hermes index ended with a
-  traceback, the Copilot index refused its roots as links that lead outside the arm, and a
-  Copilot cache path below it was not refused. `lint` already took it as its root.
+  directory the Hermes index walks (its snapshot is #285), as an arm of the Copilot index, and
+  as a folder the Copilot cache must stay out of. Before, the checks took its real path, which
+  ends in the share's name with no separator after it, for a relative path: `security --judge`
+  and `eval trigger` refused every path below it as outside the trusted root, the Hermes index
+  ended with a traceback, the Copilot index refused its roots as links that lead outside the
+  arm, and a Copilot cache path below it was not refused. `lint` already took it as its root.
 
 ## [0.10.1] - 2026-12-12
 
