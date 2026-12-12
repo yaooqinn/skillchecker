@@ -79,6 +79,7 @@ class Refusal(Enum):
     LINK_OUTSIDE = "a link that leads outside the arm"
     LINK_CYCLE = "a link into its own path"
     LINK_BROKEN = "a link that leads to nothing"
+    UNREACHABLE = "a path that cannot be looked up"
     UNLISTABLE = "a directory that cannot be listed"
     UNREADABLE = "a file that cannot be read"
 
@@ -288,9 +289,16 @@ def _above(real: str, on_path: Iterable[str]) -> bool:
 
 def _check_entry(real_arm: str, path: str) -> None:
     """Refuse an entry the walk meets that leads to nothing or out of the arm, by its real
-    path: a Windows junction is not a link to os.path.islink, but the walk enters it."""
-    if not os.path.exists(path):
-        raise CopilotIndexError(_rel(real_arm, path), Refusal.LINK_BROKEN)
+    path: a Windows junction is not a link to os.path.islink, but the walk enters it. An entry
+    the OS cannot look up for another reason, such as a path too long, is refused with it."""
+    try:
+        os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        raise CopilotIndexError(_rel(real_arm, path), Refusal.LINK_BROKEN) from None
+    except OSError as exc:
+        raise CopilotIndexError(_rel(real_arm, path), Refusal.UNREACHABLE, exc.strerror or "") from None
+    except ValueError as exc:  # on Windows, a path over 32,767 characters
+        raise CopilotIndexError(_rel(real_arm, path), Refusal.UNREACHABLE, str(exc)) from None
     if not _inside(os.path.realpath(path), real_arm):
         raise CopilotIndexError(_rel(real_arm, path), Refusal.LINK_OUTSIDE)
 

@@ -462,6 +462,13 @@ def test_a_folder_whose_entries_cannot_be_looked_up_is_refused_with_the_reason(t
         (root / GH / "group").chmod(0o755)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows names a loop of links in its own words")
+def test_a_link_into_a_loop_of_links_is_refused_with_the_reason(tmp_path):
+    files = {f"{GH}/loop": Link("loop"), f"{GH}/k/SKILL.md": skill("k", "d.")}
+    assert _cannot_look_up(arm(tmp_path, files)) == (f"{GH}/loop", "a path that cannot be looked up",
+                                                     os.strerror(errno.ELOOP))
+
+
 @pytest.mark.skipif(os.name == "nt", reason="Windows' limit is Python's (tests/test_long_walk_windows.py)")
 def test_a_folder_whose_path_the_walk_makes_too_long_is_refused_with_the_reason(tmp_path):
     root = Path(os.path.realpath(arm(tmp_path, {f"{GH}/k/SKILL.md": skill("k", "d.")})))
