@@ -6,6 +6,28 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-12
+
+### Upgrading from 0.10.0
+
+This patch release changes no fingerprint, so a baseline needs no update. A run that 0.10.0
+passed can fail, with exit `2`:
+
+- `lint` and `baseline write`, with a `.skillchecker.yaml` found in the lint root (not one
+  named by `--config`), for a `host-dirs` entry (#251):
+  - whose path leaves the root and comes back in, by a link, or outside Windows by `..` (such
+    as `../top/hosts` for a lint root named `top`): `host-dirs: <entry> is outside the lint
+    root`;
+  - with a name in its folder that is a link whose target leaves the root, to a file or to
+    nothing: that name is now taken as a profile folder, so its `profile.yaml` gives `symlink
+    to a file outside the lint root`, as a link to a folder outside did; 0.10.0 skipped it;
+  - with a name in its folder that cannot be looked up for a reason other than a missing or
+    looping target, such as `Permission denied`: `host-dirs: <entry>: <reason>`. Python 3.10
+    to 3.13 stopped there before too; with Python 3.14, 0.10.0 skipped the name.
+- `skillchecker eval trigger --copilot`, when a symbolic link is found on a folder of the
+  Copilot CLI text cache's path as the cache is read: `--copilot: the cache path has a symbolic
+  link on it`; 0.10.0 read through the link (#172).
+
 ### Changed
 
 - `tests/copilot_golden.py`, which records the Copilot CLI captures, now stops before it writes
@@ -15,12 +37,30 @@ All notable changes to this project are listed here. The format follows
   each name on the names line is a known built-in or listed skill's, and the request's field
   names, the tool names and the role of the message that holds the section are identifiers
   (#169). Before, only `render` cases were checked, by `--check-render`, after the file was
-  written. The message shows digests only. New failure mode: a CLI version that writes its own
-  text into an entry or the names line stops the capture; one that writes an identifier into
-  the request's names does not.
+  written. The message shows digests only. A CLI version that writes its own text into an entry
+  or the names line now stops the capture; one that writes an identifier into the request's
+  names does not.
 
 ### Fixed
 
+- `skillchecker eval trigger --copilot` now opens the Copilot CLI text cache's folders one at a
+  time from the top, each without following a link (with `O_PATH` on Linux, so a folder needs
+  no right to list it), and reads, writes, renames and cleans up the cache file in the folder so
+  opened (#172). Before, the path was checked by name and then looked up again by name, so a
+  folder on it swapped for a link after the check could make the read follow the link, or the
+  write land elsewhere. Each folder so opened that is the trusted root or `--out`, or the folder
+  one of them names through a link, is refused, as before. A file in place of the cache's own
+  folder now gives `cannot write the cache (Not a directory)`, not `(File exists)`. Where the OS
+  cannot open a folder relative to another without following a link, Windows included, the
+  cache is neither read nor written; Windows wrote it but never read it.
+- A `host-dirs` entry of a config in the lint root, and each name in it, is now resolved one
+  name at a time from the lint root, as a file is read since 0.10.0, and the entry's real path
+  is listed, so no name outside the root is looked up (#251). Before, `os.path.realpath`
+  resolved the entry, and listing it followed each link in it to tell a folder, so a link to a
+  network path made a network lookup on Windows. As each name is looked up alone, an entry
+  whose whole path is too long for the OS but whose names resolve, such as one with many
+  `d/..`, is now read, and an entry that names a missing folder before it leaves the root is
+  `not a directory`. A config named by `--config` is looked up as before.
 - On Windows, `skillchecker security --judge` and `skillchecker eval trigger --host hermes` now
   exit 2 with `cannot list (<call>: path too long for Windows): <folder>` for a folder below
   `PATH` or an arm root whose path, as the walk builds it, is over 32,767 characters, and
@@ -28,38 +68,7 @@ All notable changes to this project are listed here. The format follows
   instead of ending with a traceback (#259). The reason comes first: the message is cut to
   300 characters. Seen through a share: through `\\server\<share>`, a tree that the server
   keeps under a shorter folder has longer paths. The `eval trigger --host copilot` walk
-  already exits 2 there. New failure mode: none; such a run failed before too, with a
-  traceback.
-- A `host-dirs` entry of a config in the lint root, and each name in it, is now resolved one
-  name at a time from the lint root, as a file is read since 0.10.0, and the entry's real path
-  is listed, so no name outside the root is looked up (#251). Before, `os.path.realpath`
-  resolved the entry, and listing it followed each link in it to tell a folder, so a link to a
-  network path made a network lookup on Windows. New failure modes, each `lint` exit 2:
-  - an entry whose path leaves the root and comes back in, by a link, or outside Windows by
-    `..` (such as `../top/hosts` for a lint root named `top`), is now `outside the lint root`;
-  - a name in a `host-dirs` folder whose target leaves the root is now taken as a profile
-    folder, so its `profile.yaml` gives `symlink to a file outside the lint root`, as a link to
-    a folder outside did; before, a link to a file outside, or a dangling one, was skipped;
-  - a name in a `host-dirs` folder that cannot be looked up for a reason Python 3.10 to 3.13
-    also stopped for, such as `Permission denied`, now gives `host-dirs: <entry>: <reason>`
-    with Python 3.14 too, which skipped it.
-
-  As each name is looked up alone, an entry whose whole path is too long for the OS but whose
-  names resolve, such as one with many `d/..`, is now read, and an entry that names a missing
-  folder before it leaves the root is `not a directory`. A config named by `--config` is looked
-  up as before. No finding or fingerprint changes.
-- `skillchecker eval trigger --copilot` now opens the Copilot CLI text cache's folders one at a
-  time from the top, each without following a link (with `O_PATH` on Linux, so a folder needs
-  no right to list it), and reads, writes, renames and cleans up the cache file in the folder so
-  opened (#172). Before, the path was checked by name and then looked up again by name, so a
-  folder on it swapped for a link after the check could make the read follow the link, or the
-  write land elsewhere. Each folder so opened that is the trusted root or `--out`, or the folder
-  one of them names through a link, is refused, as before. New failure mode: a link found on a
-  folder of the path when the cache is read now exits 2 with `--copilot: the cache path has a
-  symbolic link on it`; before, the read went through it. A file in place of the cache's own
-  folder now gives `cannot write the cache (Not a directory)`, not `(File exists)`. Where the OS
-  cannot open a folder relative to another without following a link, Windows included, the
-  cache is neither read nor written; Windows wrote it but never read it.
+  already exits 2 there.
 
 ## [0.10.0] - 2026-12-12
 
@@ -1179,7 +1188,8 @@ First preview release.
 - A GitHub Action that prints findings as annotations and sets an `exit-code` output.
 - Runs on Linux and macOS with Python 3.10 or later. Windows is not supported.
 
-[Unreleased]: https://github.com/yaooqinn/skillchecker/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/yaooqinn/skillchecker/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/yaooqinn/skillchecker/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/yaooqinn/skillchecker/compare/v0.9.2...v0.10.0
 [0.9.2]: https://github.com/yaooqinn/skillchecker/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/yaooqinn/skillchecker/compare/v0.9.0...v0.9.1
