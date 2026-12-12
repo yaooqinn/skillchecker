@@ -260,6 +260,7 @@ hides the finding it was written for.
   link is allowed under the link's name, which the CLI lists, so the capture no longer stops at
   it; a SKILL.md that is a file link through a directory link is read; and one through a
   missing folder and `..`, which the CLI cannot open, is not read. No committed case had any.
+  A file or folder outside the case's tree is not read, as before.
 
 ## [0.10.1] - 2026-12-12
 

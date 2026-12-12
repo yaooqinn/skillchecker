@@ -118,20 +118,26 @@ def listed(case) -> dict:
 
 
 def _reached(top: str) -> list[str]:
-    """Each path below `top`, '/'-separated, that reaches a SKILL.md file, through directory
-    and file links: the OS resolves each name in turn. A folder outside `top`, or one on the
-    path walked down to it, is not entered."""
+    """Each path below `top`, '/'-separated, that reaches a SKILL.md file inside `top`, through
+    directory and file links: the OS resolves each name in turn. A folder outside `top`, or one
+    on the path walked down to it, is not entered, and a file outside `top` is not read."""
     real_top, found, pending = os.path.realpath(top), [], [("", frozenset())]
+
+    def inside(path: str) -> bool:
+        real = os.path.realpath(path)
+        return real == real_top or real.startswith(real_top + os.sep)
+
     while pending:
         rel, above = pending.pop()
         real = os.path.realpath(os.path.join(top, rel))
-        if real in above or not (real == real_top or real.startswith(real_top + os.sep)):
+        if real in above or not inside(real):
             continue
         for name in sorted(os.listdir(os.path.join(top, rel))):
             path = posixpath.join(rel, name)
-            if os.path.isdir(os.path.join(top, path)):
+            full = os.path.join(top, path)
+            if os.path.isdir(full):
                 pending.append((path, above | {real}))
-            elif name == "SKILL.md" and os.path.isfile(os.path.join(top, path)):
+            elif name == "SKILL.md" and os.path.isfile(full) and inside(full):
                 found.append(path)
     return sorted(found)
 

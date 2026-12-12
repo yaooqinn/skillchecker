@@ -360,6 +360,13 @@ def test_a_skill_file_link_through_a_missing_folder_is_not_read():
     assert copilot_golden.listed(Case(files)) == {}
 
 
+@needs_symlinks
+def test_a_skill_file_link_out_of_the_case_is_not_read(tmp_path):
+    # Only the case's own files are probe text.
+    (tmp_path / "SKILL.md").write_text(skill("outside", "Not the case's."), encoding="utf-8")
+    assert copilot_golden.listed(Case({f"{GH}/o/SKILL.md": Link(str(tmp_path / "SKILL.md"))})) == {}
+
+
 FOREIGN = "A note the CLI added"
 
 
