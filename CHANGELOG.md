@@ -14,19 +14,34 @@ This patch release changes no fingerprint, so a baseline needs no update. A run 
 passed can fail, with exit `2`:
 
 - `lint` and `baseline write`, with a `.skillchecker.yaml` found in the lint root (not one
-  named by `--config`), for a `host-dirs` entry (#251):
-  - whose path leaves the root and comes back in, by a link, or outside Windows by `..` (such
-    as `../top/hosts` for a lint root named `top`): `host-dirs: <entry> is outside the lint
-    root`;
-  - with a name in its folder that is a link whose target leaves the root, to a file or to
-    nothing: that name is now taken as a profile folder, so its `profile.yaml` gives `symlink
-    to a file outside the lint root`, as a link to a folder outside did; 0.10.0 skipped it;
-  - with a name in its folder that cannot be looked up for a reason other than a missing or
-    looping target, such as `Permission denied`: `host-dirs: <entry>: <reason>`. Python 3.10
-    to 3.13 stopped there before too; with Python 3.14, 0.10.0 skipped the name.
-- `skillchecker eval trigger --copilot`, when a symbolic link is found on a folder of the
-  Copilot CLI text cache's path as the cache is read: `--copilot: the cache path has a symbolic
-  link on it`; 0.10.0 read through the link (#172).
+  named by `--config`), whose `host-dirs` entry, and each name in its folder, is now looked up
+  name by name as a file of the root is read since 0.10.0 (#251): through at most 40 links,
+  and refused at a name that cannot be told to stay inside the root, such as, on Windows, one
+  that ends in a dot or space, or a reparse point other than a link or junction that stands
+  for another name:
+  - an entry that this lookup refuses, such as one whose path leaves the root and comes back
+    in, by a link, or outside Windows by `..` (such as `../top/hosts` for a lint root named
+    `top`): `host-dirs: <entry> is outside the lint root`, or `is not a directory` past 40
+    links. 0.10.0 passed such an entry only when its folder held no folder: it stopped at the
+    first profile's `profile.yaml`;
+  - a name in its folder that is a link to a file or to nothing that this lookup refuses, such
+    as one whose target leaves the root: it is now taken as a profile folder, so its
+    `profile.yaml` gives `symlink to a file outside the lint root`, as a link to a folder
+    outside did; 0.10.0 skipped it. On macOS, which follows 32 links, a name through 33 to 40
+    links to a folder is now a profile folder too, so its `profile.yaml` must load;
+  - a name in its folder whose lookup fails for a reason that `Path.is_dir` of Python 3.10 to
+    3.13 raises, such as `Permission denied`: `host-dirs: <entry>: <reason>`. 0.10.0 stopped
+    there too with those versions; with Python 3.14, whose `Path.is_dir` raises none, it
+    skipped the name.
+- `skillchecker eval trigger --host copilot` (#172), when a folder on the Copilot CLI text
+  cache's path:
+  - is replaced by a symbolic link after the path is checked and before that folder is opened,
+    as the cache is read or written: `--copilot: the cache path has a symbolic link on it,
+    <folder>: <cache file>`; 0.10.0 read or wrote through the link. A link already there when
+    the path is checked was refused before too;
+  - is the trusted root or `--out` under another name, such as through a bind mount, which the
+    check of real paths missed: `--copilot: the cache path is inside <folder>; set
+    XDG_CACHE_HOME to a directory outside it: <cache file>`.
 
 ### Changed
 
@@ -36,23 +51,24 @@ passed can fail, with exit `2`:
   (or, for a SKILL.md the renderer refuses, as the case states it), each built-in entry and
   each name on the names line is a known built-in or listed skill's, and the request's field
   names, the tool names and the role of the message that holds the section are identifiers
-  (#169). Before, only `render` cases were checked, by `--check-render`, after the file was
-  written. The message shows digests only. A CLI version that writes its own text into an entry
-  or the names line now stops the capture; one that writes an identifier into the request's
-  names does not.
+  (#169). Before, only `render` cases were compared with the renderer, by `--check-render`,
+  after the file was written. The message shows the text it refuses by digest only. A CLI
+  version that writes its own text into an entry or the names line now stops the capture; one
+  that writes an identifier into the request's names does not.
 
 ### Fixed
 
-- `skillchecker eval trigger --copilot` now opens the Copilot CLI text cache's folders one at a
-  time from the top, each without following a link (with `O_PATH` on Linux, so a folder needs
-  no right to list it), and reads, writes, renames and cleans up the cache file in the folder so
-  opened (#172). Before, the path was checked by name and then looked up again by name, so a
-  folder on it swapped for a link after the check could make the read follow the link, or the
-  write land elsewhere. Each folder so opened that is the trusted root or `--out`, or the folder
-  one of them names through a link, is refused, as before. A file in place of the cache's own
-  folder now gives `cannot write the cache (Not a directory)`, not `(File exists)`. Where the OS
-  cannot open a folder relative to another without following a link, Windows included, the
-  cache is neither read nor written; Windows wrote it but never read it.
+- `skillchecker eval trigger --host copilot` now opens the Copilot CLI text cache's folders one
+  at a time from the top, each without following a link (with `O_PATH` on Linux, so a folder
+  needs no right to list it), and reads, writes, renames and cleans up the cache file in the
+  folder so opened (#172). Before, the path was checked by name and then looked up again by
+  name, so a folder on it swapped for a link after the check could make the read follow the
+  link, or the write land elsewhere. Each folder so opened that is the trusted root or `--out`
+  is refused, as before, now by its device and inode, so also under another name. A file in
+  place of the cache's own folder now gives `cannot write the cache (Not a directory)`, not
+  `(File exists)`. Where the OS cannot open a folder relative to another without following a
+  link, Windows included, the cache is neither read nor written; Windows wrote it but never
+  read it.
 - A `host-dirs` entry of a config in the lint root, and each name in it, is now resolved one
   name at a time from the lint root, as a file is read since 0.10.0, and the entry's real path
   is listed, so no name outside the root is looked up (#251). Before, `os.path.realpath`
