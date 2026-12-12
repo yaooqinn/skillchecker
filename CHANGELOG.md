@@ -66,6 +66,11 @@ OS. These findings change; none other does:
    - On macOS, which follows 32 links: a folder link through 33 to 40 links is now walked, and
      a file next to the checked one through 33 to 40 links is now looked up; 0.10.1 did
      neither, and gave `not resolvable (Too many levels of symbolic links)` for the file.
+   - On Windows, a reparse point that stands for another name and is not a link or junction,
+     such as a WSL symlink, is now reported as a link whose target leaves the root. 0.10.1
+     walked one that Windows marks a folder, so each file below it that a selected rule reads
+     gave `symlink to a file outside the lint root`, and listed one that Windows marks a file
+     as a file, which gave that finding when a selected rule reads its kind.
 
 To update a baseline, run `skillchecker lint --format json` with the roots, `--config` and
 `--hosts` CI uses, and replace the `fingerprint` of each entry that step 1 left unused with the
