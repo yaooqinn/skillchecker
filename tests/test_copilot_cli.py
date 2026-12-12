@@ -332,8 +332,9 @@ def good_cache() -> str:
     return json.dumps({"cli_sha256": copilot_cli.CLI_SHA256, "texts": STUB})
 
 
-# Elsewhere, where its privacy cannot be checked, the cache is neither read nor written.
-posix_cache = pytest.mark.skipif(os.name != "posix",
+# Elsewhere, where its privacy cannot be checked or its folders opened without following a
+# link, the cache is neither read nor written.
+posix_cache = pytest.mark.skipif(not copilot_cli.ANCHORED,
                                  reason="the cache is read and written on POSIX systems only")
 
 
@@ -342,7 +343,7 @@ def test_the_texts_are_cached_privately_and_read_on_the_next_run(tmp_path, monke
     exe = stub_executable(tmp_path, monkeypatch)
     assert dict(copilot_cli.read_texts(exe)) == STUB
     path = cache_path(tmp_path / "xdg-cache")
-    if os.name == "posix":
+    if copilot_cli.ANCHORED:
         assert json.loads(path.read_text("utf-8"))["texts"] == STUB
         assert path.stat().st_mode & 0o777 == 0o600
         assert sorted(p.name for p in path.parent.iterdir()) == [path.name]  # no temporary file
@@ -350,7 +351,7 @@ def test_the_texts_are_cached_privately_and_read_on_the_next_run(tmp_path, monke
         assert not (tmp_path / "xdg-cache").exists()
     assert dict(copilot_cli.read_texts(exe)) == STUB
     # Read where its privacy can be checked (POSIX), and captured anew elsewhere.
-    assert len(captured) == (1 if os.name == "posix" else 2)
+    assert len(captured) == (1 if copilot_cli.ANCHORED else 2)
     out = capfd.readouterr()
     no_text(out.out, out.err)
 
@@ -590,8 +591,8 @@ def test_a_link_put_on_the_cache_path_after_its_check_is_not_read_through(tmp_pa
 @posix_cache
 def test_the_cache_is_written_in_the_folder_checked_whatever_its_name_leads_to_later(
         tmp_path, monkeypatch, captured):
-    # The cache's folder is swapped for a link while the file is written: the rename and the
-    # clean-up stay in the folder that was checked.
+    # The cache's folder is swapped for a link after the temporary file is made: the rename
+    # stays in the folder that was checked.
     exe = stub_executable(tmp_path, monkeypatch)
     (tmp_path / "elsewhere/copilot").mkdir(parents=True)
     moved, real_dump = [], json.dump
@@ -607,6 +608,24 @@ def test_the_cache_is_written_in_the_folder_checked_whatever_its_name_leads_to_l
     assert json.loads((moved[0] / path).read_text("utf-8"))["texts"] == STUB
     assert sorted(p.name for p in (moved[0] / path).parent.iterdir()) == [path.name]
     assert list((tmp_path / "elsewhere/copilot").iterdir()) == []
+
+
+@posix_cache
+@pytest.mark.parametrize("which", ["top", "above", "folder", "folder by a link"])
+def test_each_folder_opened_is_checked_against_the_protected_ones(tmp_path, which):
+    # By what the folder is, not by its name: the walk does not rely on the check by name.
+    path = cache_path(tmp_path / "xdg-cache")
+    path.parent.mkdir(parents=True)
+    (tmp_path / "alias").symlink_to(path.parent, target_is_directory=True)
+    protected = {"top": Path(path.anchor), "above": tmp_path, "folder": path.parent,
+                 "folder by a link": tmp_path / "alias"}[which]
+    for create in (False, True):
+        with pytest.raises(CopilotCliError) as stop:
+            copilot_cli._open_folder(path, [tmp_path / "elsewhere", protected], create)
+        assert f"the cache path is inside {protected};" in str(stop.value)
+    fd = copilot_cli._open_folder(path, [tmp_path / "elsewhere"], create=False)
+    assert fd is not None and os.path.samestat(os.fstat(fd), os.stat(path.parent))
+    os.close(fd)
 
 
 # --- The capture: the namespace and the CLI ---

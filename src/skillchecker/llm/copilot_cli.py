@@ -635,16 +635,21 @@ def _contains(folder: str, path: str) -> bool:
         return False
 
 
-# How _open_folder opens a folder. POSIX only: Windows has no O_NOFOLLOW nor dir_fd.
-FOLDER = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) \
-    | getattr(os, "O_CLOEXEC", 0)
+# Whether the OS can open a folder relative to another without following a link, which the
+# cache needs (Linux, macOS); elsewhere, Windows included, the cache is neither read nor written.
+ANCHORED = (os.name == "posix" and hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")
+            and {os.open, os.mkdir, os.stat, os.rename, os.unlink} <= os.supports_dir_fd)
+# How _open_folder opens a folder: O_PATH, where there is one, needs no right to list it.
+FOLDER = (os.O_RDONLY | getattr(os, "O_PATH", 0) | getattr(os, "O_CLOEXEC", 0)
+          | os.O_DIRECTORY | os.O_NOFOLLOW) if ANCHORED else 0
 
 
 def _identity(path: Path) -> tuple[int, int] | None:
-    """(st_dev, st_ino) of the file `path` names, links followed; None when it is missing."""
+    """(st_dev, st_ino) of the file `path` names, links followed; None when it is missing. Any
+    other failure raises its OSError: a folder that cannot be told is not taken as absent."""
     try:
         info = os.stat(path)
-    except (OSError, ValueError):
+    except (FileNotFoundError, NotADirectoryError):
         return None
     return info.st_dev, info.st_ino
 
@@ -689,29 +694,32 @@ def _open_folder(path: Path, protected: Iterable[Path], create: bool) -> int | N
             try:
                 child = _open_child(fd, name, mode)
             except OSError as exc:
-                # A link fails with ENOTDIR on Linux (O_DIRECTORY) and ELOOP elsewhere.
-                if exc.errno in (errno.ENOTDIR, errno.ELOOP) and stat.S_ISLNK(
+                # A link fails with ENOTDIR on Linux (O_DIRECTORY), ELOOP on macOS and EMLINK
+                # on FreeBSD.
+                if exc.errno in (errno.ENOTDIR, errno.ELOOP, errno.EMLINK) and stat.S_ISLNK(
                         os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
                     raise CopilotCliError(f"the cache path has a symbolic link on it, "
                                           f"{Path(path.anchor, *names[:i])}: {path}") from None
                 raise
-            os.close(fd)
-            if child is None:
+            parent, fd = fd, child  # from here the handler owns the child, if any
+            os.close(parent)
+            if fd is None:
                 return None
-            fd = child
             check(fd)
     except BaseException:
-        os.close(fd)
+        if fd is not None:
+            os.close(fd)
         raise
     return fd
 
 
-def _read_cache(path: Path, protected: Iterable[Path] = ()) -> CliTexts | None:
+def _read_cache(path: Path, protected: Iterable[Path]) -> CliTexts | None:
     """The cached texts, or None when the file is missing, unreadable, malformed, too large, not
     a regular file private to this user, or off its pins: they are captured anew. Only POSIX
-    systems read it, where its privacy can be checked; the capture runs on Linux only. A link
-    on its path, or a protected folder, raises CopilotCliError, as _open_folder does."""
-    if os.name != "posix":
+    systems read it, where its privacy can be checked and its folders opened as _open_folder
+    opens them (ANCHORED); the capture runs on Linux only. A link on a folder of its path, or a
+    protected folder, raises CopilotCliError, as _open_folder does."""
+    if not ANCHORED:
         return None
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     try:
@@ -748,8 +756,8 @@ def _write_cache(path: Path, texts: CliTexts, protected: Iterable[Path]) -> None
     """Write the texts to a temporary file of mode 0600 beside `path`, then rename it. The
     folders are opened and checked as _open_folder does, and the file is made, renamed and
     cleaned up in the folder opened, so a name changed after the check does not move it.
-    POSIX only: elsewhere, where the cache is not read, it is not written."""
-    if os.name != "posix":
+    Only where the cache is read (ANCHORED)."""
+    if not ANCHORED:
         return
     try:
         _check_cache_path(path, protected)  # a protected folder not made yet is known by name
