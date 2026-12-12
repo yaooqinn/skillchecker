@@ -6,94 +6,153 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-12
+
 ### Upgrading from 0.9.2
 
-- Every `field-max-length` finding gets a new fingerprint, once (#235): it hashes the measured
-  length, such as `61 characters`, and no longer the rule's limit, which its message still
-  shows (`61 characters, limit 60`). So a release that changes a host's limit no longer moves
-  it. The shipped rules are `spec.name-max-length`, `host.claude-code.agent-name-max-length`,
-  `host.claude-code.plugin-agent-name-max-length`, `host.hermes.description-max-length`,
-  `host.hermes.description-over-60`, `host.vscode.name-max-length` and
-  `host.vscode.description-max-length`, and a repository rule of that type is one too. A
-  baseline entry with a reason that hid such a finding becomes `repo.baseline-unused` and the
-  finding shows: replace the entry's value with the one the JSON or SARIF report prints, after
-  review; or accept every current finding again with `skillchecker baseline write` with the
-  roots, config and hosts CI uses, a `--reason` and `--force`, which replaces every entry and
-  reason. Other findings keep their 16 hex digits; one whose rule id also names a
-  `field-max-length` check and whose detail is exactly such a length, such as a `field-true`
-  rule on a key named `3 characters`, can now share them and get another `-N`.
-- Every `repo.frontmatter-unchecked` finding gets a new fingerprint, once (#260): it hashes the
-  fixed text `frontmatter not checked`, and no longer its detail, the parse error and the hosts
-  that lost their checks, which its message still shows. The host list follows the order of
-  `--hosts` (`--hosts codex,vscode` and `--hosts vscode,codex` gave one finding two
-  fingerprints) and the profiles' roots, so a run with the hosts in another order, or a release
-  that changes which hosts load a file, no longer changes its 16 hex digits, nor does a change
-  from one parse error to another in the file. A baseline entry with a reason that hid such a
-  finding becomes `repo.baseline-unused` and the finding shows: replace the entry's value with
-  the one the JSON or SARIF report prints, after review, or rewrite the baseline with
-  `skillchecker baseline write` as above. Two such findings in one file, from parsers that fail
-  differently (VS Code's instructions kind and a repository rule on it, say), now share the 16
-  hex digits and are told apart by `-N`: by line, then by the error as shown, then by parser. A
-  host that newly loads the file can add such a second finding, which can take the first's
-  number, so review numbered entries of this rule when the hosts or their roots change.
-- A baseline entry with a fingerprint of 0.8.0 or before (16 hex digits without `-N`) now
-  fails the run: `lint` exits `2` with an error that names the entry's place in the baseline
-  and skillchecker 0.9.2, never its value (#132). 0.9.2 is the last release that matches such
-  entries and the last with `skillchecker baseline migrate`. A baseline that 0.9.2 reported no
-  `repo.baseline-old-fingerprint` for needs nothing. Otherwise, before you upgrade, once every
-  consumer of the baseline runs 0.9.x, run `skillchecker baseline migrate` of 0.9.2 with the
-  roots, config and hosts CI uses. Keep the entries it reports `rewritten as`; for each `not
-  rewritten`, do what its line says (delete the entry, review the findings it would also hide,
-  or write the shown value by hand), and run it again until it exits `0`; then commit the
-  baseline. Or, to accept every current finding again, run `skillchecker baseline write` of
-  this release with each root whose config names that baseline, the config and hosts CI uses,
-  a `--reason` and `--force`, which replaces the file and its reasons. No fingerprint of 0.9.2
-  changes by this; two rare cases give a different set of findings (see Fixed), and a
-  baseline that hides one of them may need a look at its numbered entries.
-- A link that does not resolve and whose target leaves the lint root, such as one to
-  `../../../../missing.md`, now gets `repo.not-checked` with `symlink to a file outside the lint
-  root`, not `broken symlink`, so its fingerprint changes (#239): whether such a target exists
-  cannot be told without looking it up outside the root. Likewise a path through more than 40
-  links, which 0.9.2 resolved wherever the chain led, is now `broken symlink` or `file not
-  found`. A 0.9.2 baseline entry for such a finding becomes `repo.baseline-unused` and the
-  finding shows: replace its value with the one the JSON or SARIF report prints, after review.
-- Some files that 0.9.2 read are no longer read (#239): a linted file gets `repo.not-checked`,
-  a config, baseline or host profile file in the checkout is a config error (exit 2), and a
-  `field-true` rule's companion file counts as missing. These are a link whose relative target
-  goes above the root by `..`, even when it comes back in; a link whose absolute target names
-  the root by another path, such as through a link above the root or, on Windows, in another
-  case (`links-exist` now reports a Markdown link through such a link as
-  `repo.link-outside-root`); a path through more than 40 links; on Windows, a link target with
-  a name that ends in a dot or a space, and a reparse point that stands for another name but
-  is neither a symlink nor a junction, such as a WSL symlink; and, with Python 3.10 to 3.12
-  outside Windows, a link target such as `f/`, `f/.` or `f/../g` where `f` is a file, which
-  the OS does not open there (`broken symlink`).
-- On Windows, a `links-exist` rule now follows a link in the root as Windows does (#239): it
-  folds `.` and `..` in the link's target by name, and a relative target that holds a `/`,
-  which Windows does not follow, makes a Markdown link through it a broken link.
+This minor release changes some fingerprints, once. Before you upgrade a project:
+
+1. **What stops working.** A baseline entry with a fingerprint of 0.8.0 or before (16 hex
+   digits without `-N`) makes `lint` exit `2`, with an error that names the entry's place in
+   the baseline and skillchecker 0.9.2, never its value; and `skillchecker baseline migrate` is
+   gone, so a script that runs it exits `2` (#132). A baseline that 0.9.2 reported no
+   `repo.baseline-old-fingerprint` for needs nothing. Otherwise, before you upgrade, once every
+   consumer of the baseline runs 0.9.x, run `skillchecker baseline migrate` of 0.9.2 with the
+   roots, config and hosts CI uses. Keep the entries it reports `rewritten as`; for each `not
+   rewritten`, do what its line says (delete the entry, review the findings it would also hide,
+   or write the shown value by hand), and run it again until it exits `0`; then commit the
+   baseline. Or replace the whole baseline with `baseline write` of this release, as in step 4.
+2. **Findings that get a new fingerprint, once.** A baseline entry with a reason that hid one
+   matches nothing: it is reported as `repo.baseline-unused` (info), and the finding is shown
+   again at its own severity, so a run that 0.9.2 passed can fail. These are:
+   - every `field-max-length` finding (#235), of the shipped rules `spec.name-max-length`,
+     `host.claude-code.agent-name-max-length`, `host.claude-code.plugin-agent-name-max-length`,
+     `host.hermes.description-max-length`, `host.hermes.description-over-60`,
+     `host.vscode.name-max-length` and `host.vscode.description-max-length`, and of a
+     repository rule of that type;
+   - every `repo.frontmatter-unchecked` finding (#260);
+   - a `repo.not-checked` finding whose reason changes because this release no longer reads the
+     file (#239): a link that does not resolve and whose target leaves the lint root is now
+     `symlink to a file outside the lint root`, not `broken symlink`, and so is a file that
+     0.9.2 did not check for another reason, such as `over 1 MiB`, reached through a link that
+     this release no longer follows;
+   - in rare cases, a numbered finding whose `-N` moves: findings that were one are now two or
+     the other way round (#132), or a finding of `repo.frontmatter-unchecked` or of a rule id
+     that also names a `field-max-length` check now shares its 16 hex digits with another
+     finding of its rule in the same file, or no longer does (#235, #260); the entries below
+     name the cases. Then an entry can hide another finding of that rule in that file instead
+     of being reported unused, so review the numbered entries of those rules, not only the
+     unused ones.
+
+   No other finding's fingerprint changes. As in any release, a finding that step 3 adds or
+   removes can move the `-N` of a later finding of its rule in that file that shows alike.
+3. **New failure modes.** A run that 0.9.2 passed can also fail:
+   - `lint` and `baseline write` no longer read some files that 0.9.2 read through a link, or
+     through `..` names that go above the root and come back in (#239): a linted file gets
+     `repo.not-checked`; a `.skillchecker.yaml` found in the root, and a baseline or host
+     profile file that it names, is a config error (exit `2`), though not when the config is
+     named by `--config`; a `field-true` rule's companion file counts as missing; and a plugin
+     manifest counts as missing, so the skills it would place in a root are not in one. A
+     `links-exist` rule can also report a link that 0.9.2 passed. The #239 entry names the
+     links.
+   - `skillchecker security` and `skillchecker eval trigger` exit `2` with a `--log` that the
+     OS cannot open, also in a run that sends no call, such as a `--resume` of a run whose calls
+     are all stored, though not in a `--dry-run`; a usable `--log` is created if missing, and
+     nothing is written to it (#252).
+   - On Windows, they exit `2` with an `--out` whose stored calls' temporary files would be over
+     32,767 characters, also in a run that would store no call, such as a `--dry-run` or an
+     `eval trigger` run with no visible change (#253). They also exit `2` for a `PATH`,
+     `--baseline`, `--candidate`, `--trusted-root`, `--out`, `--log` or `--copilot` spelled in
+     over 32,767 characters where 0.9.2 passed (#245): in a `--dry-run`, which does not write
+     `--out` or `--log`, with Python 3.11.5 and later 3.11 releases or 3.12 and later, whose
+     `os.path.realpath` does not raise for such a path; and for a path whose `..` names fold it
+     to a shorter one.
+   - With Python versions whose `os.path.realpath` stops resolving links after a loop, such as
+     3.10, they exit `2` for a `security` `PATH` or an `eval trigger --host hermes` arm that
+     goes through a symlink loop, back out by `..`, and then through a link that the check
+     refuses (#248).
+4. **Update a baseline.** After reviewing the findings of steps 2 and 3, either:
+   - run `skillchecker lint --format json` (or `--format sarif`) with the roots, `--config` and
+     `--hosts` CI uses, and replace the `fingerprint` of each entry that step 2 left unused with
+     the `fingerprint` the report prints for its finding (in SARIF, the `skillchecker/v2` value
+     of `partialFingerprints`); an entry that `baseline write` wrote names the finding's rule id
+     and path in its `id` and `path` notes; or
+   - accept every current finding again: run `skillchecker baseline write` with each root whose
+     config names that baseline, the `--config` and `--hosts` CI uses, a `--reason` and
+     `--force`, such as:
+
+     ```bash
+     skillchecker baseline write . --hosts spec,claude-code --reason "accepted on upgrading to 0.10.0" --force
+     ```
+
+     `--force` replaces the whole file, so every entry gets that reason and the reasons it held
+     are lost.
 
 ### Removed
 
 - 0.8.0 fingerprints (#132). A finding no longer has a 0.8.0 value in memory, so no baseline
-  entry matches by one, `repo.baseline-old-fingerprint` is gone, and so is the `skillchecker
-  baseline migrate` command; `skillchecker baseline migrate` now exits `2` as an unknown
-  command. With them go the 0.8.0 roots of the shipped `in-root` rules (#232) and the replay of
-  how 0.8.0 read links (#218). A baseline entry must hold `<16 hex digits>-<N>`.
-  `repo.baseline-old-fingerprint` is no longer a built-in rule id, so a repository rule may
-  use it.
-
-### Fixed
-
-- Two findings equal in every field, the detail before masking included, are one, as the
-  fingerprint design says (#132). 0.9.2 compared their 0.8.0 values instead, which differ in
-  two rare cases. Two keys that a finding masks alike, on one line, whose texts differ only in
-  lone surrogates that encode to the same bytes with `surrogateescape`, such as the YAML
-  escapes `"\u00e9\udcc3\udca9"` and `"\udcc3\udca9\u00e9"`, were one finding and are now two,
-  `-1` and `-2`, as other masked keys are (#133); a later finding of that rule on that file
-  that shows alike moves up one number. And when one rule id names a `links-exist` check and
+  entry matches by one, and `repo.baseline-old-fingerprint` and the `skillchecker baseline
+  migrate` command are gone. With them go the 0.8.0 roots of the shipped `in-root` rules (#232)
+  and the replay of how 0.8.0 read links (#218). A baseline entry must hold
+  `<16 hex digits>-<N>`. `repo.baseline-old-fingerprint` is no longer a built-in rule id, so a
+  repository rule may use it. Two findings equal in every field, the detail before masking
+  included, are now one, as the fingerprint design says; 0.9.2 compared their 0.8.0 values
+  instead, which differ in two rare cases. Two details that a finding masks alike, such as two
+  keys or two values, on one line, whose texts differ only in lone surrogates that encode to
+  the same bytes with `surrogateescape`, such as the YAML escapes `"\u00e9\udcc3\udca9"` and
+  `"\udcc3\udca9\u00e9"`, were one finding and are now two, `-1` and `-2`, numbered as other
+  findings that show alike are (#133); a later finding of that rule on that file that shows
+  alike moves up one number. And when one rule id names a `links-exist` check and
   another check that report one finding, with the same message, on one line, that finding was
   given twice when the line had a reference link and no inline link to its target, and is now
   given once.
+
+### Changed
+
+- A `field-max-length` finding's fingerprint hashes the measured length, such as `61
+  characters`, and no longer the rule's limit, which its message still shows (`61 characters,
+  limit 60`), so a release that changes a host's limit no longer moves it (#235). Other
+  findings keep their 16 hex digits. One whose rule id also names a `field-max-length` check
+  and whose detail is exactly such a length, such as a `field-true` rule on a key named `3
+  characters`, can now share them and get another `-N`; one whose detail is such a length and
+  limit, such as a key named `3 characters, limit 2`, no longer shares them with the length
+  finding, so its `-N` can drop.
+- A `repo.frontmatter-unchecked` finding's fingerprint hashes the fixed text `frontmatter not
+  checked`, and no longer its detail, the parse error and the hosts that lost their checks,
+  which its message still shows (#260). The host list follows the order of `--hosts`
+  (`--hosts codex,vscode` and `--hosts vscode,codex` gave one finding two fingerprints) and the
+  profiles' roots, so a run with the hosts in another order, or a release that changes which
+  hosts load a file, no longer changes its 16 hex digits, nor does a change from one parse
+  error to another in the file. Two such findings in one file, from parsers that fail
+  differently (VS Code's instructions kind and a repository rule on it, say), now share the 16
+  hex digits and are told apart by `-N`: by line, then by the error as shown, then by parser. A
+  host that newly loads the file can add such a second finding, which can take the first's
+  number, so review numbered entries of this rule when the hosts or their roots change.
+
+### Fixed
+
+- A file is now read by resolving its path one name at a time from the lint root's real path,
+  so no name outside the root is looked up (#239). Before, the path was resolved in full and
+  only then refused when it was outside the root: a `field-true` rule's `unless.file` with `..`
+  names looked up names above the root, and a link in the checkout to a network path made a
+  network lookup on Windows, for a linted file, a companion file, a plugin manifest, or a
+  config, baseline or host profile file in the checkout. So a link that does not resolve and
+  whose target leaves the lint root, such as one to `../../../../missing.md`, is now
+  `repo.not-checked` with `symlink to a file outside the lint root`, not `broken symlink`:
+  whether such a target exists cannot be told without looking it up outside the root. And
+  these are no longer read: a link whose relative target goes above the root by `..`, even
+  when it comes back in; a link whose absolute target names the root by another path, such as
+  through a link above the root or, on Windows, in another case (`links-exist` now reports a
+  Markdown link through such a link as `repo.link-outside-root`); a path through more than 40
+  links (`broken symlink` or `file not found`); on Windows, a link target with a name that ends
+  in a dot or a space, and a reparse point that stands for another name but is neither a
+  symlink nor a junction, such as a WSL symlink; and, with Python 3.10 to 3.12 outside Windows,
+  a link target such as `f/`, `f/.` or `f/../g` where `f` is a file, which the OS does not open
+  there (`broken symlink`). On Windows, a `links-exist` rule now follows a link in the root as
+  Windows does: it folds `.` and `..` in the link's target by name, and a relative target that
+  holds a `/`, which Windows does not follow, makes a Markdown link through it a broken link.
+  Outside Windows, it no longer drops a `\\?\` prefix from a link's target: there a target
+  such as `\\?\C:x` names a file of that name, not `C:x`.
 - `skillchecker security` and `skillchecker eval trigger` now exit 2 with `<option>: cannot
   resolve (<reason>): <path>` for a `PATH`, `--baseline`, `--candidate`, `--trusted-root`,
   `--out`, `--log` or `--copilot` that Python cannot pass to the OS, instead of ending with a
@@ -101,41 +160,12 @@ All notable changes to this project are listed here. The format follows
   `ValueError: _getfinalpathname: path too long for Windows` from `os.path.realpath`, and
   Python 3.13 raised `ValueError` from the first call that used the path (listing `PATH` or an
   arm, the run directory's lock or the log); both raised it when opening `--copilot`. Nothing
-  is read or sent before the check. On Windows with Python 3.13, a `--dry-run` with such an
-  `--out` or `--log`, which a dry run does not write, could pass; it now exits 2. No
-  fingerprint changes.
+  is read or sent before the check.
 - With two or more roots, a root that is not a directory is now named as such (`<root>: not a
   directory`, exit 2) in `lint` and `baseline write`, not reported as overlapping another root
   (#246). The roots were compared before each was checked, so a file inside another root, or a
   path the OS cannot open whose `..` names `os.path.realpath` folds to another root, was
-  reported as `<a> and <b> overlap`. The exit code was 2 either way. No fingerprint changes; no
-  new failure mode.
-- A file is now read by resolving its path one name at a time from the lint root's real path,
-  so no name outside the root is looked up (#239). Before, the path was resolved in full and
-  only then refused when it was outside the root: a `field-true` rule's `unless.file` with `..`
-  names looked up names above the root, and a link in the checkout to a network path made a
-  network lookup on Windows, for a linted file, a companion file, a plugin manifest, or a
-  config, baseline or host profile file in the checkout.
-- `skillchecker security` and `skillchecker eval trigger` now open `--log` for appending,
-  creating it if missing, once they hold the run directory and before they write anything
-  there, and exit 2 with `--log: cannot open (<reason>): <path>` when the OS cannot open it,
-  such as one in a folder that does not exist, a folder, or a name too long for the OS (#252).
-  It was first opened for the first call, after the run directory was written, and the error
-  named the model, not `--log`, and said to continue with `--resume`, which could not help.
-  `--out` is left as an empty folder. A FIFO or a device, such as `/dev/stdout`, is still first
-  opened by the first call, and a dry run does not open `--log`. No fingerprint changes. New
-  failure mode: a run that sends no call, such as a `--resume` of a run whose calls are all
-  stored, now exits 2 with such a `--log`; a usable one is created if missing, and nothing is
-  written to it.
-- On Windows, `skillchecker security` and `skillchecker eval trigger` now exit 2 with
-  `--out: cannot resolve (<reason>): <path>` before anything is read when `--out` fits but a
-  stored call's temporary file below it, `calls\<64 hex digits>.json.tmp`, would be over 32,767
-  characters (#253). The run sent its calls and then ended with a traceback (`ValueError:
-  unlink: path too long for Windows`) when it stored the first, with Python 3.10 and 3.13. No
-  fingerprint changes. New failure mode: every run with such an `--out` exits 2, also one that
-  would store no call, such as a `--dry-run` or an `eval trigger` run with no visible change.
-  Not changed: a file below `PATH` or an arm root with a path that long, which a test on
-  Windows could not create, through 8.3 names either (#259).
+  reported as `<a> and <b> overlap`. The exit code was 2 either way.
 - The link check of `skillchecker security` (`PATH`) and `skillchecker eval trigger`
   (`--baseline`, `--candidate`) now takes time linear in the number of names in the path, not
   quadratic (#248). It found the real path of each leading part of the path on its own: on
@@ -146,8 +176,22 @@ All notable changes to this project are listed here. The format follows
   in a space or a dot or a folder whose real path keeps the `\\?\` prefix. It reports the same
   link as before, but for a path that goes through a symlink loop and back out by `..`: with
   Python versions whose `os.path.realpath` stops resolving links after a loop, such as 3.10, a
-  link after it was not found. No fingerprint changes. New failure mode: with those versions,
-  such a path with a link after the loop now exits 2.
+  link after it was not found.
+- `skillchecker security` and `skillchecker eval trigger` now open `--log` for appending,
+  creating it if missing, once they hold the run directory and before they write anything
+  there, and exit 2 with `--log: cannot open (<reason>): <path>` when the OS cannot open it,
+  such as one in a folder that does not exist, a folder, or a name too long for the OS (#252).
+  It was first opened for the first call, after the run directory was written, and the error
+  named the model, not `--log`, and said to continue with `--resume`, which could not help.
+  `--out` is left as an empty folder. A FIFO or a device, such as `/dev/stdout`, is still first
+  opened by the first call, and a dry run does not open `--log`.
+- On Windows, `skillchecker security` and `skillchecker eval trigger` now exit 2 with
+  `--out: cannot resolve (<reason>): <path>` before anything is read when `--out` fits but a
+  stored call's temporary file below it, `calls\<64 hex digits>.json.tmp`, would be over 32,767
+  characters (#253). The run sent its calls and then ended with a traceback (`ValueError:
+  unlink: path too long for Windows`) when it stored the first, with Python 3.10 and 3.13.
+  Not changed: a file below `PATH` or an arm root with a path that long, which a test on
+  Windows could not create, through 8.3 names either (#259).
 
 ## [0.9.2] - 2026-12-11
 
@@ -1080,7 +1124,8 @@ First preview release.
 - A GitHub Action that prints findings as annotations and sets an `exit-code` output.
 - Runs on Linux and macOS with Python 3.10 or later. Windows is not supported.
 
-[Unreleased]: https://github.com/yaooqinn/skillchecker/compare/v0.9.2...HEAD
+[Unreleased]: https://github.com/yaooqinn/skillchecker/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/yaooqinn/skillchecker/compare/v0.9.2...v0.10.0
 [0.9.2]: https://github.com/yaooqinn/skillchecker/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/yaooqinn/skillchecker/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/yaooqinn/skillchecker/compare/v0.8.0...v0.9.0
