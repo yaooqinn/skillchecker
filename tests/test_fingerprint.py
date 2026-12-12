@@ -240,6 +240,41 @@ def test_keys_1_and_quoted_1_still_give_two_fingerprints(tree):
     assert len(prints) == len(set(prints)) == 2
 
 
+def _owners(tree, check: dict, line: str) -> list[str]:
+    rule = {**_RULE, "id": "repo.owners", "message": "owner", "check": check}
+    root = tree({**_skill(line), ".skillchecker.yaml": {"version": 1, "rules": [rule]}})
+    return [p for _, p in _prints(root, "repo.owners")]
+
+
+def _schema(owners: dict) -> dict:
+    return {"type": "schema", "schema": {"properties": {"owners": owners}}}
+
+
+_EACH_KEY_FAILS = {"propertyNames": {"not": {}}}
+
+
+@pytest.mark.parametrize("check, line", [
+    # #168: the key is the same, the mapping that holds it is not.
+    (_schema({"additionalProperties": _EACH_KEY_FAILS}), "owners: {a: {x: 0}, b: {x: 0}}"),
+    # The paths owners.a.(b.c) and owners.(a.b).c read alike once joined with dots.
+    (_schema({"additionalProperties": {"additionalProperties": {"type": "string"}}}),
+     "owners: {a: {b.c: 1}, a.b: {c: 1}}"),
+    ({"type": "duplicate-keys"}, "owners: {a: {b.c: 1, b.c: 2}, a.b: {c: 1, c: 2}}"),
+], ids=["property-names", "schema-error", "duplicate-keys"])
+def test_findings_at_two_key_paths_on_one_line_are_two(tree, check, line):
+    assert [p[-2:] for p in _owners(tree, check, line)] == ["-1", "-2"]
+
+
+@pytest.mark.parametrize("check, line, count", [
+    # #189: a null key next to them, which the validator leaves out of paths, merged them.
+    (_schema(_EACH_KEY_FAILS), "owners: {null: x, 1: a, '1': b}", 3),
+    ({"type": "duplicate-keys"}, "owners: {1: x, 1: y, '1': x, '1': y}", 2),
+], ids=["property-names-next-to-null", "duplicate-keys"])
+def test_keys_1_and_quoted_1_on_one_line_are_two_findings(tree, check, line, count):
+    prints = _owners(tree, check, line)
+    assert len(prints) == len(set(prints)) == count
+
+
 def test_identical_links_on_one_line_are_one_finding(tree):
     root = tree({**_skill(body="[x](missing.md) [x](missing.md)\n"),
                  ".skillchecker.yaml": {"version": 1, "rules": [_LINK_RULE]}})
