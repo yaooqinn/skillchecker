@@ -94,3 +94,33 @@ def test_the_copilot_index_stops_at_a_folder_too_long_to_list_through_a_share():
     assert refused.value.path == Path(deep[len(unc + "\\arm\\"):]).as_posix(), refused.value
     assert (refused.value.reason.value, refused.value.detail) == (
         "a path that cannot be looked up", f"stat: {TOO_LONG}"), refused.value
+
+
+JUNCTION = "j" * 200
+
+
+def junction_tree(base: Path) -> None:
+    """Below `base`: t\\, a chain of folders whose deepest path is 32,467 characters long, and a
+    junction to t\\ with a 200-character name. Windows refuses a path that goes through the
+    junction once the part below it is some 8,400 characters long, short of Python's limit."""
+    import _winapi
+    long_folder(base / "t", 32_467)
+    _winapi.CreateJunction(str(base / "t"), str(base / JUNCTION))
+
+
+@needs_windows
+def test_the_hermes_index_stops_with_the_reason_at_a_path_windows_refuses_through_a_junction(
+        tmp_path):
+    junction_tree(tmp_path)
+    with pytest.raises(HermesIndexError, match=rf"^cannot list \(.+\): {JUNCTION}/d"):
+        hermes_index.skill_files(tmp_path)
+
+
+@needs_windows
+def test_the_copilot_index_stops_with_the_reason_at_a_path_windows_refuses_through_a_junction(
+        tmp_path):
+    junction_tree(tmp_path / ".github" / "skills")
+    with pytest.raises(copilot_index.CopilotIndexError) as refused:
+        copilot_index.read_arm(tmp_path)
+    assert refused.value.path.startswith(f".github/skills/{JUNCTION}/d"), refused.value
+    assert refused.value.reason.value == "a path that cannot be looked up", refused.value
