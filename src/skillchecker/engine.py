@@ -5,7 +5,7 @@ import posixpath
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Hashable, Iterable, Iterator
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -248,43 +248,22 @@ def _searched_a_key(exc: TypeError, frontmatter: object) -> bool:
             and _holds(frontmatter, mapping))
 
 
-def _typed_path(frontmatter: object, path: tuple, mappings: dict[int, tuple[dict, Counter]]
-                ) -> str | None:
-    """`path` as JSON pairs of each key's type and text, to tell apart (see Unmasked) the
-    findings of a path that holds a key that is not a string and shares its text with another
-    key of its mapping, as YAML's 1 does with '1'. None for any other path, whose plain text
-    tells it apart, and for a path through a mapping with a null key, which the validator
-    leaves out of paths. `mappings` holds each mapping's keys and key texts, by id."""
-    steps, node, typed = [], frontmatter, False
-    for key in path:
-        if isinstance(node, dict):
-            if id(node) not in mappings:
-                mappings[id(node)] = ({k: k for k in node}, Counter(map(str, node)))
-            keys, texts = mappings[id(node)]
-            if None in keys or key not in keys:
-                return None
-            key = keys[key]  # the document's key; the path may hold an equal key of the schema
-            typed = typed or (not isinstance(key, str) and texts[str(key)] > 1)
-            node = node[key]
-        elif isinstance(node, list) and isinstance(key, int) and 0 <= key < len(node):
-            node = node[key]
-        else:
-            return None
-        steps.append((type(key).__name__, str(key)))
-    return json.dumps(steps) if typed else None
+def _key_path(path: Iterable[Hashable]) -> str:
+    """`path` as JSON pairs of each key's type and text: what tells apart (see Unmasked) the
+    findings of two key paths that read alike when joined with dots, as `a` > `b.c` and `a.b`
+    > `c` do, or that differ in a key's type only, as YAML's 1 and '1' do (#144)."""
+    return json.dumps([(type(key).__name__, str(key)) for key in path])
 
 
 def _schema_errors(validator: Validator, doc: Document, allowed: frozenset[str],
                    rel: str) -> Iterator[tuple[ValidationError, int, str, Unmasked] | Finding]:
     """(error, line, detail, the detail before masking). A key that the schema does not name is
-    masked in the detail.
+    masked in the detail; the detail before masking names the key path as _key_path does.
 
     jsonschema matches the patterns of patternProperties with `re`, which raises a TypeError on
     a key that is not a string, such as YAML's 1 or true. Then the check reports only a
     SCHEMA_UNCHECKED finding for the file. It names no key or line, and keeps no error found
-    before: which key jsonschema meets first, and what it finds before, can follow set order.
-
-    An anchor with a typed path (see _typed_path) ends with a NUL, which no other anchor does."""
+    before: which key jsonschema meets first, and what it finds before, can follow set order."""
     try:
         errors = list(validator.iter_errors(doc.frontmatter))
     except TypeError as exc:
@@ -292,7 +271,6 @@ def _schema_errors(validator: Validator, doc: Document, allowed: frozenset[str],
             raise
         yield Finding.make(SCHEMA_UNCHECKED, rel, None)
         return
-    mappings: dict[int, tuple[dict, Counter]] = {}
     for err in errors:
         path = tuple(err.absolute_path)
         if "propertyNames" in _keywords(err):
@@ -300,16 +278,13 @@ def _schema_errors(validator: Validator, doc: Document, allowed: frozenset[str],
             if not path and err.instance in allowed:
                 continue
             path += (err.instance,)
-            typed = _typed_path(doc.frontmatter, path, mappings)
-            detail = f"'{err.instance}'" if typed is None else f"{typed}\0"
+            detail = _key_path(path)
             shown = redact(str(err.instance))
         elif err.validator == "required":
             detail = shown = err.message
         else:
             field = ".".join(map(str, path)) or "frontmatter"
-            typed = _typed_path(doc.frontmatter, path, mappings)
-            detail = f"{field} ({err.validator})" if typed is None \
-                else f"{typed} ({err.validator})\0"
+            detail = f"{_key_path(path)} ({err.validator})"
             shown = f"{field if _named(err) else redact(field)} ({err.validator})"
         line = doc.line_of(path)
         yield err, line, shown, Unmasked(detail)
@@ -952,7 +927,7 @@ def check_field_true(check: dict, ctx: Context) -> Iterator[Hit]:
 def check_duplicate_keys(check: dict, ctx: Context) -> Iterator[Hit]:
     for path, line in ctx.doc.duplicate_keys:
         key = ".".join(map(str, path))
-        yield line, f"{redact(key)} repeated", Unmasked(f"'{key}' repeated")
+        yield line, f"{redact(key)} repeated", Unmasked(f"{_key_path(path)} repeated")
 
 
 # Markdown as CommonMark 0.31.2 reads it, for links-exist; section numbers are the spec's.

@@ -151,6 +151,23 @@ too, with `a link that leads to nothing`.
 Such a run, which 0.10.1 refused as outside the trusted root, now exits `2` with `the cache path
 is inside <root>` when `XDG_CACHE_HOME` is below the share's top, as for any other trusted root.
 
+**Findings at two key paths on one line (#168, #189).** No finding's 16 hex digits change, and
+no finding goes away. Findings on one line that 0.10.1 reported as one, because their key
+paths read alike, are now one each:
+
+- a key that fails a schema's `propertyNames` under two parent keys, as in
+  `owners: {a: {x: 0}, b: {x: 0}}` (#168);
+- two schema findings, or two `duplicate-keys` findings, whose key paths read alike once joined
+  with dots, such as `a` > `b.c` and `a.b` > `c`;
+- keys `1` and `'1'` that fail `propertyNames` in a mapping that also has a null key (#189), or
+  that are each written twice in one flow mapping (`duplicate-keys`).
+
+A run that 0.10.1 passed can fail. The new finding shares the 16 hex digits of the one 0.10.1
+reported, so either can take the other's `-N`, and so can a lookalike later in the file (same
+rule, path, host and shown detail). Run `skillchecker lint --format json` with the roots,
+`--config` and `--hosts` CI uses, and check that each baseline entry for such a finding still
+hides the finding it was written for.
+
 ### Changed
 
 - **Breaking:** a file gets every kind whose globs match it, not the first one, and runs each
@@ -192,6 +209,12 @@ is inside <root>` when `XDG_CACHE_HOME` is below the share's top, as for any oth
   (The data present in the reparse point buffer is invalid): <path below the arm>`, where it
   gave Windows' error with the full path, and `--host copilot` says `a path that cannot be
   looked up` (#270).
+- Findings on one line whose key paths differ but read alike are no longer reported as one: a
+  key that fails `propertyNames` under two parents (#168), paths such as `a` > `b.c` and `a.b` >
+  `c`, and keys `1` and `'1'` next to a null key (#189). The comparison names each key by its
+  type and text. The README (Frontmatter text in findings) and `docs/fingerprints.md` now say
+  that whether two findings on one line are one can show whether their hidden texts are equal
+  (#188).
 
 ## [0.10.1] - 2026-12-12
 

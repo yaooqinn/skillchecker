@@ -325,7 +325,8 @@ Option 8. A fingerprint that hashes only what the report shows tells its holder 
 report would not, and it needs no secret, so the same tree still gives the same findings on
 every machine. It keeps what option 9 drops: a shown detail such as a named field or a link
 path still tells findings apart. It can be tested as a property of the whole output: changing
-hidden text changes no byte of any report.
+hidden text changes no byte of any report, but for whether two findings on one line are one
+(see De-duplication under [Fingerprint v2](#fingerprint-v2)).
 
 The cost is a weaker binding for findings whose subject is masked. The `security` pack says
 it is "a lint, not a malware scanner", and that "a determined attacker can split a pattern
@@ -389,7 +390,22 @@ to keep its fingerprint.
   message; and two masked keys of one length on one line stay two (#133). From 0.10.0,
   `repo.frontmatter-unchecked` compares its detail as shown: two of its findings in one file
   name different hosts, unless a host profile is itself named `repo`, the name it gives
-  repository rules.
+  repository rules. From 0.11.0, the unmasked detail of a finding about a key path, a schema
+  finding or `duplicate-keys`, names the path by each key's type and text, not by the keys
+  joined with dots. So each of these gives a finding of its own on one line: a key that fails
+  `propertyNames` under two parents (#168), two paths that read alike once joined, such as
+  `a` > `b.c` and `a.b` > `c`, and keys `1` and `'1'`, also in a mapping with a null key
+  (#144, #189). A path through a null key is the exception: the validator leaves the null key
+  out of the path, so such a path is compared without it.
+  Comparing unmasked text has a cost: whether two findings on one line are one shows whether
+  their hidden texts are equal, though not what they are (#188). `[x](missing.md?q=one)
+  [y](missing.md?q=one)` gives one finding and `[x](missing.md?q=one) [y](missing.md?q=two)`
+  two, both `link: 'missing.md'`; a key written three times in one flow mapping gives one
+  `duplicate-keys` finding, and two keys of one length written twice each give two. Each such
+  pair tells its reader one bit, and no value can be recovered from it. The two other ways
+  cost more: numbering every occurrence gives the identical links above two findings, and
+  comparing only what is shown makes two masked keys of one length one finding, which #133
+  rejected.
 - **Number:** after de-duplication and before a baseline hides anything, the findings of one
   root are grouped by their 16 hex digits. Members of a group share the rule, path and host, so
   each group is numbered from 1 by line, and by the order the checks yield them on one line.
@@ -505,10 +521,11 @@ of #130. `Document.error_text` and `_typed_path` stay only if de-duplication sti
 - **Numbering:** two unknown keys of one length in one file give `-1` and `-2`, and a third
   added above takes `-1`. With a baseline that hides `-1`, the report shows `-2`. Roots given in
   reverse order, and a root other than `.`, give the same values. YAML's `1` and `'1'` (#144)
-  still give two fingerprints.
+  still give two fingerprints, also next to a null key (#189).
 - **De-duplication:** two identical links on one line give one finding; a host named twice, in
   `--hosts` and in `hosts:`, gives each finding once with today's message; two masked keys of
-  one length on one line give two.
+  one length on one line give two, and so does one key that fails `propertyNames` under two
+  parents on one line (#168).
 - **Matching in the bridge release:** a v1 entry without a `size` and a v2 entry with one, for
   one size-limit finding, hide it at any size; a v1 entry without a reason hides nothing; no
   output in any format holds a v1 value.
