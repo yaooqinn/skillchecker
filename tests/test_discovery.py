@@ -455,6 +455,16 @@ def test_a_file_state_follows_at_most_40_links(tree):
         f"not resolvable ({os.strerror(errno.ELOOP)})")
 
 
+@needs_symlinks
+def test_a_file_state_past_the_link_limit_gives_one_reason_on_every_os(tree):
+    # More links than any OS follows: the reason is the C library's text for ELOOP, which
+    # Linux and macOS give too.
+    root = tree({"a/real.md": "r"})
+    link_chain(root / "a/sibling.md", "real.md")
+    assert files.file_state(root / "a/sibling.md", root) == (
+        f"not resolvable ({os.strerror(errno.ELOOP)})")
+
+
 def _os_reads(path):
     try:
         with open(path, "rb") as handle:
