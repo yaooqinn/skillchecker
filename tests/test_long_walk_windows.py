@@ -103,5 +103,7 @@ def test_the_copilot_index_stops_at_a_folder_too_long_to_list_through_a_share():
     with long_share("arm\\.github\\skills", WINDOWS_PATH_MAX + 19) as (unc, deep):
         with pytest.raises(copilot_index.CopilotIndexError) as refused:
             copilot_index.read_arm(Path(unc + "\\arm"))
-    # The folder too long, not one above it. Its reason is #270.
+    # The folder too long, not one above it, and why it cannot be read.
     assert refused.value.path == Path(deep[len(unc + "\\arm\\"):]).as_posix(), refused.value
+    assert (refused.value.reason.value, refused.value.detail) == (
+        "a path that cannot be looked up", f"stat: {TOO_LONG}"), refused.value

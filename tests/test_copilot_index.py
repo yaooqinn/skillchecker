@@ -8,6 +8,7 @@ repeated, which escaping leaves alone and no probe text holds: the budget sees t
 After rendering, each stand-in is turned back into its placeholder.
 """
 import difflib
+import errno
 import json
 import os
 import re
@@ -441,6 +442,42 @@ def test_a_root_that_cannot_be_read_is_refused_not_empty(tmp_path):
         assert refused(root) == (".github", Refusal.UNLISTABLE)
     finally:
         (root / ".github").chmod(0o755)
+
+
+def _cannot_look_up(arm_root: Path) -> tuple[str, str, str]:
+    with pytest.raises(CopilotIndexError) as stop:
+        copilot_index.render(arm_root, STAND_INS)
+    return stop.value.path, stop.value.reason.value, stop.value.detail
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs POSIX permissions that bind")
+def test_a_folder_whose_entries_cannot_be_looked_up_is_refused_with_the_reason(tmp_path):
+    # Without the right to search it, a folder's names can be listed but not looked up.
+    root = arm(tmp_path, {f"{GH}/group/k/SKILL.md": skill("k", "d.")})
+    (root / GH / "group").chmod(0o644)
+    try:
+        assert _cannot_look_up(root) == (f"{GH}/group/k", "a path that cannot be looked up",
+                                         os.strerror(errno.EACCES))
+    finally:
+        (root / GH / "group").chmod(0o755)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows' limit is Python's (tests/test_long_walk_windows.py)")
+def test_a_folder_whose_path_the_walk_makes_too_long_is_refused_with_the_reason(tmp_path):
+    root = Path(os.path.realpath(arm(tmp_path, {f"{GH}/k/SKILL.md": skill("k", "d.")})))
+    # Each folder made from the one before, as the OS takes no path this long; `rel` ends
+    # with the first folder whose path is too long.
+    rel, name, fd = GH, "group", os.open(root / GH, os.O_RDONLY)
+    try:
+        while len(str(root / rel)) < os.pathconf(root, "PC_PATH_MAX"):
+            os.mkdir(name, dir_fd=fd)
+            child = os.open(name, os.O_RDONLY, dir_fd=fd)
+            os.close(fd)
+            fd, rel, name = child, f"{rel}/{name}", "d" * 200
+    finally:
+        os.close(fd)
+    assert _cannot_look_up(root) == (rel, "a path that cannot be looked up",
+                                     os.strerror(errno.ENAMETOOLONG))
 
 
 def test_a_root_is_found_by_its_exact_spelling(tmp_path):
