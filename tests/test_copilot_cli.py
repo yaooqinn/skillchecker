@@ -332,15 +332,22 @@ def good_cache() -> str:
     return json.dumps({"cli_sha256": copilot_cli.CLI_SHA256, "texts": STUB})
 
 
+# Elsewhere, where its privacy cannot be checked, the cache is neither read nor written.
+posix_cache = pytest.mark.skipif(os.name != "posix",
+                                 reason="the cache is read and written on POSIX systems only")
+
+
 def test_the_texts_are_cached_privately_and_read_on_the_next_run(tmp_path, monkeypatch,
                                                                 captured, capfd):
     exe = stub_executable(tmp_path, monkeypatch)
     assert dict(copilot_cli.read_texts(exe)) == STUB
     path = cache_path(tmp_path / "xdg-cache")
-    assert json.loads(path.read_text("utf-8"))["texts"] == STUB
     if os.name == "posix":
+        assert json.loads(path.read_text("utf-8"))["texts"] == STUB
         assert path.stat().st_mode & 0o777 == 0o600
-    assert sorted(p.name for p in path.parent.iterdir()) == [path.name]  # no temporary file
+        assert sorted(p.name for p in path.parent.iterdir()) == [path.name]  # no temporary file
+    else:
+        assert not (tmp_path / "xdg-cache").exists()
     assert dict(copilot_cli.read_texts(exe)) == STUB
     # Read where its privacy can be checked (POSIX), and captured anew elsewhere.
     assert len(captured) == (1 if os.name == "posix" else 2)
@@ -348,6 +355,7 @@ def test_the_texts_are_cached_privately_and_read_on_the_next_run(tmp_path, monke
     no_text(out.out, out.err)
 
 
+@posix_cache
 @pytest.mark.parametrize("xdg", [None, "", "relative/cache"])
 def test_without_an_absolute_xdg_cache_home_the_cache_is_below_home(xdg, tmp_path, monkeypatch,
                                                                    captured):
@@ -362,6 +370,7 @@ def test_without_an_absolute_xdg_cache_home_the_cache_is_below_home(xdg, tmp_pat
     assert cache_path(tmp_path / "home" / ".cache").is_file()
 
 
+@posix_cache
 @pytest.mark.parametrize("content", [
     "not json", "[]", json.dumps({"texts": STUB}),
     json.dumps({"cli_sha256": "0" * 64, "texts": STUB}),
@@ -394,7 +403,7 @@ def test_a_cache_that_cannot_be_read_is_captured_anew(tmp_path, monkeypatch, cap
     real_open = os.open
 
     def refuse(file, *args, **kwargs):
-        if os.fspath(file) == str(path):
+        if os.fspath(file) in (str(path), path.name):
             raise PermissionError(13, "Permission denied")
         return real_open(file, *args, **kwargs)
     monkeypatch.setattr(copilot_cli.os, "open", refuse)
@@ -435,6 +444,7 @@ def test_a_cache_too_large_to_be_one_is_captured_anew(tmp_path, monkeypatch, cap
     assert len(captured) == 1
 
 
+@posix_cache
 @needs_symlinks
 def test_the_protected_folders_are_checked_again_before_the_write_even_from_a_generator(
         tmp_path, monkeypatch):
@@ -453,6 +463,7 @@ def test_the_protected_folders_are_checked_again_before_the_write_even_from_a_ge
     assert not cache_path(tmp_path / "xdg-cache").exists()
 
 
+@posix_cache
 @needs_symlinks
 def test_the_cache_path_is_checked_again_before_the_write(tmp_path, monkeypatch):
     # A link put on the path while the capture runs.
@@ -521,6 +532,7 @@ def test_a_cache_path_with_a_symbolic_link_on_it_is_refused(link, tmp_path, monk
     assert captured == [] and list((tmp_path / "elsewhere").iterdir()) == []
 
 
+@posix_cache
 def test_a_cache_that_cannot_be_written_is_refused(tmp_path, monkeypatch, captured):
     exe = stub_executable(tmp_path, monkeypatch)
     (tmp_path / "xdg-cache").write_text("a file, not a directory")
@@ -530,13 +542,14 @@ def test_a_cache_that_cannot_be_written_is_refused(tmp_path, monkeypatch, captur
     no_text(str(stop.value))
 
 
+@posix_cache
 def test_a_failed_write_leaves_the_cache_as_it_was(tmp_path, monkeypatch, captured):
     exe = stub_executable(tmp_path, monkeypatch)
     path = cache_path(tmp_path / "xdg-cache")
     path.parent.mkdir(parents=True)
     path.write_text("old", "utf-8")
 
-    def fail(src, dst):
+    def fail(src, dst, **dir_fds):
         raise OSError(28, "No space left on device")
     monkeypatch.setattr(copilot_cli.os, "replace", fail)
     with pytest.raises(CopilotCliError) as stop:
@@ -544,6 +557,56 @@ def test_a_failed_write_leaves_the_cache_as_it_was(tmp_path, monkeypatch, captur
     assert "No space left on device" in str(stop.value)
     assert path.read_text("utf-8") == "old"
     assert sorted(p.name for p in path.parent.iterdir()) == [path.name]
+
+
+def _swap_for_a_link(folder: Path, target: Path) -> Path:
+    """Move `folder` aside and put a link to `target` in its place; the folder's new path."""
+    moved = folder.with_name(folder.name + ".moved")
+    folder.rename(moved)
+    folder.symlink_to(target, target_is_directory=True)
+    return moved
+
+
+@posix_cache
+def test_a_link_put_on_the_cache_path_after_its_check_is_not_read_through(tmp_path, monkeypatch,
+                                                                         captured):
+    # A warm cache elsewhere, which a link on the path would lead to.
+    exe = stub_executable(tmp_path, monkeypatch)
+    write_cache(tmp_path / "elsewhere", good_cache())
+    (tmp_path / "xdg-cache/skillchecker").mkdir(parents=True)
+    real_cache_file = copilot_cli.cache_file
+
+    def check_then_swap(protected):
+        path = real_cache_file(protected)
+        _swap_for_a_link(tmp_path / "xdg-cache/skillchecker",
+                         tmp_path / "elsewhere/xdg-cache/skillchecker")
+        return path
+    monkeypatch.setattr(copilot_cli, "cache_file", check_then_swap)
+    with pytest.raises(CopilotCliError) as stop:
+        copilot_cli.read_texts(exe, write_cache=False)
+    assert "symbolic link" in str(stop.value) and captured == []
+
+
+@posix_cache
+def test_the_cache_is_written_in_the_folder_checked_whatever_its_name_leads_to_later(
+        tmp_path, monkeypatch, captured):
+    # The cache's folder is swapped for a link while the file is written: the rename and the
+    # clean-up stay in the folder that was checked.
+    exe = stub_executable(tmp_path, monkeypatch)
+    (tmp_path / "elsewhere/copilot").mkdir(parents=True)
+    moved, real_dump = [], json.dump
+
+    def swap_then_dump(*args, **kwargs):
+        if not moved:
+            moved.append(_swap_for_a_link(tmp_path / "xdg-cache/skillchecker",
+                                          tmp_path / "elsewhere"))
+        return real_dump(*args, **kwargs)
+    monkeypatch.setattr(json, "dump", swap_then_dump)
+    assert dict(copilot_cli.read_texts(exe)) == STUB
+    path = cache_path(tmp_path / "xdg-cache").relative_to(tmp_path / "xdg-cache/skillchecker")
+    assert json.loads((moved[0] / path).read_text("utf-8"))["texts"] == STUB
+    assert sorted(p.name for p in (moved[0] / path).parent.iterdir()) == [path.name]
+    assert list((tmp_path / "elsewhere/copilot").iterdir()) == []
 
 
 # --- The capture: the namespace and the CLI ---

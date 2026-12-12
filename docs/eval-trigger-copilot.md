@@ -438,12 +438,16 @@ copy of the pinned CLI:
    `XDG_CACHE_HOME` is unset or not absolute (with `HOME` empty, the run exits `2`). The path
    must resolve outside the trusted root and `--out`, must not be the `--log` file, and must
    have no symbolic link on it, or the run
-   exits `2`; it is checked again just before the write. The file is written to a temporary name
-   with mode `0600` and renamed; a write failure exits `2`. A later run with the same executable
-   reads it, on POSIX systems, where its privacy can be checked, and checks each text against
-   its pin again; a file that is missing, unreadable, malformed, larger than 1 MiB, not a
-   regular file, not this user's, readable by others, or off its pins is captured anew.
-   `--dry-run` reads the cache or captures, but writes no cache.
+   exits `2`. On POSIX systems the cache's folders are then opened one at a time from the top,
+   each without following a link and checked not to be the trusted root or `--out`, and the
+   file is read, written and renamed in the folder so opened, so a folder on the path that is
+   swapped for a link after the check does not move it. The file is written to a temporary
+   name with mode `0600` and renamed; a write failure exits `2`. A later run with the same
+   executable reads it, on POSIX systems, where its privacy can be checked, and checks each
+   text against its pin again; a file that is missing, unreadable, malformed, larger than
+   1 MiB, not a regular file, not this user's, readable by others, or off its pins is captured
+   anew. Other systems neither read nor write it. `--dry-run` reads the cache or captures, but
+   writes no cache.
 5. **Outputs.** Besides the cache, only the requests sent to the routers, and the replies a
    router sends back if it quotes them, hold the texts. Everything skillchecker writes or prints
    from its own inputs shows the placeholder `<cli-text id="..."/>` in place of a text: the

@@ -26,6 +26,15 @@ All notable changes to this project are listed here. The format follows
   names resolve, such as one with many `d/..`, is now read, and an entry that names a missing
   folder before it leaves the root is `not a directory`. A config named by `--config` is looked
   up as before. No finding or fingerprint changes.
+- `skillchecker eval trigger --copilot` now opens the Copilot CLI text cache's folders one at a
+  time from the top, each without following a link, and reads, writes, renames and cleans up
+  the cache file in the folder so opened (#172). Before, the path was checked by name and then
+  looked up again by name, so a folder on it swapped for a link after the check could make the
+  read follow the link, or the write land elsewhere. A folder so opened that is the trusted
+  root or `--out` is refused, as before. New failure mode: a link found on the path when the
+  cache is read now exits 2 with `--copilot: the cache path has a symbolic link on it`, as it
+  did when found before; it was read through. On Windows, where the cache was written but never
+  read, it is no longer written.
 
 ## [0.10.0] - 2026-12-12
 

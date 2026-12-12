@@ -17,6 +17,7 @@ provider and environment.
 Run as a script (`python -I copilot_cli.py --inside`), the module is the process inside the
 namespace: it imports the standard library only.
 """
+import errno
 import hashlib
 import itertools
 import json
@@ -303,7 +304,7 @@ def read_texts(copilot: Path, protected: Iterable[Path] = (), write_cache: bool 
     protected = tuple(protected)  # used again before the write
     check_executable(copilot)
     path = cache_file(protected)
-    cached = _read_cache(path)
+    cached = _read_cache(path, protected)
     if cached is not None:
         return cached
     texts = check_texts(capture(copilot))
@@ -634,15 +635,94 @@ def _contains(folder: str, path: str) -> bool:
         return False
 
 
-def _read_cache(path: Path) -> CliTexts | None:
+# How _open_folder opens a folder. POSIX only: Windows has no O_NOFOLLOW nor dir_fd.
+FOLDER = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) \
+    | getattr(os, "O_CLOEXEC", 0)
+
+
+def _identity(path: Path) -> tuple[int, int] | None:
+    """(st_dev, st_ino) of the file `path` names, links followed; None when it is missing."""
+    try:
+        info = os.stat(path)
+    except (OSError, ValueError):
+        return None
+    return info.st_dev, info.st_ino
+
+
+def _open_child(fd: int, name: str, mode: int | None) -> int | None:
+    """The folder `name` in the open folder `fd`, opened without following a link. When it is
+    missing: made with `mode` (umask applied), or None when `mode` is None."""
+    try:
+        return os.open(name, FOLDER, dir_fd=fd)
+    except FileNotFoundError:
+        if mode is None:
+            return None
+    try:
+        os.mkdir(name, mode, dir_fd=fd)
+    except FileExistsError:
+        pass  # made meanwhile: opened, and so checked, as any other
+    return os.open(name, FOLDER, dir_fd=fd)
+
+
+def _open_folder(path: Path, protected: Iterable[Path], create: bool) -> int | None:
+    """A descriptor of the folder of the cache file `path`, opened one folder at a time from
+    the top, each by its name in the one opened before and without following a link, so the
+    calls made with it act on the folders checked here, whatever their names lead to later.
+    Missing folders are made when `create` is true, as Path.mkdir(mode=0o700, parents=True)
+    makes them; else the result is None. A link on the path, or a folder that is one of the
+    `protected` folders, raises CopilotCliError as _check_cache_path does; any other failure
+    raises its OSError. POSIX only."""
+    kept = {i: folder for folder in protected if (i := _identity(folder)) is not None}
+    names = path.parent.parts[1:]
+
+    def check(fd: int) -> None:
+        info = os.fstat(fd)
+        folder = kept.get((info.st_dev, info.st_ino))
+        if folder is not None:
+            raise CopilotCliError(f"the cache path is inside {folder}; set XDG_CACHE_HOME to a "
+                                  f"directory outside it: {path}")
+    fd = os.open(path.anchor, FOLDER)
+    try:
+        check(fd)
+        for i, name in enumerate(names, start=1):
+            mode = (0o700 if i == len(names) else 0o777) if create else None
+            try:
+                child = _open_child(fd, name, mode)
+            except OSError as exc:
+                # A link fails with ENOTDIR on Linux (O_DIRECTORY) and ELOOP elsewhere.
+                if exc.errno in (errno.ENOTDIR, errno.ELOOP) and stat.S_ISLNK(
+                        os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
+                    raise CopilotCliError(f"the cache path has a symbolic link on it, "
+                                          f"{Path(path.anchor, *names[:i])}: {path}") from None
+                raise
+            os.close(fd)
+            if child is None:
+                return None
+            fd = child
+            check(fd)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _read_cache(path: Path, protected: Iterable[Path] = ()) -> CliTexts | None:
     """The cached texts, or None when the file is missing, unreadable, malformed, too large, not
     a regular file private to this user, or off its pins: they are captured anew. Only POSIX
-    systems read it, where its privacy can be checked; the capture runs on Linux only."""
+    systems read it, where its privacy can be checked; the capture runs on Linux only. A link
+    on its path, or a protected folder, raises CopilotCliError, as _open_folder does."""
     if os.name != "posix":
         return None
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     try:
-        with open(os.open(path, flags), "rb") as f:
+        folder = _open_folder(path, protected, create=False)
+        if folder is None:
+            return None
+        try:
+            fd = os.open(path.name, flags, dir_fd=folder)
+        finally:
+            os.close(folder)
+        with open(fd, "rb") as f:
             info = os.fstat(f.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() \
                     or info.st_mode & 0o077:
@@ -665,25 +745,34 @@ def _read_cache(path: Path) -> CliTexts | None:
 
 
 def _write_cache(path: Path, texts: CliTexts, protected: Iterable[Path]) -> None:
-    """Write the texts to a temporary file of mode 0600 beside `path`, then rename it. The path
-    is checked again once its folders exist, just before the write."""
+    """Write the texts to a temporary file of mode 0600 beside `path`, then rename it. The
+    folders are opened and checked as _open_folder does, and the file is made, renamed and
+    cleaned up in the folder opened, so a name changed after the check does not move it.
+    POSIX only: elsewhere, where the cache is not read, it is not written."""
+    if os.name != "posix":
+        return
     try:
-        _check_cache_path(path, protected)  # before making folders on a path changed since
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        _check_cache_path(path, protected)
-        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".", suffix=".tmp")  # mode 0600
+        _check_cache_path(path, protected)  # a protected folder not made yet is known by name
+        folder = _open_folder(path, protected, create=True)
+        assert folder is not None  # made when missing
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump({"cli_sha256": CLI_SHA256, "texts": dict(texts)}, f)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp, path)
-        except BaseException:
+            tmp = f".{os.urandom(8).hex()}.tmp"
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+                         | os.O_CLOEXEC, 0o600, dir_fd=folder)
             try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump({"cli_sha256": CLI_SHA256, "texts": dict(texts)}, f)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp, path.name, src_dir_fd=folder, dst_dir_fd=folder)
+            except BaseException:
+                try:
+                    os.unlink(tmp, dir_fd=folder)
+                except OSError:
+                    pass
+                raise
+        finally:
+            os.close(folder)
     except OSError as exc:
         raise CopilotCliError(f"cannot write the cache ({exc.strerror}): {path}") from None
 
