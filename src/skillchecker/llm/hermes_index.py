@@ -152,7 +152,10 @@ def _walk(real_root: str, top: str, prune: bool) -> Iterator[tuple[str, list[str
                 pass
             except ValueError as exc:
                 raise _unpassable("cannot list", exc, _rel(real_root, path)) from None
-            real = os.path.realpath(path)
+            try:
+                real = os.path.realpath(path)
+            except OSError as exc:  # such as a path through a junction that Windows refuses
+                raise HermesIndexError(f"cannot list ({exc.strerror}): {_rel(real_root, path)}") from None
             if not _inside(real, real_root):
                 raise HermesIndexError(f"{_rel(real_root, path)}: the link leads out of the skills directory")
             if real in on_path:
