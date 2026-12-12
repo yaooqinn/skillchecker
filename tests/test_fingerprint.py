@@ -287,6 +287,46 @@ def test_keys_1_and_quoted_1_on_one_line_are_two_findings(tree, check, line, cou
     assert len(prints) == len(set(prints)) == count
 
 
+_LEAF = {"type": "object", "additionalProperties": {"type": "string"}}
+
+
+@pytest.mark.parametrize("check, line, count", [
+    # #283: owners > null > x and owners > x.
+    (_schema({"additionalProperties": _LEAF}), "owners: {null: {x: 0}, x: 0}", 2),
+    # A null key below another key, and two null keys in one path.
+    (_schema({"additionalProperties": {"additionalProperties": _LEAF}}),
+     "owners: {a: {null: {x: 0}, x: 0}}", 2),
+    (_schema({"additionalProperties": {"type": "object", "additionalProperties": _LEAF}}),
+     "owners: {null: {null: {x: 0}, x: 0}, x: 0}", 3),
+    # A null key as the last key: `required` misses x in owners and in owners > null.
+    (_schema({"required": ["x"], "additionalProperties": {"required": ["x"]}}),
+     "owners: {null: {}}", 2),
+    (_schema({"propertyNames": {"maxLength": 1},
+              "additionalProperties": {"propertyNames": {"maxLength": 1}}}),
+     "owners: {null: {xx: 0}, xx: 0}", 2),
+    # The null key as the last key: a subschema under additionalProperties fails on its value.
+    (_schema({"additionalProperties": {"allOf": [{"not": {"type": "object"}}],
+                                       "additionalProperties": {"not": {}}}}),
+     "owners: {a: {null: 0}}", 2),
+    # Next to keys 1 and '1', which stay two findings.
+    (_schema({"additionalProperties": _LEAF}), "owners: {null: {1: 0}, 1: 0, '1': 0}", 3),
+], ids=["issue", "below-a-key", "two-null-keys", "required", "property-names",
+        "additional-properties-not", "next-to-1-and-quoted-1"])
+def test_findings_at_two_paths_that_differ_by_a_null_key_are_two(tree, check, line, count):
+    assert len(_owners(tree, check, line)) == count
+
+
+def test_a_finding_through_no_null_key_keeps_the_16_hex_digits_of_0_10_1(tree):
+    # 0.10.1 gives owners > x, 1 and '1' e32fd6eb46320813 and owners > a > b 555ea36d985a58a9.
+    # It put owners > null > x and 1 at owners > x and 1, and owners > a > null at owners > a,
+    # e32fd6eb46320813 too; those three now show their 13-character path.
+    prints = _owners(tree, _schema({"additionalProperties": _LEAF}),
+                     "owners: {null: {x: 0, 1: 0}, x: 0, 1: 0, '1': 0, a: {null: 0, b: 0}}")
+    assert sorted(prints) == [
+        "555ea36d985a58a9-1", "e32fd6eb46320813-1", "e32fd6eb46320813-2", "e32fd6eb46320813-3",
+        "f23f954224416b53-1", "f23f954224416b53-2", "f23f954224416b53-3"]
+
+
 def test_identical_links_on_one_line_are_one_finding(tree):
     root = tree({**_skill(body="[x](missing.md) [x](missing.md)\n"),
                  ".skillchecker.yaml": {"version": 1, "rules": [_LINK_RULE]}})

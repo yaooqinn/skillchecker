@@ -397,8 +397,10 @@ to keep its fingerprint.
   of these gives a finding of its own on one line: a key that fails `propertyNames`, or that
   `required` misses, under two parents (#168), two paths that read alike once joined, such as
   `a` > `b.c` and `a.b` > `c`, and keys `1` and `'1'`, also next to or below a null key
-  (#144, #189). A schema finding's path through a null key is the exception: the validator
-  leaves the null key out of the path, so such a path is compared without it.
+  (#144, #189). Two schema findings at different key paths are two, a null key included: from
+  0.11.0 a path through a null key holds it, where the validator left it out, so
+  `owners: {null: {x: 0}, x: 0}` gives `owners` > null > `x` and `owners` > `x` a finding each,
+  and the shown path names the null key `None`, as it names keys `1` and `'1'` both `1` (#283).
   Comparing unmasked text has a cost: whether two findings on one line are one shows whether
   their hidden texts are equal, though not what they are (#188). `[x](missing.md?q=one)
   [y](missing.md?q=one)` gives one finding and `[x](missing.md?q=one) [y](missing.md?q=two)`
@@ -528,7 +530,10 @@ of #130. `Document.error_text` and `_typed_path` stay only if de-duplication sti
   `--hosts` and in `hosts:`, gives each finding once with today's message; two masked keys of
   one length on one line give two, and so does one key that fails `propertyNames`, or that
   `required` misses, under two parents on one line (#168); a key that a YAML schema's
-  `properties` reaches as `1` and as `true` gives one.
+  `properties` reaches as `1` and as `true` gives one; two schema findings whose paths differ
+  only by a null key give two, at several depths, under `required`, `propertyNames` and
+  `additionalProperties` and next to keys `1` and `'1'`, and a finding through no null key keeps
+  the 16 hex digits 0.10.1 gave it (#283).
 - **Matching in the bridge release:** a v1 entry without a `size` and a v2 entry with one, for
   one size-limit finding, hide it at any size; a v1 entry without a reason hides nothing; no
   output in any format holds a v1 value.
