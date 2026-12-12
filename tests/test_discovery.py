@@ -702,6 +702,18 @@ def test_a_manifest_that_is_not_utf8_fails(tree):
 
 
 @needs_symlinks
+def test_a_folder_link_through_more_links_than_skillchecker_follows_is_not_walked(tree):
+    # skillchecker follows 40 links on every OS, as Linux does; Windows follows 63, macOS 32.
+    # a.i reaches real through 45 - i links, so a to a.4 are not walked.
+    root = tree({"real/SKILL.md": skill("a", "platforms: linux")})
+    (root / ".agents/skills").mkdir(parents=True)
+    link_chain(root / ".agents/skills/a", os.path.normpath("../../real"), length=45,
+               directory=True)
+    assert sorted({f.path for f in run(root, ["spec"]) if f.id == "spec.unknown-key"}) == sorted(
+        [*(f".agents/skills/a.{i}/SKILL.md" for i in range(5, 45)), "real/SKILL.md"])
+
+
+@needs_symlinks
 def test_a_directory_symlink_inside_the_root_is_followed_once(tree):
     root = tree({"shared/a/SKILL.md": skill("a", "platforms: linux")})
     (root / ".claude/skills").mkdir(parents=True)
