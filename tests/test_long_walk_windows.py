@@ -7,7 +7,6 @@ On the drive the tree's paths fit: Windows creates no file whose path is longer.
 longer paths, and the walk builds them."""
 import os
 import shutil
-import subprocess
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -15,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import WINDOWS_PATH_MAX, long_folder, needs_windows, skill
+from helpers import WINDOWS_PATH_MAX, local_share, long_folder, needs_windows, skill
 from skillchecker.cli import main
 from skillchecker.llm import copilot_index, hermes_index
 from skillchecker.llm.hermes_source import HermesIndexError
@@ -37,27 +36,16 @@ def long_share(below: str, length: int, name: str = "SKILL.md") -> Iterator[tupl
     folder cannot be shared: Windows lets only an administrator share one."""
     top = Path(f"C:\\sc{uuid.uuid4().hex[:8]}")
     top.mkdir()
-    share = top.name.ljust(SHARE_NAME, "s")
-    unc = f"\\\\localhost\\{share}"
     try:
         deep = long_folder(top / below / "d", length - SHARE_LONGER)
         for file in {"SKILL.md", name}:
             with open("\\\\?\\" + str(deep / file), "w", encoding="utf-8") as f:
                 f.write(skill("e"))
-        made = subprocess.run(["powershell", "-NoProfile", "-Command",
-                               f"New-SmbShare -Name {share} -Path '{top}'"],
-                              capture_output=True, text=True)
-        if made.returncode != 0:
-            pytest.skip(f"cannot share a folder: {made.stderr.strip()[-200:]}")
-        try:
+        with local_share(top, top.name.ljust(SHARE_NAME, "s")) as unc:
             deep_unc = unc + str(deep)[len(str(top)):]
             assert len(deep_unc) == length
             assert len(os.path.join(deep_unc, name)) > WINDOWS_PATH_MAX
             yield unc, deep_unc
-        finally:
-            subprocess.run(["powershell", "-NoProfile", "-Command",
-                            f"Remove-SmbShare -Name {share} -Force -ErrorAction Stop"],
-                           capture_output=True, check=True)
     finally:
         shutil.rmtree("\\\\?\\" + str(top))
 
