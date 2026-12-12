@@ -82,10 +82,10 @@ def test_the_hermes_index_stops_at_a_folder_too_long_to_list_through_a_share():
 
 
 @needs_windows
-def test_the_hermes_snapshot_stops_at_a_file_too_long_to_copy_through_a_share():
-    # A skill's other files are copied too: one with a long name, in a folder the walk lists.
+def test_the_hermes_snapshot_stops_at_a_file_too_long_to_look_up_through_a_share():
+    # A skill's other files are looked up too: one with a long name, in a folder the walk lists.
     with long_share("skills", WINDOWS_PATH_MAX - 180, "f" * 200) as (unc, _):
-        with pytest.raises(HermesIndexError, match=rf"^cannot copy \(open: {TOO_LONG}\): d/"):
+        with pytest.raises(HermesIndexError, match=rf"^cannot look up \(lstat: {TOO_LONG}\): d/"):
             with hermes_index.snapshot(Path(unc + "\\skills")):
                 pass
 

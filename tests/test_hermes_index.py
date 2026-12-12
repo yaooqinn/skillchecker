@@ -228,12 +228,44 @@ def test_a_link_through_a_missing_directory_is_refused(tmp_path, link):
         listed(root)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows names a loop of links in its own words")
+def test_a_link_into_a_loop_of_links_is_refused_with_the_reason(tmp_path):
+    # The OS cannot follow it, but not because it leads to nothing.
+    root = make(tmp_path, {"demo/SKILL.md": skill("demo", "Demo"), "demo/loop": Link("loop")})
+    with pytest.raises(HermesIndexError, match=rf"^cannot look up \({os.strerror(errno.ELOOP)}\): demo/loop$"):
+        listed(root)
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs POSIX permissions that bind")
+def test_an_entry_that_cannot_be_looked_up_is_refused_with_the_reason(tmp_path):
+    # Without the right to search it, a folder's names can be listed but not looked up.
+    root = make(tmp_path, {"demo/SKILL.md": skill("demo", "Demo"), "demo/group/notes.md": "x"})
+    (root / "demo" / "group").chmod(0o644)
+    try:
+        with pytest.raises(HermesIndexError, match=rf"^cannot look up \({os.strerror(errno.EACCES)}\): "
+                                                   r"demo/group/notes\.md$"):
+            listed(root)
+    finally:
+        (root / "demo" / "group").chmod(0o755)
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs POSIX permissions that bind")
+def test_a_folder_that_cannot_be_listed_is_refused_with_the_reason_first(tmp_path):
+    root = make(tmp_path, {"demo/SKILL.md": skill("demo", "Demo"), "demo/group/notes.md": "x"})
+    (root / "demo" / "group").chmod(0)
+    try:
+        with pytest.raises(HermesIndexError, match=rf"^cannot list \({os.strerror(errno.EACCES)}\): demo/group$"):
+            listed(root)
+    finally:
+        (root / "demo" / "group").chmod(0o755)
+
+
 @pytest.mark.parametrize("kind", ["missing", "file"])
 def test_a_skills_directory_that_cannot_be_listed_is_refused(tmp_path, kind):
     root = tmp_path / "skills"
     if kind == "file":
         root.write_text("x")
-    with pytest.raises(HermesIndexError, match="cannot list"):
+    with pytest.raises(HermesIndexError, match=r"^cannot list \(.+\): \.$"):
         with hermes_index.snapshot(root):
             pass
 
@@ -279,6 +311,17 @@ def test_a_file_whose_copy_is_too_long_stops_the_snapshot_with_the_reason(tmp_pa
     (folder / "SKILL.md").write_text(skill("a", "A"), encoding="utf-8")
     (folder / ("f" * 200)).write_text("x", encoding="utf-8")
     with pytest.raises(HermesIndexError, match=rf"^cannot copy \({TOO_LONG}\): d{{200}}/.*/f{{200}}$"):
+        with hermes_index.snapshot(root):
+            pass
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows' limit is Python's (tests/test_long_walk_windows.py)")
+def test_a_link_whose_copy_is_too_long_stops_the_snapshot_with_the_reason_first(tmp_path, monkeypatch):
+    root, longer = _long_temp(tmp_path, monkeypatch)
+    folder = _folder_of_length(root, PATH_MAX - longer - 100)
+    (folder / "SKILL.md").write_text(skill("a", "A"), encoding="utf-8")
+    (folder / ("l" * 200)).symlink_to("SKILL.md")
+    with pytest.raises(HermesIndexError, match=rf"^cannot copy \({TOO_LONG}\): d{{200}}/.*/l{{200}}$"):
         with hermes_index.snapshot(root):
             pass
 
