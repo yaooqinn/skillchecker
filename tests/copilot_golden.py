@@ -35,6 +35,7 @@ into an empty directory, and compares that directory with tests/fixtures/copilot
 import argparse
 import hashlib
 import json
+import os
 import posixpath
 import re
 import shutil
@@ -89,18 +90,19 @@ KEPT_ENTRY = re.compile(r"<skill>\n  <name>([^<\n]+)</name>\n  <description>([^<
 
 def listed(case) -> dict:
     """{(location, name): {description}}: the project and personal entries the CLI may list
-    for `case`, each description as written in the section. A SKILL.md the renderer reads gives
-    its name and description as the renderer reads them (the CLI's); one it refuses gives its
-    entry in `case.listed`, if any. Raises ValueError on a `case.listed` path that is no
-    SKILL.md of the case or one the renderer does not refuse."""
+    for `case`, each description as written in the section. Each path that reaches a SKILL.md
+    file of the case's tree, through its links as the OS follows them (_reached), is read as
+    the renderer reads it, so a skill without a name is named after the folder it is reached
+    by: a SKILL.md the renderer reads gives its name and description as the renderer reads them
+    (the CLI's); one it refuses gives its entry in `case.listed`, if any. Raises ValueError on a
+    `case.listed` path that is no such SKILL.md or one the renderer does not refuse."""
     from skillchecker.llm import copilot_index
     out: dict = {}
-    files = {p: t for p in case.files
-             if p.endswith("/SKILL.md") and isinstance(t := _text(case, p), str)}
-    if stray := sorted(set(case.listed) - set(files)):
-        raise ValueError(f"Case.listed names no SKILL.md of the case: {stray}")
     with tempfile.TemporaryDirectory(prefix="copilot-listed-") as tmp:
-        write_tree(Path(tmp), files)  # read one by one, so no link is needed
+        write_tree(Path(tmp), case.files)
+        files = _reached(tmp)
+        if stray := sorted(set(case.listed) - set(files)):
+            raise ValueError(f"Case.listed names no SKILL.md of the case: {stray}")
         for path in files:
             try:
                 skill = copilot_index._read_skill(tmp, "", path)
@@ -115,13 +117,29 @@ def listed(case) -> dict:
     return {key: {copilot_index._escape(d) for d in found} for key, found in out.items()}
 
 
-def _text(case, path: str) -> str | None:
-    """The text of `path` in `case`, a file link followed within the case's files."""
-    seen = set()
-    while isinstance(content := case.files.get(path), Link) and path not in seen:
-        seen.add(path)
-        path = posixpath.normpath(posixpath.join(posixpath.dirname(path), content.target))
-    return content if isinstance(content, str) else None
+def _reached(top: str) -> list[str]:
+    """Each path below `top`, '/'-separated, that reaches a SKILL.md file inside `top`, through
+    directory and file links: the OS resolves each name in turn. A folder outside `top`, or one
+    on the path walked down to it, is not entered, and a file outside `top` is not read."""
+    real_top, found, pending = os.path.realpath(top), [], [("", frozenset())]
+
+    def inside(path: str) -> bool:
+        real = os.path.realpath(path)
+        return real == real_top or real.startswith(real_top + os.sep)
+
+    while pending:
+        rel, above = pending.pop()
+        real = os.path.realpath(os.path.join(top, rel))
+        if real in above or not inside(real):
+            continue
+        for name in sorted(os.listdir(os.path.join(top, rel))):
+            path = posixpath.join(rel, name)
+            full = os.path.join(top, path)
+            if os.path.isdir(full):
+                pending.append((path, above | {real}))
+            elif name == "SKILL.md" and os.path.isfile(full) and inside(full):
+                found.append(path)
+    return sorted(found)
 
 
 def _location(path: str) -> str:

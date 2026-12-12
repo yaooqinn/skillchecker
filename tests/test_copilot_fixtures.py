@@ -7,9 +7,10 @@ from pathlib import Path
 import pytest
 
 import copilot_golden
+from helpers import needs_symlinks
 from skillchecker.llm import copilot_cli
 from skillchecker.llm.copilot_cli import CopilotCliError
-from copilot_cases import CASES, CLI_TEXT
+from copilot_cases import CASES, CLI_TEXT, Link
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "copilot-index"
 PLACEHOLDER = r'<cli-text id="([^"]+)"/>'
@@ -86,7 +87,10 @@ def test_fixture_holds_cli_text_only_as_digests(name):
             assert item["path"] in paths, f"{item['path']!r} is not a SKILL.md of the case"
 
 
-@pytest.mark.parametrize("name", sorted(CASES))
+@pytest.mark.parametrize("name", [
+    # check_kept reads a case's tree with its links, as the CLI does.
+    pytest.param(name, marks=needs_symlinks if any(isinstance(c, Link) for c in case.files.values())
+                 else ()) for name, case in sorted(CASES.items())])
 def test_fixture_keeps_only_probe_text_and_names(name):
     doc = json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
     copilot_golden.check_kept(name, CASES[name], doc)

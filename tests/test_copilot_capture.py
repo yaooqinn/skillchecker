@@ -21,8 +21,8 @@ import yaml
 
 import copilot_fetch
 import copilot_golden
-from copilot_cases import CLI_PACKAGE, CLI_TARBALL, CLI_VERSION, Case, Link, skill
-from helpers import REQUIRE_USERNS, needs_userns
+from copilot_cases import CLI_PACKAGE, CLI_TARBALL, CLI_VERSION, GH, Case, Link, skill
+from helpers import REQUIRE_USERNS, needs_symlinks, needs_userns
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
@@ -322,6 +322,7 @@ def test_a_capture_keeps_the_probe_text_the_cli_sent(tmp_path, monkeypatch, rend
     assert json.loads((out / "c.json").read_text(encoding="utf-8"))["section"] == section
 
 
+@needs_symlinks
 def test_a_case_states_entries_only_for_skill_files_the_renderer_refuses():
     refused = "repo/.github/skills/r/SKILL.md"  # frontmatter that is not a mapping
     files = {**CASE["c"].files, refused: "---\n- a list\n---\nA & B.\n"}
@@ -333,6 +334,37 @@ def test_a_case_states_entries_only_for_skill_files_the_renderer_refuses():
     for path in ("repo/.github/skills/absent/SKILL.md", "repo/.github/skills/a/SKILL.md"):
         with pytest.raises(ValueError, match=re.escape(path)):
             copilot_golden.listed(Case(files, listed={path: ("x", "X.")}))
+
+
+@needs_symlinks
+def test_a_skill_reached_through_a_directory_link_is_kept_under_the_links_name():
+    # No name in the frontmatter: the CLI names the skill after the folder it reaches it by.
+    case = Case({"repo/shared/actual/SKILL.md": skill(None, "Mine & yours."),
+                 "repo/.github/skills/a": Link("../../shared/actual")})
+    copilot_golden.check_kept("c", case, {"request": REQUEST, "section": template()})
+
+
+@needs_symlinks
+def test_a_skill_file_linked_through_a_directory_link_is_read_where_the_os_reads_it():
+    files = {"repo/data/probe.md": skill("p", "Probe."), "repo/current": Link("data")}
+    through = {**files, f"{GH}/p/SKILL.md": Link("../../../current/probe.md")}
+    assert copilot_golden.listed(Case(through)) == {("project", "p"): {"Probe."}}
+
+
+@needs_symlinks
+@pytest.mark.skipif(os.name == "nt", reason="Windows folds a '..' with the name before it first")
+def test_a_skill_file_link_through_a_missing_folder_is_not_read():
+    # The CLI runs on Linux, which looks up `missing` before it takes the `..`.
+    files = {"repo/data/probe.md": skill("p", "Probe."),
+             f"{GH}/p/SKILL.md": Link("../../../missing/../data/probe.md")}
+    assert copilot_golden.listed(Case(files)) == {}
+
+
+@needs_symlinks
+def test_a_skill_file_link_out_of_the_case_is_not_read(tmp_path):
+    # Only the case's own files are probe text.
+    (tmp_path / "SKILL.md").write_text(skill("outside", "Not the case's."), encoding="utf-8")
+    assert copilot_golden.listed(Case({f"{GH}/o/SKILL.md": Link(str(tmp_path / "SKILL.md"))})) == {}
 
 
 FOREIGN = "A note the CLI added"

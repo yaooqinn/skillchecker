@@ -255,6 +255,12 @@ hides the finding it was written for.
   too long where the source's path fits, because the temporary folder's path is longer than the
   skills directory's (#271). Before, such a folder or link ended with a traceback on Windows;
   elsewhere a folder gave the OS's error with the copy's full path, and a file `cannot be read`.
+- `tests/copilot_golden.py` reads each SKILL.md of a case through the case's links, as the OS
+  resolves them, one name at a time (#269). A skill without a name reached through a directory
+  link is allowed under the link's name, which the CLI lists, so the capture no longer stops at
+  it; a SKILL.md that is a file link through a directory link is read; and one through a
+  missing folder and `..`, which the CLI cannot open, is not read. No committed case had any.
+  A file or folder outside the case's tree is not read, as before.
 
 ## [0.10.1] - 2026-12-12
 
