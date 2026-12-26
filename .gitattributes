@@ -6,3 +6,5 @@ bench/judge/fresh-set-2.json -text
 bench/judge/fresh-set-2-selection.json -text
 bench/judge/fresh-set-3.json -text
 bench/judge/fresh-set-3-selection.json -text
+bench/judge/fresh-set-4.json -text
+bench/judge/fresh-set-4-selection.json -text

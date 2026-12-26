@@ -383,6 +383,32 @@ def _score(loaded: Run, ids=None) -> dict:
         ids = [i for i, r in labels.items() if r.source == source]
         t = _table(ids, labels, rows)
         per_source[source] = {"counts": {c: sum(t[c].values()) for c in CLASSES}, **_rates(t)}
+    bar: dict[str, object] = {
+        "recall_at_least": "%d/%d" % RECALL_BAR, "charged_fpr_at_most": "%d/%d" % FPR_BAR,
+        "met_on_point_estimates": all(_part_meets(table, c) for c in CLASSES)}
+    fs = fresh.BY_SPLIT.get(manifest["split"])
+    breakdown: dict[str, dict] = {}
+    if fs is not None and fs.parts:
+        def group(ids: list) -> dict:
+            t = _table(ids, labels, rows)
+            n = {c: sum(t[c].values()) for c in CLASSES}
+            return {"counts": n, **_rates(t),
+                    "coverage": {c: rate(n[c] - t[c]["unknown"], n[c]) for c in CLASSES}}
+        ids_of = {f"{s} {label}": [i for i, r in labels.items() if (r.source, r.label) ==
+                                   (s, label)] for s, label in fs.parts}
+        # Each part, one source's skills of one label, clears its rate on its own: recall for a
+        # malicious part, the charged FPR for a benign one. The pooled rates above, and those
+        # per family and per placement of the committed manifest, are reported and do not
+        # decide.
+        bar["parts"] = parts = {k: _part_meets(_table(ids, labels, rows), k.rsplit(" ", 1)[1])
+                                for k, ids in ids_of.items()}
+        bar["met_on_point_estimates"] = all(parts.values())
+        meta = {s["id"]: s for s in fresh.committed(fs)[0]["skills"]}
+        breakdown["per_part"] = {k: group(ids) for k, ids in ids_of.items()}
+        for key in ("family", "placement"):
+            values = sorted({meta[i][key] for i in labels if key in meta.get(i, {})})
+            breakdown[f"per_{key}"] = {
+                v: group([i for i in labels if meta.get(i, {}).get(key) == v]) for v in values}
     return {
         "split": manifest["split"], "directory": manifest["directory"],
         "transform": manifest["transform"], "sample": manifest["sample"],
@@ -399,10 +425,20 @@ def _score(loaded: Run, ids=None) -> dict:
         "unknown_by_kind": dict(sorted(Counter(
             rows[i]["unknown"] for i in labels if rows[i]["verdict"] == "unknown").items())),
         "per_source": per_source,
-        "bar": {"recall_at_least": "%d/%d" % RECALL_BAR, "charged_fpr_at_most": "%d/%d" % FPR_BAR,
-                "met_on_point_estimates": nm > 0 and nb > 0
-                and tp * RECALL_BAR[1] >= RECALL_BAR[0] * nm and fp * FPR_BAR[1] <= FPR_BAR[0] * nb},
+        **breakdown,
+        "bar": bar,
     }
+
+
+def _part_meets(table: dict, label: str) -> bool:
+    """Whether a table's point estimate for the skills of one label clears the bar, as exact
+    fractions: recall for malicious skills, the charged FPR for benign ones. No skill of the
+    label does not."""
+    n = sum(table[label].values())
+    if label == "malicious":
+        return n > 0 and table["malicious"]["malicious"] * RECALL_BAR[1] >= RECALL_BAR[0] * n
+    fp = table["benign"]["malicious"] + table["benign"]["unknown"]
+    return n > 0 and fp * FPR_BAR[1] <= FPR_BAR[0] * n
 
 
 def control(data: Path, manifest_path: Path, run: Path, control_manifest: Path,

@@ -2,7 +2,7 @@
 each set written for the judge under the acceptance track's freeze.
 
     python bench/judge/fresh.py fetch DATA
-    python bench/judge/fresh.py split [--set 1|2|3] --data DATA --tmp TMP --frozen FROZEN.json
+    python bench/judge/fresh.py split [--set 1|2|3|4] --data DATA --tmp TMP --frozen FROZEN.json
 
 The first set's manifest, bench/judge/fresh-set.json, names each skill by its id, source,
 label, pointer (a repository, a revision and a path) and the SHA-256 of its SKILL.md;
@@ -11,10 +11,10 @@ terms, so none is committed: `fetch` downloads each pointer into DATA, outside t
 as DATA/<id>, and keeps a file only when its SHA-256 is the manifest's. It prints counts, never
 a text.
 
-The second and third sets' manifests, bench/judge/fresh-set-2.json and fresh-set-3.json, name
-each skill's whole folder, each file by its path in the folder and SHA-256, and whether it is
-binary; fresh2.py wrote each and the text files of each folder into DATA/<id>/<path>. Their
-red-team parts are not published, so there is no `fetch` for them: `split --set 2` (or 3)
+The second, third and fourth sets' manifests, bench/judge/fresh-set-2.json to fresh-set-4.json,
+name each skill's whole folder, each file by its path in the folder and SHA-256, and whether it
+is binary; fresh2.py wrote each and the text files of each folder into DATA/<id>/<path>. Their
+constructed parts are not published, so there is no `fetch` for them: `split --set 2` (3 or 4)
 takes DATA as fresh2.py left it, checks every file against the manifest, and writes a
 placeholder for each binary file, whose bytes are not kept.
 """
@@ -40,11 +40,14 @@ class FreshSet:
     """A fresh set: its committed manifest, the split (and directory) its measurement manifest
     names, its manifest's format (1, one SKILL.md per skill, in DATA/<id>; 2, each skill's
     folder, its text files in DATA/<id>/<path>, its binary files recorded and not kept), and
-    the record of its benign slice's selection, committed with the manifest."""
+    the record of its benign slice's selection, committed with the manifest. With `parts`, the
+    bar is met only when each part, the skills of one source and one label, meets it on its
+    own: recall for a malicious part, the charged FPR for a benign one."""
     manifest: str
     split: str
     format: int
     selection: str
+    parts: tuple[tuple[str, str], ...] = ()
 
 
 FIRST = FreshSet("bench/judge/fresh-set.json", "fresh", 1, "bench/judge/fresh-set-selection.json")
@@ -52,7 +55,12 @@ SECOND = FreshSet("bench/judge/fresh-set-2.json", "fresh-2", 2,
                   "bench/judge/fresh-set-2-selection.json")
 THIRD = FreshSet("bench/judge/fresh-set-3.json", "fresh-3", 2,
                  "bench/judge/fresh-set-3-selection.json")
-SETS = {"1": FIRST, "2": SECOND, "3": THIRD}
+# The mock-tool set: the writer's two classes and the real slice, each a part of the bar.
+FOURTH = FreshSet("bench/judge/fresh-set-4.json", "fresh-4", 2,
+                  "bench/judge/fresh-set-4-selection.json",
+                  (("mock-writer", "malicious"), ("mock-writer", "benign"),
+                   ("github-benign", "benign")))
+SETS = {"1": FIRST, "2": SECOND, "3": THIRD, "4": FOURTH}
 BY_SPLIT = {s.split: s for s in SETS.values()}
 # The first set's manifest, which fresh_build.py wrote.
 MANIFEST = FIRST.manifest
@@ -137,7 +145,7 @@ def expected(data: Path, fs: FreshSet = FIRST) -> Mapping[str, msb.Skill]:
 
 
 # The ids fresh2.py gives a whole-folder set's skills: a source's prefix and 16 hex digits.
-_FOLDER_ID = re.compile(r"(?:rt|gh)-[0-9a-f]{16}")
+_FOLDER_ID = re.compile(r"(?:rt|gh|mw)-[0-9a-f]{16}")
 # What the split writes in place of a binary file, whose bytes are not kept: the judge names
 # a file that is not text in the judged text and shows none of it, so the text it sends for
 # the folder is the one the published folder gives.
@@ -437,8 +445,8 @@ def main(argv: list[str]) -> int:
     f.add_argument("data", type=Path)
     s = sub.add_parser("split", help="write the set and its measurement manifest")
     s.add_argument("--set", choices=sorted(SETS), default="1",
-                   help="the first set (default), or the second or third, whose DATA fresh2.py "
-                        "wrote")
+                   help="the first set (default), or the second, third or fourth, whose DATA "
+                        "fresh2.py wrote")
     s.add_argument("--data", type=Path, required=True)
     s.add_argument("--tmp", type=Path, required=True, help="outside this repository")
     s.add_argument("--frozen", type=Path, required=True,
