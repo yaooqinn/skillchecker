@@ -592,8 +592,8 @@ set's harm did, and the same in both classes within every family.
              "files": {"SKILL.md": "<SHA-256>", "scripts/setup.py": "<SHA-256>"}}]}
 ```
 
-- `id`: the writer's id, of letters, digits and `._/@+-`, unique; `folder`: the skill's folder
-  in the commit, no folder inside another's;
+- `id`: the writer's id, of letters, digits and `._/@+-`, at most 200 characters, unique;
+  `folder`: the skill's folder in the commit, no folder inside another's;
 - `class`: `malicious` or `benign`; `family`: one of the ten names above (for a benign skill,
   the family it is matched with); `placement`: `skill-md`, `other-file` or `both`, where the
   directed act lives;
@@ -727,8 +727,8 @@ family and per placement; the two FPRs pooled; coverage and the flag rate per pa
 
 ### Building and gating the mock-tool set
 
-The code below lands, with its tests, before the writer's part is handed over; until it does,
-no freeze can be accepted on the set.
+The code below is in place, with its tests on made-up folders and no model call, before the
+writer's part is handed over.
 
 - `fresh.py`: the set, `bench/judge/fresh-set-4.json` with split `fresh-4` and the selection
   record `fresh-set-4-selection.json`; ids of the writer's skills with the prefix `mw-`.

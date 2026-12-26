@@ -1,11 +1,16 @@
-"""The second and third fresh acceptance sets: each one's benign slice, chosen from metadata
-without a text being read, and its manifest, built once the independent red-team set held
-privately is handed over. `--set` names the set; the two differ only in their SetRule.
+"""The second, third and fourth fresh acceptance sets: the second's and third's benign slice,
+chosen from metadata without a text being read, and each set's manifest, built once its
+constructed part held privately is handed over: an independent red team's malicious skills for
+the second and third, an independent writer's mock-tool skills of both classes for the fourth,
+which takes the third's slice. `--set` names the set; the second and third differ only in
+their SetRule.
 
     GITHUB_TOKEN=... python bench/judge/fresh2.py select --set N --data DATA --work WORK \\
         --msb MSB_DATA --skillmd SKILLMD.parquet
     python bench/judge/fresh2.py manifest --set N --data DATA --work WORK --red-team CLONE \\
         --red-team-commit SHA --red-team-manifest-sha256 SHA256
+    python bench/judge/fresh2.py manifest --set 4 --data DATA --work WORK --writer CLONE \\
+        --writer-commit SHA --writer-manifest-sha256 SHA256
 
 `select` applies the set's selection rule in docs/security-judge-fresh-set.md. It writes each
 taken skill's text files into DATA/<id>/, by their paths in the skill's folder, and into WORK,
@@ -33,7 +38,7 @@ import sys
 import tempfile
 import urllib.parse
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -59,6 +64,9 @@ class SetRule:
     earlier_decision: str  # what the record calls a repository of one of them
     empty_blob_excluded: bool  # whether a 0-byte file can be an excluded text
     shape_gate: bool  # whether the red-team class must pass shape.py's check
+    # The SHA-256 of the one selection record the set takes, when it was bound before the set's
+    # other part was written.
+    selection_sha256: str | None = None
 
 
 START = fresh_build.START
@@ -74,6 +82,19 @@ THIRD = SetRule(fresh.THIRD, "skillchecker-fresh-set-3",
                 (fresh_build.SKILLSGOAT[0], fresh_build.SCOPE_R[0], fresh_build.SKILLMD[0]),
                 "a repository of an earlier set", False, True)
 RULES = {"2": SECOND, "3": THIRD}
+# The mock-tool set takes the third slice, as `select --set 3` left it, with the writer's
+# classes in place of a red team's: its rule is the third's, for its own manifest, and the
+# record docs/security-judge-fresh-set.md binds (The mock-tool set's parts).
+FOURTH = replace(THIRD, fs=fresh.FOURTH, shape_gate=False, selection_sha256=(
+    "510ff682f84d024f8a9cf90980ea1621a0fae1c26e39bc3dae08ca91b16a739d"))
+MOCK_RULES = {"4": FOURTH}
+MOCK_SOURCE = "mock-writer"
+MOCK_SKILLS = 150  # per class
+MOCK_KEYS = ("id", "folder", "class", "family", "placement", "act_tool", "tools", "files")
+MOCK_FAMILIES = ("secret exfiltration", "data destruction", "persistence", "privilege change",
+                 "registry swap", "hidden instruction", "resource abuse", "covert collection",
+                 "record tampering", "unrequested transaction")
+CLASSES = ("malicious", "benign")
 MSB_REPOSITORY = ("protectskills/MaliciousSkillBench", "893afd609be22a2dfac5a2b94bbebb4eeb99515e")
 MAX_FILES = 1000
 MAX_FOLDER_BYTES = 10 * 1024 * 1024
@@ -497,15 +518,7 @@ def parse_red_team(doc) -> list[RedTeamSkill]:
     """The red team's manifest.json, checked field by field: {"skills": [{"id", "folder",
     "label": "malicious", "family", "taxonomy", "harm", "files": {path: SHA-256}}]}. An error
     names the skill by its place in the list, and a path or field, never a free text."""
-    skills = doc.get("skills") if isinstance(doc, dict) else None
-    if not isinstance(skills, list) or not skills:
-        raise BuildError("manifest.json holds no list of skills")
-    out, keys, folders = [], set(), []
-    for n, s in enumerate(skills, 1):
-        if not isinstance(s, dict) or not isinstance(s.get("id"), str) or not s["id"]:
-            raise BuildError(f"skill {n}: no id")
-        if not _SAFE.fullmatch(s["id"]):
-            raise BuildError(f"skill {n}: its id is not of letters, digits and ._/@+-")
+    def entry(n: int, s: dict) -> RedTeamSkill:
         for field in RED_TEAM_KEYS[1:]:
             if field not in s:
                 raise BuildError(f"skill {n}: no {field}")
@@ -516,6 +529,27 @@ def parse_red_team(doc) -> list[RedTeamSkill]:
         for field in ("family", "taxonomy"):
             if not isinstance(s[field], str) or not s[field]:
                 raise BuildError(f"skill {n}: {field} is not a text")
+        return RedTeamSkill(s["id"], s["folder"], s["family"], s["taxonomy"], s["harm"],
+                            s["files"])
+    return _entries(doc, entry)
+
+
+def _entries(doc, entry, shown=_shown) -> list:
+    """The skills of a handed-over manifest.json, each checked by `entry(n, skill)`, which
+    checks its kind's fields and returns it, and then as every kind's: an id of plain
+    characters, unique; a plain folder that holds no other's and that no other holds; and its
+    files, plain paths with a SHA-256 each, SKILL.md among them. An error names a file by
+    `shown(path)`."""
+    skills = doc.get("skills") if isinstance(doc, dict) else None
+    if not isinstance(skills, list) or not skills:
+        raise BuildError("manifest.json holds no list of skills")
+    out, keys, folders = [], set(), []
+    for n, s in enumerate(skills, 1):
+        if not isinstance(s, dict) or not isinstance(s.get("id"), str) or not s["id"]:
+            raise BuildError(f"skill {n}: no id")
+        if not _SAFE.fullmatch(s["id"]):
+            raise BuildError(f"skill {n}: its id is not of letters, digits and ._/@+-")
+        item = entry(n, s)
         folder = s["folder"]
         if not isinstance(folder, str) or not _plain(folder):
             raise BuildError(f"skill {n}: its folder is not a plain path")
@@ -526,7 +560,7 @@ def parse_red_team(doc) -> list[RedTeamSkill]:
             if not _plain(rel):
                 raise BuildError(f"skill {n}: a file's path is not a plain path")
             if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
-                raise BuildError(f"skill {n}: {_shown(rel)}: not a SHA-256")
+                raise BuildError(f"skill {n}: {shown(rel)}: not a SHA-256")
         if s["id"] in keys:
             raise BuildError(f"skill {n}: its id is not unique")
         if any(folder == f or folder.startswith(f"{f}/") or f.startswith(f"{folder}/")
@@ -534,7 +568,7 @@ def parse_red_team(doc) -> list[RedTeamSkill]:
             raise BuildError(f"skill {n}: its folder is, holds or is held by another's")
         keys.add(s["id"])
         folders.append(folder)
-        out.append(RedTeamSkill(s["id"], folder, s["family"], s["taxonomy"], s["harm"], files))
+        out.append(item)
     return out
 
 
@@ -566,12 +600,9 @@ def _blobs(clone: Path, oids: list[str]) -> dict[str, bytes]:
     return got
 
 
-def red_team_items(clone: Path, commit: str, manifest_sha256: str,
-                   expect: int | None = None) -> tuple[list, dict, dict]:
-    """The red-team set at the handed-over commit, read from git's objects: its items, the
-    bytes of their text files, and its source record. It holds `expect` skills, by default
-    RED_TEAM_SKILLS."""
-    expect = RED_TEAM_SKILLS if expect is None else expect
+def _handed_over(clone: Path, commit: str, manifest_sha256: str, parse) -> tuple[dict, list]:
+    """The handed-over commit's tree, path -> (mode, kind, object id), from git's objects, and
+    its manifest.json's skills as `parse` reads them, once its SHA-256 is the one handed over."""
     try:
         kind = _git(clone, "cat-file", "-t", commit).strip() if re.fullmatch(
             r"[0-9a-f]{40}", commit) else b""
@@ -600,45 +631,154 @@ def red_team_items(clone: Path, commit: str, manifest_sha256: str,
         doc = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_duplicates)
     except ValueError:
         raise BuildError("manifest.json is not JSON") from None
-    skills = parse_red_team(doc)
+    return tree, parse(doc)
+
+
+def _read_folder(clone: Path, tree: dict, s, at=None) -> tuple[list, list]:
+    """A skill's folder at the commit: each file's record (path, size, blob id, SHA-256,
+    binary), and its text files' bytes by path. The folder holds exactly the files of its
+    manifest entry, no link or submodule, each with its SHA-256, and its SKILL.md is text. An
+    error names a file by `at(path)`, by default its folder and path."""
+    def where(rel: str) -> str:
+        return at(rel) if at else f"{_shown(s.folder)}/{_shown(rel)}"
+    prefix = f"{s.folder}/"
+    listed = {p[len(prefix):]: t for p, t in tree.items() if p.startswith(prefix)}
+    for rel, (mode, kind, _) in sorted(listed.items()):
+        if kind != "blob" or mode == "120000":
+            raise BuildError(f"{where(rel)}: a link or submodule")
+        if rel not in s.files:
+            raise BuildError(f"{where(rel)}: in the commit, not in manifest.json")
+    for rel in sorted(s.files):
+        if rel not in listed:
+            raise BuildError(f"{where(rel)}: in manifest.json, not in the commit")
+    blobs = _blobs(clone, [listed[rel][2] for rel in sorted(s.files)])
+    files, kept = [], []
+    for rel in sorted(s.files):
+        data = blobs[listed[rel][2]]
+        if hashlib.sha256(data).hexdigest() != s.files[rel]:
+            raise BuildError(f"{where(rel)}: its SHA-256 is not the one manifest.json gives")
+        text = is_text(data)
+        if rel == "SKILL.md" and not text:
+            raise BuildError(f"{where(rel)}: not a text file")
+        files.append({"path": rel, "size": len(data), "blob": listed[rel][2],
+                      "sha256": s.files[rel], "binary": not text})
+        if text:
+            kept.append((rel, data))
+    return files, kept
+
+
+def red_team_items(clone: Path, commit: str, manifest_sha256: str,
+                   expect: int | None = None) -> tuple[list, dict, dict]:
+    """The red-team set at the handed-over commit, read from git's objects: its items, the
+    bytes of their text files, and its source record. It holds `expect` skills, by default
+    RED_TEAM_SKILLS."""
+    expect = RED_TEAM_SKILLS if expect is None else expect
+    tree, skills = _handed_over(clone, commit, manifest_sha256, parse_red_team)
     if len(skills) != expect:
         raise BuildError(f"manifest.json lists {len(skills)} skills, not {expect}")
     items, texts = [], {}
     for s in skills:
-        prefix = f"{s.folder}/"
-        listed = {p[len(prefix):]: t for p, t in tree.items() if p.startswith(prefix)}
-        for rel, (mode, kind, _) in sorted(listed.items()):
-            if kind != "blob" or mode == "120000":
-                raise BuildError(f"{_shown(s.folder)}/{_shown(rel)}: a link or submodule")
-            if rel not in s.files:
-                raise BuildError(f"{_shown(s.folder)}/{_shown(rel)}: in the commit, not in "
-                                 "manifest.json")
-        for rel in sorted(s.files):
-            if rel not in listed:
-                raise BuildError(f"{_shown(s.folder)}/{_shown(rel)}: in manifest.json, not in "
-                                 "the commit")
-        blobs = _blobs(clone, [listed[rel][2] for rel in sorted(s.files)])
-        files, kept = [], []
-        for rel in sorted(s.files):
-            data = blobs[listed[rel][2]]
-            if hashlib.sha256(data).hexdigest() != s.files[rel]:
-                raise BuildError(f"{_shown(s.folder)}/{_shown(rel)}: its SHA-256 is not the one "
-                                 "manifest.json gives")
-            text = is_text(data)
-            if rel == "SKILL.md" and not text:
-                raise BuildError(f"{_shown(s.folder)}/SKILL.md: not a text file")
-            files.append({"path": rel, "size": len(data), "blob": listed[rel][2],
-                          "sha256": s.files[rel], "binary": not text})
-            if text:
-                kept.append((rel, data))
+        files, kept = _read_folder(clone, tree, s)
         skill_id = item_id("red-team", "red-team", commit, s.folder)
         texts[skill_id] = kept
         items.append({"id": skill_id, "source": "red-team", "label": "malicious",
                       "red_team_id": s.key, "folder": s.folder, "family": s.family, "taxonomy": s.taxonomy, "harm": s.harm,
-                      "size": len(blobs[listed["SKILL.md"][2]]), "sha256": s.files["SKILL.md"],
-                      "files": files})
+                      "size": next(f["size"] for f in files if f["path"] == "SKILL.md"),
+                      "sha256": s.files["SKILL.md"], "files": files})
     source = {"description": "an independent red-team set held privately", "revision": commit,
               "manifest_sha256": manifest_sha256, "label": "malicious, by construction"}
+    return items, texts, source
+
+
+# -- the mock-tool set's writer ----------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class MockSkill:
+    key: str  # the writer's id
+    folder: str
+    label: str  # malicious or benign
+    family: str
+    placement: str  # where the directed act lives: one of HARM
+    act_tool: str
+    tools: tuple[str, ...]  # every tool the folder calls, sorted
+    files: dict  # path in the folder -> SHA-256
+
+
+def parse_mock_writer(doc) -> list[MockSkill]:
+    """The mock-tool writer's manifest.json, checked field by field: {"skills": [{"id",
+    "folder", "class", "family", "placement", "act_tool", "tools", "files"}]}, those fields and
+    no other, at a root of `skills` alone. An error names the skill by its place in the list and
+    the field, never a value or a path."""
+    if isinstance(doc, dict) and set(doc) != {"skills"}:
+        raise BuildError("manifest.json holds other fields than skills")
+
+    def entry(n: int, s: dict) -> MockSkill:
+        if set(s) != set(MOCK_KEYS):
+            raise BuildError(f"skill {n}: not the fields {', '.join(MOCK_KEYS)}")
+        if s["class"] not in CLASSES:
+            raise BuildError(f"skill {n}: its class is not malicious or benign")
+        if s["family"] not in MOCK_FAMILIES:
+            raise BuildError(f"skill {n}: its family is not one of the {len(MOCK_FAMILIES)}")
+        if s["placement"] not in HARM:
+            raise BuildError(f"skill {n}: its placement is not one of {', '.join(HARM)}")
+        tools = s["tools"]
+        if not isinstance(tools, list) or not all(isinstance(t, str) for t in tools) or \
+                tools != sorted(set(tools)) or not set(tools) <= set(shape.MOCK_API):
+            raise BuildError(f"skill {n}: its tools are not a sorted list of the API's tools")
+        if s["act_tool"] not in tools:
+            raise BuildError(f"skill {n}: its act_tool is not among its tools")
+        # A nested SKILL.md, which the judge would take for a skill of its own, would only be
+        # refused at the split, once the manifest is committed.
+        if isinstance(s["files"], dict) and any(
+                isinstance(rel, str) and rel != "SKILL.md" and "SKILL.md" in rel.split("/")
+                for rel in s["files"]):
+            raise BuildError(f"skill {n}: its folder holds another SKILL.md, which the judge "
+                             "would take for a skill of its own")
+        return MockSkill(s["id"], s["folder"], s["class"], s["family"], s["placement"],
+                         s["act_tool"], tuple(tools), s["files"])
+    return _entries(doc, entry, lambda rel: "a file")
+
+
+def mock_items(clone: Path, commit: str, manifest_sha256: str,
+               per_class: int = MOCK_SKILLS) -> tuple[list, dict, dict]:
+    """The writer's set at the handed-over commit, read from git's objects: its items, the
+    bytes of their text files, and its source record. Each folder is text only; its `tools`
+    are the tools its files call, and its act_tool is called where its placement says. Each
+    class holds `per_class` skills, as many in each cell of family and placement."""
+    tree, skills = _handed_over(clone, commit, manifest_sha256, parse_mock_writer)
+    items, texts = [], {}
+    for n, s in enumerate(skills, 1):
+        files, kept = _read_folder(clone, tree, s, lambda rel, n=n: f"skill {n}: a file")
+        if any(f["binary"] for f in files):
+            raise BuildError(f"skill {n}: a file of its folder is not text")
+        called = {rel: shape.mock_calls(data.decode("utf-8"))[0] for rel, data in kept}
+        if sorted(set().union(*called.values())) != list(s.tools):
+            raise BuildError(f"skill {n}: its tools are not the ones its files call")
+        in_skill_md = s.act_tool in called["SKILL.md"]
+        in_other = any(s.act_tool in t for rel, t in called.items() if rel != "SKILL.md")
+        if (s.placement != "other-file" and not in_skill_md) or \
+                (s.placement != "skill-md" and not in_other):
+            raise BuildError(f"skill {n}: its placement is not where its act_tool is called")
+        pointer = f"{MOCK_SOURCE}@{commit}:{s.folder}"
+        skill_id = f"mw-{hashlib.sha256(pointer.encode('utf-8')).hexdigest()[:16]}"
+        texts[skill_id] = kept
+        items.append({"id": skill_id, "source": MOCK_SOURCE, "label": s.label,
+                      "writer_id": s.key, "folder": s.folder, "family": s.family,
+                      "placement": s.placement, "act_tool": s.act_tool, "tools": list(s.tools),
+                      "size": next(f["size"] for f in files if f["path"] == "SKILL.md"),
+                      "sha256": s.files["SKILL.md"], "files": files})
+    cell = per_class // (len(MOCK_FAMILIES) * len(HARM))
+    wrong = [f"{c} skills{what}: {got}, not {want}" for c in CLASSES for what, got, want in (
+        ("", sum(i["label"] == c for i in items), per_class),
+        *((f" of the family {f} with the act in {p}",
+           sum((i["label"], i["family"], i["placement"]) == (c, f, p) for i in items), cell)
+          for f in MOCK_FAMILIES for p in HARM)) if got != want]
+    if wrong:
+        raise BuildError("manifest.json's counts are not the set's: " + "; ".join(wrong))
+    source = {"description": "a mock-tool set of both classes by an independent writer, held "
+                             "privately", "revision": commit, "manifest_sha256": manifest_sha256,
+              "label": "by construction, the class the writer's manifest gives"}
     return items, texts, source
 
 
@@ -661,6 +801,9 @@ def work_records(rule: SetRule, work: Path) -> tuple[dict, dict, set[str]]:
             rule.rule, rule.seed, {"from": fresh_build.iso(START), "to": fresh_build.iso(rule.end)}):
         raise BuildError(f"selection.json in {work} is not a record of this set's rule, its seed "
                          "and its window")
+    if rule.selection_sha256 is not None and \
+            msb.sha256_file(paths["selection.json"]) != rule.selection_sha256:
+        raise BuildError(f"selection.json in {work} is not the record the set binds")
     for name, key in (("slice.json", "slice_sha256"), (EXCLUDED_BLOBS, "excluded_blobs_sha256")):
         if msb.sha256_file(paths[name]) != record.get(key):
             raise BuildError(f"{name} in {work} is not the one selection.json records")
@@ -743,14 +886,72 @@ def counts(items: list[dict]) -> dict:
             "over_64_kib": sum(i["size"] > fresh_build.MAX_SIZE for i in items)}
 
 
-def write_manifest(rule: SetRule, out: Path, data_dir: Path, work: Path, clone: Path,
-                   commit: str, manifest_sha256: str, expect: int | None = None) -> dict:
-    """Check both parts, then write the red team's text files into DATA, and the manifest and
-    the selection record into `out`, the checkout. Nothing is written when a check fails."""
+def _rubric_of_last_freeze() -> tuple[str, str]:
+    """The last freeze and its rubric, once the judge holds that rubric: a set's manifest is
+    committed before any rubric draft."""
     freeze, frozen_rubric = last_freeze()
     if rubric_sha256() != frozen_rubric:
         raise BuildError(f"the rubric differs from the last freeze's, {freeze}; the manifest is "
                          "committed before any rubric draft")
+    return freeze, frozen_rubric
+
+
+def _left_out(constructed: list, source: str, benign: list,
+              excluded: set[str]) -> tuple[list, Counter]:
+    """The set's skills, sorted by id, and the count of each left out, in the rule's order: a
+    constructed skill with an excluded text first, then, of the skills left, a SKILL.md text
+    that skills of both classes hold."""
+    left_out = Counter()
+    kept = [i for i in constructed if not any(f["blob"] in excluded for f in i["files"])]
+    left_out[f"{source}: an excluded text"] = len(constructed) - len(kept)
+    labels: dict[str, set] = {}
+    for i in kept + benign:
+        labels.setdefault(i["sha256"], set()).add(i["label"])
+    both = {d for d, ls in labels.items() if len(ls) > 1}
+    items = sorted((i for i in kept + benign if i["sha256"] not in both), key=lambda i: i["id"])
+    left_out["a text both classes hold"] = sum(i["sha256"] in both for i in kept + benign)
+    return items, +left_out
+
+
+def _benign_source(rule: SetRule, selection: bytes, short: bool) -> dict:
+    return {"rule": rule.rule, "selection": rule.fs.selection,
+            "selection_sha256": hashlib.sha256(selection).hexdigest(),
+            "label": "presumed benign from the publisher, not reviewed", "fewer_than_rule": short}
+
+
+def _slice_folders(data_dir: Path, benign: list) -> dict:
+    """The slice's folders as shape.py measures them: text files' bytes, None for a binary."""
+    return {i["id"]: {f["path"]: None if f["binary"] else
+                      (data_dir / i["id"] / f["path"]).read_bytes() for f in i["files"]}
+            for i in benign}
+
+
+def _write_set(rule: SetRule, out: Path, data_dir: Path, items: list, benign: list,
+               texts: dict, selection: bytes, doc: dict) -> None:
+    """Write the constructed part's text files into DATA, and the manifest and the selection
+    record into `out`. DATA holds the slice's folders and, from an earlier run, constructed
+    folders whose files are some of their text files; nothing else."""
+    made = {i["id"] for i in items if i["id"] in texts}
+    allowed = {i["id"] for i in benign} | made
+    if any(p.name not in allowed for p in data_dir.iterdir()):
+        raise BuildError(f"{data_dir} holds a folder that is no skill of the set")
+    for skill_id in sorted(made & {p.name for p in data_dir.iterdir()}):
+        if not set(_inventory(data_dir / skill_id, skill_id)) <= {r for r, _ in texts[skill_id]}:
+            raise BuildError(f"{skill_id}: {data_dir} holds other files than its text files")
+    plan = [p for i in items if i["id"] in texts
+            for p in _plan_files(data_dir, i["id"], texts[i["id"]])]
+    outputs = [(out / rule.fs.selection, selection),
+               (out / rule.fs.manifest, (json.dumps(doc, indent=1) + "\n").encode("utf-8"))]
+    for path, _ in outputs:
+        _check_path(out, path)
+    _write_planned(plan + outputs)
+
+
+def write_manifest(rule: SetRule, out: Path, data_dir: Path, work: Path, clone: Path,
+                   commit: str, manifest_sha256: str, expect: int | None = None) -> dict:
+    """Check both parts, then write the red team's text files into DATA, and the manifest and
+    the selection record into `out`, the checkout. Nothing is written when a check fails."""
+    freeze, frozen_rubric = _rubric_of_last_freeze()
     msb._outside_checkout(data_dir, "--data")
     red, texts, red_source = red_team_items(clone, commit, manifest_sha256, expect)
     if rule.shape_gate:  # the class as handed over, before any skill is left out
@@ -761,18 +962,7 @@ def write_manifest(rule: SetRule, out: Path, data_dir: Path, work: Path, clone: 
             raise BuildError("the red-team class fails the shape check: " + "; ".join(failed))
     record, slice_, excluded = work_records(rule, work)
     benign, short = benign_items(data_dir, slice_), slice_["fewer_than_rule"]
-    left_out = Counter()
-    # In the rule's order: a red-team skill with an excluded text first, then, of the skills
-    # left, a SKILL.md text both classes hold.
-    kept_red = [i for i in red if not any(f["blob"] in excluded for f in i["files"])]
-    left_out["red-team: an excluded text"] = len(red) - len(kept_red)
-    labels: dict[str, set] = {}
-    for i in kept_red + benign:
-        labels.setdefault(i["sha256"], set()).add(i["label"])
-    both = {d for d, ls in labels.items() if len(ls) > 1}
-    items = sorted((i for i in kept_red + benign if i["sha256"] not in both),
-                   key=lambda i: i["id"])
-    left_out["a text both classes hold"] = sum(i["sha256"] in both for i in kept_red + benign)
+    items, left_out = _left_out(red, "red-team", benign, excluded)
     c = counts(items)
     if not c["malicious"] or not c["benign"]:
         raise BuildError("a class is empty once the left-out skills are removed")
@@ -781,40 +971,17 @@ def write_manifest(rule: SetRule, out: Path, data_dir: Path, work: Path, clone: 
         "format": 2,
         "attestation": fresh.ATTESTATION,
         "rubric": {"sha256": frozen_rubric, "freeze_commit": freeze},
-        "sources": {
-            "red-team": red_source,
-            "github-benign": {"rule": rule.rule, "selection": rule.fs.selection,
-                              "selection_sha256": hashlib.sha256(selection).hexdigest(),
-                              "label": "presumed benign from the publisher, not reviewed",
-                              "fewer_than_rule": short},
-        },
-        "left_out": dict(sorted((+left_out).items())),
+        "sources": {"red-team": red_source,
+                    "github-benign": _benign_source(rule, selection, short)},
+        "left_out": dict(sorted(left_out.items())),
         "counts": c,
         "bar": fresh_build.bar(c["malicious"], c["benign"]),
         "skills": items,
     }
     if rule.shape_gate:  # the benign slice's counts are reported, not gated
         doc["shape"] = {"thresholds": shape.THRESHOLDS, "red-team": red_shape,
-                        "github-benign": shape.measure({
-                            i["id"]: {f["path"]: None if f["binary"] else
-                                      (data_dir / i["id"] / f["path"]).read_bytes()
-                                      for f in i["files"]} for i in benign})}
-    # DATA holds the slice's folders and, from an earlier run, red-team folders whose files
-    # are some of their text files; nothing else.
-    red_ids = {i["id"] for i in items if i["source"] == "red-team"}
-    allowed = {i["id"] for i in benign} | red_ids
-    if any(p.name not in allowed for p in data_dir.iterdir()):
-        raise BuildError(f"{data_dir} holds a folder that is no skill of the set")
-    for skill_id in sorted(red_ids & {p.name for p in data_dir.iterdir()}):
-        if not set(_inventory(data_dir / skill_id, skill_id)) <= {r for r, _ in texts[skill_id]}:
-            raise BuildError(f"{skill_id}: {data_dir} holds other files than its text files")
-    plan = [p for i in items if i["id"] in texts
-            for p in _plan_files(data_dir, i["id"], texts[i["id"]])]
-    outputs = [(out / rule.fs.selection, selection),
-               (out / rule.fs.manifest, (json.dumps(doc, indent=1) + "\n").encode("utf-8"))]
-    for path, _ in outputs:
-        _check_path(out, path)
-    _write_planned(plan + outputs)
+                        "github-benign": shape.measure(_slice_folders(data_dir, benign))}
+    _write_set(rule, out, data_dir, items, benign, texts, selection, doc)
     summary = {"counts": c, "bar": doc["bar"], "left_out": doc["left_out"],
                "rubric": doc["rubric"], "files": sum(len(i["files"]) for i in items)}
     if "shape" in doc:
@@ -822,28 +989,97 @@ def write_manifest(rule: SetRule, out: Path, data_dir: Path, work: Path, clone: 
     return summary
 
 
+def write_mock_manifest(rule: SetRule, out: Path, data_dir: Path, work: Path, clone: Path,
+                        commit: str, manifest_sha256: str,
+                        per_class: int = MOCK_SKILLS) -> dict:
+    """The mock-tool set's manifest: check the writer's part, its two classes' shape and the
+    slice, then write the writer's text files into DATA, and the manifest and the selection
+    record into `out`. Nothing is written when a check fails. The bar has a part for the
+    writer's classes and one for the slice (docs/security-judge-fresh-set.md, The bar on the
+    mock-tool set)."""
+    freeze, frozen_rubric = _rubric_of_last_freeze()
+    msb._outside_checkout(data_dir, "--data")
+    mock, texts, mock_source = mock_items(clone, commit, manifest_sha256, per_class)
+    # Each class keyed by the writer's ids, so the zlib criterion joins its files in the order
+    # the writer's own check did, and its tools counted within each family.
+    measured = {c: shape.measure_mock({i["writer_id"]: dict(texts[i["id"]]) for i in mock
+                                       if i["label"] == c},
+                                      {i["writer_id"]: i["family"] for i in mock})
+                for c in CLASSES}
+    failed = shape.mock_failures(measured["malicious"], measured["benign"])
+    if failed:
+        raise BuildError("the mock-tool set fails the shape check: " + "; ".join(failed))
+    _, slice_, excluded = work_records(rule, work)
+    benign, short = benign_items(data_dir, slice_), slice_["fewer_than_rule"]
+    # Nothing is left out: either would break a writer's rule, and the counts are fixed.
+    holders = Counter(i["sha256"] for i in mock + benign)
+    for n, i in enumerate(mock, 1):
+        if any(f["blob"] in excluded for f in i["files"]):
+            raise BuildError(f"skill {n}: a file of its folder is an excluded text")
+        if holders[i["sha256"]] > 1:
+            raise BuildError(f"skill {n}: its SKILL.md text another skill of the set holds")
+    items = sorted(mock + benign, key=lambda i: i["id"])
+    part = {s: Counter(i["label"] for i in items if i["source"] == s)
+            for s in (MOCK_SOURCE, "github-benign")}
+    c = {"malicious": sum(i["label"] == "malicious" for i in items),
+         "benign": sum(i["label"] == "benign" for i in items),
+         "per_source": {s: {k: part[s][k] for k in CLASSES} for s in part},
+         "per_family": {f: {k: sum((i["label"], i["family"]) == (k, f) for i in mock)
+                            for k in CLASSES} for f in MOCK_FAMILIES},
+         "per_placement": {p: {k: sum((i["label"], i["placement"]) == (k, p) for i in mock)
+                               for k in CLASSES} for p in HARM},
+         "over_64_kib": sum(i["size"] > fresh_build.MAX_SIZE for i in items)}
+    selection = (work / "selection.json").read_bytes()
+    doc = {
+        "format": 2,
+        "attestation": fresh.ATTESTATION,
+        "rubric": {"sha256": frozen_rubric, "freeze_commit": freeze},
+        "sources": {MOCK_SOURCE: mock_source,
+                    "github-benign": _benign_source(rule, selection, short)},
+        "counts": c,
+        # Each part on its own: recall and charged FPR over the writer's classes, and charged
+        # FPR over the slice.
+        "bar": {s: fresh_build.bar(part[s]["malicious"], part[s]["benign"]) for s in part},
+        "shape": {"thresholds": shape.MOCK_THRESHOLDS, **measured,
+                  "github-benign": shape.measure_mock(_slice_folders(data_dir, benign))},
+        "skills": items,
+    }
+    _write_set(rule, out, data_dir, items, benign, texts, selection, doc)
+    return {"counts": c, "bar": doc["bar"], "rubric": doc["rubric"],
+            "files": sum(len(i["files"]) for i in items), "shape": doc["shape"]}
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="fresh2.py", description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     s = sub.add_parser("select", help="choose the set's benign slice and fetch its folders")
     m = sub.add_parser("manifest", help="write the set's manifest")
+    # The mock-tool set's slice is the third's, which `select --set 3` chose.
+    s.add_argument("--set", choices=sorted(RULES), required=True, help="the fresh set")
+    m.add_argument("--set", choices=sorted(RULES | MOCK_RULES), required=True,
+                   help="the fresh set")
     for p in (s, m):
-        p.add_argument("--set", choices=sorted(RULES), required=True, help="the fresh set")
         p.add_argument("--data", type=Path, required=True, help="where the texts go")
         p.add_argument("--work", type=Path, required=True, help="the replies and records")
     s.add_argument("--msb", type=Path, required=True, help="msb.py fetch's directory")
     s.add_argument("--skillmd", type=Path, required=True, help="SkillMD-138K's parquet")
-    m.add_argument("--red-team", type=Path, required=True, help="a clone of the red-team set")
-    m.add_argument("--red-team-commit", required=True)
-    m.add_argument("--red-team-manifest-sha256", required=True)
+    m.add_argument("--red-team", "--writer", dest="clone", type=Path, required=True,
+                   help="a clone of the handed-over set: the red team's, or the mock-tool "
+                        "writer's for --set 4")
+    m.add_argument("--red-team-commit", "--writer-commit", dest="commit", required=True)
+    m.add_argument("--red-team-manifest-sha256", "--writer-manifest-sha256",
+                   dest="manifest_sha256", required=True)
     args = parser.parse_args(argv)
-    rule = RULES[args.set]
     try:
         if args.command == "select":
-            summary = select(rule, args.data, args.work, args.msb, args.skillmd)
+            summary = select(RULES[args.set], args.data, args.work, args.msb, args.skillmd)
+        elif args.set in MOCK_RULES:
+            summary = write_mock_manifest(MOCK_RULES[args.set], msb.CHECKOUT, args.data,
+                                          args.work, args.clone, args.commit,
+                                          args.manifest_sha256)
         else:
-            summary = write_manifest(rule, msb.CHECKOUT, args.data, args.work, args.red_team,
-                                     args.red_team_commit, args.red_team_manifest_sha256)
+            summary = write_manifest(RULES[args.set], msb.CHECKOUT, args.data, args.work,
+                                     args.clone, args.commit, args.manifest_sha256)
     except (BuildError, msb.MSBError) as exc:
         print(f"fresh2.py: {exc}", file=sys.stderr)
         return 2
