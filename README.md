@@ -403,6 +403,7 @@ The defaults:
 | `plugin-manifest` | `{copilot-plugin: manifest}`: the `plugin.json` Copilot CLI reads as the manifest of a plugin |
 | `codex-plugin-manifest` | `{codex-plugin: manifest}`: the `plugin.json` Codex reads as the manifest of a plugin |
 | `claude-plugin-manifest` | `{claude-plugin: manifest}`: each `.claude-plugin/plugin.json`, the manifest Claude Code reads for a plugin |
+| `claude-plugin-marketplace` | `**/.claude-plugin/marketplace.json`: the marketplace file Claude Code reads in a folder |
 | `plugin-marketplace` | `{copilot-plugin: marketplace}`: the marketplace file Copilot CLI reads in a folder |
 | `mcp-config` | `**/.mcp.json`, `**/mcp.json`, `**/mcp-config.json`, `**/.codex/config.toml`, `{copilot-plugin: manifest}`, `{claude-plugin: manifest}` and `{copilot-plugin: marketplace}`, `**/.claude-plugin/marketplace.json`, and `{copilot-plugin: mcp-servers}`, `{claude-plugin: mcp-servers}` and `{codex-plugin: mcp-servers}`: the files that declare MCP servers ([design](docs/mcp-config.md)) |
 
@@ -445,7 +446,8 @@ start with `./`. A path that resolves outside the plugin, a link included, is dr
 whose link leaves the lint root; one the OS cannot resolve, such as a dangling link, is kept, and
 reported as not checked. Without the key, they are every `*.md` under its `agents/` folder. A
 manifest that Claude Code does not install loads no subagent: one that is not a JSON object, has
-no string `name`, or has an `agents` value that is not a path or a list of such paths. Nor does
+no `name` that keeps the name rules (below), or has an `agents` value that is not a path or a
+list of such paths. Nor does
 one that repeats a key, whose subagents skillchecker does not load, though no page says what
 Claude Code does with it (below).
 
@@ -532,26 +534,34 @@ with a manifest that is not JSON, one that repeats a key is the manifest of its 
 where it targets Agent Plugins outside the plugin root, such as a `.codex-plugin/plugin.json`
 with an Agent Plugins `$schema`, which is otherwise none: no part of it is read, `$schema`
 included. A
-Claude Code marketplace file is read as before: a repeated key keeps its last value. Of the
+Claude Code marketplace file that repeats a key adds no plugin, as a manifest that repeats one
+installs none (below); the `security` pack still reads the servers its entries declare inline,
+with the last value of a repeated key, as it reads every file of the `mcp-config` kind, and
+replaces none of them. Of the
 marketplace file Copilot CLI reads, one that repeats a key names no MCP file, as a manifest
 that repeats one loads none; the servers its entries declare inline are read with the last
 value ([design](docs/mcp-config.md#a-marketplace-entrys-servers)).
 
 A `.claude-plugin/marketplace.json` that is a regular file inside the lint root makes its folder
-a marketplace root, and is read up to 1 MiB, once per run. Each entry of its `plugins` list adds
+a marketplace root, and is read up to 1 MiB, once per run (a file of the
+`claude-plugin-marketplace` kind is read once more to be checked). Each entry of its `plugins`
+list adds
 a plugin when the entry has a `name` and a relative-path `source`: `.` or a path that starts with
 `./`, or a bare name (no `/`) under `metadata.pluginRoot`, resolved from the marketplace root. A
 source with a `..` name, a backslash, or a link that leaves the marketplace root adds none, nor
 does an object source (`github`, `url`, `npm` and the like), whose files are not in the tree.
 Names must be ones Claude Code can install: letters, digits, `.`, `_` and `-`, starting with a
-letter or digit. A file that is not JSON, or not an object with such a `name` (without `..`, not
+letter or digit. A file that is not JSON, that repeats a key, or that is not an object with such
+a `name` (without `..`, not
 a JavaScript object member such as `constructor`, not a name Claude Code keeps for plugins from
 no marketplace (`inline`, `builtin`, `skills-dir`, `synced`) or `claude-plugin-test`, and not
 starting with `claudeai-`), an `owner` with a non-empty `name`, and a `plugins` list, adds no
 plugin; nor does an entry whose `strict` is not a boolean or whose `skills` or `agents` is not a
 `./` path without a `..` name (or `.` for `skills`) or a list of them. Without
 its own `plugin.json`, the plugin's manifest is the entry.
-With one, the entry's `skills` and `agents` are added to those of `plugin.json`, unless the entry
+With one, the entry adds nothing when Claude Code installs no plugin by `plugin.json`: it does
+not stand in for a `plugin.json` that is there. Otherwise the entry's `skills` and `agents` are
+added to those of `plugin.json`, unless the entry
 sets `"strict": false`: then an entry that also sets `commands`, `agents`, `skills`, `hooks`,
 `outputStyles` or `themes` conflicts with `plugin.json` and adds nothing, while `plugin.json`
 alone still loads its own. An entry whose source is the marketplace root and that lists
@@ -802,7 +812,12 @@ accepts a `SKILL.md` that any of them loads:
   not looked up.
 
 A manifest that Claude Code does not install adds no skill: one that is not a JSON object, has no
-string `name`, or has a `skills` value that is not a path or a list of such paths. Nor does one
+`name` that keeps the [name rules](https://code.claude.com/docs/en/plugins/manifest-reference#name),
+or has a `skills` value that is not a path or a list of such paths. A name keeps them when it is
+a non-empty string with no space (U+0020), control character (U+0000 to U+001F, U+007F to
+U+009F) or bidirectional-formatting character (U+200E, U+200F, U+202A to U+202E, U+2066 to
+U+2069), the rules that Claude Code 2.1.357 held both when it installed a plugin from a
+marketplace and with `--plugin-dir`. Nor does one
 that repeats a key, whose listed skills and plugin-root `SKILL.md` skillchecker does not load,
 though no page says what Claude Code does with it. The skills in the folders of the plugin's
 `skills/` folder (`skills/*/SKILL.md`), which the plugin's presence decides, load in either
@@ -886,15 +901,25 @@ a GitHub repository, or a path to a plugin Copilot CLI uses the entry's servers 
 ([design](docs/mcp-config.md#a-marketplace-entrys-servers)).
 
 The `claude-code` host checks each `.claude-plugin/plugin.json`, of the
-`claude-plugin-manifest` kind, only as far as reading it: `host.claude-code.plugin-manifest-json`
+`claude-plugin-manifest` kind, only as far as reading it and its name:
+`host.claude-code.plugin-manifest-json`
 (error) on one that is not a JSON object, as the
 [troubleshooting page](https://code.claude.com/docs/en/plugins/troubleshooting) says Claude
 Code cannot install a plugin whose manifest "isn't valid JSON" or "parses but fails the
-schema", and `host.claude-code.plugin-manifest-duplicate-key` (warning) on one that repeats a
+schema", `host.claude-code.plugin-manifest-name` (warning) on one without a `name` that keeps
+the name rules (see `plugin-skills: claude-code` above), by which Claude Code installs no
+plugin, and
+`host.claude-code.plugin-manifest-duplicate-key` (warning) on one that repeats a
 key, which is read here as one that cannot be read as JSON: its subagents do not load, and of
 its skills only those in the folders of its `skills/` folder (`skills/*/SKILL.md`) do. A
 `.claude-plugin/plugin.json` that
 Copilot CLI reads, as the only manifest of its folder, also gets the `copilot` findings above.
+Of each `.claude-plugin/marketplace.json`, of the `claude-plugin-marketplace` kind, it reports
+`host.claude-code.plugin-marketplace-json` (warning) on one that is not a JSON object, such as
+one with a comment, as the
+[marketplace reference](https://code.claude.com/docs/en/plugins/marketplace-reference#top-level-fields)
+gives its fields, and `host.claude-code.plugin-marketplace-duplicate-key` (warning) on one that
+repeats a key; neither adds a plugin here.
 
 With `plugin-skills: codex`, `in-root` accepts a `SKILL.md` that a Codex plugin inside the lint
 root loads, as OpenAI's
@@ -1362,10 +1387,16 @@ keeps the old values.
   kept elsewhere and declared in `extraKnownMarketplaces`, adds. Of the manifest schema, only
   `name`, `skills` and `agents` are checked, so a manifest that fails it on another field still
   loads its skills and subagents, and the `claude-code` host reports only a manifest that is not
-  a JSON object or repeats a key. A plugin whose manifest repeats a key still loads the skills
+  a JSON object, has no `name` that keeps the name rules, or repeats a key. A plugin whose
+  manifest repeats a key still loads the skills
   in the folders of its `skills/` folder (`skills/*/SKILL.md`), which the plugin's presence
   decides, as with a manifest that is not JSON. A `.claude-plugin/marketplace.json` that
-  repeats a key is read with its last value, for the plugins it adds.
+  repeats a key adds no plugin, though Claude Code 2.1.357 was observed to read the last value
+  of each repeated key, in a marketplace file and in a manifest. A manifest `name` that holds
+  `@`, `:`, `/`, `\` or a space other than U+0020, which the manifest reference does not allow,
+  still installs its plugin: Claude Code 2.1.357 installed such a plugin from a marketplace,
+  though it loaded none with `--plugin-dir`, which also refused a zero-width or other
+  formatting character, such as U+200B, U+061C or U+FEFF, and U+2028 or U+2029.
   Of the marketplace schema, only `name`, `owner.name`,
   `metadata.pluginRoot`, `plugins` and each entry's `name`, `source`, `strict`, `skills` and
   `agents` are checked. The

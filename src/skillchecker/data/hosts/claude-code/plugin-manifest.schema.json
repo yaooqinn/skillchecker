@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "A Claude Code plugin manifest, .claude-plugin/plugin.json, checked only for the name that decides whether Claude Code installs the plugin by it: the manifest reference's name rules (https://code.claude.com/docs/en/plugins/manifest-reference#name), non-empty, with no spaces, @, :, path separators, control characters, or bidirectional-formatting characters, as far as Claude Code 2.1.357 held them both from a marketplace and with --plugin-dir: no space (U+0020), control character (C0, DEL, C1) or bidirectional mark, embedding, override or isolate. From a marketplace it installed a plugin whose name held @, :, / or \\ or another space, so such a name passes (README, Limitations). engine.py reads this schema too: a manifest that breaks it installs no plugin.",
+  "allOf": [{"required": ["name"], "x-rule": "host.claude-code.plugin-manifest-name"}],
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "\\A[^ \\u0000-\\u001f\\u007f-\\u009f\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]+\\Z",
+      "x-rule": "host.claude-code.plugin-manifest-name"
+    }
+  }
+}

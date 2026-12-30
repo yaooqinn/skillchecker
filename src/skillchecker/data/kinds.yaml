@@ -38,6 +38,9 @@ codex-plugin-manifest: [{codex-plugin: manifest}]
 # {claude-plugin: manifest} stands for the .claude-plugin/plugin.json that Claude Code reads as the
 # manifest of a plugin inside the lint root, read as JSON.
 claude-plugin-manifest: [{claude-plugin: manifest}]
+# Each .claude-plugin/marketplace.json, the marketplace file Claude Code reads in its folder
+# whatever lies beside it, read as JSON.
+claude-plugin-marketplace: ["**/.claude-plugin/marketplace.json"]
 # {copilot-plugin: marketplace} stands for the marketplace file that Copilot CLI reads in a folder
 # of the lint root: the first of marketplace.json, .plugin/marketplace.json,
 # .github/plugin/marketplace.json and .claude-plugin/marketplace.json; read as JSON.

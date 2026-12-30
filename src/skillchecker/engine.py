@@ -644,9 +644,9 @@ def _json_file(path: Path, root: Path, failed: Any = None, unique: bool = False)
 
 
 class JsonFiles:
-    """The JSON value of each manifest, the marketplace file Copilot CLI reads, and each file a
-    Claude Code manifest names in `mcpServers`, as the plugin formats read them, read once per
-    lint run
+    """The JSON value of each manifest, the marketplace files Copilot CLI and Claude Code read,
+    and each file a Claude Code manifest names in `mcpServers`, as the plugin formats read them,
+    read once per lint run
     however many formats read it; _UNREAD for one that cannot be read as JSON, or that repeats a
     name in an object, at any depth. Which value a host reads for such a name is not documented
     for any format, and a reader may refuse the object (RFC 8259, section 4), so it is read as
@@ -673,10 +673,10 @@ def _claude_manifest(plugin: Path, root: Path, json_of: JsonFiles) -> tuple[str,
 
 
 def _claude_installs(plugin: Path, at: str, manifest: object, root: Path) -> bool:
-    """Whether Claude Code installs `plugin` by `manifest`: an object with a non-empty string
-    `name`."""
-    name = manifest.get("name") if isinstance(manifest, dict) else None
-    return isinstance(name, str) and name != ""
+    """Whether Claude Code installs `plugin` by `manifest`: an object that breaks no rule of
+    _CLAUDE_REFUSING, a `name` that keeps the manifest reference's name rules as far as Claude
+    Code holds them on every way it installs a plugin."""
+    return isinstance(manifest, dict) and _passes(_CLAUDE_SCHEMA, _CLAUDE_REFUSING, manifest)
 
 
 def _plugin_skills(plugin: Path, manifest: dict, root: Path) -> PluginSkills:
@@ -829,6 +829,12 @@ _CODEX_SCHEMA = SchemaValidator(json.loads(
     .read_text(encoding="utf-8")), format_checker=FORMATS)
 _CODEX_REFUSING = frozenset({"host.codex.plugin-manifest-schema",
                              "host.codex.plugin-manifest-name"})
+# The claude-code host's schema, as the copilot one: a manifest without a name that keeps the
+# name rules installs no plugin (the schema's $comment).
+_CLAUDE_SCHEMA = SchemaValidator(json.loads(
+    (Path(__file__).parent / "data" / "hosts" / "claude-code" / "plugin-manifest.schema.json")
+    .read_text(encoding="utf-8")), format_checker=FORMATS)
+_CLAUDE_REFUSING = frozenset({"host.claude-code.plugin-manifest-name"})
 
 
 def _passes(validator: Validator, refusing: frozenset[str], manifest: dict) -> bool:
@@ -1084,14 +1090,16 @@ def _valid_entry(entry: object) -> bool:
                     for key in ("skills", "agents") if key in entry))
 
 
-def _marketplace_plugins(market: Path, root: Path) -> dict[str, tuple[tuple[int, dict], ...]]:
+def _marketplace_plugins(market: Path, root: Path, json_of: JsonFiles
+                         ) -> dict[str, tuple[tuple[int, dict], ...]]:
     """The plugins that the marketplace file of the folder `market` adds from inside it, by
     their normalized path from it ('.' for the folder itself), each with the entries that add
     it and their index in `plugins`. An entry adds one when it is valid (see _valid_entry),
     each entry on its own, and its relative-path `source` (see _entry_path) resolves inside the
     folder. Nothing when Claude Code installs nothing from the file: it cannot be read, is not
-    JSON, or is not an object that _marketplace_named accepts."""
-    value = _json_file(market / MARKETPLACE, root)
+    JSON, or is not an object that _marketplace_named accepts; nor when it repeats a name in an
+    object, read as a manifest that does (JsonFiles)."""
+    value = json_of(market / MARKETPLACE)
     if not (isinstance(value, dict) and _marketplace_named(value)):
         return {}
     metadata = value.get("metadata")
@@ -1456,7 +1464,7 @@ class Plugins:
             markets = self._markets.get(parent, ()) if directory else ()
             path = self._path(directory)
             if self.format.marketplace and file_state(path / MARKETPLACE, self.root) is True:
-                self._added[directory] = _marketplace_plugins(path, self.root)
+                self._added[directory] = _marketplace_plugins(path, self.root, self._json_of)
                 markets += (directory,)
             self._markets[directory] = markets
             own = self._own[directory] = any(file_state(path / at, self.root) is True

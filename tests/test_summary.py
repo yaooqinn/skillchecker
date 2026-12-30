@@ -48,7 +48,8 @@ def test_json_has_a_summary_object(tree, capsys):
     assert data["summary"] == {
         "files": {"skill": 2, "agent": 0, "agents-md": 1, "skill-file": 0, "instructions": 0,
                   "plugin-agent": 0, "plugin-manifest": 0, "codex-plugin-manifest": 0,
-                  "claude-plugin-manifest": 0, "plugin-marketplace": 0, "mcp-config": 0},
+                  "claude-plugin-manifest": 0, "claude-plugin-marketplace": 0,
+                  "plugin-marketplace": 0, "mcp-config": 0},
         "hosts": ["spec"], "packs": ["security"], "findings": 1, "accepted": 1}
 
 
@@ -59,7 +60,8 @@ def test_sarif_has_the_counts_in_the_run_properties(tree, capsys):
     assert sarif_run["properties"] == {
         "files": {"skill": 2, "agent": 0, "agents-md": 1, "skill-file": 0, "instructions": 0,
                   "plugin-agent": 0, "plugin-manifest": 0, "codex-plugin-manifest": 0,
-                  "claude-plugin-manifest": 0, "plugin-marketplace": 0, "mcp-config": 0},
+                  "claude-plugin-manifest": 0, "claude-plugin-marketplace": 0,
+                  "plugin-marketplace": 0, "mcp-config": 0},
         "hosts": ["spec"], "packs": ["security"], "findings": 1, "accepted": 1}
 
 

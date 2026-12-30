@@ -97,6 +97,51 @@ All notable changes to this project are listed here. The format follows
   trials' 32 repositories no finding comes or goes; on 1,220 public Claude Code manifests and
   marketplace files 12 warnings come and none goes
   ([docs/mcp-config.md](docs/mcp-config.md#measured-on-claude-codes-merge)).
+- **Claude Code plugins follow the manifest name rules, and a marketplace file that repeats a
+  key adds no plugin (#443):** a `.claude-plugin/plugin.json` whose `name` holds a space
+  (U+0020), a control character or a bidirectional-formatting character no longer installs
+  its plugin, as one with no `name` did not. With the `claude-code` host, both now get
+  `host.claude-code.plugin-manifest-name` (warning), and of such a plugin the subagents lose
+  their `plugin-agent` checks, and a skill found only through its `skills` key, and its
+  plugin-root `SKILL.md` where no other root holds it, get `host.claude-code.not-in-root` (a
+  skill in a folder of its `skills/` folder still loads). With any hosts, a `.json` file found
+  only through its `mcpServers` is no longer of the `mcp-config` kind, and one a glob of the
+  kind still holds, such as `mcp.json`, is no longer read in the bare format (a `.mcp.json` or
+  `.github/mcp.json` still is); with
+  `rule-packs: [security]` the manifest's inline servers (of one whose `$schema` names no
+  Agent Plugins version), which no installation loads then,
+  are each read by `security.mcp-unpinned-package`. A `.claude-plugin/marketplace.json` that
+  repeats a key
+  in an object, at any depth, adds no plugin, as a manifest that repeats one installs none,
+  where 0.24.0 read the last value: a plugin that only it added loses its skills, subagents
+  and named MCP files in the same way, and a file under such a plugin's `agents/` folder that
+  is also of the `agent` kind, such as one under `.claude/agents`, gets the `agent` checks
+  again, whose errors, such as `host.claude-code.agent-frontmatter-yaml`, fail a run with the
+  default `--fail-on error`; its entries' inline servers, which no installation
+  loads then, are each read by `security.mcp-unpinned-package`, as the pack reads the file:
+  with the last value of a repeated key. Each `.claude-plugin/marketplace.json` is of a new
+  kind, `claude-plugin-marketplace`, on which the `claude-code` host reports
+  `host.claude-code.plugin-marketplace-json` (warning) on a file that is not a JSON object,
+  such as one with a comment or a trailing comma, and
+  `host.claude-code.plugin-marketplace-duplicate-key` (warning) on one that repeats a key;
+  neither adds a plugin here. With `rule-packs: [security]`, the first takes the place of
+  `repo.frontmatter-unchecked` (error) on a marketplace file that both readers fail on alike,
+  such as an array, as the `copilot` host's warning does, so a run with the default
+  `--fail-on error` that 0.24.0 failed can pass, though the pack still reads no server of it.
+  These warnings and the location warnings can fail a run with
+  `--fail-on warning` that 0.24.0 passed; and since the `claude-code` host now reads each such
+  file, one it cannot read, such as one over 1 MiB or a broken link, gets `repo.not-checked`
+  (error), which can fail a run with the default `--fail-on error` that 0.24.0 passed. The
+  findings are new, with fingerprints of their own, so a
+  baseline that 0.24.0 wrote does not accept them, and a baseline entry that accepted a
+  finding that goes is reported as `repo.baseline-unused` (info). With the default kinds, the
+  summary's `files` (JSON, SARIF `properties`) has a new key, `claude-plugin-marketplace`. A
+  config with its own `kinds` map needs a `claude-plugin-marketplace` kind, such as
+  `claude-plugin-marketplace: ["**/.claude-plugin/marketplace.json"]`, for the two marketplace
+  rules. On the release trials' 32 repositories (435 manifests, 19 marketplace files) and on
+  the public sample of #442 (1,220 code search results, fetched with the files beside them:
+  1,033 manifests and 262 marketplace files), every manifest has a `name` that keeps the rules,
+  no marketplace file repeats a key or is not a JSON object, and no finding comes or goes.
 
 ### Added
 
@@ -136,6 +181,19 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- Claude Code installs a plugin by a `.claude-plugin/plugin.json` whose `name` keeps the
+  [manifest reference](https://code.claude.com/docs/en/plugins/manifest-reference#name)'s
+  rules, "non-empty, with no spaces, `@`, `:`, path separators, control characters, or
+  bidirectional-formatting characters", as far as Claude Code holds them on every way it
+  installs a plugin (#443): Claude Code 2.1.357 refused a space (U+0020), a control character
+  and a bidirectional mark, embedding, override or isolate both from a marketplace and with
+  `--plugin-dir`, and installed a plugin whose name held `@`, `:`, `/`, `\` or another space
+  from a marketplace, so such a name still installs one, and a manifest without such a name is
+  now reported. A `.claude-plugin/marketplace.json`
+  that repeats a key is read as a manifest that repeats one (#358), though Claude Code 2.1.357
+  was observed to read its last value, and one that is not a JSON object, which Claude Code
+  2.1.357 refused to add ("Invalid JSON"), is now reported
+  ([README, Limitations](README.md#limitations)).
 - `security.mcp-unpinned-package` follows Claude Code's merge of a plugin's MCP sources (#442),
   which the manifest reference documents: "Claude Code loads `.mcp.json` at the plugin root
   first, then each declared shape in order. A server name declared later replaces an earlier
