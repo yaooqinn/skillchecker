@@ -862,14 +862,20 @@ differ from the launcher:
   server is left out only where the check can tell that every installation that loads it
   replaces it, and no other host loads its file: a later source the check does not read, such
   as a bundle, a URL, a path with a `..` name, which Claude Code 2.1.357 was observed to load
-  though the manifest reference says it is not read (its file keeps its own servers), or a
+  though the manifest reference says it is not read (its file's servers count as loaded at
+  that place, so a later source can still replace them), or a
   file that repeats a key, which it
   was observed to read with the last value, replaces nothing; and a definition replaces
   another only in the shapes observed to load. Claude Code's project scope, which also reads a
   plugin's `.mcp.json` when the plugin's folder is the project, and Copilot CLI's and Codex's
   reading of a plugin's own MCP files are read as a host reading the file on its own, by its
   name. A plugin that Claude Code loads no server of, as one whose list holds a path without
-  `./`, is read as one that loads them.
+  `./`, is read as one that loads them. A later file called `plugin.json` with an Agent Plugins
+  `$schema` and an `mcpServers` object, which the pack reads no server of, or a later path
+  through a folder link back into the plugin, whose file the walk does not list, can still
+  replace a server; and in a file that a host profile or a `kinds` glob of the config reads, a
+  server is left out as Claude Code merges it unless the file is named `.mcp.json`, `mcp.json`
+  or `mcp-config.json`.
 - A file a manifest names is read as a `.mcp.json` is, with comments and in the bare format,
   which no host's page documents for it, and only when the path ends in `.json`: by the
   `security` pack when any host's manifest names it, by the `copilot` host's rules only when
