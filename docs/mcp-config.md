@@ -443,8 +443,8 @@ silent, and where unsure it keeps the server:
   mcp-servers}` finds it, read as strict JSON, with no key repeated, under `mcpServers` if the
   file has the key, else in the bare format; a file named twice, by one path or two, counts at
   its last place. A bundle, a URL, or a path out of the lint root gives no server, and a path
-  through links stands for the file it leads to, which replaces nothing where the path leaves
-  the plugin through a link ([Links in a named
+  through links stands for the file it leads to, which replaces nothing where a folder of the
+  path resolves out of the plugin ([Links in a named
   path](#links-in-a-named-path)). A file whose servers the pack
   reads otherwise (one with `servers` and no `mcpServers`), whose top-level members Claude
   Code reads and the pack does not, and one a path out of the path rules names, such as
@@ -569,11 +569,13 @@ marketplace. The design:
 - **Claude Code's merge** ([Claude Code's merge of a plugin's sources](#claude-codes-merge-of-a-plugins-sources))
   knows a file by where its path leads, so a file named twice by two paths counts once, at its
   last place, and a server that a later path through a link replaces is the one the pack reads
-  where the walk lists that file. A later file replaces only by a path that stays in the
-  plugin folder by folder: one whose path leaves the plugin through a link, even to come back,
-  gives servers that load but replace nothing, as Claude Code does not load it from a
-  marketplace that does not hold the link's target (the pages above), and the walk may list it
-  only outside the plugin, where the pack does not read it as a named file.
+  where the walk lists that file. A later file replaces only by a path each folder of which,
+  and the file, resolves inside the plugin, as Claude Code keeps a link in its copy of a plugin
+  by where the link resolves (the marketplace page above): one whose path has a folder that
+  resolves out of the plugin, even where the file leads back, gives servers that load but
+  replace nothing, as Claude Code does not load it from a marketplace that does not hold that
+  folder, and the walk may list it only outside the plugin, where the pack does not read it as
+  a named file.
 
 The path rules of each host still decide by the path's text, as before.
 
@@ -1010,7 +1012,8 @@ differ from the launcher:
   such a link too ([Links in a named path](#links-in-a-named-path)); a file outside a local
   marketplace's folder but inside the lint root, which Claude Code does not load from such a
   marketplace, is read. The named file is read at each path the walk lists it at inside the
-  plugin whose name ends in `.json`, so one reached by two such paths gets each finding twice,
+  plugin whose name ends in `.json`, so one reached by two such paths can get a finding at
+  each,
   and one the walk lists only outside the plugin, such as through a link to the folder above
   the plugin, which the walk does not enter, is not read as a named file. Paths to one file
   are matched by their names as spelled, as the walk reads every path, so on a file system

@@ -1110,18 +1110,35 @@ def test_a_file_named_again_through_a_link_counts_at_its_last_place(tree):
 
 
 @needs_symlinks
-@pytest.mark.parametrize("link, target", [("dir", "../elsewhere"), ("up", "..")])
-def test_a_later_path_through_a_link_out_of_the_plugin_replaces_nothing(tree, link, target):
+@pytest.mark.parametrize("link, target, back", [
+    ("dir", "../elsewhere", False), ("up", "..", False),
+    # The file leads back into the plugin, but its folder resolves out of it.
+    ("dir", "../elsewhere", True)])
+def test_a_later_path_through_a_link_out_of_the_plugin_replaces_nothing(tree, link, target,
+                                                                        back):
     # Claude Code does not load such a file from a marketplace that does not hold the link's
     # target, so bad.json's 's' stays in that installation.
     later = f"./{link}/elsewhere/later.json" if link == "up" else f"./{link}/later.json"
     root = tree({"p/.claude-plugin/plugin.json": json.dumps(
                      {"name": "p", "mcpServers": ["./bad.json", later]}),
                  "p/bad.json": _servers(s=_stdio("npx", "bad-mcp")),
-                 "elsewhere/later.json": _servers(s=_stdio("npx", "later-mcp@1.0.0")),
-                 ".skillchecker.yaml": PACK})
+                 "p/real.json" if back else "elsewhere/later.json":
+                     _servers(s=_stdio("npx", "later-mcp@1.0.0")),
+                 "elsewhere/x": "", ".skillchecker.yaml": PACK})
+    if back:
+        os.symlink(os.path.join("..", "p", "real.json"), root / "elsewhere/later.json")
     _folder_link(target, root / "p" / link)
     assert _mcp_findings(root, ["spec"]) == [(UNPINNED, "p/bad.json")]
+
+
+@needs_symlinks
+def test_a_named_mcp_file_that_is_a_dangling_link_is_not_checked(tree):
+    root = tree({"p/.claude-plugin/plugin.json": json.dumps(
+                     {"name": "p", "mcpServers": "./s.json"}),
+                 ".skillchecker.yaml": PACK})
+    os.symlink("missing.json", root / "p/s.json")
+    assert [(f.id, f.path, f.message) for f in run(root, ["spec"])] == [
+        ("repo.not-checked", "p/s.json", "not checked: broken symlink")]
 
 
 @needs_symlinks

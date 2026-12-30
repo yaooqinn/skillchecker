@@ -1198,7 +1198,7 @@ class Plugins:
         self._market_at: dict[str, str | None] = {}  # folder -> see _marketplace_at
         self._market_mcp: dict[str, frozenset[str]] = {}  # folder -> see _marketplace_mcp
         self._entry_loads: dict[str, bool] = {}  # plugin -> see entry_loads
-        self._mcp_merge: dict[str, dict[str, tuple[frozenset, frozenset]]] = {}  # mcp_merge
+        self._mcp_merge: dict[str, dict[str | None, tuple[frozenset, frozenset]]] = {}  # mcp_merge
         # A marketplace location's folder, such as .github/plugin, belongs to the folder above.
         self._market_folders = tuple(f"/{posixpath.dirname(at)}"
                                      for at in plugin_format.marketplaces if posixpath.dirname(at))
@@ -1448,8 +1448,9 @@ class Plugins:
         the reading does not take as read gives its servers as loaded, so they stay, but
         replacing nothing: one whose path breaks the manifest path rules (_claude_mcp_file),
         such as with a '..' name, which Claude Code 2.1.357 was observed to load; one whose
-        path leaves the plugin through a link (_within), even to come back, which Claude Code
-        does not load from a marketplace that does not hold the link's target; and one whose
+        path has a folder that resolves out of the plugin (_within), even where the file leads
+        back, which Claude Code does not load from a marketplace that does not hold that
+        folder; and one whose
         servers the pack reads otherwise (_mcp_servers): one with `servers` and no
         `mcpServers`, whose top-level members Claude Code reads and the pack does not."""
         sources: list[tuple[str | None, tuple[str | int, ...], object, bool, bool]] = []
@@ -1550,7 +1551,8 @@ class Plugins:
 
 def _within(top: Path, path: str, root: Path) -> bool:
     """Whether `path`, from the folder `top`, and each folder on the way resolve inside `top`,
-    looked up as read looks up a path, so no link leaves it, even one that leads back in."""
+    looked up as read looks up a path: none resolves out of it, even where a later name leads
+    back in. A link is judged by where it resolves, not by the links on its way there."""
     parts = path.split("/")
     return all(_resolves_inside(top.joinpath(*parts[:n]), top, root)
                for n in range(1, len(parts) + 1))
