@@ -174,7 +174,7 @@ and `plugin-skills: true` keep naming it. The Copilot CLI format is new:
 | Skills | `<path>/*/SKILL.md` for each path of `skills`; with no `skills` key, `skills/*/SKILL.md` | `skills/*/SKILL.md` |
 | Root `SKILL.md` | Loads when there is no `skills` key and no `skills/` folder | Never |
 | Agents | `<path>/*.agent.md` for each path of `agents`; with no `agents` key, `agents/*.agent.md` | 1.0.0: `com.github.copilot/agents/*.agent.md`; 1.1.0: none (open question 11) |
-| Marketplaces | Not read (see open question 1) | Not read |
+| Marketplaces | Not read for skills and agents (see open question 1); an entry's MCP servers are ([docs/mcp-config.md](mcp-config.md#a-marketplace-entrys-servers)) | Not read for skills and agents |
 
 A legacy component path is a string from the plugin root, with or without `./` and a trailing
 `/`. It is normalized; one that is absolute, has a `..` name or a backslash, or resolves outside
@@ -333,8 +333,9 @@ case; the other options would need a page, or a decision to follow observed beha
   legacy component path leaves the plugin (it is dropped, question 9), what an inline `hooks`,
   `mcpServers` or `lspServers` object holds, and that a manifest which resolves outside its
   plugin through a link rejects it.
-- Hooks, LSP servers, commands, rules and extensions of a plugin. Its MCP servers, inline or
-  in the file its manifest names, are checked as [docs/mcp-config.md](mcp-config.md) says.
+- Hooks, LSP servers, commands, rules and extensions of a plugin. Its MCP servers, inline or in
+  the file its manifest or a marketplace entry names, are checked as
+  [docs/mcp-config.md](mcp-config.md) says.
 - Plugins outside the lint root: those in `~/.copilot/installed-plugins` when a project is
   linted, `--plugin-dir`, `enabledPlugins` and marketplaces in `.github/copilot/settings.json`
   or user settings.

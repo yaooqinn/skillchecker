@@ -508,7 +508,9 @@ def _kind_globs(value: list | dict, everywhere: tuple[str, ...]) -> KindGlobs:
     the files in or below a folder of the lint root that holds a SKILL.md, and an item
     {<host>-plugin: <role>} (PLUGIN_ITEMS) for the files a plugin of that host gives the role:
     `manifest`, the manifest the host reads for a plugin; `agents`, the files a Claude Code
-    plugin loads as subagents; `mcp-servers`, the files a manifest names in `mcpServers`."""
+    plugin loads as subagents; `mcp-servers`, the files a manifest, or a Copilot CLI
+    marketplace entry, names in `mcpServers`; `marketplace`, the marketplace file Copilot CLI
+    reads in a folder."""
     globs = value if isinstance(value, list) else value["globs"]
     exclude = () if isinstance(value, list) else tuple(value.get("exclude", ()))
     plugin_files = frozenset((PLUGIN_ITEMS[item], role) for g in globs if isinstance(g, dict)

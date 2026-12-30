@@ -40,7 +40,8 @@ class KindGlobs:
     skill_folders: bool = False  # also the files in or below a folder that holds a SKILL.md
     # also the files that a plugin of each (format of engine.PLUGIN_FORMATS, role) gives that
     # role: 'manifest' (the manifest the format reads for a plugin), 'agents' (the files it
-    # loads as agents) or 'mcp-servers' (the files its manifest names in mcpServers)
+    # loads as agents), 'mcp-servers' (the files its manifest, or a marketplace entry, names
+    # in mcpServers) or 'marketplace' (the marketplace file it reads in a folder)
     plugin_files: frozenset[tuple[str, str]] = frozenset()
 
 
