@@ -1097,6 +1097,19 @@ def test_a_marketplace_entry_whose_folder_is_not_there_replaces_nothing(tree, so
     assert _mcp_findings(root, ["spec"]) == [(UNPINNED, ".claude-plugin/marketplace.json")]
 
 
+def test_a_claude_code_manifest_whose_name_breaks_the_name_rules_names_and_replaces_nothing(
+        tree):
+    # Claude Code installs no plugin by it, so extra.json is not a file it names, and the inline
+    # 's' that a later definition would replace is read.
+    manifest = {"name": "p", "mcpServers": ["./extra.json", {"s": _stdio("npx", "s-mcp")},
+                                             {"s": _stdio("npx", "s-mcp@1.0.0")}]}
+    root = tree({"p/.claude-plugin/plugin.json": json.dumps(manifest),
+                 "p/extra.json": _servers(t=_stdio("npx", "t-mcp")), ".skillchecker.yaml": PACK})
+    assert _mcp_findings(root, ["spec"]) == [(UNPINNED, "p/extra.json")]
+    tree({"p/.claude-plugin/plugin.json": json.dumps({**manifest, "name": "my plugin"})})
+    assert _mcp_findings(root, ["spec"]) == [(UNPINNED, "p/.claude-plugin/plugin.json")]
+
+
 def test_an_entry_of_a_marketplace_file_that_repeats_a_key_replaces_nothing(tree):
     # The file adds no plugin (JsonFiles), so no installation loads the entry's servers, and
     # each is read, whichever value of the repeated key Claude Code reads.

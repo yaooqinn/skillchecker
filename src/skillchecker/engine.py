@@ -427,13 +427,6 @@ MARKETPLACE = ".claude-plugin/marketplace.json"
 # A marketplace or plugin name Claude Code can install from: letters, digits, '.', '_' and '-',
 # starting with a letter or digit.
 _INSTALLABLE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
-# What a plugin.json `name` may not hold: the manifest reference gives "no spaces, `@`, `:`, path
-# separators, control characters, or bidirectional-formatting characters". Claude Code 2.1.357
-# refused a space (U+0020), a control character (C0, DEL, C1) and a bidirectional mark,
-# embedding, override or isolate when it installed a plugin from a marketplace, and with
-# --plugin-dir; from a marketplace it installed a plugin whose name held '@', ':', '/', '\' or
-# another space, so such a name installs one here.
-_REFUSED_IN_NAME = re.compile(r"[ \x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 # The component fields of a marketplace entry that conflict with plugin.json under strict: false.
 _COMPONENTS = ("commands", "agents", "skills", "hooks", "outputStyles", "themes")
 
@@ -680,11 +673,10 @@ def _claude_manifest(plugin: Path, root: Path, json_of: JsonFiles) -> tuple[str,
 
 
 def _claude_installs(plugin: Path, at: str, manifest: object, root: Path) -> bool:
-    """Whether Claude Code installs `plugin` by `manifest`: an object whose `name` keeps the
-    manifest reference's name rules that Claude Code holds on every way it installs a plugin
-    (_REFUSED_IN_NAME)."""
-    name = manifest.get("name") if isinstance(manifest, dict) else None
-    return isinstance(name, str) and name != "" and _REFUSED_IN_NAME.search(name) is None
+    """Whether Claude Code installs `plugin` by `manifest`: an object that breaks no rule of
+    _CLAUDE_REFUSING, a `name` that keeps the manifest reference's name rules as far as Claude
+    Code holds them on every way it installs a plugin."""
+    return isinstance(manifest, dict) and _passes(_CLAUDE_SCHEMA, _CLAUDE_REFUSING, manifest)
 
 
 def _plugin_skills(plugin: Path, manifest: dict, root: Path) -> PluginSkills:
@@ -837,6 +829,12 @@ _CODEX_SCHEMA = SchemaValidator(json.loads(
     .read_text(encoding="utf-8")), format_checker=FORMATS)
 _CODEX_REFUSING = frozenset({"host.codex.plugin-manifest-schema",
                              "host.codex.plugin-manifest-name"})
+# The claude-code host's schema, as the copilot one: a manifest without a name that keeps the
+# name rules installs no plugin (the schema's $comment).
+_CLAUDE_SCHEMA = SchemaValidator(json.loads(
+    (Path(__file__).parent / "data" / "hosts" / "claude-code" / "plugin-manifest.schema.json")
+    .read_text(encoding="utf-8")), format_checker=FORMATS)
+_CLAUDE_REFUSING = frozenset({"host.claude-code.plugin-manifest-name"})
 
 
 def _passes(validator: Validator, refusing: frozenset[str], manifest: dict) -> bool:

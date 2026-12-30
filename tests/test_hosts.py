@@ -708,7 +708,9 @@ def test_claude_code_loads_no_skill_from_a_plugin_manifest_that_fails_validation
         ("host.claude-code.not-in-root", path, None)
         for path in ["blank/SKILL.md", "empty/SKILL.md", "listed/extra/a/SKILL.md",
                      "nan/SKILL.md", "number/SKILL.md"]] + [
-        ("host.claude-code.plugin-manifest-json", "nan/.claude-plugin/plugin.json", 1)]
+        ("host.claude-code.plugin-manifest-json", "nan/.claude-plugin/plugin.json", 1)] + [
+        ("host.claude-code.plugin-manifest-name", f"{p}/.claude-plugin/plugin.json", 1)
+        for p in ["blank", "empty", "listed", "number"]]
 
 
 @pytest.mark.parametrize("name, installs", [
@@ -724,9 +726,11 @@ def test_claude_code_loads_no_skill_from_a_plugin_manifest_that_fails_validation
 def test_claude_code_installs_no_plugin_whose_manifest_name_breaks_the_name_rules(
         tree, name, installs):
     root = tree({"p/.claude-plugin/plugin.json": json.dumps({"name": name}) + "\n",
-                 "p/SKILL.md": skill("p")})
+                 "p/SKILL.md": skill("p"), "p/agents/a.md": agent("a", "modle: x")})
     assert found(run(root, ["claude-code"])) == (
-        [] if installs else [("host.claude-code.not-in-root", "p/SKILL.md", None)])
+        [("host.claude-code.plugin-agent-unknown-key", "p/agents/a.md", 4)] if installs else [
+            ("host.claude-code.not-in-root", "p/SKILL.md", None),
+            ("host.claude-code.plugin-manifest-name", "p/.claude-plugin/plugin.json", 1)])
 
 
 @needs_symlinks
@@ -1621,7 +1625,7 @@ def test_copilot_checks_only_the_manifest_it_reads_for_a_plugin(tree):
         "p/plugin.json": '{"name": "Bad"}\n',
         # .github/plugin comes before .claude-plugin, which Copilot CLI does not read then.
         **copilot_plugin("q", '{"name": "Q"}\n', ".github/plugin/plugin.json", agents=()),
-        "q/.claude-plugin/plugin.json": "{}\n",
+        "q/.claude-plugin/plugin.json": '{"name": "q"}\n',
         # A root manifest that targets Agent Plugins comes before every other.
         **copilot_plugin("r", indented({"$schema": AP_1_0, "name": "r"}), agents=()),
         "r/.plugin/plugin.json": "{}\n",
@@ -2168,7 +2172,8 @@ def test_claude_code_leaves_subagents_in_a_plugin_agents_folder_unchecked(tree):
                    **{f"loose/.claude/{rel}": text for rel, text in files.items()}})
     assert found(run(plugin, ["claude-code"])) == [
         ("host.claude-code.agent-frontmatter-yaml", "loose/.claude/agents/review/bad.agent.md", 2),
-        ("host.claude-code.agent-name-required", "loose/.claude/agents/nameless.agent.md", 1)]
+        ("host.claude-code.agent-name-required", "loose/.claude/agents/nameless.agent.md", 1),
+        ("host.claude-code.plugin-manifest-name", "plug/.claude-plugin/plugin.json", 1)]
 
 
 PLUGIN = {"plug/.claude-plugin/plugin.json": '{"name": "plug"}\n'}
@@ -2323,7 +2328,8 @@ def test_claude_code_checks_no_subagent_of_a_plugin_manifest_that_fails_validati
     root = tree({"plug/.claude-plugin/plugin.json": '{"agents": "./custom/a.md"}\n',
                  "plug/custom/a.md": agent("a", "hooks: {}"),
                  "plug/agents/b.md": agent("b", "hooks: {}")})
-    assert run(root, ["claude-code"]) == []
+    assert found(run(root, ["claude-code"])) == [
+        ("host.claude-code.plugin-manifest-name", "plug/.claude-plugin/plugin.json", 1)]
 
 
 @pytest.mark.parametrize("name", TOO_LONG)
@@ -3019,21 +3025,31 @@ def test_a_claude_code_marketplace_file_that_repeats_a_key_adds_no_plugin(tree):
     # value of each, but no page says which value counts.
     entries = ('{"name": "p", "source": "./p", "skills": "./first", "skills": "./extra"},'
                ' {"name": "q", "source": "./q"}')
-    root = tree({".claude-plugin/marketplace.json":
-                 '{"name": "m", "owner": {"name": "o"}, "plugins": [' + entries + ']}\n',
-                 "p/.claude-plugin/plugin.json": '{"name": "p"}\n',
-                 "p/first/a/SKILL.md": skill("a"), "p/extra/b/SKILL.md": skill("b"),
-                 "q/skills/c/SKILL.md": skill("c")})
+    files = {"p/.claude-plugin/plugin.json": '{"name": "p"}\n',
+             "p/first/a/SKILL.md": skill("a"), "p/extra/b/SKILL.md": skill("b"),
+             "q/skills/c/SKILL.md": skill("c"), "q/agents/x.md": agent("x", "modle: x")}
+    root = tree({".claude-plugin/marketplace.json": '{"name": "m", "owner": {"name": "o"},'
+                 ' "plugins": [' + entries.replace('"skills": "./first", ', '') + ']}\n', **files})
+    # Without the repeat, the entries add both plugins.
+    assert found(run(root, ["claude-code"])) == [
+        ("host.claude-code.not-in-root", "p/first/a/SKILL.md", None),
+        ("host.claude-code.plugin-agent-unknown-key", "q/agents/x.md", 4)]
+    tree({".claude-plugin/marketplace.json":
+          '{"name": "m", "owner": {"name": "o"}, "plugins": [' + entries + ']}\n'})
     assert [f for f in found(run(root, ["claude-code"])) if f[0].endswith("not-in-root")] == [
         ("host.claude-code.not-in-root", "p/extra/b/SKILL.md", None),
         ("host.claude-code.not-in-root", "p/first/a/SKILL.md", None),
         ("host.claude-code.not-in-root", "q/skills/c/SKILL.md", None)]
+    assert "host.claude-code.plugin-agent-unknown-key" not in {
+        f.id for f in run(root, ["claude-code"])}
 
 
 def test_claude_code_warns_on_a_marketplace_file_that_repeats_a_key(tree):
-    # Each .claude-plugin/marketplace.json is one Claude Code reads, whatever lies beside it.
+    # Each .claude-plugin/marketplace.json is one Claude Code reads, whatever lies beside it,
+    # such as the marketplace.json that Copilot CLI reads first.
     text = '{"name": "m", "owner": {"name": "o"},\n "plugins": [],\n "plugins": []}\n'
     root = tree({".claude-plugin/marketplace.json": text,
+                 "marketplace.json": '{"name": "m", "owner": {"name": "o"}, "plugins": []}\n',
                  "a/.claude-plugin/marketplace.json": text.replace("[],\n", "[], ")})
     assert found(run(root, ["claude-code"])) == [
         ("host.claude-code.plugin-marketplace-duplicate-key", ".claude-plugin/marketplace.json", 3),
@@ -3095,7 +3111,7 @@ def test_a_config_kind_of_the_copilot_or_codex_manifest_gets_the_repeat_rule(tre
 
 
 def test_a_config_kind_named_claude_plugin_manifest_gets_the_claude_code_manifest_rules(tree):
-    root = tree({"data/a.json": "[]\n", "data/b.json": '{"x": 1, "x": 2}\n',
+    root = tree({"data/a.json": "[]\n", "data/b.json": '{"name": "b", "x": 1, "x": 2}\n',
                  ".skillchecker.yaml": {"version": 1, "kinds": {
                      "skill": ["**/SKILL.md"], "claude-plugin-manifest": ["data/*.json"]}}})
     assert found(run(root, ["claude-code"])) == [

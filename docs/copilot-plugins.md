@@ -257,9 +257,10 @@ says no such thing of the legacy tables. Nor do the types of a legacy author's `
 and `url`, which the tables do not give, the shape of a legacy `extensions` object, given only
 as an example (`{ paths: [...], exclusive: true }`), or an `extensions` key: section 8 asks for
 a "reverse-domain namespace" but gives no grammar, and a client ignores a namespace it does not
-implement. The `claude-code` host keeps its own install check (an object with a non-empty
-string `name`, which repeats no key) and reports only a manifest that is not a JSON object or
-repeats a key (its `claude-plugin-manifest` kind); the `copilot` host checks a
+implement. The `claude-code` host keeps its own install check (an object with a `name` that keeps
+Claude Code's name rules, which repeats no key; see the README, `plugin-skills: claude-code`) and
+reports only a manifest that is not a JSON object, has no such name, or repeats a key (its
+`claude-plugin-manifest` kind); the `copilot` host checks a
 `.claude-plugin/plugin.json` that Copilot CLI reads.
 
 ## Open questions
