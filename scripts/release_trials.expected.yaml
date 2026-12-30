@@ -1,8 +1,12 @@
-# The differences of the 0.25.0 release trials against 0.24.0 that the changelog explains.
-# Each is in the JSON summary alone: its `files` map has two new keys, `plugin-marketplace`
-# (#439) and `claude-plugin-marketplace` (#443), as the default kinds now hold those files
-# (Upgrading from 0.24.0). No count of a key 0.24.0 had changes, and no finding, exit code,
-# stdout or stderr changes, in any tree of the script's own or of the corpus
+# The differences of the 0.25.0 release trials against 0.24.0 that the changelog explains, for
+# the corpus with its slow repositories (scripts/corpus.py --slow); without them, the entries of
+# alirezarezvani_claude-skills, hashgraph-online_awesome-codex-plugins and
+# sickn33_agentic-awesome-skills match nothing. Each difference is in the summary alone: the
+# JSON summary's `files` map has two new keys, `plugin-marketplace` (#439) and
+# `claude-plugin-marketplace` (#443), as the default kinds now hold those files (Upgrading from
+# 0.24.0), and the text summary line, which stands for it, counts the files of the new kinds
+# among the files checked. No count of a key 0.24.0 had changes, and no finding, exit code,
+# other stdout or stderr changes, in any tree of the script's own or of the corpus
 # (scripts/corpus.yaml). The corpus is linted without the security pack, and the only tree that
 # turns it on, the skills folder of #314, holds no MCP file. fixtures/repo and checkout differ in
 # nothing, as their configs have a `kinds` map of their own.
