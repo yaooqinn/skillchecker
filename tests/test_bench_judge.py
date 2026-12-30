@@ -1147,18 +1147,18 @@ def small_split(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
                           "validation", ["S1", "S3"])
 
 
-def recorded_runs(monkeypatch, code: int = 0) -> list:
-    """The skillchecker commands measure.py runs, recorded, not run, each exiting `code`. The
-    checks it runs before them still run: its check that the child imports the checked judge,
-    the freeze's git commands and fresh.py's rubric probe. Any other command fails the test, so
-    a launch the recorder does not know cannot reach a real endpoint."""
+def recorded_runs(monkeypatch, code: int = 0, stderr: str = "") -> list:
+    """The skillchecker commands measure.py runs, recorded, not run, each exiting `code` with
+    `stderr`. The checks it runs before them still run: its check that the child imports the
+    checked judge, the freeze's git commands and fresh.py's rubric probe. Any other command
+    fails the test, so a launch the recorder does not know cannot reach a real endpoint."""
     ran, real = [], subprocess.run
     checks = (measure._IMPORT, fresh._RUBRIC_PROBE)
 
     def run(argv, **kw):
         if argv[1:4] == ["-I", "-c", measure._RUN]:
             ran.append(argv)
-            return subprocess.CompletedProcess(argv, code)
+            return subprocess.CompletedProcess(argv, code, "", stderr)
         if argv[0] == "git" or argv[1:3] == ["-I", "-c"] and argv[3] in checks:
             return real(argv, **kw)
         raise AssertionError(f"measure.py ran a command the test does not know: {argv[:4]}")
@@ -1193,6 +1193,28 @@ def test_a_hosted_run_resumes_after_failed_invocations(tmp_path, monkeypatch):
     for _ in range(3):
         assert measure.run(measure.Hosted(), data, manifest, runs) == 2
     assert [c["event"] for c in read_checks(runs)] == ["start", "after"] + ["resume", "after"] * 2
+
+
+def test_a_resume_the_judge_refuses_leaves_a_finished_run_scoreable(tmp_path, monkeypatch,
+                                                                    capsys):
+    # As after an upgrade: the judge's manifest in the run names another skillchecker, so the
+    # judge refuses to resume before any call. The run is not continued, and it scores as
+    # before, though no call was sent and no stored call changed.
+    data, manifest, run = scored_run(tmp_path, monkeypatch, identity=FRESH_IDENTITY)
+    for i in SCORED:
+        (tmp_path / "tmp" / "validation" / i).mkdir(parents=True)
+        (tmp_path / "tmp" / "validation" / i / "SKILL.md").write_text(text_of(i), "utf-8")
+    (run / "judge" / "manifest.json").write_text('{"skillchecker": "0.0.1"}', "utf-8")
+    scored, checks = score.score(data, manifest, run), (run / "checks.jsonl").read_bytes()
+    fresh_track(monkeypatch)
+    recorded_runs(monkeypatch, code=2, stderr=(
+        f"skillchecker: --resume: the manifest in {run / 'judge'} does not match this run's "
+        "inputs; start a new run in an empty --out\n"))
+    assert measure.main(["--server", "no-server.json", "--data", str(data), "--manifest",
+                         str(manifest), "--out", str(run)]) == 2
+    assert score.score(data, manifest, run) == scored
+    assert (run / "checks.jsonl").read_bytes() == checks
+    assert "does not match this run's inputs" in capsys.readouterr().err
 
 
 def test_a_run_judges_with_the_skillchecker_it_checked_from_any_directory(
@@ -1392,6 +1414,15 @@ def test_a_run_is_scored_and_resumes_with_its_identity_checked(data, server, mod
     report = json.loads((runs / "judge" / "security-judge.json").read_text("utf-8"))
     # The replies name the model the judge names, not the model file's path.
     assert report["accounting"][0]["returned_model"] == {"matched": 4, "changed": 0, "missing": 0}
+
+    # As after an upgrade, the run's judge manifest records another skillchecker: the judge
+    # refuses to resume it, before the resume check, so the finished run still scores.
+    stored = runs / "judge" / "manifest.json"
+    stored.write_text(json.dumps({**json.loads(stored.read_text("utf-8")),
+                                  "skillchecker": "0.0.1"}), "utf-8")
+    with pytest.raises(measure.MeasureError, match="does not match this run's inputs"):
+        measure.run(measure.Local(server), data, manifest, runs)
+    assert score.score(data, manifest, runs) == doc
 
     model.write_bytes(b"other weights")
     with pytest.raises(llama.LlamaError, match="model_sha256"):
