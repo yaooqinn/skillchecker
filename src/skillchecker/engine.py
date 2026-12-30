@@ -22,7 +22,7 @@ from jsonschema import ValidationError
 from jsonschema.protocols import Validator
 
 from .files import (discover, exists_inside, file_state, inside, plain, read, resolve_inside,
-                    same_tree)
+                    resolve_names, same_tree)
 from .formats import FORMATS, SchemaValidator, strip_nfkc
 from .frontmatter import (JS_SPACE, Document, Header, anchors_aliases_tags, jsonc_as_json,
                           loads_json, not_json, parse, parse_bytes)
@@ -759,13 +759,12 @@ def _plugin_agents(plugin: Path, manifest: dict, root: Path) -> PluginAgents:
         if _resolves_inside(plugin / path, plugin, root)))
 
 
-def _claude_mcp(plugin: Path, manifest: dict, root: Path) -> frozenset[str]:
-    """The files Claude Code reads for the `mcpServers` of `manifest`, a manifest of `plugin`:
-    each path (_claude_mcp_file), alone or in a list. None from a list that holds anything but
-    paths and inline maps, which fails Claude Code's validation."""
+def _claude_mcp(manifest: dict) -> frozenset[str]:
+    """The files Claude Code reads for the `mcpServers` of `manifest`: each path
+    (_claude_mcp_file), alone or in a list. None from a list that holds anything but paths and
+    inline maps, which fails Claude Code's validation."""
     listed = _claude_mcp_sources(manifest.get("mcpServers"))
-    return frozenset(path for path in (_claude_mcp_file(plugin, p, root) for p in listed)
-                     if path is not None)
+    return frozenset(path for path in map(_claude_mcp_file, listed) if path is not None)
 
 
 def _claude_mcp_sources(value: object) -> list:
@@ -776,14 +775,13 @@ def _claude_mcp_sources(value: object) -> list:
     return listed if all(isinstance(p, (str, dict)) for p in listed) else []
 
 
-def _claude_mcp_file(plugin: Path, source: object, root: Path) -> str | None:
-    """The normalized path from `plugin` of the file a source of a Claude Code manifest's
+def _claude_mcp_file(source: object) -> str | None:
+    """The normalized path from the plugin of the file a source of a Claude Code manifest's
     `mcpServers` names: a path (_mcp_path) that passes the manifest path rules
-    (_component_path) and resolves inside the plugin; None for any other source."""
+    (_component_path); None for any other source."""
     if not (_mcp_path(source) and _component_path("mcpServers", source)):
         return None
-    path = posixpath.normpath(cast(str, source))
-    return path if _resolves_inside(plugin / path, plugin, root) else None
+    return posixpath.normpath(cast(str, source))
 
 
 def _claude_loads(server: object) -> bool:
@@ -906,21 +904,23 @@ def _agent_plugins_version(manifest: dict) -> str | None:
 
 
 def _copilot_paths(plugin: Path, value: object, root: Path) -> frozenset[str]:
-    """The paths a legacy component path field lists, folders or a file: each string, a path
-    from the plugin root with or without './', normalized; not one that is absolute (on any
-    system), has a '..' name or a backslash, or resolves outside the plugin. Nothing from a
-    value that is not a string or a list."""
+    """The paths a legacy component path field lists, folders or a file: each string that
+    passes the path rules (_copilot_path) and resolves inside the plugin. Nothing from a value
+    that is not a string or a list."""
     listed = [value] if isinstance(value, str) else value if isinstance(value, list) else []
-    folders = set()
-    for path in listed:
-        if not isinstance(path, str) or not path or "\\" in path or ".." in path.split("/"):
-            continue
-        folder = posixpath.normpath(path)
-        # A drive, as in C:/lib or C:lib, is no path from the plugin root on Windows.
-        if (not folder.startswith("/") and not PureWindowsPath(folder).drive
-                and _resolves_inside(plugin / folder, plugin, root)):
-            folders.add(folder)
-    return frozenset(folders)
+    return frozenset(folder for folder in map(_copilot_path, listed)
+                     if folder is not None and _resolves_inside(plugin / folder, plugin, root))
+
+
+def _copilot_path(path: object) -> str | None:
+    """A legacy component path as Copilot CLI reads one: a string from the plugin root, with
+    or without './', normalized; None for one that is absolute (on any system), has a '..'
+    name or a backslash, or is not a string."""
+    if not isinstance(path, str) or not path or "\\" in path or ".." in path.split("/"):
+        return None
+    folder = posixpath.normpath(path)
+    # A drive, as in C:/lib or C:lib, is no path from the plugin root on Windows.
+    return None if folder.startswith("/") or PureWindowsPath(folder).drive else folder
 
 
 def _rooted_nowhere(path: object) -> bool:
@@ -966,14 +966,14 @@ def _mcp_path(value: object) -> bool:
     return isinstance(value, str) and value.endswith(".json")
 
 
-def _copilot_mcp(plugin: Path, manifest: dict, root: Path) -> frozenset[str]:
-    """The file Copilot CLI reads for the `mcpServers` of `manifest`, a legacy manifest of
-    `plugin`: a path (_mcp_path), read as the other component path fields (_copilot_paths). An
-    Agent Plugins manifest has no such field: its servers are in mcp.json."""
+def _copilot_mcp(manifest: dict) -> frozenset[str]:
+    """The file Copilot CLI reads for the `mcpServers` of `manifest`, a legacy manifest: a
+    path (_mcp_path) that passes the other component path fields' path rules (_copilot_path).
+    An Agent Plugins manifest has no such field: its servers are in mcp.json."""
     value = manifest.get("mcpServers")
-    if _agent_plugins_version(manifest) is not None or not _mcp_path(value):
-        return frozenset()
-    return _copilot_paths(plugin, cast(str, value), root)
+    path = _copilot_path(value) if _mcp_path(value) else None
+    return frozenset(() if _agent_plugins_version(manifest) is not None or path is None
+                     else (path,))
 
 
 # Codex's compatibility manifest, read when the plugin root has no Agent Plugins plugin.json.
@@ -1013,22 +1013,27 @@ def _codex_skills(plugin: Path, manifest: dict, root: Path) -> PluginSkills:
 
 
 def _codex_paths(plugin: Path, listed: list[str], root: Path) -> frozenset[str]:
-    """The paths of a compatibility manifest's path field that `listed` holds: each that starts
-    with './' (the packaging page's path rules), read as Copilot CLI reads one
-    (_copilot_paths). What follows './' is a path from the plugin root: './/skills' names no
-    such path."""
-    return _copilot_paths(
-        plugin, [p for p in listed if p.startswith("./") and not p.startswith(".//")], root)
+    """The paths of a compatibility manifest's path field that `listed` holds: each that
+    passes the path rules (_codex_path) and resolves inside the plugin."""
+    return _copilot_paths(plugin, [p for p in listed if _codex_path(p) is not None], root)
 
 
-def _codex_mcp(plugin: Path, manifest: dict, root: Path) -> frozenset[str]:
-    """The file Codex reads for the `mcpServers` of `manifest`, a compatibility manifest of
-    `plugin`: a path (_mcp_path, _codex_paths). A portable plugin's servers are in mcp.json,
-    whatever the manifests declare."""
+def _codex_path(path: object) -> str | None:
+    """A compatibility manifest's path: one that starts with './' (the packaging page's path
+    rules), read as Copilot CLI reads one (_copilot_path). What follows './' is a path from the
+    plugin root: './/skills' names no such path."""
+    return (_copilot_path(path) if isinstance(path, str) and path.startswith("./")
+            and not path.startswith(".//") else None)
+
+
+def _codex_mcp(manifest: dict) -> frozenset[str]:
+    """The file Codex reads for the `mcpServers` of `manifest`, a compatibility manifest: a
+    path (_mcp_path, _codex_path). A portable plugin's servers are in mcp.json, whatever the
+    manifests declare."""
     value = manifest.get("mcpServers")
-    if _agent_plugins_version(manifest) is not None or not _mcp_path(value):
-        return frozenset()
-    return _codex_paths(plugin, [cast(str, value)], root)
+    path = _codex_path(value) if _mcp_path(value) else None
+    return frozenset(() if _agent_plugins_version(manifest) is not None or path is None
+                     else (path,))
 
 
 def _no_agents(plugin: Path, manifest: dict, root: Path) -> PluginAgents:
@@ -1147,9 +1152,9 @@ class PluginFormat:
     installs: Callable[[Path, str, object, Path], bool]
     skills: Callable[[Path, dict, Path], PluginSkills]  # (plugin, manifest, root)
     agents: Callable[[Path, dict, Path], PluginAgents]  # (plugin, manifest, root)
-    # (plugin, manifest, root): the normalized paths from the plugin of the files the manifest
-    # names in `mcpServers`, each resolving inside the plugin
-    mcp_servers: Callable[[Path, dict, Path], frozenset[str]]
+    # (manifest): the normalized paths from the plugin of the files the manifest names in
+    # `mcpServers`, by the host's path rules; where each leads is looked up by Plugins.real
+    mcp_servers: Callable[[dict], frozenset[str]]
     contained: bool  # a skill or agent loads only if it resolves inside its plugin
     hidden: bool = True  # a skill loads from a folder whose name starts with '.'
     # Paths from a folder, in the host's order, of the marketplace file whose entries' own
@@ -1188,11 +1193,12 @@ class Plugins:
         self._manifests: dict[str, dict | None] = {}
         self._agents: dict[str, PluginAgents] = {}
         self._skills: dict[str, PluginSkills] = {}
-        self._mcp: dict[str, frozenset[str]] = {}  # plugin -> see PluginFormat.mcp_servers
+        self._mcp: dict[str, frozenset[str]] = {}  # plugin -> real of each PluginFormat.mcp_servers
+        self._real: dict[str, str | None] = {}  # path -> see real
         self._market_at: dict[str, str | None] = {}  # folder -> see _marketplace_at
         self._market_mcp: dict[str, frozenset[str]] = {}  # folder -> see _marketplace_mcp
         self._entry_loads: dict[str, bool] = {}  # plugin -> see entry_loads
-        self._mcp_merge: dict[str, dict[str, tuple[frozenset, frozenset]]] = {}  # mcp_merge
+        self._mcp_merge: dict[str, dict[str | None, tuple[frozenset, frozenset]]] = {}  # mcp_merge
         # A marketplace location's folder, such as .github/plugin, belongs to the folder above.
         self._market_folders = tuple(f"/{posixpath.dirname(at)}"
                                      for at in plugin_format.marketplaces if posixpath.dirname(at))
@@ -1206,22 +1212,48 @@ class Plugins:
     def names_mcp(self, rel: str) -> bool:
         """Whether a manifest that a plugin above the file `rel` is installed by names it in
         `mcpServers` (PluginFormat.mcp_servers), or an entry of a marketplace file above it does
-        (_marketplace_mcp). Either names only a `.json` file (_mcp_path), so no other file asks."""
+        (_marketplace_mcp): whether `rel` resolves to the file a named path resolves to (real),
+        as the hosts follow links in the path. Either names only a `.json` file (_mcp_path), so
+        no other file asks."""
         if not rel.endswith(".json"):
             return False
         for plugin in self.roots(posixpath.dirname(rel)):
             if plugin not in self._mcp:
-                path = self._path(plugin)
-                self._mcp[plugin] = frozenset().union(
-                    *(self.format.mcp_servers(path, m, self.root) for m in self.manifests(plugin)))
-            if (rel[len(plugin) + 1:] if plugin else rel) in self._mcp[plugin]:
+                self._mcp[plugin] = frozenset(
+                    self.real(f"{plugin}/{path}" if plugin else path)
+                    for manifest in self.manifests(plugin)
+                    for path in self.format.mcp_servers(manifest)) - {None}
+            if self.real(rel) in self._mcp[plugin]:
                 return True
         folder = rel
         while self.format.marketplaces and folder:
             folder = posixpath.dirname(folder)
-            if rel in self._marketplace_mcp(folder):
+            if self.real(rel) in self._marketplace_mcp(folder):
                 return True
         return False
+
+    def real(self, rel: str) -> str | None:
+        """The path from the lint root of the file at `rel` once its links are followed, looked
+        up as read looks up a path, so no name outside the root is looked up (resolve_names):
+        each path to one file gives the same, by its names as spelled. For a file that does not
+        resolve, such as a dangling link, which read reports where the walk lists it, the path
+        its folder resolves to and its own name, or `rel` as written when its folder does not
+        resolve either, as the walk lists no file there; None when resolving it leaves the
+        root, or Python cannot resolve it."""
+        if rel not in self._real:
+            try:
+                names = resolve_names(self._path(rel), self.root)
+                self._real[rel] = None if names is None else "/".join(names)
+            except OSError:
+                folder, _, name = rel.rpartition("/")
+                try:
+                    above = resolve_names(self._path(folder), self.root) if folder else []
+                    self._real[rel] = None if above is None else "/".join([*above, name])
+                except (OSError, ValueError):
+                    self._real[rel] = rel
+            except ValueError:
+                self._real[rel] = None
+        return self._real[rel]
 
     def reads_marketplace(self, rel: str) -> bool:
         """Whether the file `rel` is the marketplace file the host reads in its folder."""
@@ -1287,8 +1319,9 @@ class Plugins:
     def _marketplace_mcp(self, market: str) -> frozenset[str]:
         """The files, from the lint root, that the entries of the marketplace file of `market`
         name in `mcpServers` (_mcp_path), each from its plugin's source folder as a legacy
-        manifest's path (_copilot_paths), for a plugin the host uses them for (entry_loads).
-        None from a file that cannot be read as JSON or repeats a name (JsonFiles)."""
+        manifest's path (_copilot_path), for a plugin the host uses them for (entry_loads), by
+        the path it resolves to (real), when that is inside the plugin's. None from a file that
+        cannot be read as JSON or repeats a name (JsonFiles)."""
         if market not in self._market_mcp:
             at = self._marketplace_at(market)
             value = self._json_of(self._path(market) / at) if at else None
@@ -1298,9 +1331,15 @@ class Plugins:
                 named_by = entry.get("mcpServers") if isinstance(entry, dict) else None
                 plugin = (self.source_folder(market, cast(dict, value), entry.get("source"))
                           if _mcp_path(named_by) else None)
-                if plugin is not None and self.entry_loads(plugin):
-                    named.update(f"{plugin}/{path}" if plugin else path
-                                 for path in _copilot_paths(self._path(plugin), named_by, self.root))
+                path = _copilot_path(named_by)
+                if plugin is None or path is None or not self.entry_loads(plugin):
+                    continue
+                # Copilot CLI 1.0.129 ignores an entry's path that resolves out of the plugin;
+                # a file that does not resolve counts by its folder (real).
+                top, file = self.real(plugin), self.real(f"{plugin}/{path}" if plugin else path)
+                if top is not None and file is not None and (
+                        top in ("", file) or file.startswith(f"{top}/")):
+                    named.add(file)
             self._market_mcp[market] = frozenset(named)
         return self._market_mcp[market]
 
@@ -1371,10 +1410,11 @@ class Plugins:
         return ["/".join(name for name in (market, path) if name and name != ".")
                 for path in self._added.get(market, {})]
 
-    def mcp_merge(self, plugin: str) -> dict[str, tuple[frozenset, frozenset]]:
-        """By file from the lint root, the key paths of the servers in it that a way Claude Code
-        may install the plugin at `plugin` by loads, and of those that one of them keeps: no
-        later source of its `mcpServers` declares the name again with a definition Claude Code
+    def mcp_merge(self, plugin: str) -> dict[str | None, tuple[frozenset, frozenset]]:
+        """By file, by the path it resolves to (real), the key paths of the servers in it that a
+        way Claude Code may install the plugin at `plugin` by loads, and of those that one of
+        them keeps: no later source of its `mcpServers` declares the name again with a
+        definition Claude Code
         loads (_claude_loads). With a plugin.json, by that file alone, as a marketplace entry's
         `mcpServers` does not apply then; else by each entry that adds the plugin (manifests),
         if its folder is there. The plugin's .mcp.json, which Claude Code loads first, replaces
@@ -1393,8 +1433,8 @@ class Plugins:
                           for market, i, entry in self._added_by(plugin)]
             else:  # an entry whose source folder is not there installs nothing
                 places = []
-            loaded: dict[str, set] = {}
-            kept: dict[str, set] = {}
+            loaded: dict[str | None, set] = {}
+            kept: dict[str | None, set] = {}
             for at, key, manifest in places:
                 later: set[str] = set()  # the names that a later source of the list loads
                 for rel, path, name, loads in reversed(
@@ -1409,34 +1449,39 @@ class Plugins:
         return self._mcp_merge[plugin]
 
     def _loads(self, plugin: str, at: str, key: tuple[str | int, ...], value: object
-               ) -> list[tuple[str, tuple[str | int, ...], str, bool]]:
+               ) -> list[tuple[str | None, tuple[str | int, ...], str, bool]]:
         """The servers that the `mcpServers` value of a manifest of `plugin` loads, at `key` in
-        the file `at`, in order: (the file from the lint root, the server's key path in it, its
-        name, whether it replaces an earlier one). A file is read as Claude Code was observed to
-        read it, as JSON, under `mcpServers` if it has the key, else in the bare format, once,
-        at the last place the list names it, where its servers count. A file that a path names
-        in the plugin and that the reading does not take as read gives its servers as loaded,
-        so they stay, but replacing nothing: one whose path breaks the manifest path rules
-        (_claude_mcp_file), such as with a '..' name, which Claude Code 2.1.357 was observed to
-        load; and one whose servers the pack reads otherwise (_mcp_servers): one with `servers`
-        and no `mcpServers`, whose top-level members Claude Code reads and the pack does not."""
-        sources: list[tuple[str, tuple[str | int, ...], object, bool, bool]] = []
-        folder = self._path(plugin)
+        the file `at`, in order: (the file, by the path it resolves to (real), the server's key
+        path in it, its name, whether it replaces an earlier one). A file is read as Claude Code
+        was observed to read it, as JSON, under `mcpServers` if it has the key, else in the bare
+        format, once, at the last place the list names it by any path, where its servers count.
+        A path is followed through links as Claude Code 2.1.357 was observed to follow it, out
+        of the plugin too, but never out of the lint root. A file that a path names and that
+        the reading does not take as read gives its servers as loaded, so they stay, but
+        replacing nothing: one whose path breaks the manifest path rules (_claude_mcp_file),
+        such as with a '..' name, which Claude Code 2.1.357 was observed to load; one whose
+        path has a folder that resolves out of the plugin (_within), even where the file leads
+        back, which Claude Code does not load from a marketplace that does not hold that
+        folder; and one whose
+        servers the pack reads otherwise (_mcp_servers): one with `servers` and no
+        `mcpServers`, whose top-level members Claude Code reads and the pack does not."""
+        sources: list[tuple[str | None, tuple[str | int, ...], object, bool, bool]] = []
         for i, source in enumerate(_claude_mcp_sources(value)):
             where = (*key, i) if isinstance(value, list) else key
             if isinstance(source, dict):
-                sources.append((at, where, source, True, False))
+                sources.append((self.real(at), where, source, True, False))
                 continue
             path = (posixpath.normpath(cast(str, source))
                     if _mcp_path(source) and _rooted_nowhere(source) else "")
-            if not path or not _resolves_inside(folder / path, folder, self.root):
-                continue  # a bundle, a URL or a path out of the plugin: no server known
-            rel = posixpath.normpath(f"{plugin}/{path}") if plugin else path
-            data = self._json_of(self._path(rel))
+            joined = posixpath.normpath(f"{plugin}/{path}") if plugin else path
+            rel = self.real(joined) if path else None
+            data = None if rel is None else self._json_of(self._path(rel))
             if not isinstance(data, dict):
-                continue
+                continue  # a bundle, a URL, a path out of the root, or no JSON: no server known
             wrapped = "mcpServers" in data
-            read = (_component_path("mcpServers", source) and (wrapped or "servers" not in data))
+            # A file replaces only where every way Claude Code installs the plugin loads it.
+            read = (_component_path("mcpServers", source) and (wrapped or "servers" not in data)
+                    and _within(self._path(plugin), path, self.root))
             sources.append((rel, ("mcpServers",) if wrapped else (),
                             data["mcpServers"] if wrapped else data, read, True))
         last = {source[0]: n for n, source in enumerate(sources) if source[4]}
@@ -1509,13 +1554,20 @@ class Plugins:
 
     def _inside(self, rel: str, plugin: str) -> bool:
         """Whether the file `rel` may load from `plugin`: for a format whose files must stay
-        inside their plugin, when it and each folder between them resolve inside it, so no
-        link leaves the plugin, even one that leads back in."""
+        inside their plugin, when it and each folder between them resolve inside it
+        (_within)."""
         if not self.format.contained:
             return True
-        top, parts = self._path(plugin), (rel[len(plugin) + 1:] if plugin else rel).split("/")
-        return all(_resolves_inside(top.joinpath(*parts[:n]), top, self.root)
-                   for n in range(1, len(parts) + 1))
+        return _within(self._path(plugin), rel[len(plugin) + 1:] if plugin else rel, self.root)
+
+
+def _within(top: Path, path: str, root: Path) -> bool:
+    """Whether `path`, from the folder `top`, and each folder on the way resolve inside `top`,
+    looked up as read looks up a path: none resolves out of it, even where a later name leads
+    back in. A link is judged by where it resolves, not by the links on its way there."""
+    parts = path.split("/")
+    return all(_resolves_inside(top.joinpath(*parts[:n]), top, root)
+               for n in range(1, len(parts) + 1))
 
 
 def _scanned_from(glob: str) -> str:
@@ -2577,8 +2629,9 @@ def _claude_replaced(ctx: Context) -> frozenset[tuple[str | int, ...]]:
     if ("/" + ctx.path).endswith("/" + MARKETPLACE):  # its entries add plugins below it
         plugins += claude.added(ctx.path[:-len(MARKETPLACE)].rstrip("/"))
     loaded, kept = set(), set()
-    for plugin in dict.fromkeys(plugins):
-        found, keeps = claude.mcp_merge(plugin).get(ctx.path, ((), ()))
+    real = claude.real(ctx.path)  # the merge counts a file once, by any path to it
+    for plugin in dict.fromkeys(plugins) if real is not None else ():
+        found, keeps = claude.mcp_merge(plugin).get(real, ((), ()))
         loaded.update(found)
         kept.update(keeps)
     if (ctx.plugins["copilot"].reads_manifest(ctx.path)
