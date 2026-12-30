@@ -1180,7 +1180,7 @@ class Plugins:
         self._market_at: dict[str, str | None] = {}  # folder -> see _marketplace_at
         self._market_mcp: dict[str, frozenset[str]] = {}  # folder -> see _marketplace_mcp
         self._entry_loads: dict[str, bool] = {}  # plugin -> see entry_loads
-        self._mcp_loads: dict[str, list] = {}  # plugin -> see mcp_loads
+        self._mcp_merge: dict[str, dict[str, tuple[frozenset, frozenset]]] = {}  # mcp_merge
         # A marketplace location's folder, such as .github/plugin, belongs to the folder above.
         self._market_folders = tuple(f"/{posixpath.dirname(at)}"
                                      for at in plugin_format.marketplaces if posixpath.dirname(at))
@@ -1359,40 +1359,56 @@ class Plugins:
         return ["/".join(name for name in (market, path) if name and name != ".")
                 for path in self._added.get(market, {})]
 
-    def mcp_loads(self, plugin: str) -> list[list[tuple[str, tuple[str | int, ...], str, bool]]]:
-        """For each way Claude Code may install the plugin at `plugin`, the servers it loads by
-        the sources of `mcpServers`, in its order: (the file from the lint root, the server's
-        key path in it, its name, whether Claude Code loads the definition (_claude_loads)).
-        With a plugin.json, by that file alone, as a marketplace entry's `mcpServers` does not
-        apply then; else by each entry that adds the plugin (manifests). The plugin's .mcp.json,
-        which Claude Code loads first, replaces nothing, so it is left out. A file a source names
-        is read as Claude Code was observed to read it: as JSON, under `mcpServers` if it has the
-        key, else in the bare format (docs/mcp-config.md, Claude Code's merge of a plugin's
+    def mcp_merge(self, plugin: str) -> dict[str, tuple[frozenset, frozenset]]:
+        """By file from the lint root, the key paths of the servers in it that a way Claude Code
+        may install the plugin at `plugin` by loads, and of those that one of them keeps: no
+        later source of its `mcpServers` declares the name again with a definition Claude Code
+        loads (_claude_loads). With a plugin.json, by that file alone, as a marketplace entry's
+        `mcpServers` does not apply then; else by each entry that adds the plugin (manifests),
+        if its folder is there. The plugin's .mcp.json, which Claude Code loads first, replaces
+        nothing, so it is left out (docs/mcp-config.md, Claude Code's merge of a plugin's
         sources)."""
         self.roots(plugin)
-        if plugin not in self._mcp_loads:
+        if plugin not in self._mcp_merge:
             if self._own[plugin]:
                 own = self.manifest(plugin)
                 places = [] if own is None else [
                     (f"{plugin}/{PLUGIN_MANIFEST}" if plugin else PLUGIN_MANIFEST,
                      ("mcpServers",), own)]
-            else:
+            elif _is_dir(self._path(plugin), self.root):
                 places = [(f"{market}/{MARKETPLACE}" if market else MARKETPLACE,
                            ("plugins", i, "mcpServers"), entry)
                           for market, i, entry in self._added_by(plugin)]
-            self._mcp_loads[plugin] = [self._loads(plugin, at, key, manifest.get("mcpServers"))
-                                       for at, key, manifest in places]
-        return self._mcp_loads[plugin]
+            else:  # an entry whose source folder is not there installs nothing
+                places = []
+            loaded: dict[str, set] = {}
+            kept: dict[str, set] = {}
+            for at, key, manifest in places:
+                later: set[str] = set()  # the names that a later source of the list loads
+                for rel, path, name, loads in reversed(
+                        self._loads(plugin, at, key, manifest.get("mcpServers"))):
+                    loaded.setdefault(rel, set()).add(path)
+                    if name not in later:
+                        kept.setdefault(rel, set()).add(path)
+                    if loads:
+                        later.add(name)
+            self._mcp_merge[plugin] = {rel: (frozenset(paths), frozenset(kept.get(rel, ())))
+                                       for rel, paths in loaded.items()}
+        return self._mcp_merge[plugin]
 
     def _loads(self, plugin: str, at: str, key: tuple[str | int, ...], value: object
                ) -> list[tuple[str, tuple[str | int, ...], str, bool]]:
         """The servers that the `mcpServers` value of a manifest of `plugin` loads, at `key` in
-        the file `at` (mcp_loads), a file once, at the last place the list names it, where its
-        servers count. A file that a path names in the plugin and that the reading does not take
-        as read gives its servers as loaded, so they stay, but replacing nothing: one whose path
-        breaks the manifest path rules (_claude_mcp_file), such as with a '..' name, which
-        Claude Code 2.1.357 was observed to load; and one with `servers` and no `mcpServers`,
-        whose top-level members Claude Code reads and the pack does not (_mcp_servers)."""
+        the file `at`, in order: (the file from the lint root, the server's key path in it, its
+        name, whether it replaces an earlier one). A file is read as Claude Code was observed to
+        read it, as JSON, under `mcpServers` if it has the key, else in the bare format, once,
+        at the last place the list names it, where its servers count. A file that a path names
+        in the plugin and that the reading does not take as read gives its servers as loaded,
+        so they stay, but replacing nothing: one whose path breaks the manifest path rules
+        (_claude_mcp_file), such as with a '..' name, which Claude Code 2.1.357 was observed to
+        load; and one whose servers the pack reads otherwise (_mcp_servers): one with `servers`
+        and no `mcpServers`, and one called plugin.json, read as a manifest, whose top-level
+        members Claude Code reads and the pack does not."""
         sources: list[tuple[str, tuple[str | int, ...], object, bool, bool]] = []
         folder = self._path(plugin)
         for i, source in enumerate(_claude_mcp_sources(value)):
@@ -1404,13 +1420,13 @@ class Plugins:
                     if _mcp_path(source) and _rooted_nowhere(source) else "")
             if not path or not _resolves_inside(folder / path, folder, self.root):
                 continue  # a bundle, a URL or a path out of the plugin: no server known
-            rel = f"{plugin}/{path}" if plugin else path
+            rel = posixpath.normpath(f"{plugin}/{path}") if plugin else path
             data = self._json_of(self._path(rel))
             if not isinstance(data, dict):
                 continue
             wrapped = "mcpServers" in data
-            read = (_component_path("mcpServers", source)
-                    and (wrapped or "servers" not in data))
+            read = (_component_path("mcpServers", source) and (wrapped or (
+                "servers" not in data and posixpath.basename(rel) != "plugin.json")))
             sources.append((rel, ("mcpServers",) if wrapped else (),
                             data["mcpServers"] if wrapped else data, read, True))
         last = {source[0]: n for n, source in enumerate(sources) if source[4]}
@@ -2535,12 +2551,13 @@ _SHARED_MCP_FILES = frozenset({".mcp.json", "mcp.json", "mcp-config.json"})
 
 def _claude_replaced(ctx: Context) -> frozenset[tuple[str | int, ...]]:
     """The key paths of the servers of the file that Claude Code replaces wherever it loads
-    them: each that a manifest Claude Code may install a plugin by loads (Plugins.mcp_loads),
+    them: each that a manifest Claude Code may install a plugin by loads (Plugins.mcp_merge),
     where in each that does, a later source of its `mcpServers` declares the name again with a
     definition Claude Code loads ("a server name declared later replaces an earlier one", the
     manifest reference). None in a file that another host reads on its own (_SHARED_MCP_FILES)
     or that a Copilot CLI or Codex manifest or marketplace entry names: those hosts load what
-    it declares, whatever Claude Code replaces."""
+    it declares, whatever Claude Code replaces; nor the object of servers of a manifest
+    Copilot CLI reads, which it loads."""
     if posixpath.basename(ctx.path) in _SHARED_MCP_FILES or any(
             ctx.plugins[host].names_mcp(ctx.path) for host in ("copilot", "codex")):
         return frozenset()
@@ -2550,15 +2567,11 @@ def _claude_replaced(ctx: Context) -> frozenset[tuple[str | int, ...]]:
         plugins += claude.added(ctx.path[:-len(MARKETPLACE)].rstrip("/"))
     loaded, kept = set(), set()
     for plugin in dict.fromkeys(plugins):
-        for servers in claude.mcp_loads(plugin):
-            later: set[str] = set()  # the names that a later source of the list loads
-            for at, path, name, loads in reversed(servers):
-                if at == ctx.path:
-                    loaded.add(path)
-                    if name not in later:
-                        kept.add(path)
-                if loads:
-                    later.add(name)
+        found, keeps = claude.mcp_merge(plugin).get(ctx.path, ((), ()))
+        loaded.update(found)
+        kept.update(keeps)
+    if ctx.plugins["copilot"].reads_manifest(ctx.path):
+        kept.update(path for path in loaded if len(path) == 2 and path[0] == "mcpServers")
     return frozenset(loaded - kept)
 
 
