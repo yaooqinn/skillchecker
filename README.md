@@ -559,7 +559,9 @@ starting with `claudeai-`), an `owner` with a non-empty `name`, and a `plugins` 
 plugin; nor does an entry whose `strict` is not a boolean or whose `skills` or `agents` is not a
 `./` path without a `..` name (or `.` for `skills`) or a list of them. Without
 its own `plugin.json`, the plugin's manifest is the entry.
-With one, the entry's `skills` and `agents` are added to those of `plugin.json`, unless the entry
+With one, the entry adds nothing when Claude Code installs no plugin by `plugin.json`: it does
+not stand in for a `plugin.json` that is there. Otherwise the entry's `skills` and `agents` are
+added to those of `plugin.json`, unless the entry
 sets `"strict": false`: then an entry that also sets `commands`, `agents`, `skills`, `hooks`,
 `outputStyles` or `themes` conflicts with `plugin.json` and adds nothing, while `plugin.json`
 alone still loads its own. An entry whose source is the marketplace root and that lists

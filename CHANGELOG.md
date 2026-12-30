@@ -106,7 +106,8 @@ All notable changes to this project are listed here. The format follows
   plugin-root `SKILL.md` where no other root holds it, get `host.claude-code.not-in-root` (a
   skill in a folder of its `skills/` folder still loads). With any hosts, a `.json` file found
   only through its `mcpServers` is no longer of the `mcp-config` kind, and one a glob of the
-  kind still holds, such as `mcp.json`, is no longer read in the bare format; with
+  kind still holds, such as `mcp.json`, is no longer read in the bare format (a `.mcp.json` or
+  `.github/mcp.json` still is); with
   `rule-packs: [security]` the manifest's inline servers, which no installation loads then,
   are each read by `security.mcp-unpinned-package`. A `.claude-plugin/marketplace.json` that
   repeats a key
