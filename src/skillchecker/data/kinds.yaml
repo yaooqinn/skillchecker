@@ -38,13 +38,21 @@ codex-plugin-manifest: [{codex-plugin: manifest}]
 # {claude-plugin: manifest} stands for the .claude-plugin/plugin.json that Claude Code reads as the
 # manifest of a plugin inside the lint root, read as JSON.
 claude-plugin-manifest: [{claude-plugin: manifest}]
+# {copilot-plugin: marketplace} stands for the marketplace file that Copilot CLI reads in a folder
+# of the lint root: the first of marketplace.json, .plugin/marketplace.json,
+# .github/plugin/marketplace.json and .claude-plugin/marketplace.json; read as JSON.
+plugin-marketplace: [{copilot-plugin: marketplace}]
 # Files that declare MCP servers (docs/mcp-config.md), read as JSON with comments, a plugin
 # manifest as JSON and Codex's config.toml as TOML: .mcp.json (Claude Code, Copilot CLI, Codex
 # and VS Code), mcp.json (such as .github/mcp.json, .vscode/mcp.json and an Agent Plugins
 # plugin's), Copilot CLI's user mcp-config.json, Codex's user and project .codex/config.toml, the
-# manifests Copilot CLI and Claude Code read, for their inline mcpServers, and
-# {<host>-plugin: mcp-servers}, the .json file that the manifest a host installs a plugin
-# by names in mcpServers.
+# manifests Copilot CLI and Claude Code read, for their inline mcpServers, the marketplace file
+# Copilot CLI reads, and each .claude-plugin/marketplace.json, which Claude Code reads, for their
+# entries' inline mcpServers, and {<host>-plugin: mcp-servers}, the
+# .json file that the manifest a host installs a plugin by, or a Copilot CLI marketplace entry,
+# names in mcpServers.
 mcp-config: ["**/.mcp.json", "**/mcp.json", "**/mcp-config.json", "**/.codex/config.toml",
-             {copilot-plugin: manifest}, {claude-plugin: manifest}, {copilot-plugin: mcp-servers},
-             {claude-plugin: mcp-servers}, {codex-plugin: mcp-servers}]
+             {copilot-plugin: manifest}, {claude-plugin: manifest}, {copilot-plugin: marketplace},
+             "**/.claude-plugin/marketplace.json",
+             {copilot-plugin: mcp-servers}, {claude-plugin: mcp-servers},
+             {codex-plugin: mcp-servers}]

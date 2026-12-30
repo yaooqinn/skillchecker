@@ -770,6 +770,9 @@ def _claude_mcp(plugin: Path, manifest: dict, root: Path) -> frozenset[str]:
 # Where Copilot CLI looks for a plugin's manifest, from the plugin root, in its order.
 COPILOT_MANIFESTS = (".plugin/plugin.json", "plugin.json", ".github/plugin/plugin.json",
                      PLUGIN_MANIFEST)
+# Where it looks for a marketplace's file, from the marketplace root, in its order.
+COPILOT_MARKETPLACES = ("marketplace.json", ".plugin/marketplace.json",
+                        ".github/plugin/marketplace.json", MARKETPLACE)
 # The Agent Plugins `$schema` identifiers Copilot CLI recognises, by specification version.
 AGENT_PLUGINS = {"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json": "1.0.0",
                  "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json": "1.1.0"}
@@ -874,6 +877,13 @@ def _copilot_paths(plugin: Path, value: object, root: Path) -> frozenset[str]:
                 and _resolves_inside(plugin / folder, plugin, root)):
             folders.add(folder)
     return frozenset(folders)
+
+
+def _rooted_nowhere(path: object) -> bool:
+    """A string that is a path from some folder: not empty, not absolute, and with no drive
+    (_copilot_paths)."""
+    return (isinstance(path, str) and path != "" and not path.startswith("/")
+            and not PureWindowsPath(path).drive)
 
 
 def _copilot_skills(plugin: Path, manifest: dict, root: Path) -> PluginSkills:
@@ -1096,6 +1106,9 @@ class PluginFormat:
     mcp_servers: Callable[[Path, dict, Path], frozenset[str]]
     contained: bool  # a skill or agent loads only if it resolves inside its plugin
     hidden: bool = True  # a skill loads from a folder whose name starts with '.'
+    # Paths from a folder, in the host's order, of the marketplace file whose entries' own
+    # mcpServers the host reads (Plugins.reads_marketplace); Copilot CLI's only.
+    marketplaces: tuple[str, ...] = ()
 
 
 # Claude Code's default skills/ folder is a profile's `plugin-roots`, which needs no manifest.
@@ -1103,7 +1116,8 @@ PLUGIN_FORMATS = {
     "claude-code": PluginFormat((PLUGIN_MANIFEST,), True, _claude_manifest, _claude_installs,
                                 _plugin_skills, _plugin_agents, _claude_mcp, False),
     "copilot": PluginFormat(COPILOT_MANIFESTS, False, _copilot_manifest, _copilot_installs,
-                            _copilot_skills, _copilot_agents, _copilot_mcp, True),
+                            _copilot_skills, _copilot_agents, _copilot_mcp, True,
+                            marketplaces=COPILOT_MARKETPLACES),
     "codex": PluginFormat(("plugin.json", CODEX_MANIFEST), False, _codex_manifest,
                           _codex_installs, _codex_skills, _no_agents, _codex_mcp, True,
                           hidden=False)}
@@ -1129,17 +1143,23 @@ class Plugins:
         self._agents: dict[str, PluginAgents] = {}
         self._skills: dict[str, PluginSkills] = {}
         self._mcp: dict[str, frozenset[str]] = {}  # plugin -> see PluginFormat.mcp_servers
+        self._market_at: dict[str, str | None] = {}  # folder -> see _marketplace_at
+        self._market_mcp: dict[str, frozenset[str]] = {}  # folder -> see _marketplace_mcp
+        self._entry_loads: dict[str, bool] = {}  # plugin -> see entry_loads
+        # A marketplace location's folder, such as .github/plugin, belongs to the folder above.
+        self._market_folders = tuple(f"/{posixpath.dirname(at)}"
+                                     for at in plugin_format.marketplaces if posixpath.dirname(at))
 
     def gives(self, role: str, rel: str) -> bool:
         """Whether a plugin gives the file `rel` the role of a kind item (KindGlobs.plugin_files):
-        `manifest`, `agents` or `mcp-servers`."""
+        `manifest`, `agents`, `mcp-servers` or `marketplace`."""
         return {"manifest": self.reads_manifest, "agents": self.loads_agent,
-                "mcp-servers": self.names_mcp}[role](rel)
+                "mcp-servers": self.names_mcp, "marketplace": self.reads_marketplace}[role](rel)
 
     def names_mcp(self, rel: str) -> bool:
         """Whether a manifest that a plugin above the file `rel` is installed by names it in
-        `mcpServers` (PluginFormat.mcp_servers). A manifest names only a `.json` file
-        (_mcp_path), so no other file asks."""
+        `mcpServers` (PluginFormat.mcp_servers), or an entry of a marketplace file above it does
+        (_marketplace_mcp). Either names only a `.json` file (_mcp_path), so no other file asks."""
         if not rel.endswith(".json"):
             return False
         for plugin in self.roots(posixpath.dirname(rel)):
@@ -1149,7 +1169,93 @@ class Plugins:
                     *(self.format.mcp_servers(path, m, self.root) for m in self.manifests(plugin)))
             if (rel[len(plugin) + 1:] if plugin else rel) in self._mcp[plugin]:
                 return True
+        folder = rel
+        while self.format.marketplaces and folder:
+            folder = posixpath.dirname(folder)
+            if rel in self._marketplace_mcp(folder):
+                return True
         return False
+
+    def reads_marketplace(self, rel: str) -> bool:
+        """Whether the file `rel` is the marketplace file the host reads in its folder."""
+        return self.marketplace_root(rel) is not None
+
+    def marketplace_root(self, rel: str) -> str | None:
+        """The folder, from the lint root, whose marketplace file (_marketplace_at) is `rel`."""
+        for at in self.format.marketplaces:
+            if rel == at or rel.endswith(f"/{at}"):
+                folder = rel[:-len(at)].rstrip("/")
+                if self._marketplace_at(folder) == at:
+                    return folder
+        return None
+
+    def _marketplace_at(self, folder: str) -> str | None:
+        """The marketplace file the host reads in `folder`, as its path from it: the first of
+        the format's locations that is a regular file inside the root, whether or not it can
+        be read, as for a manifest. None in a location's own folder (_market_folders)."""
+        if folder not in self._market_at:
+            path = self._path(folder)
+            self._market_at[folder] = None if f"/{folder}".endswith(self._market_folders) else next(
+                (at for at in self.format.marketplaces if file_state(path / at, self.root) is True),
+                None)
+        return self._market_at[folder]
+
+    def source_folder(self, market: str, marketplace: dict, source: object) -> str | None:
+        """The folder, from the lint root, that a marketplace entry's `source` names: a string,
+        a path from the marketplace root `market` with or without './', below the marketplace's
+        `metadata.pluginRoot` if it has one, as Copilot CLI 1.0.129 was observed to read it for
+        every such source, read as a legacy component path (_copilot_paths). None for a path
+        the host refuses."""
+        metadata = marketplace.get("metadata")
+        base = metadata.get("pluginRoot") if isinstance(metadata, dict) else None
+        base = base if isinstance(base, str) and base else None
+        # Each part is a path from the folder above it, so neither may be empty, absolute or
+        # on a drive; a '..' name or a backslash stays in the joined path, which refuses it.
+        if not (_rooted_nowhere(source) and (base is None or _rooted_nowhere(base))):
+            return None
+        for path in _copilot_paths(self._path(market),
+                                   f"{base}/{source}" if base else source, self.root):
+            return "/".join(name for name in (market, path) if name and name != ".")
+        return None
+
+    def entry_loads(self, plugin: str) -> bool:
+        """Whether the host uses a marketplace entry's `mcpServers` for the plugin at `plugin`:
+        a folder whose files are a legacy plugin's, or no plugin's, that ships no MCP
+        configuration of its own (.mcp.json, .github/mcp.json or a manifest's `mcpServers`).
+        Not for an Agent Plugins plugin, nor where a manifest is present that the host installs
+        no plugin by, as one in an Agent Plugins plugin's .plugin folder, nor for a folder that
+        is not there, which the host installs nothing from (docs/mcp-config.md, A marketplace
+        entry's servers)."""
+        if plugin not in self._entry_loads:
+            path, manifest = self._path(plugin), self.manifest(plugin)
+            if manifest is None:
+                loads = _is_dir(path, self.root) is not False and not any(
+                    file_state(path / at, self.root) is True for at in self.format.manifests)
+            else:
+                loads = not _agent_plugins_schema(manifest) and "mcpServers" not in manifest
+            self._entry_loads[plugin] = loads and not any(
+                file_state(path / at, self.root) is True for at in (".mcp.json", ".github/mcp.json"))
+        return self._entry_loads[plugin]
+
+    def _marketplace_mcp(self, market: str) -> frozenset[str]:
+        """The files, from the lint root, that the entries of the marketplace file of `market`
+        name in `mcpServers` (_mcp_path), each from its plugin's source folder as a legacy
+        manifest's path (_copilot_paths), for a plugin the host uses them for (entry_loads).
+        None from a file that cannot be read as JSON or repeats a name (JsonFiles)."""
+        if market not in self._market_mcp:
+            at = self._marketplace_at(market)
+            value = self._json_of(self._path(market) / at) if at else None
+            entries = value.get("plugins") if isinstance(value, dict) else None
+            named: set[str] = set()
+            for entry in entries if isinstance(entries, list) else ():
+                named_by = entry.get("mcpServers") if isinstance(entry, dict) else None
+                plugin = (self.source_folder(market, cast(dict, value), entry.get("source"))
+                          if _mcp_path(named_by) else None)
+                if plugin is not None and self.entry_loads(plugin):
+                    named.update(f"{plugin}/{path}" if plugin else path
+                                 for path in _copilot_paths(self._path(plugin), named_by, self.root))
+            self._market_mcp[market] = frozenset(named)
+        return self._market_mcp[market]
 
     def _manifest_file(self, plugin: str) -> tuple[str, object] | None:
         if plugin not in self._read:
@@ -2341,8 +2447,17 @@ def _mcp_servers(ctx: Context, keys: tuple[str, ...], pack: bool, loaded: bool =
     each of `keys`, every definition of a name in a manifest's list (of a key a JSON object
     repeats, the parser keeps the last value), and the servers a host leaves out or replaces
     (an Agent Plugins manifest's, those before a path in a manifest's list, and those of a
-    `.mcp.json` its plugin's manifest declares again)."""
+    `.mcp.json` its plugin's manifest declares again). A file named `marketplace.json` also
+    declares the servers of its entries (_entry_servers): with `pack`, after the others; for
+    the copilot host, in its plugin-marketplace role only, where it declares no other."""
     top = ctx.doc.frontmatter
+    marketplace = posixpath.basename(ctx.path) == "marketplace.json"
+    # The copilot host reads a marketplace file's entries in its plugin-marketplace role, which
+    # reads the file as JSON, and a file a manifest or an entry names in its mcp-config role,
+    # which reads it as JSON with comments (_parser): one role each, so no server twice.
+    if marketplace and not pack and ctx.parser == "json":
+        yield from _entry_servers(ctx, pack, loaded)
+        return
     if ctx.parser == "toml":
         if not pack:
             return
@@ -2374,6 +2489,41 @@ def _mcp_servers(ctx: Context, keys: tuple[str, ...], pack: bool, loaded: bool =
         servers = list({name: (name, path, entry) for name, path, entry in servers}.values())
     for name, path, entry in servers:
         yield path, name, entry
+    if marketplace and pack:
+        yield from _entry_servers(ctx, pack, loaded)
+
+
+def _entry_servers(ctx: Context, pack: bool, loaded: bool
+                   ) -> Iterator[tuple[tuple[str | int, ...], str, dict]]:
+    """(key path, name, entry) of each MCP server that the entries of a Copilot CLI marketplace
+    file declare inline: the members of an entry's `mcpServers` object. With `pack`, those of
+    every entry, as the security pack reads what a file declares, also in a list of paths and
+    server maps, Claude Code's form (_inline_servers, `loaded` as for a manifest); else those
+    Copilot CLI uses: in the marketplace file it reads, of an entry whose source is no path
+    from it, such as a GitHub repository, or a path to a plugin it uses an entry's servers for
+    (Plugins.entry_loads). Each entry is a plugin of its own, so two may declare one name."""
+    plugins = ctx.plugins["copilot"]
+    market = plugins.marketplace_root(ctx.path)
+    if not pack and market is None:
+        return
+    entries = ctx.doc.frontmatter.get("plugins")
+    for i, entry in enumerate(entries if isinstance(entries, list) else ()):
+        value = entry.get("mcpServers") if isinstance(entry, dict) else None
+        if not isinstance(value, dict if not pack else (dict, list)):
+            continue
+        source = entry.get("source")
+        # Copilot CLI uses the servers of an entry whose source is an object, such as a GitHub
+        # repository, or a path to a plugin it uses them for; no other entry installs.
+        if not pack and not (isinstance(source, dict) or isinstance(source, str) and (
+                (plugin := plugins.source_folder(cast(str, market), ctx.doc.frontmatter,
+                                                 source)) is not None
+                and plugins.entry_loads(plugin))):
+            continue
+        servers = _inline_servers(value, after_files=loaded)
+        if loaded:  # in an entry's list, as in a manifest's, a later name replaces an earlier
+            servers = list({name: (name, path, s) for name, path, s in servers}.values())
+        for name, path, server in servers:
+            yield ("plugins", i, *path), name, server
 
 
 def _options(args: list, start: int, valued: frozenset[str], booleans: frozenset[str] = frozenset(),
@@ -3095,10 +3245,11 @@ def check_mcp_unpinned_package(check: dict, ctx: Context) -> Iterator[Hit]:
             continue
         if isinstance(launch, _Unread):
             # A check that could not read what it reads must not pass (NOT_CHECKED).
+            detail = (f"server {name!r}: the {launch.shell} string names a package launcher in "
+                      "a form the mcp-unpinned-package check does not read")
             yield Finding.make(
-                NOT_CHECKED, ctx.path, ctx.doc.line_of((*path, "args", launch.index)),
-                f"server {name!r}: the {launch.shell} string names a package launcher in a "
-                "form the mcp-unpinned-package check does not read")
+                NOT_CHECKED, ctx.path, ctx.doc.line_of((*path, "args", launch.index)), detail,
+                Unmasked(f"{detail} {path!r}"))
             continue
         launcher, packages = launch
         for i, spec, unpinned in packages:
@@ -3110,7 +3261,10 @@ def check_mcp_unpinned_package(check: dict, ctx: Context) -> Iterator[Hit]:
                 shown = re.sub(r"(?<=://)[^/]*@", "***@", spec)
                 shown = re.sub(r"\?[^#]*", "?***", shown, count=1)
                 shown = re.sub(r"#.*", "#***", shown, count=1, flags=re.S)
-                yield ctx.doc.line_of((*path, "args", i)), f"server {name!r}: {launcher} {shown}"
+                # The server's key path keeps apart two marketplace entries that declare one
+                # server alike on one line.
+                detail = f"server {name!r}: {launcher} {shown}"
+                yield ctx.doc.line_of((*path, "args", i)), detail, Unmasked(f"{detail} {path!r}")
 
 
 def check_mcp_all_tools(check: dict, ctx: Context) -> Iterator[Hit]:
@@ -3120,7 +3274,8 @@ def check_mcp_all_tools(check: dict, ctx: Context) -> Iterator[Hit]:
         tools = entry.get("tools")
         if (isinstance(tools, list) and "*" in tools
                 and isinstance(entry.get("command", entry.get("url")), str)):
-            yield ctx.doc.line_of((*path, "tools", tools.index("*"))), f"server {name!r}"
+            yield (ctx.doc.line_of((*path, "tools", tools.index("*"))), f"server {name!r}",
+                   Unmasked(f"server {name!r} {path!r}"))
 
 
 # A credential by the shape its issuer documents (docs/mcp-config.md, A credential in env or
