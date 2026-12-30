@@ -289,9 +289,11 @@ mcp-config: ["**/.mcp.json", "**/mcp.json", "**/mcp-config.json", "**/.codex/con
   ([Files a manifest names](#files-a-manifest-names)). It is found as the skills and agents a
   plugin loads are found: the same plugin roots, the same manifests (those the host installs
   the plugin by, for Claude Code also a marketplace entry that is its manifest), and the same
-  path readers, `_copilot_paths` for Copilot CLI, `_component_path` for Claude Code and
-  `_codex_paths`, the `./` rule of a Codex skills path, for Codex, each dropping a path that
-  resolves outside the plugin. A Copilot CLI path is a string; a Claude Code path is a string,
+  path rules, `_copilot_path` for Copilot CLI, `_component_path` for Claude Code and
+  `_codex_path`, the `./` rule of a Codex skills path, for Codex; but where the path leads is
+  followed through links inside the lint root, out of the plugin too
+  ([Links in a named path](#links-in-a-named-path)), where a skill or an agent must resolve
+  inside the plugin. A Copilot CLI path is a string; a Claude Code path is a string,
   alone or in a list; a Codex path is a compatibility manifest's string. Only a path that, as
   written, ends in `.json` names a file: each page names a JSON file there (Claude Code: a
   `.json` file path; Copilot CLI and Codex: an MCP configuration file such as `.mcp.json`), so
@@ -441,7 +443,8 @@ silent, and where unsure it keeps the server:
   mcp-servers}` finds it, read as strict JSON, with no key repeated, under `mcpServers` if the
   file has the key, else in the bare format; a file named twice, by one path or two, counts at
   its last place. A bundle, a URL, or a path out of the lint root gives no server, and a path
-  through links stands for the file it leads to ([Links in a named
+  through links stands for the file it leads to, which replaces nothing where the path leaves
+  the plugin through a link ([Links in a named
   path](#links-in-a-named-path)). A file whose servers the pack
   reads otherwise (one with `servers` and no `mcpServers`), whose top-level members Claude
   Code reads and the pack does not, and one a path out of the path rules names, such as
@@ -554,8 +557,8 @@ marketplace. The design:
 
 - **One file, many paths**: a named path stands for the file it resolves to, looked up as the
   walk reads a file, so no name outside the lint root is looked up. The pack reads that file at
-  each path the walk lists it at inside the plugin (for a Copilot CLI marketplace entry, below
-  the marketplace's folder), such as at `p/s.json` for `./alias/s.json`
+  each path ending in `.json` that the walk lists it at inside the plugin (for a Copilot CLI
+  marketplace entry, below the marketplace's folder), such as at `p/s.json` for `./alias/s.json`
   (the walk does not enter a link back up the tree), or at both `p/dir/back.json` and
   `p/s.json` where `dir/back.json` leads back to `p/s.json`. A path whose file is outside the
   plugin but inside the lint root is read where the walk lists it in the plugin
@@ -566,7 +569,11 @@ marketplace. The design:
 - **Claude Code's merge** ([Claude Code's merge of a plugin's sources](#claude-codes-merge-of-a-plugins-sources))
   knows a file by where its path leads, so a file named twice by two paths counts once, at its
   last place, and a server that a later path through a link replaces is the one the pack reads
-  where the walk lists that file.
+  where the walk lists that file. A later file replaces only by a path that stays in the
+  plugin folder by folder: one whose path leaves the plugin through a link, even to come back,
+  gives servers that load but replace nothing, as Claude Code does not load it from a
+  marketplace that does not hold the link's target (the pages above), and the walk may list it
+  only outside the plugin, where the pack does not read it as a named file.
 
 The path rules of each host still decide by the path's text, as before.
 
@@ -1003,9 +1010,12 @@ differ from the launcher:
   such a link too ([Links in a named path](#links-in-a-named-path)); a file outside a local
   marketplace's folder but inside the lint root, which Claude Code does not load from such a
   marketplace, is read. The named file is read at each path the walk lists it at inside the
-  plugin, so one reached by two such paths gets each finding twice, and one the walk lists only
-  outside the plugin, such as through a link to the folder above the plugin, which the walk
-  does not enter, is not read as a named file. A named file
+  plugin whose name ends in `.json`, so one reached by two such paths gets each finding twice,
+  and one the walk lists only outside the plugin, such as through a link to the folder above
+  the plugin, which the walk does not enter, is not read as a named file. Paths to one file
+  are matched by their names as spelled, as the walk reads every path, so on a file system
+  that ignores case, a path through a link whose target spells a folder in another case is
+  not matched to the file the walk lists. A named file
   called `plugin.json` is read in both roles with one reader, JSON with comments, so a server
   its manifest role reads, such as one of an `mcpServers` list, counts also where a comment
   keeps a host from reading it as a manifest; a host's manifest kind, such as

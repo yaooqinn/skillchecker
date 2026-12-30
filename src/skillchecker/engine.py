@@ -1235,7 +1235,8 @@ class Plugins:
     def real(self, rel: str) -> str | None:
         """The path from the lint root of the file at `rel` once its links are followed, looked
         up as read looks up a path, so no name outside the root is looked up (resolve_names):
-        each path to one file gives the same. `rel` itself when it does not resolve, such as a
+        each path to one file gives the same, by its names as spelled. `rel` itself when it
+        does not resolve, such as a
         dangling link, which read reports where the walk lists it; None when resolving it
         leaves the root, or Python cannot resolve it."""
         if rel not in self._real:
@@ -1446,7 +1447,9 @@ class Plugins:
         of the plugin too, but never out of the lint root. A file that a path names and that
         the reading does not take as read gives its servers as loaded, so they stay, but
         replacing nothing: one whose path breaks the manifest path rules (_claude_mcp_file),
-        such as with a '..' name, which Claude Code 2.1.357 was observed to load; and one whose
+        such as with a '..' name, which Claude Code 2.1.357 was observed to load; one whose
+        path leaves the plugin through a link (_within), even to come back, which Claude Code
+        does not load from a marketplace that does not hold the link's target; and one whose
         servers the pack reads otherwise (_mcp_servers): one with `servers` and no
         `mcpServers`, whose top-level members Claude Code reads and the pack does not."""
         sources: list[tuple[str | None, tuple[str | int, ...], object, bool, bool]] = []
@@ -1463,7 +1466,9 @@ class Plugins:
             if not isinstance(data, dict):
                 continue  # a bundle, a URL, a path out of the root, or no JSON: no server known
             wrapped = "mcpServers" in data
-            read = (_component_path("mcpServers", source) and (wrapped or "servers" not in data))
+            # A file replaces only where every way Claude Code installs the plugin loads it.
+            read = (_component_path("mcpServers", source) and (wrapped or "servers" not in data)
+                    and _within(self._path(plugin), path, self.root))
             sources.append((rel, ("mcpServers",) if wrapped else (),
                             data["mcpServers"] if wrapped else data, read, True))
         last = {source[0]: n for n, source in enumerate(sources) if source[4]}
@@ -1536,13 +1541,19 @@ class Plugins:
 
     def _inside(self, rel: str, plugin: str) -> bool:
         """Whether the file `rel` may load from `plugin`: for a format whose files must stay
-        inside their plugin, when it and each folder between them resolve inside it, so no
-        link leaves the plugin, even one that leads back in."""
+        inside their plugin, when it and each folder between them resolve inside it
+        (_within)."""
         if not self.format.contained:
             return True
-        top, parts = self._path(plugin), (rel[len(plugin) + 1:] if plugin else rel).split("/")
-        return all(_resolves_inside(top.joinpath(*parts[:n]), top, self.root)
-                   for n in range(1, len(parts) + 1))
+        return _within(self._path(plugin), rel[len(plugin) + 1:] if plugin else rel, self.root)
+
+
+def _within(top: Path, path: str, root: Path) -> bool:
+    """Whether `path`, from the folder `top`, and each folder on the way resolve inside `top`,
+    looked up as read looks up a path, so no link leaves it, even one that leads back in."""
+    parts = path.split("/")
+    return all(_resolves_inside(top.joinpath(*parts[:n]), top, root)
+               for n in range(1, len(parts) + 1))
 
 
 def _scanned_from(glob: str) -> str:

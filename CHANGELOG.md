@@ -178,7 +178,10 @@ All notable changes to this project are listed here. The format follows
   `host.copilot.mcp-config-json`. In Claude Code's merge, a file is known by where its path
   leads: a server that a later path through a link replaces is now read in the file that
   replaces it, and a file named again by another path counts once, at its last place, so a
-  server of it that 0.24.0 left out as replaced is reported. These findings are new, with
+  server of it that 0.24.0 left out as replaced is reported; so is a server that a later path
+  through a link out of the plugin, even one that leads back, declares again, as Claude Code
+  does not load that file from a marketplace that does not hold the link's target. These
+  findings are new, with
   fingerprints of their own: they can fail a run that 0.24.0 passed, with `--fail-on warning`
   or `--fail-on info`, or with the default `--fail-on error` for an error, and a baseline that
   0.24.0 wrote does not accept them. On the release trials' 32 repositories and the public
@@ -260,7 +263,8 @@ All notable changes to this project are listed here. The format follows
   through a link that the walk does not enter, such as `alias -> .`, or through a link out of
   the plugin, is read where the walk lists it below the plugin, and Claude Code's merge knows a
   file by where its path leads, so a later path through a link no longer drops an earlier
-  server whose replacement the pack never read (#505). A link out of the lint root is still
+  server whose replacement the pack never read (#505), and a later file replaces only by a
+  path that stays in the plugin folder by folder. A link out of the lint root is still
   never followed ([docs/mcp-config.md](docs/mcp-config.md#links-in-a-named-path)).
 - `security.mcp-unpinned-package` reads more launcher arguments as the launcher does (#434),
   so a server that installs no package is no longer reported, and one that does is:

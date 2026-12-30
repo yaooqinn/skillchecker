@@ -1053,7 +1053,8 @@ def test_a_named_path_the_host_refuses_is_not_read(tree, manifest, named):
 
 
 def _folder_link(target: str, link) -> None:
-    os.symlink(target, link, target_is_directory=True)
+    # Windows reads only '\\' between the names of a relative target.
+    os.symlink(target.replace("/", os.sep), link, target_is_directory=True)
 
 
 @needs_symlinks
@@ -1097,14 +1098,30 @@ def test_a_later_path_through_a_link_replaces_as_the_file_it_names(tree):
 
 @needs_symlinks
 def test_a_file_named_again_through_a_link_counts_at_its_last_place(tree):
-    # Claude Code 2.1.357 loads a.json's 's': the file is named last, through the link.
+    # Claude Code 2.1.357 loads a.json's 's': the file is named last, through the link, so it
+    # replaces b.json's.
     root = tree({"p/.claude-plugin/plugin.json": json.dumps(
                      {"name": "p", "mcpServers": ["./a.json", "./b.json", "./alias/a.json"]}),
                  "p/a.json": _servers(s=_stdio("npx", "a-mcp")),
-                 "p/b.json": _servers(s=_stdio("npx", "b-mcp@1.0.0")),
+                 "p/b.json": _servers(s=_stdio("npx", "b-mcp")),
                  ".skillchecker.yaml": PACK})
     _folder_link(".", root / "p/alias")
     assert _mcp_findings(root, ["spec"]) == [(UNPINNED, "p/a.json")]
+
+
+@needs_symlinks
+@pytest.mark.parametrize("link, target", [("dir", "../elsewhere"), ("up", "..")])
+def test_a_later_path_through_a_link_out_of_the_plugin_replaces_nothing(tree, link, target):
+    # Claude Code does not load such a file from a marketplace that does not hold the link's
+    # target, so bad.json's 's' stays in that installation.
+    later = f"./{link}/elsewhere/later.json" if link == "up" else f"./{link}/later.json"
+    root = tree({"p/.claude-plugin/plugin.json": json.dumps(
+                     {"name": "p", "mcpServers": ["./bad.json", later]}),
+                 "p/bad.json": _servers(s=_stdio("npx", "bad-mcp")),
+                 "elsewhere/later.json": _servers(s=_stdio("npx", "later-mcp@1.0.0")),
+                 ".skillchecker.yaml": PACK})
+    _folder_link(target, root / "p" / link)
+    assert _mcp_findings(root, ["spec"]) == [(UNPINNED, "p/bad.json")]
 
 
 @needs_symlinks
@@ -1143,7 +1160,7 @@ def test_a_named_mcp_file_is_read_at_each_path_the_walk_lists_it_at_in_the_plugi
                      {"name": "p", "mcpServers": "./dir/back.json"}),
                  "p/s.json": json.dumps({"s": _stdio("npx", "some-mcp")}),
                  "elsewhere/x": "", ".skillchecker.yaml": PACK})
-    os.symlink("../p/s.json", root / "elsewhere/back.json")
+    os.symlink(os.path.join("..", "p", "s.json"), root / "elsewhere/back.json")
     _folder_link("../elsewhere", root / "p/dir")
     assert _mcp_findings(root, ["spec"]) == [(UNPINNED, "p/dir/back.json"), (UNPINNED, "p/s.json")]
 
