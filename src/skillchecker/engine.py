@@ -644,8 +644,9 @@ def _json_file(path: Path, root: Path, failed: Any = None, unique: bool = False)
 
 
 class JsonFiles:
-    """The JSON value of each manifest, marketplace file and file a Claude Code manifest names
-    in `mcpServers` that the plugin formats read, read once per lint run
+    """The JSON value of each manifest, the marketplace file Copilot CLI reads, and each file a
+    Claude Code manifest names in `mcpServers`, as the plugin formats read them, read once per
+    lint run
     however many formats read it; _UNREAD for one that cannot be read as JSON, or that repeats a
     name in an object, at any depth. Which value a host reads for such a name is not documented
     for any format, and a reader may refuse the object (RFC 8259, section 4), so it is read as
@@ -1386,23 +1387,37 @@ class Plugins:
     def _loads(self, plugin: str, at: str, key: tuple[str | int, ...], value: object
                ) -> list[tuple[str, tuple[str | int, ...], str, bool]]:
         """The servers that the `mcpServers` value of a manifest of `plugin` loads, at `key` in
-        the file `at` (mcp_loads)."""
-        found = []
+        the file `at` (mcp_loads), a file once, at the last place the list names it, where its
+        servers count. A file that a path names in the plugin and that the reading does not take
+        as read gives its servers as loaded, so they stay, but replacing nothing: one whose path
+        breaks the manifest path rules (_claude_mcp_file), such as with a '..' name, which
+        Claude Code 2.1.357 was observed to load; and one with `servers` and no `mcpServers`,
+        whose top-level members Claude Code reads and the pack does not (_mcp_servers)."""
+        sources: list[tuple[str, tuple[str | int, ...], object, bool, bool]] = []
+        folder = self._path(plugin)
         for i, source in enumerate(_claude_mcp_sources(value)):
             where = (*key, i) if isinstance(value, list) else key
             if isinstance(source, dict):
-                group, rel = source, at
-            else:
-                named = _claude_mcp_file(self._path(plugin), source, self.root)
-                if named is None:
-                    continue  # a bundle or a path Claude Code does not read: no server known
-                rel = f"{plugin}/{named}" if plugin else named
-                data = self._json_of(self._path(rel))
-                bare = not (isinstance(data, dict) and "mcpServers" in data)
-                group, where = (data, ()) if bare else (data["mcpServers"], ("mcpServers",))
-            found += [(rel, (*where, name), name, _claude_loads(server))
-                      for name, server in (group.items() if isinstance(group, dict) else ())]
-        return found
+                sources.append((at, where, source, True, False))
+                continue
+            path = (posixpath.normpath(cast(str, source))
+                    if _mcp_path(source) and _rooted_nowhere(source) else "")
+            if not path or not _resolves_inside(folder / path, folder, self.root):
+                continue  # a bundle, a URL or a path out of the plugin: no server known
+            rel = f"{plugin}/{path}" if plugin else path
+            data = self._json_of(self._path(rel))
+            if not isinstance(data, dict):
+                continue
+            wrapped = "mcpServers" in data
+            read = (_component_path("mcpServers", source)
+                    and (wrapped or "servers" not in data))
+            sources.append((rel, ("mcpServers",) if wrapped else (),
+                            data["mcpServers"] if wrapped else data, read, True))
+        last = {source[0]: n for n, source in enumerate(sources) if source[4]}
+        return [(rel, (*where, name), name, read and _claude_loads(server))
+                for n, (rel, where, group, read, file) in enumerate(sources)
+                if not file or last[rel] == n
+                for name, server in (group.items() if isinstance(group, dict) else ())]
 
     def skills(self, plugin: str) -> PluginSkills:
         if plugin not in self._skills:
@@ -2536,11 +2551,14 @@ def _claude_replaced(ctx: Context) -> frozenset[tuple[str | int, ...]]:
     loaded, kept = set(), set()
     for plugin in dict.fromkeys(plugins):
         for servers in claude.mcp_loads(plugin):
-            for i, (at, path, name, _) in enumerate(servers):
+            later: set[str] = set()  # the names that a later source of the list loads
+            for at, path, name, loads in reversed(servers):
                 if at == ctx.path:
                     loaded.add(path)
-                    if not any(later == name and loads for _, _, later, loads in servers[i + 1:]):
+                    if name not in later:
                         kept.add(path)
+                if loads:
+                    later.add(name)
     return frozenset(loaded - kept)
 
 

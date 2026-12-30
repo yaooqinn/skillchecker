@@ -430,8 +430,13 @@ silent, and where unsure it keeps the server:
   (the plugin model of [Files in scope](#files-in-scope)). Its sources are the members of its
   `mcpServers`, in order: an inline map, or a file a path names, as `{claude-plugin:
   mcp-servers}` finds it, read as strict JSON, with no key repeated, under `mcpServers` if the
-  file has the key, else in the bare format. A bundle, a URL, or a path Claude Code does not
-  read gives no server. The plugin's `.mcp.json` comes first, so it replaces nothing.
+  file has the key, else in the bare format; a file named twice counts at its last place. A
+  bundle, a URL, or a path out of the plugin gives no server. A file whose servers the pack
+  reads otherwise, one with `servers` and no `mcpServers`, whose top-level members Claude Code
+  reads and the pack does not, and one a path out of the path rules names, such as
+  `./x/../s.json`, which Claude Code 2.1.357 was observed to load though the manifest reference
+  says it is not read, give servers that load but replace nothing. The plugin's `.mcp.json`
+  comes first, so it replaces nothing.
 - **A replacement**: a later definition of the name that Claude Code loads: a non-empty string
   `command`, with `args` a list of strings and `env` an object of strings if given, and no
   `type` or `stdio`; or a `type` of `http`, `sse` or `ws`, a non-empty string `url`, and
@@ -852,7 +857,8 @@ differ from the launcher:
   server is left out only where the check can tell that every installation that loads it
   replaces it, and no other host loads its file: a later source the check does not read, such
   as a bundle, a URL, a path with a `..` name, which Claude Code 2.1.357 was observed to load
-  though the manifest reference says it is not read, or a file that repeats a key, which it
+  though the manifest reference says it is not read (its file keeps its own servers), or a
+  file that repeats a key, which it
   was observed to read with the last value, replaces nothing; and a definition replaces
   another only in the shapes observed to load. Claude Code's project scope, which also reads a
   plugin's `.mcp.json` when the plugin's folder is the project, and Copilot CLI's and Codex's

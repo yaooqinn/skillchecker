@@ -85,9 +85,10 @@ All notable changes to this project are listed here. The format follows
   of a `.github/plugin/marketplace.json`.
   These warnings can fail a run with `--fail-on warning` that 0.24.0 passed; they are new,
   with fingerprints of their own, so a baseline that 0.24.0 wrote does not accept them. A
-  server of a file that a Claude Code manifest or entry names, which a later source of every
-  list that loads it declares again, and which no Copilot CLI or Codex manifest or entry
-  names, is no longer reported: a run with `--fail-on warning` that 0.24.0 failed can pass,
+  server of a file that a Claude Code manifest or entry names, other than a `.mcp.json`,
+  `mcp.json` or `mcp-config.json`, which a later source of every list that loads it declares
+  again with a definition Claude Code loads, and which no Copilot CLI or Codex manifest or
+  entry names, is no longer reported: a run with `--fail-on warning` that 0.24.0 failed can pass,
   and a baseline entry that accepted it is reported as `repo.baseline-unused` (info), which
   fails a run with `--fail-on info`. On the release trials' 32 repositories no finding comes
   or goes; on 1,220 public Claude Code manifests and marketplace files 12 warnings come and

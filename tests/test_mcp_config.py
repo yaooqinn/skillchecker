@@ -1041,14 +1041,23 @@ def test_a_server_a_later_claude_code_source_declares_again_is_still_reported(tr
     assert _mcp_findings(root, ["spec"]) == [(UNPINNED, "p/s.json")]
 
 
-def test_a_server_a_later_claude_code_source_replaces_is_not_reported(tree):
+@pytest.mark.parametrize("bad, good", [
+    (_servers(s=_stdio("npx", "s-mcp"), t=_stdio("npx", "t-mcp")),
+     _servers(s=_stdio("npx", "s-mcp@1.0.0"))),
+    # Claude Code reads a named file with no `mcpServers` key in the bare format.
+    (json.dumps({"s": _stdio("npx", "s-mcp"), "t": _stdio("npx", "t-mcp")}),
+     json.dumps({"s": _stdio("npx", "s-mcp@1.0.0")})),
+    # A remote definition replaces a local one (Claude Code 2.1.357).
+    *((_servers(s=_stdio("npx", "s-mcp"), t=_stdio("npx", "t-mcp")),
+       _servers(s={"type": kind, "url": "https://example.test/mcp",
+                   "headers": {"Authorization": "Bearer ${TOKEN}"}}))
+      for kind in ("http", "sse", "ws"))])
+def test_a_server_a_later_claude_code_source_replaces_is_not_reported(tree, bad, good):
     # Claude Code loads the sources of `mcpServers` in order, a later definition of a name
     # replacing an earlier one, and no other host loads bad.json.
     root = tree({"p/.claude-plugin/plugin.json": json.dumps(
                      {"name": "p", "mcpServers": ["./bad.json", "./good.json"]}),
-                 "p/bad.json": _servers(s=_stdio("npx", "s-mcp"), t=_stdio("npx", "t-mcp")),
-                 "p/good.json": _servers(s=_stdio("npx", "s-mcp@1.0.0")),
-                 ".skillchecker.yaml": PACK})
+                 "p/bad.json": bad, "p/good.json": good, ".skillchecker.yaml": PACK})
     assert [(p, m.split(": ", 1)[1]) for _, p, _, m in _pack(root)] == [
         ("p/bad.json", "server 't': npx t-mcp")]
 
@@ -1066,17 +1075,56 @@ def test_a_server_one_claude_code_installation_keeps_is_reported(tree):
     assert _mcp_findings(root, ["spec"]) == []
 
 
+def test_a_marketplace_entry_beside_a_plugin_json_replaces_nothing(tree):
+    # With a plugin.json, an entry's mcpServers does not apply, so no installation loads the
+    # entry's servers and each is read.
+    entry = {"name": "p", "source": "./p", "mcpServers": [
+        {"s": _stdio("npx", "s-mcp")}, {"s": _stdio("npx", "s-mcp@1.0.0")}]}
+    root = tree({**_marketplace([entry], ".claude-plugin/marketplace.json"),
+                 "p/skills/a/SKILL.md": "x", ".skillchecker.yaml": PACK})
+    assert _mcp_findings(root, ["spec"]) == []
+    tree({"p/.claude-plugin/plugin.json": json.dumps({"name": "p"})})
+    assert _mcp_findings(root, ["spec"]) == [(UNPINNED, ".claude-plugin/marketplace.json")]
+
+
+@pytest.mark.parametrize("earlier", ["file", "inline"])
 @pytest.mark.parametrize("later", [
     # Claude Code 2.1.357 loads none of these, so the earlier 's' stays.
     _servers(s={"args": ["s-mcp@1.0.0"]}), _servers(s={"url": "https://example.test/mcp"}),
     _servers(s={"command": "npx", "args": "s-mcp@1.0.0"}),
+    _servers(s={"type": "http", "url": "https://example.test/mcp", "headers": {"X": 1}}),
     '{"mcpServers": {"s": {"command": "npx", "args": ["s-mcp@1.0.0"]},}}',
     json.dumps({"servers": {"s": _stdio("npx", "s-mcp@1.0.0")}}), None])
-def test_a_later_definition_claude_code_does_not_load_replaces_nothing(tree, later):
+def test_a_later_definition_claude_code_does_not_load_replaces_nothing(tree, earlier, later):
+    source = "./bad.json" if earlier == "file" else {"s": _stdio("npx", "s-mcp")}
+    root = tree({"p/.claude-plugin/plugin.json": json.dumps(
+                     {"name": "p", "mcpServers": [source, "./later.json"]}),
+                 "p/bad.json": _servers(s=_stdio("npx", "s-mcp")),
+                 **({"p/later.json": later} if later else {}), ".skillchecker.yaml": PACK})
+    assert _mcp_findings(root, ["spec"]) == [
+        (UNPINNED, "p/bad.json" if earlier == "file" else "p/.claude-plugin/plugin.json")]
+
+
+def test_a_later_file_the_pack_reads_otherwise_replaces_nothing(tree):
+    # Claude Code reads later.json in the bare format, 's' included; the pack reads its
+    # `servers` key, so its 's' is not checked, and the earlier one stays.
     root = tree({"p/.claude-plugin/plugin.json": json.dumps(
                      {"name": "p", "mcpServers": ["./bad.json", "./later.json"]}),
                  "p/bad.json": _servers(s=_stdio("npx", "s-mcp")),
-                 **({"p/later.json": later} if later else {}), ".skillchecker.yaml": PACK})
+                 "p/later.json": json.dumps({"s": _stdio("npx", "s-mcp"),
+                                             "servers": {"command": "node"}}),
+                 ".skillchecker.yaml": PACK})
+    assert _mcp_findings(root, ["spec"]) == [(UNPINNED, "p/bad.json")]
+
+
+def test_a_file_a_later_path_out_of_the_path_rules_names_again_is_reported(tree):
+    # Claude Code 2.1.357 loads './x/../bad.json', which the manifest reference says it does
+    # not read; so bad.json may load last, and its 's' stays.
+    root = tree({"p/.claude-plugin/plugin.json": json.dumps(
+                     {"name": "p", "mcpServers": ["./bad.json", "./good.json", "./x/../bad.json"]}),
+                 "p/bad.json": _servers(s=_stdio("npx", "s-mcp")),
+                 "p/good.json": _servers(s=_stdio("npx", "s-mcp@1.0.0")),
+                 ".skillchecker.yaml": PACK})
     assert _mcp_findings(root, ["spec"]) == [(UNPINNED, "p/bad.json")]
 
 
