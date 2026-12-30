@@ -1052,6 +1052,122 @@ def test_a_named_path_the_host_refuses_is_not_read(tree, manifest, named):
     assert _mcp_findings(root, ["spec", "copilot"]) == []
 
 
+def _folder_link(target: str, link) -> None:
+    os.symlink(target, link, target_is_directory=True)
+
+
+@needs_symlinks
+@pytest.mark.parametrize("manifest, named", [
+    (".claude-plugin/plugin.json", "./alias/s.json"),
+    (".codex-plugin/plugin.json", "./alias/s.json"),
+    ("plugin.json", "alias/s.json")])
+def test_a_named_mcp_file_through_a_link_to_the_plugin_folder_is_read(tree, manifest, named):
+    # Claude Code 2.1.357 and Copilot CLI 1.0.129 load p/s.json through alias -> ., and Codex
+    # follows links in a path it accepts; the walk lists the file at p/s.json only, as it does
+    # not enter a link back up the tree.
+    root = tree({f"p/{manifest}": json.dumps({"name": "p", "mcpServers": named}),
+                 "p/s.json": json.dumps({"s": _stdio("npx", "some-mcp")}),
+                 ".skillchecker.yaml": PACK})
+    _folder_link(".", root / "p/alias")
+    assert _mcp_findings(root, ["spec"]) == [(UNPINNED, "p/s.json")]
+
+
+@needs_symlinks
+def test_copilot_reads_a_file_a_marketplace_entry_names_through_a_link(tree):
+    root = tree({**_marketplace([{"name": "r", "source": "p", "mcpServers": "alias/s.json"}]),
+                 "p/s.json": json.dumps({"s": ALL_TOOLS_UNPINNED}), ".skillchecker.yaml": PACK})
+    _folder_link(".", root / "p/alias")
+    assert _mcp_findings(root, ["copilot"]) == [
+        ("host.copilot.mcp-all-tools", "p/s.json"), (UNPINNED, "p/s.json")]
+
+
+@needs_symlinks
+def test_a_later_path_through_a_link_replaces_as_the_file_it_names(tree):
+    # Claude Code 2.1.357 loads later.json's 's' in place of bad.json's: it is reported there,
+    # where the walk lists the file.
+    root = tree({"p/.claude-plugin/plugin.json": json.dumps(
+                     {"name": "p", "mcpServers": ["./bad.json", "./alias/later.json"]}),
+                 "p/bad.json": _servers(s=_stdio("npx", "bad-mcp")),
+                 "p/later.json": _servers(s=_stdio("npx", "later-mcp")),
+                 ".skillchecker.yaml": PACK})
+    _folder_link(".", root / "p/alias")
+    assert [(p, m.split(": ", 1)[1]) for _, p, _, m in _pack(root)] == [
+        ("p/later.json", "server 's': npx later-mcp")]
+
+
+@needs_symlinks
+def test_a_file_named_again_through_a_link_counts_at_its_last_place(tree):
+    # Claude Code 2.1.357 loads a.json's 's': the file is named last, through the link.
+    root = tree({"p/.claude-plugin/plugin.json": json.dumps(
+                     {"name": "p", "mcpServers": ["./a.json", "./b.json", "./alias/a.json"]}),
+                 "p/a.json": _servers(s=_stdio("npx", "a-mcp")),
+                 "p/b.json": _servers(s=_stdio("npx", "b-mcp@1.0.0")),
+                 ".skillchecker.yaml": PACK})
+    _folder_link(".", root / "p/alias")
+    assert _mcp_findings(root, ["spec"]) == [(UNPINNED, "p/a.json")]
+
+
+@needs_symlinks
+@pytest.mark.parametrize("manifest, named", [
+    (".claude-plugin/plugin.json", "./dir/s.json"),
+    (".codex-plugin/plugin.json", "./dir/s.json"),
+    ("plugin.json", "dir/s.json")])
+def test_a_named_mcp_file_through_a_folder_link_out_of_the_plugin_is_read(tree, manifest,
+                                                                          named):
+    # Claude Code 2.1.357 and Copilot CLI 1.0.129 load elsewhere/s.json through dir; the walk
+    # lists it at p/dir/s.json in the plugin.
+    root = tree({f"p/{manifest}": json.dumps({"name": "p", "mcpServers": named}),
+                 "elsewhere/s.json": json.dumps({"s": _stdio("npx", "some-mcp")}),
+                 ".skillchecker.yaml": PACK})
+    _folder_link("../elsewhere", root / "p/dir")
+    assert _mcp_findings(root, ["spec"]) == [(UNPINNED, "p/dir/s.json")]
+
+
+@needs_symlinks
+def test_a_server_of_a_file_named_through_a_folder_link_that_a_later_source_replaces(tree):
+    # The walk lists bad.json at p/dir/bad.json, a path the merge knows by where it leads.
+    root = tree({"p/.claude-plugin/plugin.json": json.dumps(
+                     {"name": "p", "mcpServers": ["./dir/bad.json", "./good.json"]}),
+                 "elsewhere/bad.json": _servers(s=_stdio("npx", "s-mcp"), t=_stdio("npx", "t-mcp")),
+                 "p/good.json": _servers(s=_stdio("npx", "s-mcp@1.0.0")),
+                 ".skillchecker.yaml": PACK})
+    _folder_link("../elsewhere", root / "p/dir")
+    assert [(p, m.split(": ", 1)[1]) for _, p, _, m in _pack(root)] == [
+        ("p/dir/bad.json", "server 't': npx t-mcp")]
+
+
+@needs_symlinks
+def test_a_named_mcp_file_is_read_at_each_path_the_walk_lists_it_at_in_the_plugin(tree):
+    # dir/back.json leaves the plugin and leads back to p/s.json, which both hosts load.
+    root = tree({"p/.claude-plugin/plugin.json": json.dumps(
+                     {"name": "p", "mcpServers": "./dir/back.json"}),
+                 "p/s.json": json.dumps({"s": _stdio("npx", "some-mcp")}),
+                 "elsewhere/x": "", ".skillchecker.yaml": PACK})
+    os.symlink("../p/s.json", root / "elsewhere/back.json")
+    _folder_link("../elsewhere", root / "p/dir")
+    assert _mcp_findings(root, ["spec"]) == [(UNPINNED, "p/dir/back.json"), (UNPINNED, "p/s.json")]
+
+
+@needs_symlinks
+@pytest.mark.parametrize("back", [False, True])
+def test_a_named_path_through_a_link_out_of_the_root_is_not_followed(tree, tmp_path_factory,
+                                                                     back):
+    # Both hosts load what the link leads to; the tool looks up no name outside the lint root,
+    # so it reads neither the file there nor, through a link back, p/s.json as a named file.
+    outside = tmp_path_factory.mktemp("outside")
+    root = tree({"p/.claude-plugin/plugin.json": json.dumps(
+                     {"name": "p", "mcpServers": "./dir/s.json"}),
+                 "p/s.json": json.dumps({"s": _stdio("npx", "some-mcp")}),
+                 ".skillchecker.yaml": PACK})
+    if back:
+        os.symlink(root / "p/s.json", outside / "s.json")
+    else:
+        (outside / "s.json").write_text(_servers(s=_stdio("npx", "some-mcp")), encoding="utf-8")
+    _folder_link(str(outside), root / "p/dir")
+    assert sorted((f.id, f.path, f.message) for f in run(root, ["spec"])) == [
+        ("repo.not-checked", "p/dir", "not checked: symlink to a path outside the lint root")]
+
+
 def test_a_manifest_the_host_does_not_install_names_no_mcp_file(tree):
     # Copilot CLI installs no plugin whose legacy name is not lowercase kebab-case; an Agent
     # Plugins manifest has no mcpServers field.

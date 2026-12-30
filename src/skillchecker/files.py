@@ -229,15 +229,28 @@ def exists_inside(root: str, names: list[str]) -> bool | None:
         return False
 
 
+def _resolved(path: Path, root: Path) -> tuple[str, list[str] | None]:
+    """The real path of `root`, and the names below it of `path` as _resolve_inside resolves
+    them, or None (see resolve_inside)."""
+    real_root = os.path.realpath(root, strict=True)
+    names = _names(path, root, real_root)
+    return real_root, None if names is None else _resolve_inside(real_root, names)
+
+
 def resolve_inside(path: Path, root: Path) -> str | None:
     """The real path of `path`, resolved as read resolves a file, so no name outside `root` is
     looked up; None when resolving it leaves the root or meets a name that is not one entry of
     a folder. Raises the OSError or ValueError of a lookup, as _resolve_inside does; its link
     budget and the path lengths it passes differ from the OS's own lookup of `path`."""
-    real_root = os.path.realpath(root, strict=True)
-    names = _names(path, root, real_root)
-    below = None if names is None else _resolve_inside(real_root, names)
+    real_root, below = _resolved(path, root)
     return None if below is None else os.path.join(real_root, *below)
+
+
+def resolve_names(path: Path, root: Path) -> list[str] | None:
+    """The names below the real path of `root` of the real path of `path`, resolved and
+    raising as resolve_inside: no link is among them, so they are the path the walk lists the
+    file at, whatever links a path to it goes through."""
+    return _resolved(path, root)[1]
 
 
 def stays_inside(root: str, path: str) -> bool:
