@@ -61,7 +61,14 @@ All notable changes to this project are listed here. The format follows
   is not a JSON object, such as a `marketplace.json` of other data, as for any other MCP file,
   when no selected host's rule reports the same parse error: the `copilot` host's warning does
   for a file both readers fail on alike, such as an array, but not for one they fail on
-  differently, such as an array after a comment. With the `copilot`
+  differently, such as an array after a comment. With `rule-packs: [security]`, the `copilot`
+  host or a repository rule of the `mcp-config` kind, a marketplace file or a file an entry
+  names that the pack, the host or the rule now reads, which 0.24.0 did not, and that cannot be
+  read, such as a `.github/plugin/marketplace.json` over 1 MiB or an entry's `servers.json`
+  that is a broken link, gets `repo.not-checked`, an error, which fails a run with the default
+  `--fail-on error` that 0.24.0 passed; it is new, so a baseline that 0.24.0 wrote does not
+  accept it. A file 0.24.0 already read, such as an entry's `mcp.json` with the pack, keeps its
+  finding. With the `copilot`
   host, `host.copilot.plugin-marketplace-all-tools` (info) and `host.copilot.mcp-all-tools`
   (info, in the named file) can come, which fail a run with `--fail-on info`, and
   `host.copilot.plugin-marketplace-json` and `host.copilot.plugin-marketplace-duplicate-key`
@@ -70,7 +77,9 @@ All notable changes to this project are listed here. The format follows
   `--fail-on warning`. None of the 238 marketplace files Copilot CLI reads in the release
   trials' 32 repositories, nor of 439 public ones, gets either. With the default kinds, the
   summary's `files` (JSON, SARIF `properties`) has a new key, `plugin-marketplace`, and its
-  `mcp-config` count grows by the marketplace files and the files entries name. A config with its own `kinds` map reads a marketplace file's entries
+  `mcp-config` count, of the files a selected rule of the kind reads, grows by the marketplace
+  files and the files entries name with the pack or a repository rule of the kind, and by the
+  files entries name with the `copilot` host. A config with its own `kinds` map reads a marketplace file's entries
   for the pack where its `mcp-config` kind holds the file, such as by the new kind item
   `{copilot-plugin: marketplace}` or a glob, and its `{copilot-plugin: mcp-servers}` item now
   also holds the file an entry names; the three `copilot` host rules above need a
