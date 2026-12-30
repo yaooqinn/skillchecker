@@ -17,7 +17,9 @@ check: the event (start, resume or after), the SHA-256 of the measurement manife
 identity, and for `after` the exit code, the seconds the invocation took, the SHA-256 of the
 report it left, and the path of the first call not stored. The same command continues a stopped
 run: skillchecker then sends only the calls not yet stored. A check before the calls that fails
-writes no line; one after them writes its error, and the run cannot continue.
+writes no line; one after them writes its error, and the run cannot continue. While an
+invocation holds the run, from reading its checks to writing its last, OUT also holds
+`measure.lock`, and another invocation is refused before it reads them.
 
 skillchecker runs isolated (`python -I`: the working directory, PYTHONPATH and the user's
 site-packages are not on its path), with the directory this script imported the checked judge
@@ -42,6 +44,7 @@ skills the pinned files in DATA give its split, as score.py derives them; for th
 check's split, the variants of validation skills of each arm's label.
 """
 import argparse
+import contextlib
 import json
 import os
 import subprocess
@@ -89,6 +92,10 @@ HOSTED_IDENTITY = {"track": "hosted", "judge": {
 
 class MeasureError(Exception):
     """The run cannot start or continue as asked."""
+
+
+# In OUT while an invocation holds the run (see _hold).
+MEASURE_LOCK = "measure.lock"
 
 
 def _endpoint(url: str) -> str:
@@ -146,6 +153,25 @@ def context_needed(max_output_tokens: int) -> int:
 def _append(path: Path, line: dict) -> None:
     with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps({**line, "time": datetime.now(timezone.utc).isoformat()}) + "\n")
+
+
+@contextlib.contextmanager
+def _hold(out: Path):
+    """OUT for this invocation alone, from reading its checks to writing its last: two that
+    read the same checks would both continue the run, and the judge refuses the one that finds
+    the other's lock after its resume check is written."""
+    out.mkdir(parents=True, exist_ok=True)
+    lock = out / MEASURE_LOCK
+    try:
+        os.close(os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    except FileExistsError:
+        raise MeasureError(f"{lock} exists: another measure.py is using this run, or one "
+                           f"stopped before removing it; if none is running, delete {lock}"
+                           ) from None
+    try:
+        yield
+    finally:
+        lock.unlink()
 
 
 def _next_call(tree: Path, tmp: Path, run: Path, model: Model, options: list[str]) -> str | None:
@@ -237,10 +263,12 @@ def check_resume(argv: list[str], out: Path) -> None:
         why = (f"{lock} exists: another invocation is using the run, or one stopped before "
                "removing it")
     else:
+        # As bytes: a dry run prints its first prompt, in whatever encoding the child's stderr
+        # has; only a refusal's last line is read.
         done = subprocess.run([sys.executable, "-I", "-c", _RUN, *_checked(), *argv,
-                               "--dry-run"], capture_output=True, text=True)
+                               "--dry-run"], capture_output=True)
         if done.returncode != 0:
-            lines = done.stderr.strip().splitlines()
+            lines = done.stderr.decode("utf-8", "replace").strip().splitlines()
             why = lines[-1] if lines else f"its dry run exited {done.returncode}"
     if why is not None:
         raise MeasureError(f"the judge would not continue the run in {out} ({why}); no check "
@@ -301,36 +329,35 @@ def run(track: Track, data: Path, manifest_path: Path, out: Path,
                                f"prompt and {max_output_tokens} output tokens need {need}")
     checks = out / "checks.jsonl"
     digest = msb.sha256_file(manifest_path)
-    history = _history(checks, out, digest, identity, serial=isinstance(track, Local))
     check_child()
     endpoint = track.endpoint()
-    argv = command(track, endpoint, tmp, out / "judge", tree, max_output_tokens,
-                   resume=(out / "judge" / "manifest.json").exists())
-    if history:
-        check_resume(argv, out)
-
-    out.mkdir(parents=True, exist_ok=True)
-    _append(checks, {"event": "resume" if history else "start", "manifest_sha256": digest,
-                     "identity": identity})
-    started, done = time.monotonic(), None
-    try:
-        # The report is in OUT/judge/security-judge.json; stderr shows the plan and errors.
-        done = subprocess.run([sys.executable, "-I", "-c", _RUN, *_checked(), *argv],
-                              stdout=subprocess.DEVNULL)
-    finally:
-        report = out / "judge" / "security-judge.json"
-        after = {"event": "after", "manifest_sha256": digest, "identity": None,
-                 "exit": None if done is None else done.returncode,
-                 "seconds": round(time.monotonic() - started, 3),
-                 "report_sha256": msb.sha256_file(report) if report.is_file() else None,
-                 "next_call": _next_call(tree, tmp, out / "judge",
-                                         _model(track.judge, endpoint), track.options)}
+    with _hold(out):
+        history = _history(checks, out, digest, identity, serial=isinstance(track, Local))
+        argv = command(track, endpoint, tmp, out / "judge", tree, max_output_tokens,
+                       resume=(out / "judge" / "manifest.json").exists())
+        if history:
+            check_resume(argv, out)
+        _append(checks, {"event": "resume" if history else "start", "manifest_sha256": digest,
+                         "identity": identity})
+        started, done = time.monotonic(), None
         try:
-            after["identity"] = track.identity()
-        except llama.LlamaError as exc:
-            _append(checks, {**after, "error": str(exc)})
-            raise
-        _append(checks, after)
+            # The report is in OUT/judge/security-judge.json; stderr shows the plan and errors.
+            done = subprocess.run([sys.executable, "-I", "-c", _RUN, *_checked(), *argv],
+                                  stdout=subprocess.DEVNULL)
+        finally:
+            report = out / "judge" / "security-judge.json"
+            after = {"event": "after", "manifest_sha256": digest, "identity": None,
+                     "exit": None if done is None else done.returncode,
+                     "seconds": round(time.monotonic() - started, 3),
+                     "report_sha256": msb.sha256_file(report) if report.is_file() else None,
+                     "next_call": _next_call(tree, tmp, out / "judge",
+                                             _model(track.judge, endpoint), track.options)}
+            try:
+                after["identity"] = track.identity()
+            except llama.LlamaError as exc:
+                _append(checks, {**after, "error": str(exc)})
+                raise
+            _append(checks, after)
     return done.returncode
 
 

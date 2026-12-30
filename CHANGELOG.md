@@ -17,7 +17,9 @@ All notable changes to this project are listed here. The format follows
   did not finish. Before each invocation after the first, it now looks for the lock and runs
   the invocation as a dry run, which sends no call; on a refusal it stops with the judge's
   message and writes no check line, so a run that finished scores as before. A run the judge
-  would not resume is still not continued.
+  would not resume is still not continued. One invocation now holds the run from reading its
+  checks to writing its last, with `measure.lock` in `--out`, so a second started meanwhile is
+  refused before it reads them and writes no check line.
 
 ## [0.25.0] - 2026-12-30
 

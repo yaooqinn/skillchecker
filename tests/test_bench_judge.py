@@ -1161,7 +1161,7 @@ def recorded_runs(monkeypatch, code: int = 0, stderr: str = "", dry_run: int = 0
         if argv[1:4] == ["-I", "-c", measure._RUN]:
             ran.append(argv)
             return subprocess.CompletedProcess(argv, dry_run if "--dry-run" in argv else code,
-                                               "", stderr)
+                                               b"", stderr.encode())
         if argv[0] == "git" or argv[1:3] == ["-I", "-c"] and argv[3] in checks:
             return real(argv, **kw)
         raise AssertionError(f"measure.py ran a command the test does not know: {argv[:4]}")
@@ -1230,6 +1230,32 @@ def test_a_resume_the_judge_refuses_leaves_a_finished_run_scoreable(
     assert score.score(data, manifest, run) == scored
     assert (run / "checks.jsonl").read_bytes() == checks
     assert message in capsys.readouterr().err
+
+
+def test_an_invocation_on_a_run_another_holds_writes_no_check_line(tmp_path, monkeypatch):
+    # Started while another invocation checks its resume, so both read the same checks: the
+    # later one is refused before it reads them, and the checks bracket the earlier one alone.
+    data, manifest = small_split(tmp_path, monkeypatch)
+    runs = tmp_path / "runs" / "validation"
+    recorded_runs(monkeypatch)
+    assert measure.run(measure.Hosted(), data, manifest, runs) == 0
+    recorder, refused = measure.subprocess.run, []
+
+    def run(argv, **kw):
+        if "--dry-run" in argv and not refused:
+            refused.append("the later invocation ran")
+            try:
+                measure.run(measure.Hosted(), data, manifest, runs)
+            except measure.MeasureError as exc:
+                refused[0] = str(exc)
+        return recorder(argv, **kw)
+
+    monkeypatch.setattr(measure.subprocess, "run", run)
+    assert measure.run(measure.Hosted(), data, manifest, runs) == 0
+    [message] = refused
+    assert "another measure.py is using this run" in message
+    assert events(runs) == ["start", "after", "resume", "after"]
+    assert not (runs / measure.MEASURE_LOCK).exists()
 
 
 def test_a_run_judges_with_the_skillchecker_it_checked_from_any_directory(
