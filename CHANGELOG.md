@@ -70,7 +70,7 @@ All notable changes to this project are listed here. The format follows
   `--fail-on warning`. None of the 238 marketplace files Copilot CLI reads in the release
   trials' 32 repositories, nor of 439 public ones, gets either. With the default kinds, the
   summary's `files` (JSON, SARIF `properties`) has a new key, `plugin-marketplace`, and its
-  `mcp-config` count grows by the marketplace files. A config with its own `kinds` map reads a marketplace file's entries
+  `mcp-config` count grows by the marketplace files and the files entries name. A config with its own `kinds` map reads a marketplace file's entries
   for the pack where its `mcp-config` kind holds the file, such as by the new kind item
   `{copilot-plugin: marketplace}` or a glob, and its `{copilot-plugin: mcp-servers}` item now
   also holds the file an entry names; the three `copilot` host rules above need a
