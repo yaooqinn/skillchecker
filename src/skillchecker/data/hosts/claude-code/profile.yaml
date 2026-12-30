@@ -116,7 +116,7 @@ kinds:
         check: {type: frontmatter-parses}
       - id: host.claude-code.plugin-manifest-name
         severity: warning
-        message: name is required in a Claude Code plugin manifest, a non-empty string with no space, control character or bidirectional-formatting character; Claude Code installs no plugin without one, and skillchecker loads none of its subagents
+        message: name is required in a Claude Code plugin manifest, a non-empty string with no ASCII space (U+0020), control character or bidirectional-formatting character; Claude Code installs no plugin without one, and skillchecker loads none of its subagents
         source: "https://code.claude.com/docs/en/plugins/manifest-reference#name (the plugin identifier: it must be non-empty, with no spaces, @, :, path separators, control characters, or bidirectional-formatting characters); https://code.claude.com/docs/en/plugins/manifest-reference#fields (name is the only required key); https://code.claude.com/docs/en/plugins/troubleshooting#plugin-has-a-corrupt-manifest-file-or-has-an-invalid-manifest-file (a manifest that fails the schema, such as a missing name, is not installed)"
       - id: host.claude-code.plugin-manifest-duplicate-key
         severity: warning

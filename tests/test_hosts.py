@@ -719,6 +719,7 @@ def test_claude_code_loads_no_skill_from_a_plugin_manifest_that_fails_validation
     # installs a plugin)...
     ("my plugin", False), (" ", False), ("a\tb", False), ("a\x7fb", False),
     ("a\x85b", False), ("a\u200fb", False), ("a\u202eb", False), ("a\u2069b", False),
+    ("ok\n", False),
     # ...but not '@', ':', a path separator or another space, which it installs from a
     # marketplace, nor a letter outside ASCII or a dot.
     ("a@b", True), ("a:b", True), ("a/b", True), ("a\\b", True), ("a\u00a0b", True),
@@ -1625,7 +1626,8 @@ def test_copilot_checks_only_the_manifest_it_reads_for_a_plugin(tree):
         "p/plugin.json": '{"name": "Bad"}\n',
         # .github/plugin comes before .claude-plugin, which Copilot CLI does not read then.
         **copilot_plugin("q", '{"name": "Q"}\n', ".github/plugin/plugin.json", agents=()),
-        "q/.claude-plugin/plugin.json": '{"name": "q"}\n',
+        # Claude Code installs by a name in capitals; Copilot CLI would warn on it if it read it.
+        "q/.claude-plugin/plugin.json": '{"name": "Q"}\n',
         # A root manifest that targets Agent Plugins comes before every other.
         **copilot_plugin("r", indented({"$schema": AP_1_0, "name": "r"}), agents=()),
         "r/.plugin/plugin.json": "{}\n",

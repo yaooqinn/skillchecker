@@ -428,8 +428,11 @@ only when no host loads it. The design follows the pages, and the observations w
 silent, and where unsure it keeps the server:
 
 - **An installation**: a plugin's own `.claude-plugin/plugin.json`, if Claude Code installs the
-  plugin by it, else each entry of a `.claude-plugin/marketplace.json` that adds the plugin
-  (the plugin model of [Files in scope](#files-in-scope)), if the plugin's folder is there.
+  plugin by it (a `name` that keeps the name rules, README, `plugin-skills: claude-code`); for
+  a plugin with no `plugin.json`, each entry of a `.claude-plugin/marketplace.json` that adds
+  the plugin (the plugin model of [Files in scope](#files-in-scope)), if the plugin's folder is
+  there, and the marketplace file repeats no key. A `plugin.json` that Claude Code installs no
+  plugin by leaves no installation: the entries do not stand in for it.
   Its sources are the members of its
   `mcpServers`, in order: an inline map, or a file a path names, as `{claude-plugin:
   mcp-servers}` finds it, read as strict JSON, with no key repeated, under `mcpServers` if the

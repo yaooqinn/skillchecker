@@ -535,7 +535,9 @@ where it targets Agent Plugins outside the plugin root, such as a `.codex-plugin
 with an Agent Plugins `$schema`, which is otherwise none: no part of it is read, `$schema`
 included. A
 Claude Code marketplace file that repeats a key adds no plugin, as a manifest that repeats one
-installs none (below). Of the
+installs none (below); the `security` pack still reads the servers its entries declare inline,
+with the last value of a repeated key, as it reads every file of the `mcp-config` kind, and
+replaces none of them. Of the
 marketplace file Copilot CLI reads, one that repeats a key names no MCP file, as a manifest
 that repeats one loads none; the servers its entries declare inline are read with the last
 value ([design](docs/mcp-config.md#a-marketplace-entrys-servers)).

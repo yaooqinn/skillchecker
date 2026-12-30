@@ -1112,13 +1112,19 @@ def test_a_claude_code_manifest_whose_name_breaks_the_name_rules_names_and_repla
 
 def test_an_entry_of_a_marketplace_file_that_repeats_a_key_replaces_nothing(tree):
     # The file adds no plugin (JsonFiles), so no installation loads the entry's servers, and
-    # each is read, whichever value of the repeated key Claude Code reads.
+    # each is read, whichever value of the repeated key Claude Code reads; nor does the entry
+    # name extra.json.
     entry = ('{"name": "p", "source": "./p", "description": "a", "description": "b",'
-             ' "mcpServers": [{"s": {"command": "npx", "args": ["-y", "s-mcp"]}},'
+             ' "mcpServers": ["./extra.json", {"s": {"command": "npx", "args": ["-y", "s-mcp"]}},'
              ' {"s": {"command": "npx", "args": ["-y", "s-mcp@1.0.0"]}}]}')
     root = tree({".claude-plugin/marketplace.json":
-                 '{"name": "m", "owner": {"name": "o"}, "plugins": [' + entry + ']}\n',
+                 '{"name": "m", "owner": {"name": "o"}, "plugins": ['
+                 + entry.replace('"description": "a", ', '') + ']}\n',
+                 "p/extra.json": _servers(t=_stdio("npx", "t-mcp")),
                  "p/skills/a/SKILL.md": "x", ".skillchecker.yaml": PACK})
+    assert _mcp_findings(root, ["spec"]) == [(UNPINNED, "p/extra.json")]
+    tree({".claude-plugin/marketplace.json":
+          '{"name": "m", "owner": {"name": "o"}, "plugins": [' + entry + ']}\n'})
     assert _mcp_findings(root, ["spec"]) == [(UNPINNED, ".claude-plugin/marketplace.json")]
 
 

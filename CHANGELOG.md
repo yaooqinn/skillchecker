@@ -98,14 +98,15 @@ All notable changes to this project are listed here. The format follows
   marketplace files 12 warnings come and none goes
   ([docs/mcp-config.md](docs/mcp-config.md#measured-on-claude-codes-merge)).
 - **Claude Code plugins follow the manifest name rules, and a marketplace file that repeats a
-  key adds no plugin (#443):** with the `claude-code` host, a `.claude-plugin/plugin.json`
-  whose `name` holds a space (U+0020), a control character or a bidirectional-formatting
-  character no longer installs its plugin, as one with no `name` did not, and both now get
-  `host.claude-code.plugin-manifest-name` (warning). Of such a plugin, the subagents lose their
-  `plugin-agent` checks; a skill that only its `skills` key lists, and its plugin-root
-  `SKILL.md`, get `host.claude-code.not-in-root` (a skill in a folder of its `skills/` folder
-  still loads); a `.json` file that only its `mcpServers` names is no longer of the
-  `mcp-config` kind; and its inline servers, which no installation loads then, are each read
+  key adds no plugin (#443):** a `.claude-plugin/plugin.json` whose `name` holds a space
+  (U+0020), a control character or a bidirectional-formatting character no longer installs
+  its plugin, as one with no `name` did not. With the `claude-code` host, both now get
+  `host.claude-code.plugin-manifest-name` (warning), and of such a plugin the subagents lose
+  their `plugin-agent` checks, and a skill that only its `skills` key lists, and its
+  plugin-root `SKILL.md` where no other root holds it, get `host.claude-code.not-in-root` (a
+  skill in a folder of its `skills/` folder still loads). With any hosts, a `.json` file that
+  only its `mcpServers` names is no longer of the `mcp-config` kind, and with
+  `rule-packs: [security]` its inline servers, which no installation loads then, are each read
   by `security.mcp-unpinned-package`. A `.claude-plugin/marketplace.json` that repeats a key
   in an object, at any depth, adds no plugin, as a manifest that repeats one installs none,
   where 0.24.0 read the last value: a plugin that only it added loses its skills, subagents
@@ -117,7 +118,10 @@ All notable changes to this project are listed here. The format follows
   such as one with a comment or a trailing comma, and
   `host.claude-code.plugin-marketplace-duplicate-key` (warning) on one that repeats a key;
   neither adds a plugin here. These warnings and the location warnings can fail a run with
-  `--fail-on warning` that 0.24.0 passed; they are new, with fingerprints of their own, so a
+  `--fail-on warning` that 0.24.0 passed; and since the `claude-code` host now reads each such
+  file, one it cannot read, such as one over 1 MiB or a broken link, gets `repo.not-checked`
+  (error), which can fail a run with the default `--fail-on error` that 0.24.0 passed. The
+  findings are new, with fingerprints of their own, so a
   baseline that 0.24.0 wrote does not accept them, and a baseline entry that accepted a
   finding that goes is reported as `repo.baseline-unused` (info). With the default kinds, the
   summary's `files` (JSON, SARIF `properties`) has a new key, `claude-plugin-marketplace`. A
