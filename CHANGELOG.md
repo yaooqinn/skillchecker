@@ -52,9 +52,14 @@ All notable changes to this project are listed here. The format follows
   `security.mcp-literal-credential` read the servers each entry declares inline and those of
   the named file, so warnings can come in a repository that holds such a file; they are new,
   with fingerprints of their own, so a baseline that 0.24.0 wrote does not accept them, but
-  for one case: in a `marketplace.json` that a manifest names as its MCP file, a new entry
-  server shown alike to one the file declares at its top level is numbered with it in file
-  order, so the baseline entry of the old one can accept the new one. With the `copilot`
+  for one case: in a `marketplace.json` that 0.24.0 already read as an MCP file, such as one
+  a manifest names or a glob of a config's own `kinds` map holds, a new entry server shown
+  alike to one the file declares at its top level is numbered with it in file order, so the
+  baseline entry of the old one can accept the new one. Errors can come too, which fail a run
+  with the default `--fail-on error`: `repo.not-checked` on an entry's server whose shell
+  string the check does not read, and `repo.frontmatter-unchecked` on a marketplace file that
+  is not a JSON object, such as a `marketplace.json` of other data, as for any other MCP file,
+  when no selected host reports it (the `copilot` host does, as a warning). With the `copilot`
   host, `host.copilot.plugin-marketplace-all-tools` (info) and `host.copilot.mcp-all-tools`
   (info, in the named file) can come, which fail a run with `--fail-on info`, and
   `host.copilot.plugin-marketplace-json` and `host.copilot.plugin-marketplace-duplicate-key`
@@ -64,9 +69,10 @@ All notable changes to this project are listed here. The format follows
   trials' 32 repositories, nor of 439 public ones, gets either. The summary's `files` (JSON,
   SARIF `properties`) has a new key, `plugin-marketplace`, and its `mcp-config` count grows by
   the marketplace files. A config with its own `kinds` map reads a marketplace file's entries
-  where its `mcp-config` kind holds the file, such as by the new kind item
+  for the pack where its `mcp-config` kind holds the file, such as by the new kind item
   `{copilot-plugin: marketplace}` or a glob, and its `{copilot-plugin: mcp-servers}` item now
-  also holds the file an entry names.
+  also holds the file an entry names; the three `copilot` host rules above need a
+  `plugin-marketplace` kind too, such as `plugin-marketplace: [{copilot-plugin: marketplace}]`.
 
 ### Added
 

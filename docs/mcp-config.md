@@ -374,7 +374,9 @@ follows the pages, and the observation where they are silent:
   no manifest at any of the four locations, and ships no MCP configuration of its own: no
   `.mcp.json`, `.github/mcp.json` or manifest `mcpServers`. Not for an Agent Plugins plugin,
   nor a folder whose manifest Copilot CLI installs no plugin by (the plugin model,
-  [docs/copilot-plugins.md](copilot-plugins.md)). The named file is of the kind only then. The
+  [docs/copilot-plugins.md](copilot-plugins.md)). The entry makes the named file of the kind
+  only then; a glob of the kind, such as `**/mcp.json`, or another manifest that names it, can
+  make it one of the kind whatever the entry. The
   `copilot` host's `host.copilot.plugin-marketplace-all-tools` reads an entry's inline servers
   only then, or when its source is an object; the pack reads those of every entry, as they are
   written in the file whichever plugin a host uses them for, as
@@ -820,7 +822,11 @@ differ from the launcher:
   reads it as JSON with
   comments, for the servers its entries declare inline, but the files its entries name are
   found only in a marketplace file that is JSON, with no key repeated in an object, as a
-  manifest that repeats one loads none (#358).
+  manifest that repeats one loads none (#358). The `copilot` host tells its
+  `plugin-marketplace` role from its `mcp-config` role by the reader, as a host's rules run
+  once per reader: in a file named `marketplace.json` read as JSON, `mcp-all-tools` reads the
+  servers of its entries only, also in a custom kind of a config's own `kinds` map, and a file
+  of another name that a custom `plugin-marketplace` glob holds is read as any MCP file.
 - A URL's user and password, a query (`?...`) and a fragment (`#...`), also in an npm Git
   shorthand such as `github:owner/repo?...`, are shown as `***` in a finding, as they can hold
   a token; a query or a fragment is masked to the end of the spec, tabs and line breaks
