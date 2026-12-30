@@ -1147,13 +1147,25 @@ def test_a_path_of_a_marketplace_entry_that_the_host_refuses_is_not_read(tree, n
     assert _market_findings(root) == []
 
 
-@pytest.mark.parametrize("source", ["../p", "/p", "q/../p"])
+@pytest.mark.parametrize("source", ["../p", "/p", "q/../p", "", 7, None, ["p"]])
 def test_a_marketplace_entry_whose_source_the_host_refuses_names_no_mcp_file(tree, source):
-    # A source is a path from the marketplace root, as a component path is from the plugin's.
-    root = tree({**_marketplace([{"name": "p", "source": source, "mcpServers": "s.json"}],
-                                "m/marketplace.json"),
+    # A source is a path from the marketplace root, as a component path is from the plugin's,
+    # or an object; an entry with any other installs nothing, so no server of it is used.
+    entry = {"name": "p", "source": source, "mcpServers": "s.json"}
+    inline = {"name": "q", "source": source, "mcpServers": {"s": {**_stdio("node", "s.js"),
+                                                                  "tools": ["*"]}}}
+    root = tree({**_marketplace([entry, inline], "m/marketplace.json"),
                  "p/s.json": _servers(s=ALL_TOOLS_UNPINNED),
                  "m/p/s.json": _servers(s=ALL_TOOLS_UNPINNED), ".skillchecker.yaml": PACK})
+    assert _market_findings(root) == []
+
+
+@pytest.mark.parametrize("source", ["/p", "", "C:p"])
+def test_a_source_the_host_refuses_stays_refused_below_a_plugin_root(tree, source):
+    text = json.dumps({"name": "m", "owner": {"name": "o"}, "metadata": {"pluginRoot": "sub"},
+                       "plugins": [{"name": "p", "source": source, "mcpServers": "s.json"}]})
+    root = tree({MARKETPLACE: text, "sub/p/s.json": _servers(s=ALL_TOOLS_UNPINNED),
+                 "sub/s.json": _servers(s=ALL_TOOLS_UNPINNED), ".skillchecker.yaml": PACK})
     assert _market_findings(root) == []
 
 
@@ -1175,8 +1187,11 @@ def test_copilot_reads_the_first_marketplace_file_of_a_folder_only(tree, first, 
                                 later),
                  "a/s.json": _servers(s=ALL_TOOLS_UNPINNED), "b/s.json": _servers(s=ALL_TOOLS_UNPINNED),
                  "c/plugin.json": json.dumps({"name": "c"}), ".skillchecker.yaml": PACK})
-    assert [(rule, path) for rule, path, *_ in _market_findings(root)] == [
-        ("host.copilot.mcp-all-tools", "a/s.json"), (UNPINNED, "a/s.json")]
+    # The pack reads the inline servers of a .claude-plugin/marketplace.json, as Claude Code
+    # reads that file whatever lies beside it.
+    claude = [(UNPINNED, later)] if later == ".claude-plugin/marketplace.json" else []
+    assert [(rule, path) for rule, path, *_ in _market_findings(root)] == sorted([
+        ("host.copilot.mcp-all-tools", "a/s.json"), (UNPINNED, "a/s.json"), *claude])
 
 
 def test_servers_of_one_name_in_two_marketplace_entries_are_each_read(tree):
@@ -1188,33 +1203,58 @@ def test_servers_of_one_name_in_two_marketplace_entries_are_each_read(tree):
 
 
 def test_two_entries_that_declare_one_server_alike_on_one_line_are_two_findings(tree):
+    shell = {"command": "sh", "args": ["-c", "cd /srv && npx -y some-mcp"]}
     entries = [{"name": n, "source": {"source": "github", "repo": f"owner/{n}"},
-                "mcpServers": {"s": ALL_TOOLS_UNPINNED}} for n in ("a", "b")]
+                "mcpServers": {"s": ALL_TOOLS_UNPINNED, "t": shell}} for n in ("a", "b")]
     text = json.dumps({"name": "m", "owner": {"name": "o"}, "plugins": entries})
     root = tree({MARKETPLACE: text, ".skillchecker.yaml": PACK})
     found = [(f.id, f.line, f.fingerprint) for f in run(root, ["copilot"])]
     assert sorted(rule for rule, *_ in found) == [MARKET_ALL_TOOLS, MARKET_ALL_TOOLS,
+                                                  "repo.not-checked", "repo.not-checked",
                                                   UNPINNED, UNPINNED]
-    assert len({fingerprint for *_, fingerprint in found}) == 4
+    assert len({fingerprint for *_, fingerprint in found}) == 6
 
 
 def test_the_pack_reads_the_servers_of_a_marketplace_entry_list(tree):
-    # Claude Code's form, a list of paths and server maps, which Copilot CLI does not document.
+    # Claude Code's form, a list of paths and server maps, which Copilot CLI does not document;
+    # the pack reads it as a Claude Code manifest's list: a map before a path is left out of
+    # what loads, and a later definition of a name replaces an earlier one.
+    before = {"w": {**_stdio("npx", "w-mcp"), "tools": ["*"],
+                    "env": {"GITHUB_TOKEN": GITHUB}}}
     entry = {"name": "p", "source": "./p", "mcpServers": [
-        "./s.json", {"s": _stdio("npx", "s-mcp"), "t": {**_stdio("node", "t.js"),
-                                                        "env": {"GITHUB_TOKEN": GITHUB}}}]}
-    root = tree({**_marketplace([entry]), ".skillchecker.yaml": PACK})
-    assert [detail for *_, detail in _market_findings(root)] == ["server 's': npx s-mcp"]
+        before, "./s.json", {"s": _stdio("npx", "s-mcp")}, {"s": _stdio("npx", "s-mcp@1.0.0")},
+        {"u": {**_stdio("npx", "u-mcp"), "tools": ["*"]}}]}
+    root = tree({**_marketplace([entry]), "p/plugin.json": json.dumps({"name": "p"}),
+                 ".skillchecker.yaml": PACK})
+    assert [detail for *_, detail in _market_findings(root)] == ["server 'u': npx u-mcp"]
     assert [detail for *_, detail in _credentials(root)] == ["env value: a GitHub token"]
 
 
 def test_a_named_mcp_file_called_marketplace_json_keeps_its_own_servers(tree):
+    entry = {"name": "e", "source": {"source": "github", "repo": "owner/e"},
+             "mcpServers": {"e": ALL_TOOLS_UNPINNED}}
+    text = json.dumps({"name": "m", "owner": {"name": "o"}, "plugins": [entry],
+                       "mcpServers": {"s": ALL_TOOLS_UNPINNED}})
     root = tree({"p/plugin.json": json.dumps({"name": "p", "mcpServers": "cfg/marketplace.json"}),
-                 "p/cfg/marketplace.json": _servers(s=ALL_TOOLS_UNPINNED),
+                 "p/cfg/marketplace.json": text, ".skillchecker.yaml": PACK})
+    # Each server once per rule: the top-level one as an MCP file, the entry's as a marketplace.
+    assert sorted((rule, detail.split(":")[0]) for rule, _, _, detail in _market_findings(root)) == [
+        ("host.copilot.mcp-all-tools", "server 's'"),
+        (MARKET_ALL_TOOLS, "server 'e'"),
+        (UNPINNED, "server 'e'"), (UNPINNED, "server 's'")]
+
+
+def test_the_pack_reads_a_claude_code_marketplace_file_that_copilot_cli_does_not(tree):
+    # Claude Code reads .claude-plugin/marketplace.json whatever lies beside it.
+    entry = {"name": "p", "source": {"source": "github", "repo": "owner/p"}}
+    root = tree({**_marketplace([{**entry, "mcpServers": {"a": ALL_TOOLS_UNPINNED}}]),
+                 **_marketplace([{**entry, "mcpServers": {"b": ALL_TOOLS_UNPINNED}}],
+                                ".claude-plugin/marketplace.json"),
                  ".skillchecker.yaml": PACK})
-    assert _mcp_findings(root, ["copilot"]) == [
-        ("host.copilot.mcp-all-tools", "p/cfg/marketplace.json"),
-        (UNPINNED, "p/cfg/marketplace.json")]
+    assert [(rule, path, detail.split(":")[0]) for rule, path, _, detail in _market_findings(root)] == [
+        (MARKET_ALL_TOOLS, MARKETPLACE, "server 'a'"),
+        (UNPINNED, ".claude-plugin/marketplace.json", "server 'b'"),
+        (UNPINNED, MARKETPLACE, "server 'a'")]
 
 
 def test_a_credential_in_any_marketplace_entry_is_reported(tree):
@@ -1225,15 +1265,36 @@ def test_a_credential_in_any_marketplace_entry_is_reported(tree):
     assert _credentials(root) == [(MARKETPLACE, 17, "env value: a GitHub token")]
 
 
-def test_copilot_reports_a_marketplace_file_it_cannot_read_as_json_as_unchecked(tree):
+def test_copilot_warns_on_a_marketplace_file_it_cannot_read_as_json(tree):
     # The pack reads it as JSON with comments; the page does not say how Copilot CLI reads it.
+    # It is still the first file of its folder: the later one is not read, nor a file either
+    # names.
     entry = {"name": "p", "source": {"source": "github", "repo": "owner/p"},
              "mcpServers": {"s": _stdio("npx", "s-mcp")}}
-    text = "// a comment\n" + _marketplace([entry])[MARKETPLACE]
-    root = tree({MARKETPLACE: text, ".skillchecker.yaml": PACK})
-    assert [f.id for f in run(root, ["spec"])] == [UNPINNED]
-    assert [f.id for f in run(root, ["copilot"]) if f.id != UNPINNED] == [
-        "repo.frontmatter-unchecked"]
+    named = {"name": "q", "source": "q", "mcpServers": "s.json"}
+    text = "// a comment\n" + _marketplace([entry, named])[MARKETPLACE]
+    root = tree({"marketplace.json": text, **_marketplace([{**named, "source": "r"}]),
+                 "q/s.json": _servers(s=ALL_TOOLS_UNPINNED), "r/s.json": _servers(s=ALL_TOOLS_UNPINNED),
+                 ".skillchecker.yaml": PACK})
+    assert [(f.id, f.path) for f in run(root, ["spec"])] == [(UNPINNED, "marketplace.json")]
+    assert [(f.id, f.path) for f in run(root, ["copilot"]) if f.id != UNPINNED] == [
+        ("host.copilot.plugin-marketplace-json", "marketplace.json")]
+
+
+def test_copilot_warns_on_a_marketplace_json_that_is_not_an_object(tree):
+    # Such as a file of data that is no marketplace: a warning, which fails no default run.
+    root = tree({"data/marketplace.json": "[1, 2]"})
+    assert [(f.id, f.severity.value) for f in run(root, ["copilot"])] == [
+        ("host.copilot.plugin-marketplace-json", "warning")]
+
+
+def test_copilot_reads_no_file_a_marketplace_names_when_it_repeats_a_key(tree):
+    text = ('{"name": "m", "name": "m", "owner": {"name": "o"},'
+            ' "plugins": [{"name": "q", "source": "q", "mcpServers": "s.json"}]}')
+    root = tree({MARKETPLACE: text, "q/s.json": _servers(s=ALL_TOOLS_UNPINNED),
+                 ".skillchecker.yaml": PACK})
+    assert [(f.id, f.path) for f in run(root, ["copilot"])] == [
+        ("host.copilot.plugin-marketplace-duplicate-key", MARKETPLACE)]
 
 
 CODEX = ".codex/config.toml"

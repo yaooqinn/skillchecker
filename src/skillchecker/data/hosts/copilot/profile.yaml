@@ -139,6 +139,18 @@ kinds:
   # it uses for a plugin that ships no MCP configuration of its own (docs/mcp-config.md).
   plugin-marketplace:
     rules:
+      - id: host.copilot.plugin-marketplace-json
+        severity: warning
+        message: the marketplace file is not a JSON object, which the Copilot CLI plugin reference gives for its fields; the MCP servers its entries name are not checked
+        source: "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference#marketplacejson (the marketplace file and its fields: name, owner, metadata, plugins); https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference#file-locations (marketplace manifest: marketplace.json, .plugin/marketplace.json, .github/plugin/marketplace.json or .claude-plugin/marketplace.json, checked in this order)"
+        check: {type: frontmatter-parses}
+      # No page says which value Copilot CLI reads for a repeated key, so the files the entries
+      # of such a marketplace file name are not read, as for a manifest (docs/mcp-config.md).
+      - id: host.copilot.plugin-marketplace-duplicate-key
+        severity: warning
+        message: the marketplace file repeats a key; JSON leaves which value counts to each reader, the Copilot CLI docs do not say which it reads, and skillchecker reads no file its entries name
+        source: "https://www.rfc-editor.org/rfc/rfc8259#section-4 (The names within an object SHOULD be unique; when they are not, the behavior of software that receives such an object is unpredictable: many implementations report the last name/value pair only, others report an error or fail to parse the object); https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference#marketplacejson (the marketplace file; no rule for a repeated key)"
+        check: {type: duplicate-keys}
       - id: host.copilot.plugin-marketplace-all-tools
         severity: info
         message: an MCP server of a marketplace entry makes every tool of the server available, also those a later release adds; list the tools it needs

@@ -404,7 +404,7 @@ The defaults:
 | `codex-plugin-manifest` | `{codex-plugin: manifest}`: the `plugin.json` Codex reads as the manifest of a plugin |
 | `claude-plugin-manifest` | `{claude-plugin: manifest}`: each `.claude-plugin/plugin.json`, the manifest Claude Code reads for a plugin |
 | `plugin-marketplace` | `{copilot-plugin: marketplace}`: the marketplace file Copilot CLI reads in a folder |
-| `mcp-config` | `**/.mcp.json`, `**/mcp.json`, `**/mcp-config.json`, `**/.codex/config.toml`, `{copilot-plugin: manifest}`, `{claude-plugin: manifest}` and `{copilot-plugin: marketplace}`, and `{copilot-plugin: mcp-servers}`, `{claude-plugin: mcp-servers}` and `{codex-plugin: mcp-servers}`: the files that declare MCP servers ([design](docs/mcp-config.md)) |
+| `mcp-config` | `**/.mcp.json`, `**/mcp.json`, `**/mcp-config.json`, `**/.codex/config.toml`, `{copilot-plugin: manifest}`, `{claude-plugin: manifest}` and `{copilot-plugin: marketplace}`, `**/.claude-plugin/marketplace.json`, and `{copilot-plugin: mcp-servers}`, `{claude-plugin: mcp-servers}` and `{codex-plugin: mcp-servers}`: the files that declare MCP servers ([design](docs/mcp-config.md)) |
 
 A non-empty `kinds` map in the config replaces this list, and its files get every kind of it
 that matches them too: a map that once relied on its order to keep a file out of a later kind,
@@ -503,8 +503,10 @@ Plugins manifest none; a server a Claude Code manifest declares replaces one of 
 the plugin's `.mcp.json`. A file named `marketplace.json` also declares the servers of its
 entries: the members of each `mcpServers` object in its `plugins` list, which the `security`
 pack reads in every entry, also in a list of paths and server maps, and the `copilot` host's
-`plugin-marketplace` rule in an entry Copilot CLI uses, that of a source folder holding a legacy
-plugin, or no manifest, that ships no MCP configuration of its own
+`plugin-marketplace` rule in an entry Copilot CLI uses, that of an object source, such as a
+GitHub repository, or of a source folder holding a legacy plugin, or no manifest, that ships no
+MCP configuration of its own; each `.claude-plugin/marketplace.json`, which Claude Code reads,
+is also of the `mcp-config` kind
 ([design](docs/mcp-config.md#a-marketplace-entrys-servers)). A file of the kind whose name ends in `.toml`, such as Codex's
 `.codex/config.toml`, is read as TOML instead, with Python's `tomllib` (Tomli on Python
 3.10), and its servers are the tables under `mcp_servers`; of the shipped rules, only
@@ -870,6 +872,15 @@ above whether it installs the plugin:
   [Files it checks](#files-it-checks)). The docs do not say which value Copilot CLI reads, so it
   is a warning, but its plugin loads no file here.
 
+Of the marketplace file Copilot CLI reads in a folder, of the `plugin-marketplace` kind, the
+`copilot` host reports `host.copilot.plugin-marketplace-json` (warning) on one that is not a
+JSON object, such as a `marketplace.json` of other data or one with a comment, and
+`host.copilot.plugin-marketplace-duplicate-key` (warning) on one that repeats a key, whose
+entries name no MCP file here; and `host.copilot.plugin-marketplace-all-tools` (info) on an
+entry's inline server whose `tools` holds `"*"`, in an entry whose source is an object, such as
+a GitHub repository, or a path to a plugin Copilot CLI uses the entry's servers for
+([design](docs/mcp-config.md#a-marketplace-entrys-servers)).
+
 The `claude-code` host checks each `.claude-plugin/plugin.json`, of the
 `claude-plugin-manifest` kind, only as far as reading it: `host.claude-code.plugin-manifest-json`
 (error) on one that is not a JSON object, as the
@@ -1068,7 +1079,7 @@ files, each the pattern it names
 the file, measured before the Supabase prefixes `sbp_oauth_` and `sbp_v0_` were added
 ([measurements](docs/mcp-config.md#measured-on-literal-credentials)).
 `security.mcp-unpinned-package` also reads the servers of a Copilot CLI marketplace entry: they
-add 135 servers in 453 public marketplace files and none in the 32 repositories, each of
+add 146 servers in 453 public marketplace files and none in the 32 repositories, each of
 the same patterns ([measurements](docs/mcp-config.md#measured-on-marketplace-files)).
 
 The pack is a lint for risky patterns that a reviewer should see, not a malware detector: a

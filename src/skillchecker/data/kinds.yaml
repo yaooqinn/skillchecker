@@ -47,10 +47,12 @@ plugin-marketplace: [{copilot-plugin: marketplace}]
 # and VS Code), mcp.json (such as .github/mcp.json, .vscode/mcp.json and an Agent Plugins
 # plugin's), Copilot CLI's user mcp-config.json, Codex's user and project .codex/config.toml, the
 # manifests Copilot CLI and Claude Code read, for their inline mcpServers, the marketplace file
-# Copilot CLI reads, for its entries' inline mcpServers, and {<host>-plugin: mcp-servers}, the
+# Copilot CLI reads, and each .claude-plugin/marketplace.json, which Claude Code reads, for their
+# entries' inline mcpServers, and {<host>-plugin: mcp-servers}, the
 # .json file that the manifest a host installs a plugin by, or a Copilot CLI marketplace entry,
 # names in mcpServers.
 mcp-config: ["**/.mcp.json", "**/mcp.json", "**/mcp-config.json", "**/.codex/config.toml",
              {copilot-plugin: manifest}, {claude-plugin: manifest}, {copilot-plugin: marketplace},
+             "**/.claude-plugin/marketplace.json",
              {copilot-plugin: mcp-servers}, {claude-plugin: mcp-servers},
              {codex-plugin: mcp-servers}]

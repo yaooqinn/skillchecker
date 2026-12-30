@@ -879,6 +879,13 @@ def _copilot_paths(plugin: Path, value: object, root: Path) -> frozenset[str]:
     return frozenset(folders)
 
 
+def _rooted_nowhere(path: object) -> bool:
+    """A string that is a path from some folder: not empty, not absolute, and with no drive
+    (_copilot_paths)."""
+    return (isinstance(path, str) and path != "" and not path.startswith("/")
+            and not PureWindowsPath(path).drive)
+
+
 def _copilot_skills(plugin: Path, manifest: dict, root: Path) -> PluginSkills:
     """The skills Copilot CLI loads by `manifest`, a manifest of `plugin`: in an Agent Plugins
     plugin, those one folder below skills/; in a legacy one, those one folder below each folder
@@ -1201,10 +1208,13 @@ class Plugins:
         the host refuses."""
         metadata = marketplace.get("metadata")
         base = metadata.get("pluginRoot") if isinstance(metadata, dict) else None
-        if isinstance(source, str) and isinstance(base, str) and base:
-            source = f"{base}/{source}"
-        for path in _copilot_paths(self._path(market), source, self.root) if isinstance(
-                source, str) else ():
+        base = base if isinstance(base, str) and base else None
+        # Each part is a path from the folder above it, so neither may be empty, absolute or
+        # on a drive; a '..' name or a backslash stays in the joined path, which refuses it.
+        if not (_rooted_nowhere(source) and (base is None or _rooted_nowhere(base))):
+            return None
+        for path in _copilot_paths(self._path(market),
+                                   f"{base}/{source}" if base else source, self.root):
             return "/".join(name for name in (market, path) if name and name != ".")
         return None
 
@@ -2502,10 +2512,12 @@ def _entry_servers(ctx: Context, pack: bool, loaded: bool
         if not isinstance(value, dict if not pack else (dict, list)):
             continue
         source = entry.get("source")
-        if not pack and isinstance(source, str) and not (
+        # Copilot CLI uses the servers of an entry whose source is an object, such as a GitHub
+        # repository, or a path to a plugin it uses them for; no other entry installs.
+        if not pack and not (isinstance(source, dict) or isinstance(source, str) and (
                 (plugin := plugins.source_folder(cast(str, market), ctx.doc.frontmatter,
                                                  source)) is not None
-                and plugins.entry_loads(plugin)):
+                and plugins.entry_loads(plugin))):
             continue
         servers = _inline_servers(value, after_files=loaded)
         if loaded:  # in an entry's list, as in a manifest's, a later name replaces an earlier
@@ -3233,10 +3245,11 @@ def check_mcp_unpinned_package(check: dict, ctx: Context) -> Iterator[Hit]:
             continue
         if isinstance(launch, _Unread):
             # A check that could not read what it reads must not pass (NOT_CHECKED).
+            detail = (f"server {name!r}: the {launch.shell} string names a package launcher in "
+                      "a form the mcp-unpinned-package check does not read")
             yield Finding.make(
-                NOT_CHECKED, ctx.path, ctx.doc.line_of((*path, "args", launch.index)),
-                f"server {name!r}: the {launch.shell} string names a package launcher in a "
-                "form the mcp-unpinned-package check does not read")
+                NOT_CHECKED, ctx.path, ctx.doc.line_of((*path, "args", launch.index)), detail,
+                Unmasked(f"{detail} {path!r}"))
             continue
         launcher, packages = launch
         for i, spec, unpinned in packages:

@@ -45,20 +45,25 @@ All notable changes to this project are listed here. The format follows
 - **The servers of a Copilot CLI marketplace entry are read (#439):** the marketplace file
   Copilot CLI reads in a folder, the first of `marketplace.json`, `.plugin/marketplace.json`,
   `.github/plugin/marketplace.json` and `.claude-plugin/marketplace.json`, is now of the
-  `mcp-config` kind and of a new kind, `plugin-marketplace`; the `.json` file an entry's
-  `mcpServers` names, for a plugin that ships no MCP configuration of its own, is of
-  `mcp-config` too. With `rule-packs: [security]`, `security.mcp-unpinned-package` and
+  `mcp-config` kind and of a new kind, `plugin-marketplace`; so is each
+  `.claude-plugin/marketplace.json`, of `mcp-config`, and the `.json` file an entry's
+  `mcpServers` names, for a plugin that ships no MCP configuration of its own. With
+  `rule-packs: [security]`, `security.mcp-unpinned-package` and
   `security.mcp-literal-credential` read the servers each entry declares inline and those of
   the named file, so warnings can come in a repository that holds such a file; they are new,
-  with fingerprints of their own, so a baseline that 0.24.0 wrote does not accept them. With
-  the `copilot` host, `host.copilot.plugin-marketplace-all-tools` (info) and
-  `host.copilot.mcp-all-tools` (info, in the named file) can come, which fail a run with
-  `--fail-on info`; and a marketplace file that is not JSON, such as one with a comment, gets
-  `repo.frontmatter-unchecked`, an error, so a run with the default `--fail-on error` that
-  0.24.0 passed can fail. None of the 238 marketplace files of the release trials' 32
-  repositories, nor of 439 public ones, is such a file. The summary's `files` (JSON, SARIF
-  `properties`) has a new key, `plugin-marketplace`, and its `mcp-config` count grows by the
-  marketplace files. A config with its own `kinds` map reads a marketplace file's entries
+  with fingerprints of their own, so a baseline that 0.24.0 wrote does not accept them, but
+  for one case: in a `marketplace.json` that a manifest names as its MCP file, a new entry
+  server shown alike to one the file declares at its top level is numbered with it in file
+  order, so the baseline entry of the old one can accept the new one. With the `copilot`
+  host, `host.copilot.plugin-marketplace-all-tools` (info) and `host.copilot.mcp-all-tools`
+  (info, in the named file) can come, which fail a run with `--fail-on info`, and
+  `host.copilot.plugin-marketplace-json` and `host.copilot.plugin-marketplace-duplicate-key`
+  (warnings) on a marketplace file that is not a JSON object, such as one with a comment or a
+  `marketplace.json` of other data, or that repeats a key, which fail a run with
+  `--fail-on warning`. None of the 238 marketplace files Copilot CLI reads in the release
+  trials' 32 repositories, nor of 439 public ones, gets either. The summary's `files` (JSON,
+  SARIF `properties`) has a new key, `plugin-marketplace`, and its `mcp-config` count grows by
+  the marketplace files. A config with its own `kinds` map reads a marketplace file's entries
   where its `mcp-config` kind holds the file, such as by the new kind item
   `{copilot-plugin: marketplace}` or a glob, and its `{copilot-plugin: mcp-servers}` item now
   also holds the file an entry names.
@@ -94,7 +99,7 @@ All notable changes to this project are listed here. The format follows
   `"tools": ["*"]` in the servers Copilot CLI uses, inline as
   `host.copilot.plugin-marketplace-all-tools`. On the 32 repositories of the
   release trials no finding comes or goes, as none of their marketplace entries has
-  `mcpServers`; on 453 public marketplace files with `mcpServers` it adds 135
+  `mcpServers`; on 453 public marketplace files with `mcpServers` it adds 146
   `security.mcp-unpinned-package` warnings, each the pattern it names, and removes none; none
   of the 15 inline servers there with `"tools": ["*"]` is one Copilot CLI uses
   ([docs/mcp-config.md](docs/mcp-config.md#measured-on-marketplace-files)).
