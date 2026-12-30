@@ -1,5 +1,53 @@
-# The differences of the 0.24.0 release trials against 0.23.0 that the changelog explains: none.
-# No tree of the script's own nor of the corpus (scripts/corpus.yaml) changes. Of them, only
-# the skills folder of #314 turns the security pack on, and it holds no MCP file, so none runs
-# security.mcp-literal-credential (#430).
-[]
+# The differences of the 0.25.0 release trials against 0.24.0 that the changelog explains, for
+# the corpus with its slow repositories (scripts/corpus.py --slow); without them, the entries of
+# alirezarezvani_claude-skills, hashgraph-online_awesome-codex-plugins and
+# sickn33_agentic-awesome-skills match nothing. Each difference is in the summary alone: the
+# JSON summary's `files` map has two new keys, `plugin-marketplace` (#439) and
+# `claude-plugin-marketplace` (#443), as the default kinds now hold those files (Upgrading from
+# 0.24.0), and the text summary line, which stands for it, counts the files of the new kinds
+# among the files checked. No count of a key 0.24.0 had changes, and no finding, exit code,
+# other stdout or stderr changes, in any tree of the script's own or of the corpus
+# (scripts/corpus.yaml). The corpus is linted without the security pack, and the only tree that
+# turns it on, the skills folder of #314, holds no MCP file. fixtures/repo and checkout differ in
+# nothing, as their configs have a `kinds` map of their own.
+- {target: fixtures/clean, rule: summary}
+- {target: fixtures/copilot-index, rule: summary}
+- {target: fixtures/copilot-marketplace, rule: summary}
+- {target: fixtures/eval-trigger, rule: summary}
+- {target: fixtures/eval-trigger-golden, rule: summary}
+- {target: fixtures/hermes-index, rule: summary}
+- {target: fixtures/llm, rule: summary}
+- {target: archive, rule: summary}
+- {target: skills-folder, rule: summary}
+- {target: addyosmani_agent-skills, rule: summary}
+- {target: alirezarezvani_claude-skills, rule: summary}
+- {target: anthropics_claude-plugins-official, rule: summary}
+- {target: anthropics_skills, rule: summary}
+- {target: athola_claude-night-market, rule: summary}
+- {target: ChuckSRQ_awesome-hermes-skills, rule: summary}
+- {target: Everyone-Needs-A-Copilot_claude-copilot, rule: summary}
+- {target: fabioc-aloha_Alex_Skill_Mall, rule: summary}
+- {target: geekjourneyx_md2wechat-skill, rule: summary}
+- {target: github_awesome-copilot, rule: summary}
+- {target: github_plugin-marketplace-starter, rule: summary}
+- {target: hanimaru1121_claude-skills, rule: summary}
+- {target: hashgraph-online_awesome-codex-plugins, rule: summary}
+- {target: itgoyo_hermes-skills, rule: summary}
+- {target: Jeffallan_claude-skills, rule: summary}
+- {target: jonathan-vella_apex-accelerator, rule: summary}
+- {target: K-Dense-AI_scientific-agent-skills, rule: summary}
+- {target: microsoft_skills, rule: summary}
+- {target: microsoft_vscode-copilot-chat, rule: summary}
+- {target: mvanhorn_last30days-skill, rule: summary}
+- {target: navikt_copilot, rule: summary}
+- {target: NousResearch_hermes-agent, rule: summary}
+- {target: obra_superpowers, rule: summary}
+- {target: openai_codex, rule: summary}
+- {target: openai_skills, rule: summary}
+- {target: PabloLION_bmad-plugin, rule: summary}
+- {target: sickn33_agentic-awesome-skills, rule: summary}
+- {target: trailofbits_skills, rule: summary}
+- {target: TrudAX_d365fo-xpp-skills, rule: summary}
+- {target: vchelaru_FlatRedBall2, rule: summary}
+- {target: VoltAgent_awesome-claude-code-subagents, rule: summary}
+- {target: wshobson_agents, rule: summary}
