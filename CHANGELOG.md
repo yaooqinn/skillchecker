@@ -158,8 +158,9 @@ All notable changes to this project are listed here. The format follows
   such a server whose shell string the check does not read gets `repo.not-checked`, an error.
   A finding that 0.24.0 gave on such a file, such as on a server under `mcpServers` in strict
   JSON, keeps its fingerprint. Such a file with a comment no longer gets
-  `repo.frontmatter-unchecked` (error) or `host.copilot.mcp-config-json` (warning), so a run
-  that 0.24.0 failed on them can pass. A server that a later such file in a Claude Code
+  `repo.frontmatter-unchecked` (error) from the `security` pack's rules, nor
+  `host.copilot.mcp-config-json` (warning), so a run that 0.24.0 failed on them can pass; a
+  rule that reads it as a manifest, as JSON, still cannot read it. A server that a later such file in a Claude Code
   manifest's list declares again, with a definition Claude Code loads, is no longer reported
   where `security.mcp-unpinned-package` left it out for any other later file; a baseline entry
   that accepted it is reported as `repo.baseline-unused` (info). On the release trials' 32
