@@ -804,8 +804,12 @@ differ from the launcher:
   matched by the path the walk lists it at, so one a manifest names through a folder link that
   the walk does not enter, such as a link to the plugin's own folder, is not read. A named file
   called `plugin.json` is read as a plugin manifest, inline servers only. The `mcpServers` of a
-  Claude Code marketplace entry beside a `plugin.json` is read only as Copilot CLI reads the
-  entry ([A marketplace entry's servers](#a-marketplace-entrys-servers)).
+  Claude Code marketplace entry beside a `plugin.json` is read as a Copilot CLI entry's is: by
+  the pack in every `.claude-plugin/marketplace.json`, by the `copilot` host only in the file
+  it reads ([A marketplace entry's servers](#a-marketplace-entrys-servers)).
+- The `copilot` host takes the inline servers of an entry whose source is an object, such as a
+  GitHub repository, as used: whether that plugin ships an MCP configuration of its own, which
+  would replace them, is in files outside the tree.
 - Of a Copilot CLI marketplace entry's servers, where the reading may differ from Copilot CLI:
   a marketplace file in any folder of the lint root is read, whether or not a user adds it, as
   a plugin inside the root is taken as installed; an entry is read whether or not its fields,
@@ -1115,8 +1119,8 @@ empty where the repository holds other files there), its four manifest locations
 before the file's in its folder. Of the 460 marketplace files in the tree, 439 are the file
 Copilot CLI reads in their folder; the other 21 are `.claude-plugin/marketplace.json` files
 beside an earlier location. Their entries with `mcpServers` hold 441 objects (524 servers),
-147 paths and 80 lists; 583 have a path source, 12 of them below a `pluginRoot`, and 77 an
-object source.
+147 paths and 80 lists, in the 439 files Copilot CLI reads; 583 have a path source, 12 of them
+below a `pluginRoot`, 77 an object source and 8 none.
 
 | | Findings | `security.mcp-unpinned-package` | `host.copilot.plugin-marketplace-all-tools` | Removed |
 |---|---|---|---|---|

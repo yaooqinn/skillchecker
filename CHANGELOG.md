@@ -59,16 +59,18 @@ All notable changes to this project are listed here. The format follows
   with the default `--fail-on error`: `repo.not-checked` on an entry's server whose shell
   string the check does not read, and `repo.frontmatter-unchecked` on a marketplace file that
   is not a JSON object, such as a `marketplace.json` of other data, as for any other MCP file,
-  when no selected host reports it (the `copilot` host does, as a warning). With the `copilot`
+  when no selected host's rule reports the same parse error: the `copilot` host's warning does
+  for a file both readers fail on alike, such as an array, but not for one they fail on
+  differently, such as an array after a comment. With the `copilot`
   host, `host.copilot.plugin-marketplace-all-tools` (info) and `host.copilot.mcp-all-tools`
   (info, in the named file) can come, which fail a run with `--fail-on info`, and
   `host.copilot.plugin-marketplace-json` and `host.copilot.plugin-marketplace-duplicate-key`
   (warnings) on a marketplace file that is not a JSON object, such as one with a comment or a
   `marketplace.json` of other data, or that repeats a key, which fail a run with
   `--fail-on warning`. None of the 238 marketplace files Copilot CLI reads in the release
-  trials' 32 repositories, nor of 439 public ones, gets either. The summary's `files` (JSON,
-  SARIF `properties`) has a new key, `plugin-marketplace`, and its `mcp-config` count grows by
-  the marketplace files. A config with its own `kinds` map reads a marketplace file's entries
+  trials' 32 repositories, nor of 439 public ones, gets either. With the default kinds, the
+  summary's `files` (JSON, SARIF `properties`) has a new key, `plugin-marketplace`, and its
+  `mcp-config` count grows by the marketplace files. A config with its own `kinds` map reads a marketplace file's entries
   for the pack where its `mcp-config` kind holds the file, such as by the new kind item
   `{copilot-plugin: marketplace}` or a glob, and its `{copilot-plugin: mcp-servers}` item now
   also holds the file an entry names; the three `copilot` host rules above need a
