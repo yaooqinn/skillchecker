@@ -108,7 +108,8 @@ All notable changes to this project are listed here. The format follows
   only through its `mcpServers` is no longer of the `mcp-config` kind, and one a glob of the
   kind still holds, such as `mcp.json`, is no longer read in the bare format (a `.mcp.json` or
   `.github/mcp.json` still is); with
-  `rule-packs: [security]` the manifest's inline servers, which no installation loads then,
+  `rule-packs: [security]` the manifest's inline servers (of one whose `$schema` names no
+  Agent Plugins version), which no installation loads then,
   are each read by `security.mcp-unpinned-package`. A `.claude-plugin/marketplace.json` that
   repeats a key
   in an object, at any depth, adds no plugin, as a manifest that repeats one installs none,
@@ -138,9 +139,9 @@ All notable changes to this project are listed here. The format follows
   config with its own `kinds` map needs a `claude-plugin-marketplace` kind, such as
   `claude-plugin-marketplace: ["**/.claude-plugin/marketplace.json"]`, for the two marketplace
   rules. On the release trials' 32 repositories (435 manifests, 19 marketplace files) and on
-  the 1,220 public Claude Code manifests and marketplace files of #442 (1,033 manifests, 262
-  marketplace files), every manifest has a `name` that keeps the rules, no marketplace file
-  repeats a key or is not a JSON object, and no finding comes or goes.
+  the public sample of #442 (1,220 code search results, fetched with the files beside them:
+  1,033 manifests and 262 marketplace files), every manifest has a `name` that keeps the rules,
+  no marketplace file repeats a key or is not a JSON object, and no finding comes or goes.
 
 ### Added
 
