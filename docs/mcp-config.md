@@ -11,8 +11,12 @@ Status: implemented. `security.mcp-unpinned-package` and, after 0.23.0,
 Codex's `.codex/config.toml`, read as TOML ([Codex's config.toml](#codexs-configtoml)). After
 0.24.0 it also holds the marketplace file Copilot CLI reads, for the servers its entries declare,
 and the `.json` file an entry names, and `host.copilot.plugin-marketplace-all-tools` checks the
-entries' servers ([A marketplace entry's servers](#a-marketplace-entrys-servers)). The
-pages below were read on 2026-12-23, the Codex `config.toml` pages and source on 2026-12-24.
+entries' servers ([A marketplace entry's servers](#a-marketplace-entrys-servers)), and
+`security.mcp-unpinned-package` leaves out a server only where Claude Code replaces it in
+each installation that loads it and no other host loads its file
+([Claude Code's merge of a plugin's sources](#claude-codes-merge-of-a-plugins-sources)). The
+pages below were read on 2026-12-23, the Codex `config.toml` pages and source on 2026-12-24,
+and Claude Code's plugin pages again on 2026-12-30.
 Every count in this document was measured on 2026-12-23 on the public repositories that
 [`scripts/corpus.yaml`](../scripts/corpus.yaml) lists, each at the commit it pins, `slow` ones
 included ([Corpus](#corpus)), except those of the `config.toml` sections, measured on
@@ -20,7 +24,10 @@ included ([Corpus](#corpus)), except those of the `config.toml` sections, measur
 ([Measured on Codex's config.toml files](#measured-on-codexs-configtoml-files)), and those of
 [A credential in env or headers](#a-credential-in-env-or-headers), whose pages were read and
 whose counts were measured on 2026-12-29, as were the launcher pages and the counts of
-[More launchers](#more-launchers).
+[More launchers](#more-launchers); the counts of the sections measured for #439 and #442
+([Measured on marketplace files](#measured-on-marketplace-files),
+[Measured on Claude Code's merge](#measured-on-claude-codes-merge)) were measured on
+2026-12-30, as each says.
 
 ## Problem
 
@@ -43,8 +50,10 @@ note says "not documented".
 
 - Claude Code: [Connect Claude Code to tools via MCP](https://code.claude.com/docs/en/mcp)
   ("Project scope", "Environment variable expansion in `.mcp.json`", "Plugin-provided MCP
-  servers") and the [plugin manifest reference](https://code.claude.com/docs/en/plugins/manifest-reference)
-  (`mcpServers`, "Path rules", "Standard layout").
+  servers"), the [plugin manifest reference](https://code.claude.com/docs/en/plugins/manifest-reference)
+  (`mcpServers`, "Path rules", "Standard layout") and the
+  [marketplace reference](https://code.claude.com/docs/en/plugins/marketplace-reference)
+  ("How an entry combines with plugin.json").
 - GitHub Copilot CLI: [Adding MCP servers for GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers),
   the [command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#mcp-server-configuration)
   ("MCP server configuration" and its subsections) and the
@@ -305,8 +314,9 @@ also when the lint root is the `.github` folder), and in a file a manifest names
 configuration file such as `.mcp.json`, a top-level object with neither key is read in the bare
 format. In a Claude
 Code manifest (`.claude-plugin/plugin.json`), `mcpServers` may also be a list of paths and
-server maps, where a later definition of a name replaces an earlier one, and a server it
-declares replaces one of the same name in the plugin's `.mcp.json`; a manifest whose `$schema`
+server maps; a server that Claude Code replaces with a later definition of its name, wherever
+it loads it, is left out ([Claude Code's merge of a plugin's sources](#claude-codes-merge-of-a-plugins-sources));
+a manifest whose `$schema`
 names Agent Plugins declares no inline servers, as the specification forbids them and Copilot
 CLI ignores the field. A file named `marketplace.json` also declares the servers of its entries;
 in the `copilot` host's `plugin-marketplace` role, it declares only those.
@@ -382,6 +392,70 @@ follows the pages, and the observation where they are silent:
   written in the file whichever plugin a host uses them for, as
   `security.mcp-literal-credential` reads every server a file writes, also in an entry's list
   of paths and server maps, Claude Code's form, read as a Claude Code manifest's list is.
+
+### Claude Code's merge of a plugin's sources
+
+Issue #442. The [manifest reference](https://code.claude.com/docs/en/plugins/manifest-reference#mcpservers),
+`mcpServers`: "Claude Code loads `.mcp.json` at the plugin root first, then each declared shape
+in order. A server name declared later replaces an earlier one." A shape is a `.json` file path
+("Reads the file as an `mcpServers` map"), an MCP bundle path or URL, or an inline map. The
+[marketplace reference](https://code.claude.com/docs/en/plugins/marketplace-reference#entry-and-plugin-json),
+"How an entry combines with plugin.json": with no `plugin.json`, "the entry is the manifest regardless of
+`strict`" and its `mcpServers` applies; with one, "Entry `mcpServers` ... don't apply". Each
+entry of a marketplace that adds a plugin is a way to install it, so one plugin can be installed
+with different servers.
+
+Not documented: what a later source that Claude Code cannot read, or a definition it does not
+load, does to an earlier one. Claude Code 2.1.357 was observed on 2026-12-30 (`claude
+--plugin-dir <plugin> mcp list`, and `claude plugin marketplace add` and `claude plugin install`
+for a marketplace entry, each in a scratch home): a later file's or inline map's server replaced
+the earlier one of its name; an inline map before a path stayed when the file did not declare its
+name; a named file in the bare format was read, and one with a top-level `mcpServers` was read
+under it only; a later file that is missing, is not JSON, has a comment or a trailing comma, or
+whose `mcpServers` is no object replaced nothing, nor did a definition with no `command`, an empty
+one, `args` that is not a list of strings, `env` with a number, or a `url` with no `type`, while
+one with an unknown key, or a `type` of `http`, `sse` or `ws` and a `url`, did; a path
+without `./` or a number in the list, or an inline server with no `command`, loaded no server of
+the plugin; a path with a `..` name that stays in the plugin, such as `./sub/../b.json`, or
+`./../p/b.json` for the plugin `p`, loaded its file; with no `plugin.json`, an entry's list
+merged as a manifest's does, after the
+plugin's `.mcp.json`, and with one, the entry's `mcpServers` was not used. Copilot CLI 1.0.129
+(`copilot --plugin-dir <plugin> mcp list --json`) loaded a plugin's `.mcp.json` and not the
+servers its `.claude-plugin/plugin.json` declares, inline or in a named file.
+
+The pack reads what a file declares for any host, so a server leaves `security.mcp-unpinned-package`
+only when no host loads it. The design follows the pages, and the observations where they are
+silent, and where unsure it keeps the server:
+
+- **An installation**: a plugin's own `.claude-plugin/plugin.json`, if Claude Code installs the
+  plugin by it, else each entry of a `.claude-plugin/marketplace.json` that adds the plugin
+  (the plugin model of [Files in scope](#files-in-scope)), if the plugin's folder is there.
+  Its sources are the members of its
+  `mcpServers`, in order: an inline map, or a file a path names, as `{claude-plugin:
+  mcp-servers}` finds it, read as strict JSON, with no key repeated, under `mcpServers` if the
+  file has the key, else in the bare format; a file named twice counts at its last place. A
+  bundle, a URL, or a path out of the plugin gives no server. A file whose servers the pack
+  reads otherwise (one with `servers` and no `mcpServers`, and one called `plugin.json`,
+  which the pack reads as a manifest, under `mcpServers` only), whose top-level members Claude
+  Code reads and the pack does not, and one a path out of the path rules names, such as
+  `./x/../s.json` or `./../p/s.json` from `p`, which Claude Code 2.1.357 was observed to load
+  though the manifest reference says such a path is not read, give servers that load but
+  replace nothing. The plugin's `.mcp.json` comes first, so it replaces nothing.
+- **A replacement**: a later definition of the name that Claude Code loads: a non-empty string
+  `command`, with `args` a list of strings and `env` an object of strings if given, and a
+  `type` that is left out or is `stdio`; or a `type` of `http`, `sse` or `ws`, a non-empty
+  string `url`, and `headers` an object of strings if given.
+- **Left out**: a server of a file that an installation loads, which, in each installation that
+  loads it, a later source replaces. A server that one installation keeps is read, as is one no
+  installation loads, such as one of a manifest Claude Code does not install a plugin by, or of
+  an entry of a marketplace file it does not read.
+- **Kept whatever Claude Code replaces**: a server of a file named `.mcp.json`, `mcp.json` or
+  `mcp-config.json`, the names of the kind's globs, which a host reads on its own (Claude Code
+  and Copilot CLI a project's `.mcp.json`, and Copilot CLI a plugin's, as observed), of a file
+  that a Copilot CLI or Codex manifest or marketplace entry names, which that host loads, and
+  the object of servers in the manifest Copilot CLI reads for a plugin, which it loads.
+
+`security.mcp-literal-credential` still reads every server a file writes.
 
 ### Where the rules live
 
@@ -617,8 +691,8 @@ otherwise; it is the reading of a reference, not of a version, so no tag is told
 `security.mcp-literal-credential` reads each server the file writes, whether or not a host
 loads it: under `mcpServers` and under `servers`, else in the bare format; inline in a plugin
 manifest, in each object of its list, an Agent Plugins manifest's too; under `mcp_servers` in
-TOML; each definition of a name in a manifest's list, and a server of a plugin's `.mcp.json`
-that its manifest declares again ([Bounds](#bounds)). A credential is in the file whether or not
+TOML; each definition of a name in a manifest's list, and each server Claude Code replaces
+([Claude Code's merge of a plugin's sources](#claude-codes-merge-of-a-plugins-sources)). A credential is in the file whether or not
 a host starts the server it is written for. In each, it reads the values of `env`, `headers`
 and `http_headers`, which Codex reads for headers in its `config.toml` and in a plugin's JSON
 file alike, whose servers it reads into the same configuration
@@ -783,12 +857,25 @@ differ from the launcher:
 - A version is exact by its text. An exact version still resolves its dependencies at install
   time, and a Git ref may name a branch.
 - A file that a host does not read, such as a `.mcp.json` outside a project root, is checked
-  as one it reads. Of how Claude Code merges a plugin's servers, the check follows two cases:
-  a server of the plugin's `.mcp.json` that its manifest declares again, and, in a manifest's
-  list, an inline server before a path, whose file may replace it, are not read. A server of
-  a file a manifest names, or of `.mcp.json`, that a later file of the list declares again is
-  still read: the pack reads what a file declares, and another host, or another manifest of
-  the plugin, may load that file without the later one.
+  as one it reads. Of Claude Code's merge of a plugin's servers
+  ([Claude Code's merge of a plugin's sources](#claude-codes-merge-of-a-plugins-sources)), a
+  server is left out only where the check can tell that every installation that loads it
+  replaces it, and no other host loads its file: a later source the check does not read, such
+  as a bundle, a URL, a path with a `..` name, which Claude Code 2.1.357 was observed to load
+  though the manifest reference says it is not read (its file's servers count as loaded at
+  that place, so a later source can still replace them), or a
+  file that repeats a key, which it
+  was observed to read with the last value, replaces nothing; and a definition replaces
+  another only in the shapes observed to load. Claude Code's project scope, which also reads a
+  plugin's `.mcp.json` when the plugin's folder is the project, and Copilot CLI's and Codex's
+  reading of a plugin's own MCP files are read as a host reading the file on its own, by its
+  name. A plugin that Claude Code loads no server of, as one whose list holds a path without
+  `./`, is read as one that loads them. A later file called `plugin.json` with an Agent Plugins
+  `$schema` and an `mcpServers` object, which the pack reads no server of, or a later path
+  through a folder link back into the plugin, whose file the walk does not list, can still
+  replace a server; and in a file that a host profile or a `kinds` glob of the config reads, a
+  server is left out as Claude Code merges it unless the file is named `.mcp.json`, `mcp.json`
+  or `mcp-config.json`.
 - A file a manifest names is read as a `.mcp.json` is, with comments and in the bare format,
   which no host's page documents for it, and only when the path ends in `.json`: by the
   `security` pack when any host's manifest names it, by the `copilot` host's rules only when
@@ -1146,6 +1233,49 @@ does not hold, and 2 are in a shadowed file. The other 18 name 17 files: 3 the r
 not hold, 8 called `mcp.json` or `.mcp.json`, already of the kind, 5 that a Claude Code
 marketplace entry names too, already of the kind by `{claude-plugin: mcp-servers}`, and the
 one file the kind gains.
+
+### Measured on Claude Code's merge
+
+Measured on 2026-12-30 for #442, linting with the six hosts and `rule-packs: [security]`, with
+this change and without it (`main` at `9304501`), and comparing the findings by fingerprint.
+Each finding that came or went was read against its file by its server and its launcher and
+package argument only.
+
+**The corpus** ([Corpus](#corpus)): of its 435 `.claude-plugin/plugin.json` files, 9 have
+`mcpServers`, each a path; 7 of those plugins have a `.mcp.json`, and no manifest declares one
+of its servers again. None of the entries of its 19 `.claude-plugin/marketplace.json` files has
+`mcpServers`. No finding comes or goes (178,496 findings either way).
+
+**Public sample**: GitHub code search on 2026-12-30, `mcpServers filename:plugin.json
+path:.claude-plugin` (a total count of 4,424, of which the API gives the first 1,000 results,
+959 of them a `.claude-plugin/plugin.json`) and `mcpServers filename:marketplace.json
+path:.claude-plugin` (264 results, the total count moving from 242 to 264 between pages). The
+files of 3 results could not be fetched (one repository not found, two behind an organization's
+SAML enforcement). The other 1,220 were fetched by their Git blob SHA and put at
+`<owner>__<repo>/<path>` in one tree, as in
+[Measured on literal credentials](#measured-on-literal-credentials), with, from each
+repository's tree at the search result's commit, the files the reading looks at: for each
+manifest, and each plugin an entry with `mcpServers` names, the plugin folder, its manifests
+at the locations of the three plugin hosts, its `.mcp.json`, `.github/mcp.json` and `mcp.json`,
+and each `.json` file the manifests and the entry name; and the Copilot CLI marketplace
+locations beside each marketplace file. The tree holds 1,033 `.claude-plugin/plugin.json`
+files, whose `mcpServers` is an object 661 times, a path 338 times and a list 5 times, and 262
+`.claude-plugin/marketplace.json` files, whose entries' `mcpServers` is an object 299 times, a
+path 88 times and a list 42 times (40 with a path). 386 manifests with `mcpServers` sit beside a
+`.mcp.json`, and 114 of them declare 131 of its servers again; in a list, one server is
+declared again by a later source, in a file named `mcp.json`, on a `node` command.
+
+| | Findings | `security.mcp-unpinned-package` added | Removed |
+|---|---|---|---|
+| Public sample, 1,220 files | 955 to 967 | 12 | 0 |
+
+Each of the 12 warnings is a server of a plugin's `.mcp.json` whose `.claude-plugin/plugin.json`
+declares the name again inline, which the check left out before (`npx` 10, `uvx` 2; 8 name no
+version and 4 `@latest`), on the line of its package spec. In 7 the two definitions are alike;
+in 10 the manifest's own definition was already reported. In the other 2 it is not, so before
+this change no finding showed the unpinned launcher of the `.mcp.json`, which a host reads on
+its own and Copilot CLI was observed to load for such a plugin, while Claude Code loads the
+manifest's. No other finding comes or goes.
 
 ## Codex's config.toml
 

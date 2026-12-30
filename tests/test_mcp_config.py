@@ -733,19 +733,32 @@ def test_claude_code_reads_inline_servers_in_a_list_and_the_last_definition_wins
                {"a": _stdio("npx", "a-mcp@1.0.0")}]
     root = tree({"p/.claude-plugin/plugin.json": json.dumps({"name": "p", "mcpServers": servers},
                                                            indent=1),
+                 "p/.mcp.json": _servers(d=_stdio("node", "d.js")),
                  ".skillchecker.yaml": PACK})
-    # 'c' comes before a file, whose servers may replace it.
+    # 'c' comes before a file that declares no 'c', so nothing replaces it.
     assert [(line, m.split(": ", 1)[1]) for *_, line, m in _pack(root)] == [
-        (23, "server 'b': npx b-mcp")]
+        (8, "server 'c': npx c-mcp"), (23, "server 'b': npx b-mcp")]
 
 
-def test_a_server_the_claude_code_manifest_replaces_is_not_read_in_the_plugin_mcp_file(tree):
+def test_a_server_of_the_plugin_mcp_file_is_reported_whatever_the_manifest_declares(tree):
+    # Claude Code replaces 's' of .mcp.json, but Copilot CLI 1.0.129 loads the plugin's
+    # .mcp.json and not the manifest's servers, and a host reads a .mcp.json on its own.
     root = tree({"p/.claude-plugin/plugin.json": json.dumps(
                      {"name": "p", "mcpServers": {"s": _stdio("npx", "some-mcp@1.2.3")}}),
                  "p/.mcp.json": _servers(s=_stdio("npx", "some-mcp"), t=_stdio("npx", "t-mcp")),
                  ".skillchecker.yaml": PACK})
     assert [(p, m.split(": ", 1)[1]) for _, p, _, m in _pack(root)] == [
-        ("p/.mcp.json", "server 't': npx t-mcp")]
+        ("p/.mcp.json", "server 's': npx some-mcp"), ("p/.mcp.json", "server 't': npx t-mcp")]
+
+
+@pytest.mark.parametrize("name", [".mcp.json", "mcp.json", "mcp-config.json"])
+def test_a_server_of_a_file_a_host_reads_on_its_own_is_reported_whatever_replaces_it(tree, name):
+    root = tree({"p/.claude-plugin/plugin.json": json.dumps(
+                     {"name": "p", "mcpServers": [f"./{name}", "./good.json"]}),
+                 f"p/{name}": _servers(s=_stdio("npx", "s-mcp")),
+                 "p/good.json": _servers(s=_stdio("npx", "s-mcp@1.0.0")),
+                 ".skillchecker.yaml": PACK})
+    assert _mcp_findings(root, ["spec"]) == [(UNPINNED, f"p/{name}")]
 
 
 def test_only_a_claude_code_manifest_lists_servers(tree):
@@ -1028,6 +1041,149 @@ def test_a_server_a_later_claude_code_source_declares_again_is_still_reported(tr
     assert _mcp_findings(root, ["spec"]) == [(UNPINNED, "p/s.json")]
 
 
+@pytest.mark.parametrize("bad, good", [
+    (_servers(s=_stdio("npx", "s-mcp"), t=_stdio("npx", "t-mcp")),
+     _servers(s=_stdio("npx", "s-mcp@1.0.0"))),
+    # Claude Code reads a named file with no `mcpServers` key in the bare format.
+    (json.dumps({"s": _stdio("npx", "s-mcp"), "t": _stdio("npx", "t-mcp")}),
+     json.dumps({"s": _stdio("npx", "s-mcp@1.0.0")})),
+    # A remote definition replaces a local one (Claude Code 2.1.357).
+    *((_servers(s=_stdio("npx", "s-mcp"), t=_stdio("npx", "t-mcp")),
+       _servers(s={"type": kind, "url": "https://example.test/mcp",
+                   "headers": {"Authorization": "Bearer ${TOKEN}"}}))
+      for kind in ("http", "sse", "ws"))])
+def test_a_server_a_later_claude_code_source_replaces_is_not_reported(tree, bad, good):
+    # Claude Code loads the sources of `mcpServers` in order, a later definition of a name
+    # replacing an earlier one, and no other host loads bad.json.
+    root = tree({"p/.claude-plugin/plugin.json": json.dumps(
+                     {"name": "p", "mcpServers": ["./bad.json", "./good.json"]}),
+                 "p/bad.json": bad, "p/good.json": good, ".skillchecker.yaml": PACK})
+    assert [(p, m.split(": ", 1)[1]) for _, p, _, m in _pack(root)] == [
+        ("p/bad.json", "server 't': npx t-mcp")]
+
+
+def test_a_server_one_claude_code_installation_keeps_is_reported(tree):
+    # A plugin with no plugin.json installs by each marketplace entry that adds it, and the
+    # second entry loads bad.json with nothing after it.
+    entries = [{"name": "a", "source": "./p", "mcpServers": ["./bad.json", "./good.json"]},
+               {"name": "b", "source": "./p", "mcpServers": ["./bad.json"]}]
+    files = {"p/bad.json": _servers(s=_stdio("npx", "s-mcp")),
+             "p/good.json": _servers(s=_stdio("npx", "s-mcp@1.0.0")), ".skillchecker.yaml": PACK}
+    root = tree({**_marketplace(entries, ".claude-plugin/marketplace.json"), **files})
+    assert _mcp_findings(root, ["spec"]) == [(UNPINNED, "p/bad.json")]
+    tree(_marketplace(entries[:1], ".claude-plugin/marketplace.json"))
+    assert _mcp_findings(root, ["spec"]) == []
+
+
+def test_a_marketplace_entry_beside_a_plugin_json_replaces_nothing(tree):
+    # With a plugin.json, an entry's mcpServers does not apply, so no installation loads the
+    # entry's servers and each is read.
+    entry = {"name": "p", "source": "./p", "mcpServers": [
+        {"s": _stdio("npx", "s-mcp")}, {"s": _stdio("npx", "s-mcp@1.0.0")}]}
+    root = tree({**_marketplace([entry], ".claude-plugin/marketplace.json"),
+                 "p/skills/a/SKILL.md": "x", ".skillchecker.yaml": PACK})
+    assert _mcp_findings(root, ["spec"]) == []
+    tree({"p/.claude-plugin/plugin.json": json.dumps({"name": "p"})})
+    assert _mcp_findings(root, ["spec"]) == [(UNPINNED, ".claude-plugin/marketplace.json")]
+
+
+@pytest.mark.parametrize("source", [None, "file"])
+def test_a_marketplace_entry_whose_folder_is_not_there_replaces_nothing(tree, source):
+    # Claude Code installs nothing from such an entry, so each of its servers is read.
+    entry = {"name": "p", "source": "./p", "mcpServers": [
+        {"s": _stdio("npx", "s-mcp")}, {"s": _stdio("npx", "s-mcp@1.0.0")}]}
+    root = tree({**_marketplace([entry], ".claude-plugin/marketplace.json"),
+                 **({"p": "not a folder"} if source else {}), ".skillchecker.yaml": PACK})
+    assert _mcp_findings(root, ["spec"]) == [(UNPINNED, ".claude-plugin/marketplace.json")]
+
+
+def test_a_marketplace_entry_replaces_only_its_own_servers(tree):
+    # The first entry's 's' stays; the second entry's first 's' is replaced in its own list.
+    entries = [{"name": "q", "source": "./q", "mcpServers": [{"s": _stdio("npx", "q-mcp")}]},
+               {"name": "p", "source": "./p", "mcpServers": [
+                   {"s": _stdio("npx", "p-mcp")}, {"s": _stdio("npx", "p-mcp@1.0.0")}]}]
+    root = tree({**_marketplace(entries, ".claude-plugin/marketplace.json"),
+                 "p/skills/a/SKILL.md": "x", "q/skills/a/SKILL.md": "x",
+                 ".skillchecker.yaml": PACK})
+    assert [m.split(": ", 1)[1] for *_, m in _pack(root)] == ["server 's': npx q-mcp"]
+
+
+@pytest.mark.parametrize("earlier", ["file", "inline"])
+@pytest.mark.parametrize("later", [
+    # Claude Code 2.1.357 loads none of these, so the earlier 's' stays.
+    _servers(s={"args": ["s-mcp@1.0.0"]}), _servers(s={"url": "https://example.test/mcp"}),
+    _servers(s={"command": "npx", "args": "s-mcp@1.0.0"}),
+    _servers(s={"command": "", "args": ["s-mcp@1.0.0"]}),
+    _servers(s={"command": "npx", "args": ["s-mcp@1.0.0", 1]}),
+    _servers(s={**_stdio("npx", "s-mcp@1.0.0"), "env": {"X": 1}}),
+    _servers(s={"type": "http", "url": ""}),
+    _servers(s={"type": "http", "url": "https://example.test/mcp", "headers": {"X": 1}}),
+    '{"mcpServers": {"s": {"command": "npx", "args": ["s-mcp@1.0.0"]},}}',
+    # A repeated key, which Claude Code reads with its last value; the check reads none.
+    '{"mcpServers": {"s": {"command": "npx", "args": ["s-mcp"]},'
+    ' "s": {"command": "npx", "args": ["s-mcp@1.0.0"]}}}',
+    json.dumps({"servers": {"s": _stdio("npx", "s-mcp@1.0.0")}}), None])
+def test_a_later_definition_claude_code_does_not_load_replaces_nothing(tree, earlier, later):
+    source = "./bad.json" if earlier == "file" else {"s": _stdio("npx", "s-mcp")}
+    root = tree({"p/.claude-plugin/plugin.json": json.dumps(
+                     {"name": "p", "mcpServers": [source, "./later.json"]}),
+                 "p/bad.json": _servers(s=_stdio("npx", "s-mcp")),
+                 **({"p/later.json": later} if later else {}), ".skillchecker.yaml": PACK})
+    assert _mcp_findings(root, ["spec"]) == [
+        (UNPINNED, "p/bad.json" if earlier == "file" else "p/.claude-plugin/plugin.json")]
+
+
+@pytest.mark.parametrize("later, text", [
+    # Claude Code reads later.json in the bare format, 's' included; the pack reads its
+    # `servers` key, so its 's' is not checked.
+    ("later.json", json.dumps({"s": _stdio("npx", "s-mcp"), "servers": {"command": "node"}})),
+    # The pack reads a plugin.json as a manifest, under `mcpServers` only.
+    ("cfg/plugin.json", json.dumps({"s": _stdio("npx", "s-mcp")}))])
+def test_a_later_file_the_pack_reads_otherwise_replaces_nothing(tree, later, text):
+    root = tree({"p/.claude-plugin/plugin.json": json.dumps(
+                     {"name": "p", "mcpServers": ["./bad.json", f"./{later}"]}),
+                 "p/bad.json": _servers(s=_stdio("npx", "s-mcp")), f"p/{later}": text,
+                 ".skillchecker.yaml": PACK})
+    assert _mcp_findings(root, ["spec"]) == [(UNPINNED, "p/bad.json")]
+
+
+def test_a_server_of_the_manifest_copilot_cli_reads_is_reported_whatever_replaces_it(tree):
+    # Copilot CLI reads p/plugin.json as the plugin's manifest and loads its object of servers.
+    root = tree({"p/plugin.json": json.dumps({"name": "p", "mcpServers": {
+                     "s": _stdio("npx", "s-mcp")}}),
+                 "p/.claude-plugin/plugin.json": json.dumps(
+                     {"name": "p", "mcpServers": ["./plugin.json", "./good.json"]}),
+                 "p/good.json": _servers(s=_stdio("npx", "s-mcp@1.0.0")),
+                 ".skillchecker.yaml": PACK})
+    assert _mcp_findings(root, ["spec"]) == [(UNPINNED, "p/plugin.json")]
+
+
+@pytest.mark.parametrize("again", ["./x/../bad.json", "./../p/bad.json"])
+def test_a_file_a_later_path_out_of_the_path_rules_names_again_is_reported(tree, again):
+    # Claude Code 2.1.357 loads both, which the manifest reference says it does not read; so
+    # bad.json may load last, and its 's' stays.
+    root = tree({"p/.claude-plugin/plugin.json": json.dumps(
+                     {"name": "p", "mcpServers": ["./bad.json", "./good.json", again]}),
+                 "p/bad.json": _servers(s=_stdio("npx", "s-mcp")),
+                 "p/good.json": _servers(s=_stdio("npx", "s-mcp@1.0.0")),
+                 ".skillchecker.yaml": PACK})
+    assert _mcp_findings(root, ["spec"]) == [(UNPINNED, "p/bad.json")]
+
+
+@pytest.mark.parametrize("host", ["codex", "copilot"])
+def test_a_server_another_host_loads_is_reported_whatever_claude_code_replaces(tree, host):
+    files = {"codex": {"p/.codex-plugin/plugin.json": json.dumps(
+                 {"name": "p", "mcpServers": "./bad.json"})},
+             # Copilot CLI uses the entry's file for the plugin at the root, with no servers.
+             "copilot": _marketplace([{"name": "r", "source": ".", "mcpServers": "p/bad.json"}])}
+    root = tree({"p/.claude-plugin/plugin.json": json.dumps(
+                     {"name": "p", "mcpServers": ["./bad.json", "./good.json"]}),
+                 "p/bad.json": _servers(s=_stdio("npx", "s-mcp")),
+                 "p/good.json": _servers(s=_stdio("npx", "s-mcp@1.0.0")),
+                 **files[host], ".skillchecker.yaml": PACK})
+    assert _mcp_findings(root, ["spec"]) == [(UNPINNED, "p/bad.json")]
+
+
 @pytest.mark.parametrize("paths", [None, ["**/s.json"], [{"copilot-plugin": "mcp-servers"}]])
 def test_a_host_profile_of_the_config_gets_a_named_mcp_file(tree, paths):
     entry = {"rules": [{"id": "host.acme.all", "severity": "warning", "message": "all",
@@ -1215,18 +1371,22 @@ def test_two_entries_that_declare_one_server_alike_on_one_line_are_two_findings(
     assert len({fingerprint for *_, fingerprint in found}) == 6
 
 
-def test_the_pack_reads_the_servers_of_a_marketplace_entry_list(tree):
-    # Claude Code's form, a list of paths and server maps, which Copilot CLI does not document;
-    # the pack reads it as a Claude Code manifest's list: a map before a path is left out of
-    # what loads, and a later definition of a name replaces an earlier one.
-    before = {"w": {**_stdio("npx", "w-mcp"), "tools": ["*"],
-                    "env": {"GITHUB_TOKEN": GITHUB}}}
+@pytest.mark.parametrize("at, s_json, found", [
+    # Claude Code reads this file: a later definition of a name replaces an earlier one.
+    (".claude-plugin/marketplace.json", _servers(w=_stdio("npx", "w-mcp@1.0.0")), ["u"]),
+    # Claude Code does not read this one, and Copilot CLI reads no list: nothing replaces.
+    (MARKETPLACE, _servers(w=_stdio("npx", "w-mcp@1.0.0")), ["w", "s", "u"]),
+    # s.json declares no 'w', so nothing replaces the map before it.
+    (".claude-plugin/marketplace.json", _servers(x=_stdio("npx", "x-mcp@1.0.0")), ["w", "u"])])
+def test_the_pack_reads_the_servers_of_a_marketplace_entry_list(tree, at, s_json, found):
+    # Claude Code's form, a list of paths and server maps, which Copilot CLI does not document.
+    before = {"w": {**_stdio("npx", "w-mcp"), "env": {"GITHUB_TOKEN": GITHUB}}}
     entry = {"name": "p", "source": "./p", "mcpServers": [
         before, "./s.json", {"s": _stdio("npx", "s-mcp")}, {"s": _stdio("npx", "s-mcp@1.0.0")},
         {"u": {**_stdio("npx", "u-mcp"), "tools": ["*"]}}]}
-    root = tree({**_marketplace([entry]), "p/plugin.json": json.dumps({"name": "p"}),
-                 ".skillchecker.yaml": PACK})
-    assert [detail for *_, detail in _market_findings(root)] == ["server 'u': npx u-mcp"]
+    root = tree({**_marketplace([entry], at), "p/s.json": s_json, ".skillchecker.yaml": PACK})
+    assert [(rule, detail.split("'")[1]) for rule, _, _, detail in _market_findings(root)] == [
+        (UNPINNED, name) for name in found]
     assert [detail for *_, detail in _credentials(root)] == ["env value: a GitHub token"]
 
 

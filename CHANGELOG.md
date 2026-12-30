@@ -75,6 +75,28 @@ All notable changes to this project are listed here. The format follows
   `{copilot-plugin: marketplace}` or a glob, and its `{copilot-plugin: mcp-servers}` item now
   also holds the file an entry names; the three `copilot` host rules above need a
   `plugin-marketplace` kind too, such as `plugin-marketplace: [{copilot-plugin: marketplace}]`.
+- **`security.mcp-unpinned-package` follows Claude Code's merge of a plugin's MCP sources per
+  installation (#442):** with `rule-packs: [security]`, or a rule of a config's own with
+  `check: {type: mcp-unpinned-package}`, a server of a plugin's `.mcp.json` that its
+  `.claude-plugin/plugin.json` declares again is now reported, as a host reads a `.mcp.json`
+  on its own and Copilot CLI loads a plugin's; so is a server of a Claude Code manifest's or
+  marketplace entry's list that comes before a path whose file does not declare its name, or
+  before a definition Claude Code does not load, such as one with no `command`, and each
+  server of such a list where Claude Code installs no plugin by it, such as an entry of a
+  `.github/plugin/marketplace.json`, or of an entry whose plugin folder is not there. These
+  warnings can fail a run with `--fail-on warning` that 0.24.0 passed, and such a server whose
+  shell string the check does not read gets `repo.not-checked`, an error, which fails a run
+  with the default `--fail-on error`; they are new, with fingerprints of their own, so a
+  baseline that 0.24.0 wrote does not accept them. A server of a file that a Claude Code
+  manifest or entry names, other than a `.mcp.json`, `mcp.json` or `mcp-config.json`, which a
+  later source of every list that loads it declares again with a definition Claude Code
+  loads, and which no Copilot CLI or Codex manifest or entry names, nor Copilot CLI reads as
+  a plugin's manifest, is no longer reported: a run with `--fail-on warning` that 0.24.0
+  failed can pass, and a baseline entry that accepted it is reported as
+  `repo.baseline-unused` (info), which fails a run with `--fail-on info`. On the release
+  trials' 32 repositories no finding comes or goes; on 1,220 public Claude Code manifests and
+  marketplace files 12 warnings come and none goes
+  ([docs/mcp-config.md](docs/mcp-config.md#measured-on-claude-codes-merge)).
 
 ### Added
 
@@ -114,6 +136,16 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- `security.mcp-unpinned-package` follows Claude Code's merge of a plugin's MCP sources (#442),
+  which the manifest reference documents: "Claude Code loads `.mcp.json` at the plugin root
+  first, then each declared shape in order. A server name declared later replaces an earlier
+  one." A server is left out only where every way Claude Code installs the plugin, by its
+  `plugin.json` or by each marketplace entry that adds a plugin with none, replaces it with a
+  later definition Claude Code loads, and no other host loads its file: not in a file named
+  `.mcp.json`, `mcp.json` or `mcp-config.json`, nor in one a Copilot CLI or Codex manifest or
+  marketplace entry names. Where the pages are silent, it follows Claude Code 2.1.357 and
+  Copilot CLI 1.0.129 as observed, and where unsure it keeps the server
+  ([docs/mcp-config.md](docs/mcp-config.md#claude-codes-merge-of-a-plugins-sources)).
 - `security.mcp-unpinned-package` reads more launcher arguments as the launcher does (#434),
   so a server that installs no package is no longer reported, and one that does is:
   - `uvx` and `uv tool run` take a command or a `--from` value as a Python interpreter as uv
