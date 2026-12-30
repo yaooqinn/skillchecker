@@ -97,6 +97,34 @@ All notable changes to this project are listed here. The format follows
   trials' 32 repositories no finding comes or goes; on 1,220 public Claude Code manifests and
   marketplace files 12 warnings come and none goes
   ([docs/mcp-config.md](docs/mcp-config.md#measured-on-claude-codes-merge)).
+- **Claude Code plugins follow the manifest name rules, and a marketplace file that repeats a
+  key adds no plugin (#443):** with the `claude-code` host, a `.claude-plugin/plugin.json`
+  whose `name` holds a space (U+0020), a control character or a bidirectional-formatting
+  character no longer installs its plugin, so its subagents lose their `plugin-agent` checks,
+  the skills its `skills` key lists and its plugin-root `SKILL.md` get
+  `host.claude-code.not-in-root`, a `.json` file its `mcpServers` names is of the `mcp-config`
+  kind only by a glob, and its inline servers, which no installation loads then, are each read
+  by `security.mcp-unpinned-package`, as for a manifest with no `name`. A
+  `.claude-plugin/marketplace.json` that
+  repeats a key in an object, at any depth, adds no plugin, as a manifest that repeats one
+  installs none, where 0.24.0 read the last value: the plugins only it added lose their
+  skills, subagents and named MCP files in the same way, and its entries' servers, which no
+  installation loads then, are each read by `security.mcp-unpinned-package`. Each
+  `.claude-plugin/marketplace.json` is of a new kind, `claude-plugin-marketplace`, on which the
+  `claude-code` host reports `host.claude-code.plugin-marketplace-json` (warning) on a file that
+  is not a JSON object, such as one with a comment or a trailing comma, and
+  `host.claude-code.plugin-marketplace-duplicate-key` (warning) on one that repeats a key; each
+  adds no plugin here. These warnings and the location warnings can fail a run with
+  `--fail-on warning` that 0.24.0 passed; they are new, with fingerprints of their own, so a
+  baseline that 0.24.0 wrote does not accept them, and a baseline entry that accepted a
+  finding that goes is reported as `repo.baseline-unused` (info). With the default kinds, the
+  summary's `files` (JSON, SARIF `properties`) has a new key, `claude-plugin-marketplace`. A
+  config with its own `kinds` map needs a `claude-plugin-marketplace` kind, such as
+  `claude-plugin-marketplace: ["**/.claude-plugin/marketplace.json"]`, for the two rules. On
+  the release trials' 32 repositories (435 manifests, 19 marketplace files) and on the 1,220
+  public Claude Code manifests and marketplace files of #442 (1,033 manifests, 262 marketplace
+  files), no manifest name breaks the rules and no marketplace file repeats a key or is not a
+  JSON object, and no finding comes or goes.
 
 ### Added
 
@@ -136,6 +164,18 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- Claude Code installs a plugin by a `.claude-plugin/plugin.json` whose `name` keeps the
+  [manifest reference](https://code.claude.com/docs/en/plugins/manifest-reference#name)'s
+  rules, "non-empty, with no spaces, `@`, `:`, path separators, control characters, or
+  bidirectional-formatting characters", as far as Claude Code holds them on every way it
+  installs a plugin (#443): Claude Code 2.1.357 refused a space (U+0020), a control character
+  and a bidirectional mark, embedding, override or isolate both from a marketplace and with
+  `--plugin-dir`, and installed a plugin whose name held `@`, `:`, `/`, `\` or another space
+  from a marketplace, so such a name still installs one. A `.claude-plugin/marketplace.json`
+  that repeats a key is read as a manifest that repeats one (#358), though Claude Code 2.1.357
+  was observed to read its last value, and one that is not a JSON object, which Claude Code
+  2.1.357 refused to add ("Invalid JSON"), is now reported
+  ([README, Limitations](README.md#limitations)).
 - `security.mcp-unpinned-package` follows Claude Code's merge of a plugin's MCP sources (#442),
   which the manifest reference documents: "Claude Code loads `.mcp.json` at the plugin root
   first, then each declared shape in order. A server name declared later replaces an earlier

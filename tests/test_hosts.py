@@ -711,6 +711,24 @@ def test_claude_code_loads_no_skill_from_a_plugin_manifest_that_fails_validation
         ("host.claude-code.plugin-manifest-json", "nan/.claude-plugin/plugin.json", 1)]
 
 
+@pytest.mark.parametrize("name, installs", [
+    # The manifest reference's name rules: no spaces, control characters or
+    # bidirectional-formatting characters (Claude Code 2.1.357 refuses each on every way it
+    # installs a plugin)...
+    ("my plugin", False), (" ", False), ("a\tb", False), ("a\x7fb", False),
+    ("a\x85b", False), ("a\u200fb", False), ("a\u202eb", False), ("a\u2069b", False),
+    # ...but not '@', ':', a path separator or another space, which it installs from a
+    # marketplace, nor a letter outside ASCII or a dot.
+    ("a@b", True), ("a:b", True), ("a/b", True), ("a\\b", True), ("a\u00a0b", True),
+    ("caf\u00e9", True), ("..", True)])
+def test_claude_code_installs_no_plugin_whose_manifest_name_breaks_the_name_rules(
+        tree, name, installs):
+    root = tree({"p/.claude-plugin/plugin.json": json.dumps({"name": name}) + "\n",
+                 "p/SKILL.md": skill("p")})
+    assert found(run(root, ["claude-code"])) == (
+        [] if installs else [("host.claude-code.not-in-root", "p/SKILL.md", None)])
+
+
 @needs_symlinks
 def test_claude_code_loads_no_listed_skill_folder_that_resolves_outside_the_plugin(tree):
     manifest = '{"name": "linked", "skills": ["./extra", "./in"]}\n'
@@ -842,8 +860,10 @@ def test_claude_code_loads_no_plugin_from_a_marketplace_entry_it_refuses(tree):
                  "ok/skills/ok/SKILL.md": skill("ok"),
                  "n/.claude-plugin/marketplace.json": '{"name": "n", "plugins": [NaN]}\n',
                  "n/l/skills/l/SKILL.md": skill("l")})
+    # NaN is not JSON, so the n marketplace also gets host.claude-code.plugin-marketplace-json.
     assert sorted(f.path for f in run(root, ["claude-code"])) == sorted(
-        [rel for rel in files if rel.endswith("SKILL.md")] + ["n/l/skills/l/SKILL.md"])
+        [rel for rel in files if rel.endswith("SKILL.md")] + ["n/l/skills/l/SKILL.md",
+                                                              "n/.claude-plugin/marketplace.json"])
 
 
 def test_claude_code_checks_the_subagents_of_a_plugin_a_marketplace_entry_adds(tree):
@@ -2994,14 +3014,41 @@ def test_a_failing_run_can_pass_once_a_repeated_key_unloads_a_file(tree):
         ("repo.baseline-unused", "info")]
 
 
-def test_a_marketplace_entry_that_repeats_a_key_keeps_its_last_value(tree):
-    entry = '{"name": "p", "source": "./p", "skills": "./first", "skills": "./extra"}'
+def test_a_claude_code_marketplace_file_that_repeats_a_key_adds_no_plugin(tree):
+    # As for a plugin manifest that repeats a key (#358): Claude Code 2.1.357 read the last
+    # value of each, but no page says which value counts.
+    entries = ('{"name": "p", "source": "./p", "skills": "./first", "skills": "./extra"},'
+               ' {"name": "q", "source": "./q"}')
     root = tree({".claude-plugin/marketplace.json":
-                 '{"name": "m", "owner": {"name": "o"}, "plugins": [' + entry + ']}\n',
+                 '{"name": "m", "owner": {"name": "o"}, "plugins": [' + entries + ']}\n',
                  "p/.claude-plugin/plugin.json": '{"name": "p"}\n',
-                 "p/first/a/SKILL.md": skill("a"), "p/extra/b/SKILL.md": skill("b")})
+                 "p/first/a/SKILL.md": skill("a"), "p/extra/b/SKILL.md": skill("b"),
+                 "q/skills/c/SKILL.md": skill("c")})
+    assert [f for f in found(run(root, ["claude-code"])) if f[0].endswith("not-in-root")] == [
+        ("host.claude-code.not-in-root", "p/extra/b/SKILL.md", None),
+        ("host.claude-code.not-in-root", "p/first/a/SKILL.md", None),
+        ("host.claude-code.not-in-root", "q/skills/c/SKILL.md", None)]
+
+
+def test_claude_code_warns_on_a_marketplace_file_that_repeats_a_key(tree):
+    # Each .claude-plugin/marketplace.json is one Claude Code reads, whatever lies beside it.
+    text = '{"name": "m", "owner": {"name": "o"},\n "plugins": [],\n "plugins": []}\n'
+    root = tree({".claude-plugin/marketplace.json": text,
+                 "a/.claude-plugin/marketplace.json": text.replace("[],\n", "[], ")})
     assert found(run(root, ["claude-code"])) == [
-        ("host.claude-code.not-in-root", "p/first/a/SKILL.md", None)]
+        ("host.claude-code.plugin-marketplace-duplicate-key", ".claude-plugin/marketplace.json", 3),
+        ("host.claude-code.plugin-marketplace-duplicate-key", "a/.claude-plugin/marketplace.json",
+         2)]
+
+
+@pytest.mark.parametrize("text, line", [
+    # Claude Code 2.1.357 refused to add each: "Invalid JSON", or "expected object".
+    ('{"name": "m", // c\n "owner": {"name": "o"}, "plugins": []}\n', 1),
+    ('{"name": "m", "owner": {"name": "o"}, "plugins": [],}\n', 1), ("[]\n", 1)])
+def test_claude_code_warns_on_a_marketplace_file_that_is_not_a_json_object(tree, text, line):
+    root = tree({".claude-plugin/marketplace.json": text})
+    assert [(f.id, f.severity.value, f.line) for f in run(root, ["claude-code"])] == [
+        ("host.claude-code.plugin-marketplace-json", "warning", line)]
 
 
 def test_a_repo_rule_or_host_profile_may_name_the_claude_plugin_manifest_kind(tree):
