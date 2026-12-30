@@ -475,8 +475,8 @@ above them. `{copilot-plugin: mcp-servers}`, `{claude-plugin: mcp-servers}` and
 installs a plugin by names, by a path that ends in `.json`, by that host's path rules, each
 resolving inside the plugin: for Copilot CLI, a legacy manifest's string path, with or without
 `./`, with no `..` name and no backslash, and not absolute, or such a path of an entry of that
-marketplace file, from the folder its `source` names, for a plugin that ships no MCP
-configuration of its own; for Claude Code, a path, alone or
+marketplace file, from the folder its `source` names, for a source folder that holds a legacy
+plugin, or no manifest, and no MCP configuration of its own; for Claude Code, a path, alone or
 in a list, that starts with `./` and has no `..` name, not a bundle (`.mcpb`, `.dxt`) nor a URL;
 for Codex, a compatibility manifest's string path that starts with `./` and has no `..` name (see
 [design](docs/mcp-config.md#files-in-scope)). A file whose name ends in `.json` is read
@@ -500,10 +500,11 @@ in a `.mcp.json`, a `.github/mcp.json` or a file a plugin's manifest names, of t
 object: the bare format, in which each key is a server. A plugin manifest declares servers only
 under `mcpServers`, a Claude Code manifest also as a list of paths and server maps, and an Agent
 Plugins manifest none; a server a Claude Code manifest declares replaces one of the same name in
-the plugin's `.mcp.json`. A file named `marketplace.json` declares the servers of its entries
-only: the members of each `mcpServers` object in its `plugins` list, which the `security` pack
-reads in every entry and the `copilot` host's `plugin-marketplace` rule in an entry Copilot CLI
-uses, that of a plugin which ships no MCP configuration of its own
+the plugin's `.mcp.json`. A file named `marketplace.json` also declares the servers of its
+entries: the members of each `mcpServers` object in its `plugins` list, which the `security`
+pack reads in every entry, also in a list of paths and server maps, and the `copilot` host's
+`plugin-marketplace` rule in an entry Copilot CLI uses, that of a source folder holding a legacy
+plugin, or no manifest, that ships no MCP configuration of its own
 ([design](docs/mcp-config.md#a-marketplace-entrys-servers)). A file of the kind whose name ends in `.toml`, such as Codex's
 `.codex/config.toml`, is read as TOML instead, with Python's `tomllib` (Tomli on Python
 3.10), and its servers are the tables under `mcp_servers`; of the shipped rules, only
@@ -526,7 +527,10 @@ with a manifest that is not JSON, one that repeats a key is the manifest of its 
 where it targets Agent Plugins outside the plugin root, such as a `.codex-plugin/plugin.json`
 with an Agent Plugins `$schema`, which is otherwise none: no part of it is read, `$schema`
 included. A
-marketplace file is read as before: a repeated key keeps its last value.
+Claude Code marketplace file is read as before: a repeated key keeps its last value. Of the
+marketplace file Copilot CLI reads, one that repeats a key names no MCP file, as a manifest
+that repeats one loads none; the servers its entries declare inline are read with the last
+value ([design](docs/mcp-config.md#a-marketplace-entrys-servers)).
 
 A `.claude-plugin/marketplace.json` that is a regular file inside the lint root makes its folder
 a marketplace root, and is read up to 1 MiB, once per run. Each entry of its `plugins` list adds
@@ -1345,8 +1349,8 @@ keeps the old values.
   loads its skills and subagents, and the `claude-code` host reports only a manifest that is not
   a JSON object or repeats a key. A plugin whose manifest repeats a key still loads the skills
   in the folders of its `skills/` folder (`skills/*/SKILL.md`), which the plugin's presence
-  decides, as with a manifest that is not JSON. A marketplace file that repeats a key is read
-  with its last value.
+  decides, as with a manifest that is not JSON. A `.claude-plugin/marketplace.json` that
+  repeats a key is read with its last value, for the plugins it adds.
   Of the marketplace schema, only `name`, `owner.name`,
   `metadata.pluginRoot`, `plugins` and each entry's `name`, `source`, `strict`, `skills` and
   `agents` are checked. The

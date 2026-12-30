@@ -334,33 +334,44 @@ marketplace in a scratch folder (`copilot plugin marketplace add`, `copilot plug
 not the one at the marketplace root, and `./cfg.json` loaded too; `../shared/s.json` loaded
 nothing; a plugin with a `.mcp.json`, a `.github/mcp.json` or inline `mcpServers` in its
 manifest loaded its own servers and not the entry's; a folder with no `plugin.json` installed
-and loaded the entry's file; and an inline value is the server map itself. The design follows
-the pages, and the observation where they are silent:
+and loaded the entry's file; an inline value is the server map itself; a valid Agent Plugins
+1.0 plugin with no `mcp.json` loaded neither an entry's inline servers nor the file it names;
+an Agent Plugins manifest at `.plugin/plugin.json` rejected the plugin; a source folder
+that is not there installed nothing; and with `metadata.pluginRoot` set, the sources `./pr`
+(under `sub`), `q` and `deep/r` (under `./sub`) installed from `sub/pr`, `sub/q` and
+`sub/deep/r`, and a source found only at the marketplace root did not install. The design
+follows the pages, and the observation where they are silent:
 
 - **The file.** `{copilot-plugin: marketplace}` is, in each folder of the lint root, the first
   of the four locations that is a regular file inside the root; a location's folder
   (`.plugin`, `.github/plugin`, `.claude-plugin`) belongs to the folder above it, as a manifest
   location's does. It is of the `mcp-config` kind, for the pack, read as JSON with comments,
-  and of a new kind, `plugin-marketplace`, for the `copilot` host, read as JSON.
+  and of a new kind, `plugin-marketplace`, for the `copilot` host, read as JSON. Its entries'
+  servers are read in a file named `marketplace.json`: by the pack, after the servers it
+  declares as any other MCP file, such as a `marketplace.json` that a manifest names; by the
+  host, in the `plugin-marketplace` role only, so its `mcp-config` role reads such a named
+  file as before and no server is read twice.
 - **The plugin.** An entry's string `source` is a path from the marketplace root, with or
-  without `./`, read as a legacy component path is (`_copilot_paths`): not absolute, no `..`
-  name, no backslash, resolving inside the marketplace root. An object source names no folder
-  in the tree.
+  without `./`, below the marketplace's `metadata.pluginRoot` if it is a non-empty string, read
+  as a legacy component path is (`_copilot_paths`): not absolute, no `..` name, no backslash,
+  resolving inside the marketplace root. An object source names no folder in the tree.
 - **The servers it declares inline**: the members of the entry's `mcpServers` object, in the
   marketplace file, on their own lines. Each entry is a plugin of its own, so two entries may
-  declare one name and each is read.
+  declare one name and each is read, as a finding of its own even on one line.
 - **The file it names**: a string that ends in `.json` (as for a manifest, [Files in
   scope](#files-in-scope)), a path from the plugin's folder read as a legacy manifest's path,
   joins `{copilot-plugin: mcp-servers}`, and is read as a file a manifest names: with comments
   and in the bare format.
-- **When Copilot CLI uses them**: for a plugin that ships no MCP configuration of its own, a
-  legacy plugin's `.mcp.json`, `.github/mcp.json` or manifest `mcpServers`, an Agent Plugins
-  plugin's `mcp.json`, and whose manifest, if it has one, is one Copilot CLI installs it by (the
-  plugin model, [docs/copilot-plugins.md](copilot-plugins.md)). The named file is of the kind
-  only then. The `copilot` host's `host.copilot.plugin-marketplace-all-tools` reads an entry's
-  inline servers only then, or when its source is an object; the pack reads those of every
-  entry, as they are written in the file whichever plugin a host uses them for, as
-  `security.mcp-literal-credential` reads every server a file writes.
+- **When Copilot CLI uses them**: for a source folder that is there, holds a legacy plugin, or
+  no manifest at any of the four locations, and ships no MCP configuration of its own: no
+  `.mcp.json`, `.github/mcp.json` or manifest `mcpServers`. Not for an Agent Plugins plugin,
+  nor a folder whose manifest Copilot CLI installs no plugin by (the plugin model,
+  [docs/copilot-plugins.md](copilot-plugins.md)). The named file is of the kind only then. The
+  `copilot` host's `host.copilot.plugin-marketplace-all-tools` reads an entry's inline servers
+  only then, or when its source is an object; the pack reads those of every entry, as they are
+  written in the file whichever plugin a host uses them for, as
+  `security.mcp-literal-credential` reads every server a file writes, also in an entry's list
+  of paths and server maps, Claude Code's form, read as a Claude Code manifest's list is.
 
 ### Where the rules live
 
@@ -786,18 +797,18 @@ differ from the launcher:
 - Of a Copilot CLI marketplace entry's servers, where the reading may differ from Copilot CLI:
   a marketplace file in any folder of the lint root is read, whether or not a user adds it, as
   a plugin inside the root is taken as installed; an entry is read whether or not its fields,
-  or the marketplace's `name` and `owner`, pass the CLI's validation, and `metadata.pluginRoot`
-  and `strict`, which the page does not explain, are not read; an entry's `mcpServers` list,
-  Claude Code's form, is not read, as the page gives a string or an object. Copilot CLI 1.0.129
-  was observed to load a named file called `servers.txt`, which the check does not read, as the
-  page says "a JSON configuration file", and to load nothing from a named file with comments and
-  trailing commas, which the check reads, as for a file a manifest names; and to load no entry
-  server for an Agent Plugins plugin without an `mcp.json`, which the check reads, as the page
-  says the entry's servers are used when the plugin ships no MCP configuration. The
-  `plugin-marketplace` kind reads the file as JSON: one with comments, or that is not JSON, is
-  `repo.frontmatter-unchecked` when the `copilot` host is selected, as how Copilot CLI reads a
-  marketplace file is not documented; the pack reads it as JSON with comments. A marketplace
-  file that repeats a key names no file, as a manifest that repeats one loads none (#358).
+  or the marketplace's `name` and `owner`, pass the CLI's validation, and `strict`, which the
+  page does not explain, is not read; an entry's `mcpServers` list,
+  Claude Code's form, is read by the pack only, as the page gives Copilot CLI a string or an
+  object. Copilot CLI 1.0.129 was observed to load a named file called `servers.txt`, which
+  the check does not read, as the page says "a JSON configuration file", and to load nothing
+  from a named file with comments and trailing commas, which the check reads, as for a file a
+  manifest names. The `plugin-marketplace` kind reads the file as JSON: one with comments, or
+  that is not JSON, is `repo.frontmatter-unchecked` when the `copilot` host is selected, as how
+  Copilot CLI reads a marketplace file is not documented; the pack reads it as JSON with
+  comments, for the servers its entries declare inline, but the files its entries name are
+  found only in a marketplace file that is JSON, with no key repeated in an object, as a
+  manifest that repeats one loads none (#358).
 - A URL's user and password, a query (`?...`) and a fragment (`#...`), also in an npm Git
   shorthand such as `github:owner/repo?...`, are shown as `***` in a finding, as they can hold
   a token; a query or a fragment is masked to the end of the spec, tabs and line breaks
@@ -1079,35 +1090,37 @@ be fetched (an organization's SAML enforcement) and 36 are files of other names,
 were fetched by their Git blob SHA and put at `<owner>__<repo>/<path>` in one tree, as in
 [Measured on literal credentials](#measured-on-literal-credentials), with, from each
 repository's tree at the search result's commit, the files the reading looks at: for each entry
-with `mcpServers` and a path source, the plugin folder's four manifest locations, `.mcp.json`,
+with `mcpServers` and a path source, read below `metadata.pluginRoot`, the plugin folder (made
+empty where the repository holds other files there), its four manifest locations, `.mcp.json`,
 `.github/mcp.json` and `mcp.json`, and the file the entry names; and the marketplace locations
 before the file's in its folder. Of the 460 marketplace files in the tree, 439 are the file
 Copilot CLI reads in their folder; the other 21 are `.claude-plugin/marketplace.json` files
 beside an earlier location. Their entries with `mcpServers` hold 441 objects (524 servers),
-147 paths and 80 lists; 583 have a path source and 77 an object source.
+147 paths and 80 lists; 583 have a path source, 12 of them below a `pluginRoot`, and 77 an
+object source.
 
 | | Findings | `security.mcp-unpinned-package` | `host.copilot.plugin-marketplace-all-tools` | Removed |
 |---|---|---|---|---|
-| Public sample, 453 files | 134 to 270 | 135 added | 1 added | 0 |
+| Public sample, 453 files | 135 to 270 | 135 added | 0 | 0 |
 
-The `mcp-config` kind goes from 412 to 852 files: the 439 marketplace files and one file an
+The `mcp-config` kind goes from 414 to 854 files: the 439 marketplace files and one file an
 entry names, whose servers no rule reports. No `repo.frontmatter-unchecked`, credential or other
-finding comes. Each of the 135 warnings is an inline server of an entry, in 75 files of 74
+finding comes. Each of the 135 warnings is an inline server of an entry, in 74 files of 73
 repositories, on the line of its package spec, and is the pattern its detail names: `npx` 80,
 `uvx` 51, `dotnet dnx` 2, `bunx` 1 and `docker run` 1; 61 name no version, 59 `@latest`, 13 a
 tag (`@alpha`), one image no tag or digest and one Git source no ref, such as `server 'cw':
-uvx awslabs.cloudwatch-mcp-server@latest`. The `plugin-marketplace-all-tools`
-finding is a server with `"tools": ["*"]` in an entry of a plugin with no MCP configuration of
-its own. Of the 15 inline servers with `"*"` in the sample, the other 14 are not reported: 8 are
-in entries of a plugin whose manifest declares `mcpServers`, and 6 in a
-`.claude-plugin/marketplace.json` that a `.github/plugin/marketplace.json` beside it shadows.
+uvx awslabs.cloudwatch-mcp-server@latest`. None of the 15 inline servers with `"tools": ["*"]`
+is reported: 9 are in entries of a plugin whose manifest declares `mcpServers`, one of them
+found below its marketplace's `pluginRoot`, and 6 in a `.claude-plugin/marketplace.json` that a
+`.github/plugin/marketplace.json` beside it shadows.
 
-Of the 149 entries that name a path, 147 in a file Copilot CLI reads, 94 are of a plugin with
-its own MCP configuration (41 an Agent Plugins plugin's `mcp.json`, 33 a manifest's
-`mcpServers`, 20 a `.mcp.json`), 30 have an object source and 2 are in a shadowed file. The
-other 23 name 22 files: 8 the repository does not hold, 8 called `mcp.json` or `.mcp.json`,
-already of the kind, 5 that a Claude Code marketplace entry names too, already of the kind
-by `{claude-plugin: mcp-servers}`, and the one file the kind gains.
+Of the 149 entries that name a path, 147 in a file Copilot CLI reads, 93 are of a plugin with
+its own MCP configuration or an Agent Plugins plugin (41 Agent Plugins, 32 a manifest's
+`mcpServers`, 20 a `.mcp.json`), 30 have an object source, 6 a source folder the repository
+does not hold, and 2 are in a shadowed file. The other 18 name 17 files: 3 the repository does
+not hold, 8 called `mcp.json` or `.mcp.json`, already of the kind, 5 that a Claude Code
+marketplace entry names too, already of the kind by `{claude-plugin: mcp-servers}`, and the
+one file the kind gains.
 
 ## Codex's config.toml
 

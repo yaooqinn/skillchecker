@@ -58,8 +58,10 @@ All notable changes to this project are listed here. The format follows
   0.24.0 passed can fail. None of the 238 marketplace files of the release trials' 32
   repositories, nor of 439 public ones, is such a file. The summary's `files` (JSON, SARIF
   `properties`) has a new key, `plugin-marketplace`, and its `mcp-config` count grows by the
-  marketplace files. A config with its own `kinds` map keeps its kinds: it reads no
-  marketplace file unless it lists `{copilot-plugin: marketplace}`, a new kind item.
+  marketplace files. A config with its own `kinds` map reads a marketplace file's entries
+  where its `mcp-config` kind holds the file, such as by the new kind item
+  `{copilot-plugin: marketplace}` or a glob, and its `{copilot-plugin: mcp-servers}` item now
+  also holds the file an entry names.
 
 ### Added
 
@@ -82,16 +84,19 @@ All notable changes to this project are listed here. The format follows
   documents an entry's `mcpServers`: "an inline server map or a path to a JSON configuration
   file", "used when the plugin source does not ship its own MCP configuration". The marketplace
   file is the first of the four locations the reference lists in a folder; an entry's path is
-  read from the folder its `source` names, as a legacy manifest's paths are from the plugin's,
-  which the page does not say and Copilot CLI 1.0.129 was observed to do. The `security` pack
-  reads every entry's inline servers and the named file of a plugin with no MCP configuration
-  of its own (a `.mcp.json`, `.github/mcp.json` or manifest `mcpServers`; an Agent Plugins
-  plugin's `mcp.json`); the `copilot` host reports `"tools": ["*"]` in the servers Copilot CLI
-  uses, inline as `host.copilot.plugin-marketplace-all-tools`. On the 32 repositories of the
+  read from the folder its `source` names, below the marketplace's `metadata.pluginRoot` if
+  any, as a legacy manifest's paths are from the plugin's, which the page does not say and
+  Copilot CLI 1.0.129 was observed to do. The `security` pack
+  reads every entry's inline servers, also in a list of paths and server maps, and the named
+  file of a source folder that holds a legacy plugin, or no manifest, and no MCP configuration
+  of its own (a `.mcp.json`, `.github/mcp.json` or manifest `mcpServers`); Copilot CLI 1.0.129
+  was observed to use no entry's servers for an Agent Plugins plugin. The `copilot` host reports
+  `"tools": ["*"]` in the servers Copilot CLI uses, inline as
+  `host.copilot.plugin-marketplace-all-tools`. On the 32 repositories of the
   release trials no finding comes or goes, as none of their marketplace entries has
   `mcpServers`; on 453 public marketplace files with `mcpServers` it adds 135
-  `security.mcp-unpinned-package` warnings and 1 `host.copilot.plugin-marketplace-all-tools`,
-  each the pattern it names, and removes none
+  `security.mcp-unpinned-package` warnings, each the pattern it names, and removes none; none
+  of the 15 inline servers there with `"tools": ["*"]` is one Copilot CLI uses
   ([docs/mcp-config.md](docs/mcp-config.md#measured-on-marketplace-files)).
 
 ### Fixed
