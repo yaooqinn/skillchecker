@@ -307,7 +307,10 @@ workspace files and VS Code uses for its own; a strict JSON reader would report 
 for a file these hosts read. A file of the kind is read so whatever its name, as a `kinds` map
 may give the kind other globs, except a plugin manifest (`plugin.json`), which the hosts read
 as strict JSON and which is read so, and a file whose name ends in `.toml`, which is read as
-TOML ([Codex's config.toml](#codexs-configtoml)). The server map is the object under `mcpServers`, else
+TOML ([Codex's config.toml](#codexs-configtoml)). A file is read by each role it has, not by
+its name: a `plugin.json` that a manifest or a marketplace entry names in `mcpServers` is also
+a file a manifest names, read as JSON with comments and as below
+([A named file called plugin.json](#a-named-file-called-pluginjson)). The server map is the object under `mcpServers`, else
 under `servers`; in a `.mcp.json` or a `.github/mcp.json`, the project files for which Copilot
 CLI documents it (`.github/mcp.json` by its path from the Git root, as a kind's globs match, so
 also when the lint root is the `.github` folder), and in a file a manifest names, which the hosts' pages call an MCP
@@ -438,8 +441,7 @@ silent, and where unsure it keeps the server:
   mcp-servers}` finds it, read as strict JSON, with no key repeated, under `mcpServers` if the
   file has the key, else in the bare format; a file named twice counts at its last place. A
   bundle, a URL, or a path out of the plugin gives no server. A file whose servers the pack
-  reads otherwise (one with `servers` and no `mcpServers`, and one called `plugin.json`,
-  which the pack reads as a manifest, under `mcpServers` only), whose top-level members Claude
+  reads otherwise (one with `servers` and no `mcpServers`), whose top-level members Claude
   Code reads and the pack does not, and one a path out of the path rules names, such as
   `./x/../s.json` or `./../p/s.json` from `p`, which Claude Code 2.1.357 was observed to load
   though the manifest reference says such a path is not read, give servers that load but
@@ -459,6 +461,39 @@ silent, and where unsure it keeps the server:
   the object of servers in the manifest Copilot CLI reads for a plugin, which it loads.
 
 `security.mcp-literal-credential` still reads every server a file writes.
+
+### A named file called plugin.json
+
+Issue #440. A manifest's `mcpServers` may name a file called `plugin.json`, such as
+`"mcpServers": "./config/plugin.json"`. The pages give such a file no role by its name: Claude
+Code's [manifest reference](https://code.claude.com/docs/en/plugins/manifest-reference#mcpservers)
+says a `.json` file path "Reads the file as an `mcpServers` map", and Copilot CLI's
+[plugin reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference#component-path-fields)
+says "Path to an MCP configuration file". Copilot CLI also reads a `plugin.json` at a plugin's
+root as its manifest ("File locations"), and any folder may be a plugin's root, so one file
+may hold both roles.
+
+Observed on 2026-12-30, each in a scratch home, with a manifest that names
+`config/plugin.json`: Claude Code 2.1.357 (`claude --plugin-dir <plugin> mcp list`) and Copilot
+CLI 1.0.129 (`copilot --plugin-dir <plugin> mcp list --json`) loaded its server in the bare
+format, and under `mcpServers` beside an Agent Plugins `$schema` and a `name`; neither loaded a
+server of one with a comment, or of one with `servers` only. In Claude Code, such a file later in
+a manifest's list, in the bare format (also with a string `name` beside the server) or under
+`mcpServers` with an Agent Plugins `$schema`, replaced an earlier file's server of the name.
+
+The design reads a file by each role it has, not by its name:
+
+- **A named file**: a `plugin.json` that a manifest or a marketplace entry names in `mcpServers`
+  (`{<host>-plugin: mcp-servers}`) is read as any file a manifest names: as JSON with comments,
+  under `mcpServers`, else under `servers`, else in the bare format, whatever its `$schema`. The
+  pack reads it so when any host names it, the `copilot` host when Copilot CLI does.
+- **A manifest**: it is read as a plugin manifest too, for its inline servers under
+  `mcpServers`, as before. A server that both roles read is one server.
+- **Claude Code's merge**: such a file, later in a list, replaces a server as any named file
+  does, so the server that replaces it is the one the pack reads.
+
+A `plugin.json` that no manifest names is read as before: as a manifest, strict JSON, with
+inline servers only.
 
 ### Where the rules live
 
@@ -800,7 +835,8 @@ samples were not linted again with them.
   `frontmatter.parse_json` on the text with each comment and each trailing comma replaced by
   spaces, so lines and columns stay where they are. The reader of VS Code's workspace
   settings, which already stripped comments, uses the same function. A `plugin.json` is read
-  with the `json` parser, and a file whose name ends in `.toml` with the `toml` parser
+  with the `json` parser, unless a manifest or a marketplace entry names it in `mcpServers`
+  ([A named file called plugin.json](#a-named-file-called-pluginjson)), and a file whose name ends in `.toml` with the `toml` parser
   (`frontmatter.parse_toml`, [How a config.toml is read](#how-a-configtoml-is-read)).
 - Three check types, `mcp-unpinned-package`, `mcp-literal-credential` and `mcp-all-tools`,
   read the parsed object. They are mapping checks: as for every such check, a file that does
@@ -873,9 +909,8 @@ differ from the launcher:
   plugin's `.mcp.json` when the plugin's folder is the project, and Copilot CLI's and Codex's
   reading of a plugin's own MCP files are read as a host reading the file on its own, by its
   name. A plugin that Claude Code loads no server of, as one whose list holds a path without
-  `./`, is read as one that loads them. A later file called `plugin.json` with an Agent Plugins
-  `$schema` and an `mcpServers` object, which the pack reads no server of, or a later path
-  through a folder link back into the plugin, whose file the walk does not list, can still
+  `./`, is read as one that loads them. A later path through a folder link back into the
+  plugin, whose file the walk does not list, can still
   replace a server; and in a file that a host profile or a `kinds` glob of the config reads, a
   server is left out as Claude Code merges it unless the file is named `.mcp.json`, `mcp.json`
   or `mcp-config.json`.
@@ -893,7 +928,9 @@ differ from the launcher:
   ends, so one through a folder link that leaves the plugin and leads back is read. A file is
   matched by the path the walk lists it at, so one a manifest names through a folder link that
   the walk does not enter, such as a link to the plugin's own folder, is not read. A named file
-  called `plugin.json` is read as a plugin manifest, inline servers only. The `mcpServers` of a
+  called `plugin.json` is read in both roles with one reader, JSON with comments, so a server
+  its manifest role reads, such as one of an `mcpServers` list, counts also where a comment
+  keeps a host from reading it as a manifest. The `mcpServers` of a
   Claude Code marketplace entry beside a `plugin.json` is read as a Copilot CLI entry's is: by
   the pack in every `.claude-plugin/marketplace.json`, by the `copilot` host only in the file
   it reads ([A marketplace entry's servers](#a-marketplace-entrys-servers)).
@@ -953,7 +990,8 @@ differ from the launcher:
   which leaves usage on, where the check reads it as off. nopt reads a value other than
   `true` or `false` given with `=` to a Boolean option, such as `--usage=1`, as a positional
   argument; the check reads no argument from it.
-- A file named `plugin.json` that a `kinds` map gives the `mcp-config` kind is read as a
+- A file named `plugin.json` that a `kinds` map gives the `mcp-config` kind, and that no
+  manifest or marketplace entry names, is read as a
   plugin manifest, strict JSON with inline servers only: Copilot CLI reads a `plugin.json` at
   a plugin's root as its manifest, and any folder may be a plugin's root, so the name does not
   tell a manifest from another file. Such a file with comments gets `repo.frontmatter-unchecked`,

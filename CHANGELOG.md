@@ -142,6 +142,24 @@ All notable changes to this project are listed here. The format follows
   the public sample of #442 (1,220 code search results, fetched with the files beside them:
   1,033 manifests and 262 marketplace files), every manifest has a `name` that keeps the rules,
   no marketplace file repeats a key or is not a JSON object, and no finding comes or goes.
+- **A named MCP file called `plugin.json` is read as an MCP file (#440):** a `plugin.json`
+  that a manifest or a marketplace entry names in `mcpServers`, such as
+  `"mcpServers": "./config/plugin.json"`, is now read as any file a manifest names, as JSON
+  with comments, under `mcpServers`, else `servers`, else in the bare format, whatever its
+  `$schema`, and still as a manifest for its inline servers. With `rule-packs: [security]`,
+  `security.mcp-unpinned-package` and `security.mcp-literal-credential` read its servers, and
+  with the `copilot` host, where Copilot CLI names it, `host.copilot.mcp-all-tools` does: these
+  warnings and info findings are new, with fingerprints of their own, so they can fail a run
+  with `--fail-on warning` or `--fail-on info` that 0.24.0 passed, and a baseline that 0.24.0
+  wrote does not accept them; such a server whose shell string the check does not read gets
+  `repo.not-checked`, an error. Such a file with a comment no longer gets
+  `repo.frontmatter-unchecked` (error) or `host.copilot.mcp-config-json` (warning), so a run
+  that 0.24.0 failed on them can pass. A server that a later such file in a Claude Code
+  manifest's list declares again, with a definition Claude Code loads, is no longer reported
+  where `security.mcp-unpinned-package` left it out for any other later file; a baseline entry
+  that accepted it is reported as `repo.baseline-unused` (info). On the release trials' 32
+  repositories and the public sample of #442, no manifest or entry names a file called
+  `plugin.json`, and no finding comes or goes.
 
 ### Added
 
@@ -204,6 +222,14 @@ All notable changes to this project are listed here. The format follows
   marketplace entry names. Where the pages are silent, it follows Claude Code 2.1.357 and
   Copilot CLI 1.0.129 as observed, and where unsure it keeps the server
   ([docs/mcp-config.md](docs/mcp-config.md#claude-codes-merge-of-a-plugins-sources)).
+- A named MCP file called `plugin.json` is read by its role (#440), not by its name: where a
+  manifest or a marketplace entry names it in `mcpServers`, as an MCP file, as the pages give
+  such a path ("Reads the file as an `mcpServers` map", Claude Code; "Path to an MCP
+  configuration file", Copilot CLI) and Claude Code 2.1.357 and Copilot CLI 1.0.129 were
+  observed to load it, in the bare format and beside an Agent Plugins `$schema`; and as a
+  manifest too, as any folder may be a plugin's root. So a later such file in a Claude Code
+  manifest's list, which can replace an earlier server, is one whose servers the pack reads
+  ([docs/mcp-config.md](docs/mcp-config.md#a-named-file-called-pluginjson)).
 - `security.mcp-unpinned-package` reads more launcher arguments as the launcher does (#434),
   so a server that installs no package is no longer reported, and one that does is:
   - `uvx` and `uv tool run` take a command or a `--from` value as a Python interpreter as uv

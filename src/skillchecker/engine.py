@@ -45,12 +45,16 @@ MARKDOWN_KINDS = frozenset({"skill", "agent", "agents-md", "instructions", "plug
 MCP_KINDS = frozenset({"mcp-config"})
 
 
-def _parser(kind: str, rel: str, parser: str) -> str:
+def _parser(kind: str, rel: str, parser: str, plugins: dict[str, "Plugins"]) -> str:
     """The parser that reads the file at `rel` in the role of `kind`, whose readers' YAML
-    parser is `parser`."""
+    parser is `parser`. A `plugin.json` is read as a plugin manifest, as strict JSON, unless a
+    host's manifest or marketplace entry names it in `mcpServers`: then it is an MCP server
+    file, read as JSON with comments as every such file (docs/mcp-config.md)."""
     if kind in MCP_KINDS:
-        return ("json" if posixpath.basename(rel) == "plugin.json"
-                else "toml" if rel.endswith(".toml") else "jsonc")
+        return ("toml" if rel.endswith(".toml")
+                else "json" if posixpath.basename(rel) == "plugin.json" and not any(
+                    p.names_mcp(rel) for p in plugins.values())
+                else "jsonc")
     return "json" if rel.endswith(".json") and kind not in MARKDOWN_KINDS else parser
 
 
@@ -1415,8 +1419,7 @@ class Plugins:
         so they stay, but replacing nothing: one whose path breaks the manifest path rules
         (_claude_mcp_file), such as with a '..' name, which Claude Code 2.1.357 was observed to
         load; and one whose servers the pack reads otherwise (_mcp_servers): one with `servers`
-        and no `mcpServers`, and one called plugin.json, read as a manifest, whose top-level
-        members Claude Code reads and the pack does not."""
+        and no `mcpServers`, whose top-level members Claude Code reads and the pack does not."""
         sources: list[tuple[str, tuple[str | int, ...], object, bool, bool]] = []
         folder = self._path(plugin)
         for i, source in enumerate(_claude_mcp_sources(value)):
@@ -1433,8 +1436,7 @@ class Plugins:
             if not isinstance(data, dict):
                 continue
             wrapped = "mcpServers" in data
-            read = (_component_path("mcpServers", source) and (wrapped or (
-                "servers" not in data and posixpath.basename(rel) != "plugin.json")))
+            read = (_component_path("mcpServers", source) and (wrapped or "servers" not in data))
             sources.append((rel, ("mcpServers",) if wrapped else (),
                             data["mcpServers"] if wrapped else data, read, True))
         last = {source[0]: n for n, source in enumerate(sources) if source[4]}
@@ -2588,8 +2590,10 @@ def _mcp_servers(ctx: Context, keys: tuple[str, ...], pack: bool, loaded: bool =
     """(key path, name, entry) of each MCP server the file declares, whose value is an object:
     the members of the object under the first of `keys` the file has, else, in a `.mcp.json`,
     a `.github/mcp.json` or a file a plugin's manifest names in `mcpServers`, of the file's own
-    object, the bare format Copilot CLI reads for project files. A plugin manifest
-    (`plugin.json`) declares servers only under `mcpServers`, an Agent Plugins manifest none.
+    object, the bare format Copilot CLI reads for project files. A file called `plugin.json` is
+    read as a plugin manifest, which declares servers only under `mcpServers`, an Agent Plugins
+    manifest none; and, if a manifest names it, also as any file a manifest names, whatever its
+    `$schema`, as Claude Code 2.1.357 and Copilot CLI 1.0.129 were observed to load it.
     With `pack`, as the security pack reads a file for any host: a file any host's manifest
     names is read in the bare format, and as Claude Code reads a plugin, its manifest may list
     servers (_inline_servers), and a server Claude Code replaces wherever it loads it is left
@@ -2614,24 +2618,27 @@ def _mcp_servers(ctx: Context, keys: tuple[str, ...], pack: bool, loaded: bool =
         if not pack:
             return
         keys = ("mcp_servers",)
-    if posixpath.basename(ctx.path) == "plugin.json":
-        if loaded and _agent_plugins_schema(top):
-            return
+    namers = ctx.plugins.values() if pack else (ctx.plugins["copilot"],)
+    named = any(plugins.names_mcp(ctx.path) for plugins in namers)
+    manifest = posixpath.basename(ctx.path) == "plugin.json"
+    servers: list[tuple[str, tuple[str | int, ...], dict]] = []
+    # A file is read in each role it has: a plugin.json may be a plugin's manifest, as any
+    # folder may be a plugin's root, and an MCP server file a manifest names (_parser).
+    if manifest and not (loaded and _agent_plugins_schema(top)):
         value = top.get("mcpServers")
         listed = not loaded or pack and ("/" + ctx.path).endswith("/" + PLUGIN_MANIFEST)
         servers = _inline_servers(value if listed or not isinstance(value, list) else None)
-    else:
+    if not manifest or named:
         present = [k for k in keys if k in top][:1 if loaded else None]
-        namers = ctx.plugins.values() if pack else (ctx.plugins["copilot"],)
         bare = not present and (
             posixpath.basename(ctx.path) == ".mcp.json"
-            or any(("/" + p + ctx.path).endswith("/.github/mcp.json") for p in ctx.above)
-            or any(plugins.names_mcp(ctx.path) for plugins in namers))
+            or any(("/" + p + ctx.path).endswith("/.github/mcp.json") for p in ctx.above) or named)
         groups = [((key,), top[key]) for key in present] or ([((), top)] if bare else [])
-        servers = [(name, (*path, name), entry) for path, group in groups
-                   for name, entry in (group.items() if isinstance(group, dict) else ())
-                   if isinstance(entry, dict)]
-    found = [(path, name, entry) for name, path, entry in servers]
+        servers += [(name, (*path, name), entry) for path, group in groups
+                    for name, entry in (group.items() if isinstance(group, dict) else ())
+                    if isinstance(entry, dict)]
+    # A server both roles read is one server.
+    found = list({path: (path, name, entry) for name, path, entry in servers}.values())
     if marketplace and pack:
         found += _entry_servers(ctx, pack)
     replaced = _claude_replaced(ctx) if pack and loaded else frozenset()
@@ -3642,7 +3649,7 @@ def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile],
                        if (name := _entry(p, kind, rel, above, plugins, skills)) is not None]
             by_kind[kind] = [
                 (p.host, p.kinds[name].rules, validators.get((p.host, name)),
-                 _parser(kind, rel, p.kinds[name].parser or p.parser),
+                 _parser(kind, rel, p.kinds[name].parser or p.parser, plugins),
                  config.host_roots.get(p.host, ()))
                 for p, name in entries
                 if not _in_plugin(p.kinds[name].skip_in_plugin, rel, claude)]
@@ -3652,7 +3659,7 @@ def _lint(root: Path, config: RepoConfig, profiles: dict[str, HostProfile],
         shared: dict[str, dict[int, Rule]] = {}
         for kind in kinds:
             for r in config.rules.get(kind, ()):
-                shared.setdefault(_parser(kind, rel, "pyyaml"), {})[id(r)] = r
+                shared.setdefault(_parser(kind, rel, "pyyaml", plugins), {})[id(r)] = r
         repo: list[Owner] = [("repo", tuple(rules.values()), None, parser, ())
                              for parser, rules in shared.items()]
         if not by_host and not repo:

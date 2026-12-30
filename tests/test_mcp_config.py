@@ -940,6 +940,46 @@ def test_a_named_mcp_file_is_read_in_the_bare_format_too(tree, named):
     assert _mcp_findings(root, ["spec"]) == [(UNPINNED, f"p/{named}")]
 
 
+@pytest.mark.parametrize("manifest, named", [
+    (".claude-plugin/plugin.json", "./config/plugin.json"),
+    (".codex-plugin/plugin.json", "./config/plugin.json"),
+    ("plugin.json", "config/plugin.json")])
+def test_a_named_mcp_file_called_plugin_json_is_read_in_the_bare_format(tree, manifest, named):
+    # Claude Code 2.1.357 and Copilot CLI 1.0.129 load such a file as any file a manifest names.
+    root = tree({f"p/{manifest}": json.dumps({"name": "p", "mcpServers": named}),
+                 "p/config/plugin.json": json.dumps({"s": _stdio("npx", "some-mcp")}),
+                 ".skillchecker.yaml": PACK})
+    assert _mcp_findings(root, ["spec"]) == [(UNPINNED, "p/config/plugin.json")]
+
+
+def test_a_named_mcp_file_called_plugin_json_is_read_with_comments(tree):
+    root = tree({"p/.claude-plugin/plugin.json": json.dumps(
+                     {"name": "p", "mcpServers": "./config/plugin.json"}),
+                 "p/config/plugin.json": '{\n  // the docs server\n  "mcpServers": '
+                                         '{"s": {"command": "npx", "args": ["some-mcp"]}}\n}',
+                 ".skillchecker.yaml": PACK})
+    assert [f.id for f in run(root, ["spec"])] == [UNPINNED]
+
+
+def test_copilot_reads_a_named_mcp_file_called_plugin_json_in_the_bare_format(tree):
+    root = tree({"p/plugin.json": json.dumps({"name": "p", "mcpServers": "config/plugin.json"}),
+                 "p/config/plugin.json": json.dumps({"s": ALL_TOOLS_UNPINNED}),
+                 ".skillchecker.yaml": PACK})
+    assert _mcp_findings(root, ["copilot"]) == [
+        ("host.copilot.mcp-all-tools", "p/config/plugin.json"), (UNPINNED, "p/config/plugin.json")]
+
+
+def test_copilot_reads_a_named_mcp_file_called_plugin_json_with_comments(tree):
+    # The file is also the manifest of a plugin at p/config, which Copilot CLI cannot read.
+    root = tree({"p/plugin.json": json.dumps({"name": "p", "mcpServers": "config/plugin.json"}),
+                 "p/config/plugin.json": "// the docs server\n" + json.dumps({"s": ALL_TOOLS_UNPINNED}),
+                 ".skillchecker.yaml": PACK})
+    assert sorted((f.id, f.path) for f in run(root, ["copilot"])) == [
+        ("host.copilot.mcp-all-tools", "p/config/plugin.json"),
+        ("host.copilot.plugin-manifest-json", "p/config/plugin.json"),
+        (UNPINNED, "p/config/plugin.json")]
+
+
 def test_copilot_reports_a_named_file_it_cannot_read_in_place_of_the_unchecked_error(tree):
     root = tree({"p/plugin.json": json.dumps({"name": "p", "mcpServers": "config/mcp-config.json"}),
                  "p/config/mcp-config.json": "[]", ".skillchecker.yaml": PACK})
@@ -1164,12 +1204,24 @@ def test_a_later_definition_claude_code_does_not_load_replaces_nothing(tree, ear
         (UNPINNED, "p/bad.json" if earlier == "file" else "p/.claude-plugin/plugin.json")]
 
 
+@pytest.mark.parametrize("text", [
+    json.dumps({"s": _stdio("npx", "s-mcp")}),
+    json.dumps({"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+                "name": "cfg", "mcpServers": {"s": _stdio("npx", "s-mcp")}})])
+def test_a_later_named_plugin_json_replaces_a_server_and_its_own_is_reported(tree, text):
+    # Claude Code 2.1.357 loaded the later file's 's' in place of bad.json's, whatever its
+    # $schema; so the server that loads is the later file's.
+    root = tree({"p/.claude-plugin/plugin.json": json.dumps(
+                     {"name": "p", "mcpServers": ["./bad.json", "./cfg/plugin.json"]}),
+                 "p/bad.json": _servers(s=_stdio("npx", "s-mcp")), "p/cfg/plugin.json": text,
+                 ".skillchecker.yaml": PACK})
+    assert _mcp_findings(root, ["spec"]) == [(UNPINNED, "p/cfg/plugin.json")]
+
+
 @pytest.mark.parametrize("later, text", [
     # Claude Code reads later.json in the bare format, 's' included; the pack reads its
     # `servers` key, so its 's' is not checked.
-    ("later.json", json.dumps({"s": _stdio("npx", "s-mcp"), "servers": {"command": "node"}})),
-    # The pack reads a plugin.json as a manifest, under `mcpServers` only.
-    ("cfg/plugin.json", json.dumps({"s": _stdio("npx", "s-mcp")}))])
+    ("later.json", json.dumps({"s": _stdio("npx", "s-mcp"), "servers": {"command": "node"}}))])
 def test_a_later_file_the_pack_reads_otherwise_replaces_nothing(tree, later, text):
     root = tree({"p/.claude-plugin/plugin.json": json.dumps(
                      {"name": "p", "mcpServers": ["./bad.json", f"./{later}"]}),
@@ -1793,6 +1845,14 @@ def test_a_credential_is_reported_in_a_server_no_host_loads(tree, files, path, c
     root = tree({**files, ".skillchecker.yaml": PACK})
     assert [(p, detail) for p, _, detail in _credentials(root)] == [
         (path, "env value: a GitHub token")] * count
+
+
+def test_a_credential_in_a_named_mcp_file_called_plugin_json_is_reported(tree):
+    root = tree({"p/.claude-plugin/plugin.json": json.dumps(
+                     {"name": "p", "mcpServers": "./config/plugin.json"}),
+                 "p/config/plugin.json": json.dumps({"s": TOKEN_ENV}), ".skillchecker.yaml": PACK})
+    assert [(p, detail) for p, _, detail in _credentials(root)] == [
+        ("p/config/plugin.json", "env value: a GitHub token")]
 
 
 def test_each_credential_of_one_server_is_a_finding_on_its_own_line(tree):
