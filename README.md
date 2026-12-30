@@ -477,7 +477,8 @@ above them. `{copilot-plugin: mcp-servers}`, `{claude-plugin: mcp-servers}` and
 installs a plugin by names, by a path that ends in `.json`, by that host's path rules, each
 file at each path ending in `.json` that the walk lists it at below the plugin, or for a
 Copilot CLI marketplace entry below the marketplace's folder, after the links of the path are
-followed, as the hosts follow them, though never out of the lint root
+followed, as the hosts follow them, though never out of the lint root, and for such an entry
+only where the file resolves inside the plugin
 ([design](docs/mcp-config.md#links-in-a-named-path)): for Copilot CLI, a legacy manifest's string path, with or without
 `./`, with no `..` name and no backslash, and not absolute, or such a path of an entry of that
 marketplace file, from the folder its `source` names, below the marketplace's

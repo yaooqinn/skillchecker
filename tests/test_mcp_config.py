@@ -1057,6 +1057,12 @@ def _folder_link(target: str, link) -> None:
     os.symlink(target.replace("/", os.sep), link, target_is_directory=True)
 
 
+def _only(manifest: str) -> dict:
+    """A root plugin.json with no `mcpServers` beside another host's manifest, so Copilot CLI,
+    which reads it first, names no file by the other manifest."""
+    return {} if manifest == "plugin.json" else {"p/plugin.json": json.dumps({"name": "p"})}
+
+
 @needs_symlinks
 @pytest.mark.parametrize("manifest, named", [
     (".claude-plugin/plugin.json", "./alias/s.json"),
@@ -1067,7 +1073,7 @@ def test_a_named_mcp_file_through_a_link_to_the_plugin_folder_is_read(tree, mani
     # follows links in a path it accepts; the walk lists the file at p/s.json only, as it does
     # not enter a link back up the tree.
     root = tree({f"p/{manifest}": json.dumps({"name": "p", "mcpServers": named}),
-                 "p/s.json": json.dumps({"s": _stdio("npx", "some-mcp")}),
+                 **_only(manifest), "p/s.json": json.dumps({"s": _stdio("npx", "some-mcp")}),
                  ".skillchecker.yaml": PACK})
     _folder_link(".", root / "p/alias")
     assert _mcp_findings(root, ["spec"]) == [(UNPINNED, "p/s.json")]
@@ -1080,6 +1086,17 @@ def test_copilot_reads_a_file_a_marketplace_entry_names_through_a_link(tree):
     _folder_link(".", root / "p/alias")
     assert _mcp_findings(root, ["copilot"]) == [
         ("host.copilot.mcp-all-tools", "p/s.json"), (UNPINNED, "p/s.json")]
+
+
+@needs_symlinks
+def test_a_marketplace_entry_path_that_resolves_out_of_the_plugin_is_not_read(tree):
+    # Copilot CLI 1.0.129: "Ignoring marketplace.mcpServers for plugin \"p\": path
+    # \"dir/s.json\" resolves outside the plugin source directory via a symlink."
+    root = tree({**_marketplace([{"name": "r", "source": "p", "mcpServers": "dir/s.json"}]),
+                 "p/x": "", "elsewhere/s.json": json.dumps({"s": ALL_TOOLS_UNPINNED}),
+                 ".skillchecker.yaml": PACK})
+    _folder_link("../elsewhere", root / "p/dir")
+    assert _mcp_findings(root, ["spec", "copilot"]) == []
 
 
 @needs_symlinks
@@ -1132,11 +1149,12 @@ def test_a_later_path_through_a_link_out_of_the_plugin_replaces_nothing(tree, li
 
 
 @needs_symlinks
-def test_a_named_mcp_file_that_is_a_dangling_link_is_not_checked(tree):
-    root = tree({"p/.claude-plugin/plugin.json": json.dumps(
-                     {"name": "p", "mcpServers": "./s.json"}),
+@pytest.mark.parametrize("named", ["./s.json", "./alias/s.json"])
+def test_a_named_mcp_file_that_is_a_dangling_link_is_not_checked(tree, named):
+    root = tree({"p/.claude-plugin/plugin.json": json.dumps({"name": "p", "mcpServers": named}),
                  ".skillchecker.yaml": PACK})
     os.symlink("missing.json", root / "p/s.json")
+    _folder_link(".", root / "p/alias")
     assert [(f.id, f.path, f.message) for f in run(root, ["spec"])] == [
         ("repo.not-checked", "p/s.json", "not checked: broken symlink")]
 
@@ -1151,6 +1169,7 @@ def test_a_named_mcp_file_through_a_folder_link_out_of_the_plugin_is_read(tree, 
     # Claude Code 2.1.357 and Copilot CLI 1.0.129 load elsewhere/s.json through dir; the walk
     # lists it at p/dir/s.json in the plugin.
     root = tree({f"p/{manifest}": json.dumps({"name": "p", "mcpServers": named}),
+                 **_only(manifest),
                  "elsewhere/s.json": json.dumps({"s": _stdio("npx", "some-mcp")}),
                  ".skillchecker.yaml": PACK})
     _folder_link("../elsewhere", root / "p/dir")

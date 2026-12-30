@@ -1235,16 +1235,18 @@ class Plugins:
     def real(self, rel: str) -> str | None:
         """The path from the lint root of the file at `rel` once its links are followed, looked
         up as read looks up a path, so no name outside the root is looked up (resolve_names):
-        each path to one file gives the same, by its names as spelled. `rel` itself when it
-        does not resolve, such as a
-        dangling link, which read reports where the walk lists it; None when resolving it
-        leaves the root, or Python cannot resolve it."""
+        each path to one file gives the same, by its names as spelled. For a file that does not
+        resolve, such as a dangling link, which read reports where the walk lists it, the path
+        of its folder and its own name; None when resolving it leaves the root, or Python
+        cannot resolve it."""
         if rel not in self._real:
             try:
                 names = resolve_names(self._path(rel), self.root)
                 self._real[rel] = None if names is None else "/".join(names)
             except OSError:
-                self._real[rel] = rel
+                folder, _, name = rel.rpartition("/")
+                above = self.real(folder) if folder else ""
+                self._real[rel] = None if above is None else f"{above}/{name}".lstrip("/")
             except ValueError:
                 self._real[rel] = None
         return self._real[rel]
@@ -1326,7 +1328,10 @@ class Plugins:
                 plugin = (self.source_folder(market, cast(dict, value), entry.get("source"))
                           if _mcp_path(named_by) else None)
                 path = _copilot_path(named_by)
-                if plugin is not None and path is not None and self.entry_loads(plugin):
+                # Copilot CLI 1.0.129 ignores an entry's path that resolves out of the plugin.
+                if (plugin is not None and path is not None and self.entry_loads(plugin)
+                        and _resolves_inside(self._path(plugin) / path, self._path(plugin),
+                                             self.root)):
                     named.add(self.real(f"{plugin}/{path}" if plugin else path))
             self._market_mcp[market] = frozenset(named - {None})
         return self._market_mcp[market]

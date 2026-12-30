@@ -551,18 +551,28 @@ In Claude Code, a later path through `alias -> .` replaced an earlier file's ser
 name, and with `["./a.json", "./b.json", "./alias/a.json"]` the server of `a.json` loaded: one
 file named again by another path counts at its last place.
 
-So the hosts resolve the path as the OS does, following each link, and the pages' containment
-does not hold for a server file path in these versions, short of a link out of a local
-marketplace. The design:
+Copilot CLI 1.0.129 installed from a local marketplace (`copilot plugin marketplace add
+<tree>`, `copilot plugin install`, which loads the plugin in place) loaded a manifest's path in
+the cases above as with `--plugin-dir`, also through a folder link out of the tree, but not a
+marketplace entry's path whose file resolves out of the plugin: "Ignoring
+marketplace.mcpServers for plugin "p": path "dir/s.json" resolves outside the plugin source
+directory via a symlink". It loaded an entry's path through `alias -> .`, and one through a
+folder link out of the plugin to a file link back into it.
+
+So the hosts resolve a manifest's path as the OS does, following each link, and the pages'
+containment does not hold for a server file path in these versions, short of a link out of a
+local marketplace; a Copilot CLI marketplace entry's path must end inside the plugin. The
+design:
 
 - **One file, many paths**: a named path stands for the file it resolves to, looked up as the
   walk reads a file, so no name outside the lint root is looked up. The pack reads that file at
   each path ending in `.json` that the walk lists it at inside the plugin (for a Copilot CLI
   marketplace entry, below the marketplace's folder), such as at `p/s.json` for `./alias/s.json`
   (the walk does not enter a link back up the tree), or at both `p/dir/back.json` and
-  `p/s.json` where `dir/back.json` leads back to `p/s.json`. A path whose file is outside the
-  plugin but inside the lint root is read where the walk lists it in the plugin
-  (`p/dir/s.json`).
+  `p/s.json` where `dir/back.json` leads back to `p/s.json`. A manifest's path whose file is
+  outside the plugin but inside the lint root is read where the walk lists it in the plugin
+  (`p/dir/s.json`); a Copilot CLI marketplace entry's path is read only where its file
+  resolves inside the plugin, as Copilot CLI ignores it otherwise.
 - **Not out of the lint root**: a link out of the lint root is never followed, whatever it leads
   to, as for every file ([README](../README.md#files-it-checks)): the walk reports it as
   `repo.not-checked`, and a path through it names no file, even one whose link leads back.
@@ -571,11 +581,13 @@ marketplace. The design:
   last place, and a server that a later path through a link replaces is the one the pack reads
   where the walk lists that file. A later file replaces only by a path each folder of which,
   and the file, resolves inside the plugin, as Claude Code keeps a link in its copy of a plugin
-  by where the link resolves (the marketplace page above): one whose path has a folder that
-  resolves out of the plugin, even where the file leads back, gives servers that load but
-  replace nothing, as Claude Code does not load it from a marketplace that does not hold that
-  folder, and the walk may list it only outside the plugin, where the pack does not read it as
-  a named file.
+  by where the link resolves (the marketplace page above). The merge does not know which
+  marketplace, if any, installs the plugin, and Claude Code does not load a file through a
+  folder that resolves out of the plugin from a marketplace that does not hold that folder
+  (the pages above; the local marketplace of the table held it). So such a file, even where
+  it leads back into the plugin, gives servers that load but replace nothing, which keeps the
+  earlier server; and the walk may list such a file only outside the plugin, where the pack
+  does not read it as a named file.
 
 The path rules of each host still decide by the path's text, as before.
 
@@ -1007,8 +1019,9 @@ differ from the launcher:
   drive or has a `..` name, even one that stays inside the plugin, is not read on any system,
   nor a Codex path that starts with `.//`, as for Codex skills
   ([docs/codex-plugins.md](codex-plugins.md)); a Claude Code path is read by its own rules,
-  which name neither a backslash nor a drive. A path is followed through links as the hosts
-  follow it, out of the plugin too, but never out of the lint root, though the hosts follow
+  which name neither a backslash nor a drive. A manifest's path is followed through links as
+  the hosts follow it, out of the plugin too (a Copilot CLI marketplace entry's must end
+  inside the plugin), but never out of the lint root, though the hosts follow
   such a link too ([Links in a named path](#links-in-a-named-path)); a file outside a local
   marketplace's folder but inside the lint root, which Claude Code does not load from such a
   marketplace, is read. The named file is read at each path the walk lists it at inside the

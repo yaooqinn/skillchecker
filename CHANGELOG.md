@@ -167,11 +167,13 @@ All notable changes to this project are listed here. The format follows
   repositories and the public sample of #442, no manifest or entry names a file called
   `plugin.json`, and no finding comes or goes.
 - **A named MCP file is found through the links of its path (#441):** a file that a manifest
-  or a marketplace entry names in `mcpServers` by a path through a folder link, such as
-  `./alias/s.json` with `alias -> .`, or `./dir/s.json` with `dir -> ../elsewhere`, is now
-  read as a named file where the walk lists it below the plugin (`p/s.json`, `p/dir/s.json`),
-  and at each such path when two lead to it, as the hosts follow the links; a link out of the
-  lint root is still not followed. So its servers get the findings of a named file, such as
+  or a Copilot CLI marketplace entry names in `mcpServers` by a path through a folder link,
+  such as `./alias/s.json` with `alias -> .`, or a manifest's `./dir/s.json` with
+  `dir -> ../elsewhere`, is now read as a named file where the walk lists it below the plugin
+  (`p/s.json`, `p/dir/s.json`), and at each such path when two lead to it, as the hosts follow
+  the links; an entry's path still counts only where its file resolves inside the plugin, and
+  a link out of the lint root is still not followed. So its servers get the findings of a
+  named file, such as
   `security.mcp-unpinned-package` and `security.mcp-literal-credential` with `rule-packs:
   [security]` and `host.copilot.mcp-all-tools` with the `copilot` host, in the bare format and
   with comments too, and one that is not a JSON object gets `repo.frontmatter-unchecked` or
@@ -258,14 +260,16 @@ All notable changes to this project are listed here. The format follows
   manifest's list, which can replace an earlier server, is one whose servers the pack reads
   ([docs/mcp-config.md](docs/mcp-config.md#a-named-file-called-pluginjson)).
 - A named MCP file is the file its path leads to (#441), as Claude Code 2.1.357 and Copilot
-  CLI 1.0.129 were observed to load it through any folder link, also one out of the plugin,
-  and Codex's source checks only the path's text before it reads the file: so a file named
-  through a link that the walk does not enter, such as `alias -> .`, or through a link out of
-  the plugin, is read where the walk lists it below the plugin, and Claude Code's merge knows a
-  file by where its path leads, so a later path through a link no longer drops an earlier
-  server whose replacement the pack never read (#505), and a later file replaces only by a
-  path that stays in the plugin folder by folder. A link out of the lint root is still
-  never followed ([docs/mcp-config.md](docs/mcp-config.md#links-in-a-named-path)).
+  CLI 1.0.129 were observed to load a manifest's path through any folder link, also one out of
+  the plugin, and Codex's source checks only the path's text before it reads the file: so a
+  file named through a link that the walk does not enter, such as `alias -> .`, or through a
+  link out of the plugin, is read where the walk lists it below the plugin, and Claude Code's
+  merge knows a file by where its path leads, so a later path through a link no longer drops
+  an earlier server whose replacement the pack never read (#505), and a later file replaces
+  only by a path whose folders resolve inside the plugin. A Copilot CLI marketplace entry's
+  path still counts only where its file resolves inside the plugin, as Copilot CLI 1.0.129
+  ignores it otherwise, and a link out of the lint root is still never followed
+  ([docs/mcp-config.md](docs/mcp-config.md#links-in-a-named-path)).
 - `security.mcp-unpinned-package` reads more launcher arguments as the launcher does (#434),
   so a server that installs no package is no longer reported, and one that does is:
   - `uvx` and `uv tool run` take a command or a `--from` value as a Python interpreter as uv
