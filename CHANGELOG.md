@@ -12,11 +12,12 @@ All notable changes to this project are listed here. The format follows
   a finished run unscoreable when the judge refuses to resume it (#141). Run again on a run in
   `--out`, it wrote a `resume` check, ran `skillchecker security --judge --resume`, and wrote
   an `after` check with the exit code even when the judge refused before any call, as it does
-  when the run's judge manifest records another skillchecker version or report format; then
-  `score.py` refused the run, as its last invocation did not finish. It now first runs the
-  resume as a dry run, which sends no call, and on a refusal stops with the judge's message
-  and writes no check line, so the run scores as before. A run the judge would not resume is
-  still not continued.
+  when the run's judge manifest records another skillchecker version or report format, or a
+  lock is left in the run directory; then `score.py` refused the run, as its last invocation
+  did not finish. Before each invocation after the first, it now looks for the lock and runs
+  the invocation as a dry run, which sends no call; on a refusal it stops with the judge's
+  message and writes no check line, so a run that finished scores as before. A run the judge
+  would not resume is still not continued.
 
 ## [0.25.0] - 2026-12-30
 

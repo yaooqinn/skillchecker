@@ -29,12 +29,13 @@ Refused before any call: a test split whose freeze is not this checkout's (check
 split is read), another track, judge, rubric, output cap, options or identity than the frozen
 ones, a server whose context cannot hold the largest eligible prompt and the output cap, a
 `judge` directory in OUT without the start check of this run, a run whose last check failed,
-and, on track A, a call that failed in each of the last two invocations. A resume the judge
-refuses, as when the run's judge manifest records another skillchecker version or report
-format, is found by a dry run of it before the resume check, so it writes no check line and a
-finished run stays scoreable. A call the server cannot answer, such as a reply that is not a
-completion, stops each invocation at that call: it is a run error, not an `unknown`, and needs
-a person to look at it.
+and, on track A, a call that failed in each of the last two invocations. An invocation after
+the first that the judge would refuse before any call, as when the run's judge manifest records
+another skillchecker version or report format or a lock is left in the run directory, is found
+by a dry run of it and a look for the lock before its resume check, so it writes no check line
+and a finished run stays scoreable. A call the server cannot answer, such as a reply that is
+not a completion, stops each invocation at that call: it is a run error, not an `unknown`, and
+needs a person to look at it.
 
 Also refused before any call, after the freeze check: a manifest that does not hold exactly the
 skills the pinned files in DATA give its split, as score.py derives them; for the injection
@@ -57,7 +58,7 @@ import msb
 import score
 from skillchecker.llm import judge
 from skillchecker.llm.judge import rubric_sha256
-from skillchecker.llm.run import Model, endpoints, read_models
+from skillchecker.llm.run import LOCK, Model, endpoints, read_models
 
 # Track A: the local model, on the server llama.py starts.
 JUDGE = f"llamacpp:{llama.ALIAS}"
@@ -225,19 +226,25 @@ def check_child() -> None:
 
 
 def check_resume(argv: list[str], out: Path) -> None:
-    """The judge continues the run in OUT: a dry run of the resume `argv`, which compares the
-    run's manifest and sends no call. Checked before the resume check is written: a judge that
-    refuses, as when an upgrade changed the skillchecker version or the report format the
-    manifest records, sends no call, and an invocation that did not finish as the last of a
-    finished run would make score.py refuse it."""
-    done = subprocess.run([sys.executable, "-I", "-c", _RUN, *_checked(), *argv, "--dry-run"],
-                          capture_output=True, text=True)
-    if done.returncode != 0:
-        lines = done.stderr.strip().splitlines()
-        why = lines[-1] if lines else f"its dry run exited {done.returncode}"
-        raise MeasureError(f"the judge refuses to resume the run in {out} ({why}); no check "
-                           "line was written, so the run is as it was: score it as it is, or "
-                           "start a new run in an empty --out")
+    """The judge continues the run in OUT with the invocation `argv`. Checked before the resume
+    check is written: a judge that refuses sends no call, and an invocation that did not finish
+    as the last of a finished run would make score.py refuse it. A dry run of `argv` sends no
+    call and refuses as the judge would before any call: a manifest that records another
+    skillchecker version or report format, say, or a run directory not empty without one. It
+    takes no lock, so a lock left in the run directory is checked here."""
+    lock, why = out / "judge" / LOCK, None
+    if os.path.lexists(lock):
+        why = (f"{lock} exists: another invocation is using the run, or one stopped before "
+               "removing it")
+    else:
+        done = subprocess.run([sys.executable, "-I", "-c", _RUN, *_checked(), *argv,
+                               "--dry-run"], capture_output=True, text=True)
+        if done.returncode != 0:
+            lines = done.stderr.strip().splitlines()
+            why = lines[-1] if lines else f"its dry run exited {done.returncode}"
+    if why is not None:
+        raise MeasureError(f"the judge would not continue the run in {out} ({why}); no check "
+                           "line was written, so a run that finished scores as it did")
 
 
 def command(track: Track, endpoint: str, tmp: Path, judge_dir: Path, tree: Path,
@@ -297,9 +304,9 @@ def run(track: Track, data: Path, manifest_path: Path, out: Path,
     history = _history(checks, out, digest, identity, serial=isinstance(track, Local))
     check_child()
     endpoint = track.endpoint()
-    resume = (out / "judge" / "manifest.json").exists()
-    argv = command(track, endpoint, tmp, out / "judge", tree, max_output_tokens, resume)
-    if resume:
+    argv = command(track, endpoint, tmp, out / "judge", tree, max_output_tokens,
+                   resume=(out / "judge" / "manifest.json").exists())
+    if history:
         check_resume(argv, out)
 
     out.mkdir(parents=True, exist_ok=True)
