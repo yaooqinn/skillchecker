@@ -644,7 +644,8 @@ def _json_file(path: Path, root: Path, failed: Any = None, unique: bool = False)
 
 
 class JsonFiles:
-    """The JSON value of each manifest that the plugin formats read, read once per lint run
+    """The JSON value of each manifest, marketplace file and file a Claude Code manifest names
+    in `mcpServers` that the plugin formats read, read once per lint run
     however many formats read it; _UNREAD for one that cannot be read as JSON, or that repeats a
     name in an object, at any depth. Which value a host reads for such a name is not documented
     for any format, and a reader may refuse the object (RFC 8259, section 4), so it is read as
@@ -755,16 +756,48 @@ def _plugin_agents(plugin: Path, manifest: dict, root: Path) -> PluginAgents:
 
 def _claude_mcp(plugin: Path, manifest: dict, root: Path) -> frozenset[str]:
     """The files Claude Code reads for the `mcpServers` of `manifest`, a manifest of `plugin`:
-    each path (_mcp_path), alone or in a list, that passes the manifest path rules
-    (_component_path) and resolves inside the plugin. None from a list that holds anything but
+    each path (_claude_mcp_file), alone or in a list. None from a list that holds anything but
     paths and inline maps, which fails Claude Code's validation."""
-    value = manifest.get("mcpServers")
+    listed = _claude_mcp_sources(manifest.get("mcpServers"))
+    return frozenset(path for path in (_claude_mcp_file(plugin, p, root) for p in listed)
+                     if path is not None)
+
+
+def _claude_mcp_sources(value: object) -> list:
+    """The sources of a Claude Code manifest's `mcpServers` value, in the order it loads them:
+    a path or an inline map, alone or in a list; none from a list that holds anything else,
+    which fails Claude Code's validation."""
     listed = value if isinstance(value, list) else [value]
-    if not all(isinstance(p, (str, dict)) for p in listed):
-        return frozenset()
-    paths = [cast(str, p) for p in listed if _mcp_path(p) and _component_path("mcpServers", p)]
-    return frozenset(path for path in map(posixpath.normpath, paths)
-                     if _resolves_inside(plugin / path, plugin, root))
+    return listed if all(isinstance(p, (str, dict)) for p in listed) else []
+
+
+def _claude_mcp_file(plugin: Path, source: object, root: Path) -> str | None:
+    """The normalized path from `plugin` of the file a source of a Claude Code manifest's
+    `mcpServers` names: a path (_mcp_path) that passes the manifest path rules
+    (_component_path) and resolves inside the plugin; None for any other source."""
+    if not (_mcp_path(source) and _component_path("mcpServers", source)):
+        return None
+    path = posixpath.normpath(cast(str, source))
+    return path if _resolves_inside(plugin / path, plugin, root) else None
+
+
+def _claude_loads(server: object) -> bool:
+    """Whether Claude Code loads a server definition, as Claude Code 2.1.357 was observed to
+    (docs/mcp-config.md, Claude Code's merge of a plugin's sources): a local one with a
+    non-empty string `command`, and `args` a list of strings and `env` an object of strings if
+    given; a remote one whose `type` is http, sse or ws, with a non-empty string `url` and
+    `headers` an object of strings if given. Where unsure it says no, so a definition replaces
+    another only when it surely loads."""
+    if not isinstance(server, dict) or server.get("type", "stdio") not in (
+            "stdio", "http", "sse", "ws"):
+        return False
+    local = server.get("type", "stdio") == "stdio"
+    target = server.get("command" if local else "url")
+    strings = server.get("env" if local else "headers", {})
+    args = server.get("args", []) if local else []
+    return (isinstance(target, str) and target != "" and isinstance(strings, dict)
+            and all(isinstance(v, str) for v in strings.values())
+            and isinstance(args, list) and all(isinstance(a, str) for a in args))
 
 
 # Where Copilot CLI looks for a plugin's manifest, from the plugin root, in its order.
@@ -1050,24 +1083,24 @@ def _valid_entry(entry: object) -> bool:
                     for key in ("skills", "agents") if key in entry))
 
 
-def _marketplace_plugins(market: Path, root: Path) -> dict[str, tuple[dict, ...]]:
+def _marketplace_plugins(market: Path, root: Path) -> dict[str, tuple[tuple[int, dict], ...]]:
     """The plugins that the marketplace file of the folder `market` adds from inside it, by
     their normalized path from it ('.' for the folder itself), each with the entries that add
-    it. An entry adds one when it is valid (see _valid_entry), each entry on its own, and its
-    relative-path `source` (see _entry_path) resolves inside the folder. Nothing when Claude
-    Code installs nothing from the file: it cannot be read, is not JSON, or is not an object
-    that _marketplace_named accepts."""
+    it and their index in `plugins`. An entry adds one when it is valid (see _valid_entry),
+    each entry on its own, and its relative-path `source` (see _entry_path) resolves inside the
+    folder. Nothing when Claude Code installs nothing from the file: it cannot be read, is not
+    JSON, or is not an object that _marketplace_named accepts."""
     value = _json_file(market / MARKETPLACE, root)
     if not (isinstance(value, dict) and _marketplace_named(value)):
         return {}
     metadata = value.get("metadata")
     base = metadata.get("pluginRoot") if isinstance(metadata, dict) else None
-    found: dict[str, list[dict]] = {}
-    for entry in value["plugins"]:
+    found: dict[str, list[tuple[int, dict]]] = {}
+    for i, entry in enumerate(value["plugins"]):
         path = _entry_path(entry.get("source"), base) if _valid_entry(entry) else None
         # A path through a link that leaves the folder is refused, as Claude Code refuses it.
         if path is not None and _resolves_inside(market / path, market, root):
-            found.setdefault(path, []).append(entry)
+            found.setdefault(path, []).append((i, entry))
     return {path: tuple(entries) for path, entries in found.items()}
 
 
@@ -1136,7 +1169,7 @@ class Plugins:
         self._json_of = json_of  # shared by the formats of a run
         self._above: dict[str, tuple[str, ...]] = {}  # directory -> plugin roots at or above it
         self._markets: dict[str, tuple[str, ...]] = {}  # directory -> marketplaces at or above
-        self._added: dict[str, dict[str, tuple[dict, ...]]] = {}  # see _marketplace_plugins
+        self._added: dict[str, dict[str, tuple[tuple[int, dict], ...]]] = {}  # _marketplace_plugins
         self._own: dict[str, bool] = {}  # plugin -> whether it holds a manifest
         self._read: dict[str, tuple[str, object] | None] = {}  # see PluginFormat.reads
         self._manifests: dict[str, dict | None] = {}
@@ -1146,6 +1179,7 @@ class Plugins:
         self._market_at: dict[str, str | None] = {}  # folder -> see _marketplace_at
         self._market_mcp: dict[str, frozenset[str]] = {}  # folder -> see _marketplace_mcp
         self._entry_loads: dict[str, bool] = {}  # plugin -> see entry_loads
+        self._mcp_loads: dict[str, list] = {}  # plugin -> see mcp_loads
         # A marketplace location's folder, such as .github/plugin, belongs to the folder above.
         self._market_folders = tuple(f"/{posixpath.dirname(at)}"
                                      for at in plugin_format.marketplaces if posixpath.dirname(at))
@@ -1284,22 +1318,23 @@ class Plugins:
     def _path(self, rel: str) -> Path:
         return self.root.joinpath(*rel.split("/"))
 
-    def _added_by(self, directory: str) -> list[tuple[str, dict]]:
-        """(marketplace, entry) for each marketplace entry that adds the directory as a plugin."""
-        return [(market, entry) for market in self._markets[directory]
-                for entry in self._added[market].get(
+    def _added_by(self, directory: str) -> list[tuple[str, int, dict]]:
+        """(marketplace, index, entry) for each marketplace entry that adds the directory as a
+        plugin."""
+        return [(market, i, entry) for market in self._markets[directory]
+                for i, entry in self._added[market].get(
                     (directory[len(market) + 1:] if market else directory) or ".", ())]
 
     def _entries(self, directory: str) -> list[dict]:
         """The marketplace entries that add the directory as a plugin."""
-        return [entry for _, entry in self._added_by(directory)]
+        return [entry for _, _, entry in self._added_by(directory)]
 
     def scans_skills(self, plugin: str) -> bool:
         """Whether Claude Code scans the plugin's default skills/ folder: unless it has no
         plugin.json and each entry that adds it has the marketplace root as its source and
         lists skills of its own, whose folders then load instead."""
         return self._own[plugin] or any(market != plugin or "skills" not in entry
-                                        for market, entry in self._added_by(plugin))
+                                        for market, _, entry in self._added_by(plugin))
 
     def manifests(self, plugin: str) -> list[dict]:
         """The manifests the host may install the plugin by: its own, and each marketplace
@@ -1314,6 +1349,59 @@ class Plugins:
             elif own is not None and not (entry.get("strict", True) is False
                                           and any(key in entry for key in _COMPONENTS)):
                 found.append(_with_entry(own, entry))
+        return found
+
+    def added(self, market: str) -> list[str]:
+        """The plugins, from the lint root, that the MARKETPLACE file of the folder `market`
+        adds (_marketplace_plugins)."""
+        self.roots(market)
+        return ["/".join(name for name in (market, path) if name and name != ".")
+                for path in self._added.get(market, {})]
+
+    def mcp_loads(self, plugin: str) -> list[list[tuple[str, tuple[str | int, ...], str, bool]]]:
+        """For each way Claude Code may install the plugin at `plugin`, the servers it loads by
+        the sources of `mcpServers`, in its order: (the file from the lint root, the server's
+        key path in it, its name, whether Claude Code loads the definition (_claude_loads)).
+        With a plugin.json, by that file alone, as a marketplace entry's `mcpServers` does not
+        apply then; else by each entry that adds the plugin (manifests). The plugin's .mcp.json,
+        which Claude Code loads first, replaces nothing, so it is left out. A file a source names
+        is read as Claude Code was observed to read it: as JSON, under `mcpServers` if it has the
+        key, else in the bare format (docs/mcp-config.md, Claude Code's merge of a plugin's
+        sources)."""
+        self.roots(plugin)
+        if plugin not in self._mcp_loads:
+            if self._own[plugin]:
+                own = self.manifest(plugin)
+                places = [] if own is None else [
+                    (f"{plugin}/{PLUGIN_MANIFEST}" if plugin else PLUGIN_MANIFEST,
+                     ("mcpServers",), own)]
+            else:
+                places = [(f"{market}/{MARKETPLACE}" if market else MARKETPLACE,
+                           ("plugins", i, "mcpServers"), entry)
+                          for market, i, entry in self._added_by(plugin)]
+            self._mcp_loads[plugin] = [self._loads(plugin, at, key, manifest.get("mcpServers"))
+                                       for at, key, manifest in places]
+        return self._mcp_loads[plugin]
+
+    def _loads(self, plugin: str, at: str, key: tuple[str | int, ...], value: object
+               ) -> list[tuple[str, tuple[str | int, ...], str, bool]]:
+        """The servers that the `mcpServers` value of a manifest of `plugin` loads, at `key` in
+        the file `at` (mcp_loads)."""
+        found = []
+        for i, source in enumerate(_claude_mcp_sources(value)):
+            where = (*key, i) if isinstance(value, list) else key
+            if isinstance(source, dict):
+                group, rel = source, at
+            else:
+                named = _claude_mcp_file(self._path(plugin), source, self.root)
+                if named is None:
+                    continue  # a bundle or a path Claude Code does not read: no server known
+                rel = f"{plugin}/{named}" if plugin else named
+                data = self._json_of(self._path(rel))
+                bare = not (isinstance(data, dict) and "mcpServers" in data)
+                group, where = (data, ()) if bare else (data["mcpServers"], ("mcpServers",))
+            found += [(rel, (*where, name), name, _claude_loads(server))
+                      for name, server in (group.items() if isinstance(group, dict) else ())]
         return found
 
     def skills(self, plugin: str) -> PluginSkills:
@@ -2413,21 +2501,47 @@ def check_schema(check: dict, ctx: Context) -> Iterator[Hit]:
         yield hit if isinstance(hit, Finding) else hit[1:]
 
 
-def _inline_servers(value: object, after_files: bool
-                    ) -> list[tuple[str, tuple[str | int, ...], dict]]:
+def _inline_servers(value: object) -> list[tuple[str, tuple[str | int, ...], dict]]:
     """(name, key path, entry) of each server a manifest's `mcpServers` value declares inline,
-    in order: the members of an object, or of each object in a list, where Claude Code reads a
-    later definition of a name in place of an earlier one. With `after_files`, only those of
-    the objects after the last path in the list, whose file may replace the ones before it."""
-    groups: list[tuple[int | None, object]] = [(None, value)]
-    if isinstance(value, list):
-        files = [i for i, group in enumerate(value) if isinstance(group, str)]
-        start = files[-1] + 1 if after_files and files else 0
-        groups = [(i, group) for i, group in enumerate(value) if i >= start]
+    in order: the members of an object, or of each object in a list."""
+    groups: list[tuple[int | None, object]] = (
+        list(enumerate(value)) if isinstance(value, list) else [(None, value)])
     return [(name, ("mcpServers", *(() if i is None else (i,)), name), entry)
             for i, group in groups
             for name, entry in (group.items() if isinstance(group, dict) else ())
             if isinstance(entry, dict)]
+
+
+# The names of the mcp-config kind's own globs (kinds.yaml): files a host reads on their own,
+# such as a .mcp.json at a project's root, which Claude Code and Copilot CLI read, and a
+# plugin's, which Copilot CLI 1.0.129 was observed to load whatever its manifest declares.
+_SHARED_MCP_FILES = frozenset({".mcp.json", "mcp.json", "mcp-config.json"})
+
+
+def _claude_replaced(ctx: Context) -> frozenset[tuple[str | int, ...]]:
+    """The key paths of the servers of the file that Claude Code replaces wherever it loads
+    them: each that a manifest Claude Code may install a plugin by loads (Plugins.mcp_loads),
+    where in each that does, a later source of its `mcpServers` declares the name again with a
+    definition Claude Code loads ("a server name declared later replaces an earlier one", the
+    manifest reference). None in a file that another host reads on its own (_SHARED_MCP_FILES)
+    or that a Copilot CLI or Codex manifest or marketplace entry names: those hosts load what
+    it declares, whatever Claude Code replaces."""
+    if posixpath.basename(ctx.path) in _SHARED_MCP_FILES or any(
+            ctx.plugins[host].names_mcp(ctx.path) for host in ("copilot", "codex")):
+        return frozenset()
+    claude = ctx.plugins["claude-code"]
+    plugins = list(claude.roots(posixpath.dirname(ctx.path)))
+    if ("/" + ctx.path).endswith("/" + MARKETPLACE):  # its entries add plugins below it
+        plugins += claude.added(ctx.path[:-len(MARKETPLACE)].rstrip("/"))
+    loaded, kept = set(), set()
+    for plugin in dict.fromkeys(plugins):
+        for servers in claude.mcp_loads(plugin):
+            for i, (at, path, name, _) in enumerate(servers):
+                if at == ctx.path:
+                    loaded.add(path)
+                    if not any(later == name and loads for _, _, later, loads in servers[i + 1:]):
+                        kept.add(path)
+    return frozenset(loaded - kept)
 
 
 def _mcp_servers(ctx: Context, keys: tuple[str, ...], pack: bool, loaded: bool = True
@@ -2439,15 +2553,14 @@ def _mcp_servers(ctx: Context, keys: tuple[str, ...], pack: bool, loaded: bool =
     (`plugin.json`) declares servers only under `mcpServers`, an Agent Plugins manifest none.
     With `pack`, as the security pack reads a file for any host: a file any host's manifest
     names is read in the bare format, and as Claude Code reads a plugin, its manifest may list
-    servers (_inline_servers), and a server of the plugin's `.mcp.json` that the manifest
-    declares again is replaced by it. Else as Copilot CLI reads: only a file a Copilot CLI
+    servers (_inline_servers), and a server Claude Code replaces wherever it loads it is left
+    out (_claude_replaced). Else as Copilot CLI reads: only a file a Copilot CLI
     manifest names is read in the bare format. A file read as TOML, Codex's config.toml,
     declares its servers under `mcp_servers` only, and only with `pack`: Copilot CLI reads no
     TOML. Without `loaded`, each server the file writes, whether or not a host loads it: under
-    each of `keys`, every definition of a name in a manifest's list (of a key a JSON object
-    repeats, the parser keeps the last value), and the servers a host leaves out or replaces
-    (an Agent Plugins manifest's, those before a path in a manifest's list, and those of a
-    `.mcp.json` its plugin's manifest declares again). A file named `marketplace.json` also
+    each of `keys` (of a key a JSON object repeats, the parser keeps the last value), and the
+    servers a host leaves out or replaces (an Agent Plugins manifest's, and those Claude Code
+    replaces). A file named `marketplace.json` also
     declares the servers of its entries (_entry_servers): with `pack`, after the others; for
     the copilot host, in its plugin-marketplace role only, where it declares no other."""
     top = ctx.doc.frontmatter
@@ -2456,7 +2569,7 @@ def _mcp_servers(ctx: Context, keys: tuple[str, ...], pack: bool, loaded: bool =
     # reads the file as JSON, and a file a manifest or an entry names in its mcp-config role,
     # which reads it as JSON with comments (_parser): one role each, so no server twice.
     if marketplace and not pack and ctx.parser == "json":
-        yield from _entry_servers(ctx, pack, loaded)
+        yield from _entry_servers(ctx, pack)
         return
     if ctx.parser == "toml":
         if not pack:
@@ -2467,8 +2580,7 @@ def _mcp_servers(ctx: Context, keys: tuple[str, ...], pack: bool, loaded: bool =
             return
         value = top.get("mcpServers")
         listed = not loaded or pack and ("/" + ctx.path).endswith("/" + PLUGIN_MANIFEST)
-        servers = _inline_servers(value if listed or not isinstance(value, list) else None,
-                                  after_files=loaded)
+        servers = _inline_servers(value if listed or not isinstance(value, list) else None)
     else:
         present = [k for k in keys if k in top][:1 if loaded else None]
         namers = ctx.plugins.values() if pack else (ctx.plugins["copilot"],)
@@ -2480,25 +2592,19 @@ def _mcp_servers(ctx: Context, keys: tuple[str, ...], pack: bool, loaded: bool =
         servers = [(name, (*path, name), entry) for path, group in groups
                    for name, entry in (group.items() if isinstance(group, dict) else ())
                    if isinstance(entry, dict)]
-        if loaded and pack and posixpath.basename(ctx.path) == ".mcp.json":
-            manifest = ctx.plugins["claude-code"].manifest(posixpath.dirname(ctx.path))
-            replaced = {name for name, _, _ in
-                        _inline_servers((manifest or {}).get("mcpServers"), after_files=False)}
-            servers = [server for server in servers if server[0] not in replaced]
-    if loaded:  # a later definition of a name replaces an earlier one, in its place
-        servers = list({name: (name, path, entry) for name, path, entry in servers}.values())
-    for name, path, entry in servers:
-        yield path, name, entry
+    found = [(path, name, entry) for name, path, entry in servers]
     if marketplace and pack:
-        yield from _entry_servers(ctx, pack, loaded)
+        found += _entry_servers(ctx, pack)
+    replaced = _claude_replaced(ctx) if pack and loaded else frozenset()
+    yield from (server for server in found if server[0] not in replaced)
 
 
-def _entry_servers(ctx: Context, pack: bool, loaded: bool
+def _entry_servers(ctx: Context, pack: bool
                    ) -> Iterator[tuple[tuple[str | int, ...], str, dict]]:
     """(key path, name, entry) of each MCP server that the entries of a Copilot CLI marketplace
     file declare inline: the members of an entry's `mcpServers` object. With `pack`, those of
     every entry, as the security pack reads what a file declares, also in a list of paths and
-    server maps, Claude Code's form (_inline_servers, `loaded` as for a manifest); else those
+    server maps, Claude Code's form (_inline_servers); else those
     Copilot CLI uses: in the marketplace file it reads, of an entry whose source is no path
     from it, such as a GitHub repository, or a path to a plugin it uses an entry's servers for
     (Plugins.entry_loads). Each entry is a plugin of its own, so two may declare one name."""
@@ -2519,10 +2625,7 @@ def _entry_servers(ctx: Context, pack: bool, loaded: bool
                                                  source)) is not None
                 and plugins.entry_loads(plugin))):
             continue
-        servers = _inline_servers(value, after_files=loaded)
-        if loaded:  # in an entry's list, as in a manifest's, a later name replaces an earlier
-            servers = list({name: (name, path, s) for name, path, s in servers}.values())
-        for name, path, server in servers:
+        for name, path, server in _inline_servers(value):
             yield ("plugins", i, *path), name, server
 
 
