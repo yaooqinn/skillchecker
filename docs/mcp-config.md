@@ -492,7 +492,10 @@ The design reads a file by each role it has, not by its name:
   CLI names it, under `mcpServers`, else in the bare format.
 - **A manifest**: it is read as a plugin manifest too, for its inline servers under
   `mcpServers`, as before; a host's manifest kind, such as `plugin-manifest`, reads it in this
-  role only, as JSON. A server that both roles read is one server.
+  role only, as JSON. A server that both roles read is one server for a rule; two kinds of a
+  host still report it each under its own rule, as before, such as an inline server with
+  `"tools": ["*"]` of a legacy manifest that Copilot CLI also names, under
+  `host.copilot.mcp-all-tools` and `host.copilot.plugin-manifest-all-tools`.
 - **Claude Code's merge**: such a file, later in a list, replaces a server as any named file
   does, so the server that replaces it is the one the pack reads. Its own servers under
   `mcpServers`, which Copilot CLI may load as a manifest's, stay whatever replaces them, unless

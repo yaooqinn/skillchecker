@@ -1890,6 +1890,16 @@ def test_a_credential_in_a_named_mcp_file_called_plugin_json_is_reported(tree):
         ("p/config/plugin.json", "env value: a GitHub token")]
 
 
+def test_a_credential_in_the_manifest_role_of_a_named_plugin_json_is_reported(tree):
+    # The file is read as a manifest too, whose list only that role reads, with its comment.
+    root = tree({"p/.claude-plugin/plugin.json": json.dumps(
+                     {"name": "p", "mcpServers": "./config/plugin.json"}),
+                 "p/config/plugin.json": "// servers\n" + json.dumps({"mcpServers": [{"s": TOKEN_ENV}]}),
+                 ".skillchecker.yaml": PACK})
+    assert [(p, detail) for p, _, detail in _credentials(root)] == [
+        ("p/config/plugin.json", "env value: a GitHub token")]
+
+
 def test_each_credential_of_one_server_is_a_finding_on_its_own_line(tree):
     root = tree(_env_and_headers(env={"GITHUB_TOKEN": GITHUB, "OPENAI_API_KEY": SK},
                                  headers={"Authorization": BEARER}))
