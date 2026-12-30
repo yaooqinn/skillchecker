@@ -497,7 +497,9 @@ plugin check gives is read to decide its kind only when no `exclude` of that kin
 A file of the kind `mcp-config` is read as JSON with comments (`//` and `/* */`) and trailing
 commas, whatever its name, which Copilot CLI accepts in its workspace MCP files and VS Code in
 its configuration files; the comments keep their lines. A plugin manifest is read as strict
-JSON, as the hosts read it. Its MCP servers are the members of the object under `mcpServers`,
+JSON, as the hosts read it; a `plugin.json` that a manifest or a marketplace entry names in
+`mcpServers` is also a file a manifest names, and the `mcp-config` kind reads it as one, with
+comments ([design](docs/mcp-config.md#a-named-file-called-pluginjson)). A file's MCP servers are the members of the object under `mcpServers`,
 else under `servers` (VS Code's editor-managed format, which Copilot CLI does not read), else,
 in a `.mcp.json`, a `.github/mcp.json` or a file a plugin's manifest names, of the file's own
 object: the bare format, in which each key is a server. A plugin manifest declares servers only
