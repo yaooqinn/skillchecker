@@ -939,7 +939,9 @@ differ from the launcher:
   the walk does not enter, such as a link to the plugin's own folder, is not read. A named file
   called `plugin.json` is read in both roles with one reader, JSON with comments, so a server
   its manifest role reads, such as one of an `mcpServers` list, counts also where a comment
-  keeps a host from reading it as a manifest. The `mcpServers` of a
+  keeps a host from reading it as a manifest; a host's manifest kind, such as
+  `plugin-manifest`, still reads it as JSON, so one with a comment can get that kind's warning,
+  such as `host.copilot.plugin-manifest-json`. The `mcpServers` of a
   Claude Code marketplace entry beside a `plugin.json` is read as a Copilot CLI entry's is: by
   the pack in every `.claude-plugin/marketplace.json`, by the `copilot` host only in the file
   it reads ([A marketplace entry's servers](#a-marketplace-entrys-servers)).
