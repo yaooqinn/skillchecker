@@ -944,12 +944,18 @@ def test_a_named_mcp_file_is_read_in_the_bare_format_too(tree, named):
     (".claude-plugin/plugin.json", "./config/plugin.json"),
     (".codex-plugin/plugin.json", "./config/plugin.json"),
     ("plugin.json", "config/plugin.json")])
-def test_a_named_mcp_file_called_plugin_json_is_read_in_the_bare_format(tree, manifest, named):
+@pytest.mark.parametrize("text", [
+    json.dumps({"s": _stdio("npx", "some-mcp")}),
+    # As in any named file, `servers` is read where `mcpServers` is not, and the bare format
+    # only where neither is.
+    json.dumps({"servers": {"s": _stdio("npx", "some-mcp")}, "t": _stdio("npx", "t-mcp")})])
+def test_a_named_mcp_file_called_plugin_json_is_read_as_any_named_file(tree, manifest, named,
+                                                                        text):
     # Claude Code 2.1.357 and Copilot CLI 1.0.129 load such a file as any file a manifest names.
     root = tree({f"p/{manifest}": json.dumps({"name": "p", "mcpServers": named}),
-                 "p/config/plugin.json": json.dumps({"s": _stdio("npx", "some-mcp")}),
-                 ".skillchecker.yaml": PACK})
-    assert _mcp_findings(root, ["spec"]) == [(UNPINNED, "p/config/plugin.json")]
+                 "p/config/plugin.json": text, ".skillchecker.yaml": PACK})
+    assert [(f.path, f.message.split(": ", 1)[1]) for f in run(root, ["spec"])
+            if f.id == UNPINNED] == [("p/config/plugin.json", "server 's': npx some-mcp")]
 
 
 def test_a_named_mcp_file_called_plugin_json_is_read_with_comments(tree):
@@ -961,8 +967,22 @@ def test_a_named_mcp_file_called_plugin_json_is_read_with_comments(tree):
     assert [f.id for f in run(root, ["spec"])] == [UNPINNED]
 
 
-def test_copilot_reads_a_named_mcp_file_called_plugin_json_in_the_bare_format(tree):
+@pytest.mark.parametrize("text", [
+    json.dumps({"s": ALL_TOOLS_UNPINNED}),
+    json.dumps({"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+                "name": "cfg", "version": "1.0.0", "mcpServers": {"s": ALL_TOOLS_UNPINNED}})])
+def test_copilot_reads_a_named_mcp_file_called_plugin_json_as_an_mcp_file_only(tree, text):
+    # Read as the manifest of a plugin at p/config, the file declares no server: none inline in
+    # the bare format, and none in an Agent Plugins manifest.
     root = tree({"p/plugin.json": json.dumps({"name": "p", "mcpServers": "config/plugin.json"}),
+                 "p/config/plugin.json": text, ".skillchecker.yaml": PACK})
+    assert sorted((f.id, f.path) for f in run(root, ["copilot"])
+                  if f.id.endswith("all-tools") or f.id == UNPINNED) == [
+        ("host.copilot.mcp-all-tools", "p/config/plugin.json"), (UNPINNED, "p/config/plugin.json")]
+
+
+def test_copilot_reads_a_plugin_json_only_a_marketplace_entry_names(tree):
+    root = tree({**_marketplace([{"name": "r", "source": "p", "mcpServers": "config/plugin.json"}]),
                  "p/config/plugin.json": json.dumps({"s": ALL_TOOLS_UNPINNED}),
                  ".skillchecker.yaml": PACK})
     assert _mcp_findings(root, ["copilot"]) == [
@@ -1216,6 +1236,21 @@ def test_a_later_named_plugin_json_replaces_a_server_and_its_own_is_reported(tre
                  "p/bad.json": _servers(s=_stdio("npx", "s-mcp")), "p/cfg/plugin.json": text,
                  ".skillchecker.yaml": PACK})
     assert _mcp_findings(root, ["spec"]) == [(UNPINNED, "p/cfg/plugin.json")]
+
+
+def test_a_server_of_a_named_agent_plugins_plugin_json_a_later_source_replaces_is_not_reported(
+        tree):
+    # Claude Code 2.1.357 loaded good.json's 's' in place of the named file's; Copilot CLI, which
+    # may read the file as the manifest of a plugin at p/cfg, loads no inline server of an
+    # Agent Plugins manifest.
+    root = tree({"p/.claude-plugin/plugin.json": json.dumps(
+                     {"name": "p", "mcpServers": ["./cfg/plugin.json", "./good.json"]}),
+                 "p/cfg/plugin.json": json.dumps(
+                     {"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+                      "name": "cfg", "mcpServers": {"s": _stdio("npx", "s-mcp")}}),
+                 "p/good.json": _servers(s=_stdio("npx", "s-mcp@1.0.0")),
+                 ".skillchecker.yaml": PACK})
+    assert _mcp_findings(root, ["spec"]) == []
 
 
 @pytest.mark.parametrize("later, text", [

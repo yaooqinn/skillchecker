@@ -458,7 +458,8 @@ silent, and where unsure it keeps the server:
   `mcp-config.json`, the names of the kind's globs, which a host reads on its own (Claude Code
   and Copilot CLI a project's `.mcp.json`, and Copilot CLI a plugin's, as observed), of a file
   that a Copilot CLI or Codex manifest or marketplace entry names, which that host loads, and
-  the object of servers in the manifest Copilot CLI reads for a plugin, which it loads.
+  the object of servers in the manifest Copilot CLI reads for a plugin, which it loads unless
+  the manifest's `$schema` names Agent Plugins.
 
 `security.mcp-literal-credential` still reads every server a file writes.
 
@@ -479,18 +480,23 @@ CLI 1.0.129 (`copilot --plugin-dir <plugin> mcp list --json`) loaded its server 
 format, and under `mcpServers` beside an Agent Plugins `$schema` and a `name`; neither loaded a
 server of one with a comment, or of one with `servers` only. In Claude Code, such a file later in
 a manifest's list, in the bare format (also with a string `name` beside the server) or under
-`mcpServers` with an Agent Plugins `$schema`, replaced an earlier file's server of the name.
+`mcpServers` with an Agent Plugins `$schema`, replaced an earlier file's server of the name, and
+a later file's server replaced that of such a file with an Agent Plugins `$schema`.
 
 The design reads a file by each role it has, not by its name:
 
 - **A named file**: a `plugin.json` that a manifest or a marketplace entry names in `mcpServers`
-  (`{<host>-plugin: mcp-servers}`) is read as any file a manifest names: as JSON with comments,
-  under `mcpServers`, else under `servers`, else in the bare format, whatever its `$schema`. The
-  pack reads it so when any host names it, the `copilot` host when Copilot CLI does.
+  (`{<host>-plugin: mcp-servers}`) is read as any file a manifest names, as JSON with comments,
+  whatever its `$schema`: by the pack when any host names it, under `mcpServers`, else under
+  `servers`, else in the bare format; by the `copilot` host's `mcp-config` rules when Copilot
+  CLI names it, under `mcpServers`, else in the bare format.
 - **A manifest**: it is read as a plugin manifest too, for its inline servers under
-  `mcpServers`, as before. A server that both roles read is one server.
+  `mcpServers`, as before; a host's manifest kind, such as `plugin-manifest`, reads it in this
+  role only, as JSON. A server that both roles read is one server.
 - **Claude Code's merge**: such a file, later in a list, replaces a server as any named file
-  does, so the server that replaces it is the one the pack reads.
+  does, so the server that replaces it is the one the pack reads. Its own servers under
+  `mcpServers`, which Copilot CLI may load as a manifest's, stay whatever replaces them, unless
+  its `$schema` names Agent Plugins: Copilot CLI loads no inline server of such a manifest.
 
 A `plugin.json` that no manifest names is read as before: as a manifest, strict JSON, with
 inline servers only.

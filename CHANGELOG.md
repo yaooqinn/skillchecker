@@ -147,12 +147,15 @@ All notable changes to this project are listed here. The format follows
   `"mcpServers": "./config/plugin.json"`, is now read as any file a manifest names, as JSON
   with comments, under `mcpServers`, else `servers`, else in the bare format, whatever its
   `$schema`, and still as a manifest for its inline servers. With `rule-packs: [security]`,
-  `security.mcp-unpinned-package` and `security.mcp-literal-credential` read its servers, and
-  with the `copilot` host, where Copilot CLI names it, `host.copilot.mcp-all-tools` does: these
-  warnings and info findings are new, with fingerprints of their own, so they can fail a run
-  with `--fail-on warning` or `--fail-on info` that 0.24.0 passed, and a baseline that 0.24.0
-  wrote does not accept them; such a server whose shell string the check does not read gets
-  `repo.not-checked`, an error. Such a file with a comment no longer gets
+  `security.mcp-unpinned-package` and `security.mcp-literal-credential` read the servers of it
+  that 0.24.0 did not, those in the bare format, under `servers`, or under `mcpServers` beside
+  a comment or an Agent Plugins `$schema`, and with the `copilot` host, where Copilot CLI
+  names it, `host.copilot.mcp-all-tools` reads them too, but for those under `servers`: these warnings and info findings are
+  new, with fingerprints of their own, so they can fail a run with `--fail-on warning` or
+  `--fail-on info` that 0.24.0 passed, and a baseline that 0.24.0 wrote does not accept them;
+  such a server whose shell string the check does not read gets `repo.not-checked`, an error.
+  A server under a `mcpServers` object of such a file in strict JSON was read before and keeps
+  its finding and fingerprint. Such a file with a comment no longer gets
   `repo.frontmatter-unchecked` (error) or `host.copilot.mcp-config-json` (warning), so a run
   that 0.24.0 failed on them can pass. A server that a later such file in a Claude Code
   manifest's list declares again, with a definition Claude Code loads, is no longer reported

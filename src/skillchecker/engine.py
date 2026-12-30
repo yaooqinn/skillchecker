@@ -2567,7 +2567,8 @@ def _claude_replaced(ctx: Context) -> frozenset[tuple[str | int, ...]]:
     manifest reference). None in a file that another host reads on its own (_SHARED_MCP_FILES)
     or that a Copilot CLI or Codex manifest or marketplace entry names: those hosts load what
     it declares, whatever Claude Code replaces; nor the object of servers of a manifest
-    Copilot CLI reads, which it loads."""
+    Copilot CLI reads, which it loads, unless the manifest targets Agent Plugins, whose
+    `mcpServers` it ignores."""
     if posixpath.basename(ctx.path) in _SHARED_MCP_FILES or any(
             ctx.plugins[host].names_mcp(ctx.path) for host in ("copilot", "codex")):
         return frozenset()
@@ -2580,7 +2581,8 @@ def _claude_replaced(ctx: Context) -> frozenset[tuple[str | int, ...]]:
         found, keeps = claude.mcp_merge(plugin).get(ctx.path, ((), ()))
         loaded.update(found)
         kept.update(keeps)
-    if ctx.plugins["copilot"].reads_manifest(ctx.path):
+    if (ctx.plugins["copilot"].reads_manifest(ctx.path)
+            and not _agent_plugins_schema(ctx.doc.frontmatter)):
         kept.update(path for path in loaded if len(path) == 2 and path[0] == "mcpServers")
     return frozenset(loaded - kept)
 
@@ -2623,12 +2625,13 @@ def _mcp_servers(ctx: Context, keys: tuple[str, ...], pack: bool, loaded: bool =
     manifest = posixpath.basename(ctx.path) == "plugin.json"
     servers: list[tuple[str, tuple[str | int, ...], dict]] = []
     # A file is read in each role it has: a plugin.json may be a plugin's manifest, as any
-    # folder may be a plugin's root, and an MCP server file a manifest names (_parser).
+    # folder may be a plugin's root, and an MCP server file a manifest names, which only the
+    # MCP reader takes as one (_parser): a host's manifest kind reads it as JSON, as a manifest.
     if manifest and not (loaded and _agent_plugins_schema(top)):
         value = top.get("mcpServers")
         listed = not loaded or pack and ("/" + ctx.path).endswith("/" + PLUGIN_MANIFEST)
         servers = _inline_servers(value if listed or not isinstance(value, list) else None)
-    if not manifest or named:
+    if not manifest or named and ctx.parser != "json":
         present = [k for k in keys if k in top][:1 if loaded else None]
         bare = not present and (
             posixpath.basename(ctx.path) == ".mcp.json"
