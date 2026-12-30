@@ -1237,16 +1237,20 @@ class Plugins:
         up as read looks up a path, so no name outside the root is looked up (resolve_names):
         each path to one file gives the same, by its names as spelled. For a file that does not
         resolve, such as a dangling link, which read reports where the walk lists it, the path
-        of its folder and its own name; None when resolving it leaves the root, or Python
-        cannot resolve it."""
+        its folder resolves to and its own name, or `rel` as written when its folder does not
+        resolve either, as the walk lists no file there; None when resolving it leaves the
+        root, or Python cannot resolve it."""
         if rel not in self._real:
             try:
                 names = resolve_names(self._path(rel), self.root)
                 self._real[rel] = None if names is None else "/".join(names)
             except OSError:
                 folder, _, name = rel.rpartition("/")
-                above = self.real(folder) if folder else ""
-                self._real[rel] = None if above is None else f"{above}/{name}".lstrip("/")
+                try:
+                    above = resolve_names(self._path(folder), self.root) if folder else []
+                    self._real[rel] = None if above is None else "/".join([*above, name])
+                except (OSError, ValueError):
+                    self._real[rel] = rel
             except ValueError:
                 self._real[rel] = None
         return self._real[rel]
@@ -1316,24 +1320,27 @@ class Plugins:
         """The files, from the lint root, that the entries of the marketplace file of `market`
         name in `mcpServers` (_mcp_path), each from its plugin's source folder as a legacy
         manifest's path (_copilot_path), for a plugin the host uses them for (entry_loads), by
-        the path it resolves to (real). None from a file that cannot be read as JSON or repeats
-        a name (JsonFiles)."""
+        the path it resolves to (real), when that is inside the plugin's. None from a file that
+        cannot be read as JSON or repeats a name (JsonFiles)."""
         if market not in self._market_mcp:
             at = self._marketplace_at(market)
             value = self._json_of(self._path(market) / at) if at else None
             entries = value.get("plugins") if isinstance(value, dict) else None
-            named: set[str | None] = set()
+            named: set[str] = set()
             for entry in entries if isinstance(entries, list) else ():
                 named_by = entry.get("mcpServers") if isinstance(entry, dict) else None
                 plugin = (self.source_folder(market, cast(dict, value), entry.get("source"))
                           if _mcp_path(named_by) else None)
                 path = _copilot_path(named_by)
-                # Copilot CLI 1.0.129 ignores an entry's path that resolves out of the plugin.
-                if (plugin is not None and path is not None and self.entry_loads(plugin)
-                        and _resolves_inside(self._path(plugin) / path, self._path(plugin),
-                                             self.root)):
-                    named.add(self.real(f"{plugin}/{path}" if plugin else path))
-            self._market_mcp[market] = frozenset(named - {None})
+                if plugin is None or path is None or not self.entry_loads(plugin):
+                    continue
+                # Copilot CLI 1.0.129 ignores an entry's path that resolves out of the plugin;
+                # a file that does not resolve counts by its folder (real).
+                top, file = self.real(plugin), self.real(f"{plugin}/{path}" if plugin else path)
+                if top is not None and file is not None and (
+                        top in ("", file) or file.startswith(f"{top}/")):
+                    named.add(file)
+            self._market_mcp[market] = frozenset(named)
         return self._market_mcp[market]
 
     def _manifest_file(self, plugin: str) -> tuple[str, object] | None:

@@ -572,7 +572,8 @@ design:
   `p/s.json` where `dir/back.json` leads back to `p/s.json`. A manifest's path whose file is
   outside the plugin but inside the lint root is read where the walk lists it in the plugin
   (`p/dir/s.json`); a Copilot CLI marketplace entry's path is read only where its file
-  resolves inside the plugin, as Copilot CLI ignores it otherwise.
+  resolves inside the plugin, as Copilot CLI ignores it otherwise, and a dangling link it
+  names is reported as `repo.not-checked` only where its folder does.
 - **Not out of the lint root**: a link out of the lint root is never followed, whatever it leads
   to, as for every file ([README](../README.md#files-it-checks)): the walk reports it as
   `repo.not-checked`, and a path through it names no file, even one whose link leads back.

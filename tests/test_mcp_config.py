@@ -1100,6 +1100,35 @@ def test_a_marketplace_entry_path_that_resolves_out_of_the_plugin_is_not_read(tr
 
 
 @needs_symlinks
+@pytest.mark.parametrize("folder, found", [
+    ("elsewhere", []), ("p", [("repo.not-checked", "p/s.json")])])
+def test_a_dangling_link_a_marketplace_entry_names_is_not_checked_inside_the_plugin_only(
+        tree, folder, found):
+    # p/dir -> ../elsewhere: an entry's path whose folder resolves out of the plugin names no
+    # file, as Copilot CLI 1.0.129 ignores it; one whose folder stays in it names the link.
+    root = tree({**_marketplace([{"name": "r", "source": "p", "mcpServers": "dir/s.json"}]),
+                 "p/x": "", "elsewhere/x": "", ".skillchecker.yaml": PACK})
+    os.symlink("missing.json", root / folder / "s.json")
+    _folder_link("../elsewhere" if folder == "elsewhere" else ".", root / "p/dir")
+    assert [(f.id, f.path) for f in run(root, ["spec", "copilot"])] == found
+
+
+@needs_symlinks
+def test_a_marketplace_entry_path_out_of_the_plugin_to_a_file_link_back_into_it_is_read(tree):
+    # Copilot CLI 1.0.129 loaded an entry's path through a folder link out of the plugin to a
+    # file link back into it: the file is p/s.json, read at each path the walk lists it at
+    # below the marketplace's folder.
+    root = tree({**_marketplace([{"name": "r", "source": "p", "mcpServers": "dir/back.json"}]),
+                 "p/s.json": json.dumps({"s": ALL_TOOLS_UNPINNED}), "elsewhere/x": "",
+                 ".skillchecker.yaml": PACK})
+    os.symlink(os.path.join("..", "p", "s.json"), root / "elsewhere/back.json")
+    _folder_link("../elsewhere", root / "p/dir")
+    assert _mcp_findings(root, ["copilot"]) == [
+        (rule, path) for rule in ("host.copilot.mcp-all-tools", UNPINNED)
+        for path in ("elsewhere/back.json", "p/dir/back.json", "p/s.json")]
+
+
+@needs_symlinks
 def test_a_later_path_through_a_link_replaces_as_the_file_it_names(tree):
     # Claude Code 2.1.357 loads later.json's 's' in place of bad.json's: it is reported there,
     # where the walk lists the file.
@@ -1157,6 +1186,14 @@ def test_a_named_mcp_file_that_is_a_dangling_link_is_not_checked(tree, named):
     _folder_link(".", root / "p/alias")
     assert [(f.id, f.path, f.message) for f in run(root, ["spec"])] == [
         ("repo.not-checked", "p/s.json", "not checked: broken symlink")]
+
+
+def test_a_named_path_below_more_missing_folders_than_the_recursion_limit_names_no_file(tree):
+    named = "./missing/" + "x/" * 1200 + "s.json"
+    root = tree({"p/.claude-plugin/plugin.json": json.dumps({"name": "p", "mcpServers": named}),
+                 "p/s.json": json.dumps({"s": _stdio("npx", "some-mcp")}),
+                 ".skillchecker.yaml": PACK})
+    assert [(f.id, f.path) for f in run(root, ["spec", "copilot"])] == []
 
 
 @needs_symlinks
