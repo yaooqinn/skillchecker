@@ -1,0 +1,85 @@
+"""Open, update or close the issue that tracks the failed scheduled runs of a workflow.
+
+GitHub tells only the user who last changed a workflow's schedule that a scheduled run failed,
+and macOS runs only in the scheduled and manual runs of CI, so such a failure can go unseen. The
+last job of each scheduled workflow runs this script with the workflow's token, once every other
+job of the run is done. It reads their conclusions:
+
+- one did not succeed (a failure, a cancellation or a time-out): it comments on the open issue
+  titled "Scheduled <workflow> failed on main", labelled `scheduled-ci`, or opens that issue,
+  with the run, the commit and those jobs;
+- each succeeded or was skipped: it closes that issue, if one is open, with a comment naming
+  the run.
+
+It reads the run from the variables GitHub Actions sets (GITHUB_REPOSITORY, GITHUB_RUN_ID,
+GITHUB_SHA, GITHUB_REF_NAME, GITHUB_SERVER_URL, GITHUB_WORKFLOW and GITHUB_JOB, its own job),
+and calls `gh`, which reads the token from GH_TOKEN.
+
+Usage: python scripts/scheduled_issue.py
+"""
+import json
+import os
+import subprocess
+from collections.abc import Callable, Mapping
+
+LABEL = "scheduled-ci"
+PASSED = frozenset({"success", "skipped"})
+
+Gh = Callable[..., str]
+
+
+def run_gh(*args: str, stdin: str | None = None) -> str:
+    return subprocess.run(["gh", *args], input=stdin, stdout=subprocess.PIPE, text=True,
+                          check=True).stdout
+
+
+def title_of(workflow: str) -> str:
+    return f"Scheduled {workflow} failed on main"
+
+
+def failed_jobs(env: Mapping[str, str], gh: Gh) -> list[tuple[str, str]]:
+    """The name and conclusion of each job of the run, but this one, that did not pass.
+    `filter=latest` reads the last attempt of each job, so a re-run that passes counts."""
+    lines = gh("api", "--paginate",
+               f"repos/{env['GITHUB_REPOSITORY']}/actions/runs/{env['GITHUB_RUN_ID']}"
+               "/jobs?filter=latest&per_page=100",
+               "--jq", ".jobs[] | {name, status, conclusion}").splitlines()
+    jobs = [json.loads(line) for line in lines if line.strip()]
+    return [(job["name"], job["conclusion"] or job["status"]) for job in jobs
+            if job["name"] != env["GITHUB_JOB"] and job["conclusion"] not in PASSED]
+
+
+def open_issues(title: str, gh: Gh) -> list[int]:
+    found = json.loads(gh("issue", "list", "--state", "open", "--label", LABEL,
+                          "--json", "number,title", "--limit", "100"))
+    return sorted(issue["number"] for issue in found if issue["title"] == title)
+
+
+def main(env: Mapping[str, str] = os.environ, gh: Gh = run_gh) -> None:
+    title = title_of(env["GITHUB_WORKFLOW"])
+    run_url = f"{env['GITHUB_SERVER_URL']}/{env['GITHUB_REPOSITORY']}/actions/runs/{env['GITHUB_RUN_ID']}"
+    where = f"`{env['GITHUB_REF_NAME']}` at {env['GITHUB_SHA']}"
+    failed = failed_jobs(env, gh)
+    issues = open_issues(title, gh)
+    if failed:
+        body = "\n".join([f"The run {run_url} failed on {where}.", "", "Jobs that did not succeed:",
+                          *(f"- `{name}`: {conclusion}" for name, conclusion in failed)]) + "\n"
+        if issues:
+            gh("issue", "comment", str(issues[0]), "--body-file", "-", stdin=body)
+            print(f"commented on #{issues[0]}: {len(failed)} job(s) did not succeed")
+        else:
+            gh("label", "create", LABEL, "--force", "--color", "d73a4a",
+               "--description", "A scheduled workflow run failed")
+            url = gh("issue", "create", "--title", title, "--label", LABEL, "--body-file", "-",
+                     stdin=body).strip()
+            print(f"opened {url}: {len(failed)} job(s) did not succeed")
+    else:
+        for number in issues:
+            gh("issue", "close", str(number), "--comment", f"The run {run_url} passed on {where}.")
+            print(f"closed #{number}")
+        if not issues:
+            print("every job passed; no issue is open")
+
+
+if __name__ == "__main__":
+    main()

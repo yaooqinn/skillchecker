@@ -7,6 +7,11 @@ on:
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch:
+    inputs:
+      tracking-issue:
+        description: Open or close the issue that tracks failed scheduled runs, as a scheduled run does
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,3 +28,21 @@ jobs:
           python-version: "3.13"
       - run: python -m pip install .
       - run: python scripts/check_sources.py
+
+  # A failed scheduled run opens or comments on one issue; a later pass closes it (see ci.yml).
+  scheduled-issue:
+    needs: [check]
+    if: always() && (github.event_name == 'schedule' || inputs.tracking-issue)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 scripts/scheduled_issue.py
+        env:
+          GH_TOKEN: ${{ github.token }}

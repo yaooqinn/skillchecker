@@ -8,6 +8,11 @@ on:
   schedule:
     - cron: "0 18 * * *"
   workflow_dispatch:
+    inputs:
+      tracking-issue:
+        description: Open or close the issue that tracks failed scheduled runs, as a scheduled run does
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -458,3 +463,27 @@ jobs:
           test "$ERRORS" = 1
           test "$NO_PYTHON_OUTCOME" = failure
           test "$NO_PYTHON" = 2
+
+  # GitHub tells only the user who last changed the schedule that a scheduled run failed, so this
+  # job, last in a scheduled run, opens or comments on one issue when a job failed and closes it
+  # when a later run passes (scripts/scheduled_issue.py). A manual run does the same only when
+  # asked to (tracking-issue), as after a fix. It needs every other job of the workflow
+  # (tests/test_scheduled_issue.py checks that).
+  scheduled-issue:
+    needs: [test, bench-judge, hermes-scan, copilot-capture, eval-trigger-recipe,
+            eval-trigger-copilot-recipe, eval-trigger-copilot-log, action,
+            action-without-setup-python]
+    if: always() && (github.event_name == 'schedule' || inputs.tracking-issue)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 scripts/scheduled_issue.py
+        env:
+          GH_TOKEN: ${{ github.token }}
