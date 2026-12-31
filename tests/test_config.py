@@ -254,7 +254,7 @@ def test_a_host_root_must_be_a_known_host_and_a_glob_inside_the_lint_root(tree, 
 
 
 @pytest.mark.parametrize("user_dirs, error", [
-    # Claude Code's personal folder: no copilot rule names it, so no host knows it.
+    # Claude Code's personal folder: no copilot or vscode rule names it, so no host knows it.
     ({"~/.claude/skills": ["."]}, "user-dirs: '~/.claude/skills' is no location a host knows"),
     # A folder inside a location, such as one skill: not a location of its own.
     ({"~/.copilot/skills/a": ["."]}, "user-dirs: '~/.copilot/skills/a' is no location"),
