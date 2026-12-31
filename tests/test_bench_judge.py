@@ -7,6 +7,7 @@ launcher's need Linux (/proc and a script run as llama-server); each is skipped 
 except in CI's bench-judge job, which installs pyarrow: there none skips for want of it. The
 scorer's own tests read a stand-in for the Parquet file, so they run without pyarrow.
 """
+import contextlib
 import csv
 import hashlib
 import http.client
@@ -1147,18 +1148,21 @@ def small_split(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
                           "validation", ["S1", "S3"])
 
 
-def recorded_runs(monkeypatch, code: int = 0) -> list:
-    """The skillchecker commands measure.py runs, recorded, not run, each exiting `code`. The
-    checks it runs before them still run: its check that the child imports the checked judge,
-    the freeze's git commands and fresh.py's rubric probe. Any other command fails the test, so
-    a launch the recorder does not know cannot reach a real endpoint."""
+def recorded_runs(monkeypatch, code: int = 0, stderr: str = "", dry_run: int = 0) -> list:
+    """The skillchecker commands measure.py runs, recorded, not run: each exits `code` with
+    `stderr`, and a dry run, which measure.py runs before each invocation after the first,
+    `dry_run` with `stderr`. The checks it runs before them still run: its check that the child
+    imports the checked judge, the freeze's git commands and fresh.py's rubric probe. Any other
+    command fails the test, so a launch the recorder does not know cannot reach a real
+    endpoint."""
     ran, real = [], subprocess.run
     checks = (measure._IMPORT, fresh._RUBRIC_PROBE)
 
     def run(argv, **kw):
         if argv[1:4] == ["-I", "-c", measure._RUN]:
             ran.append(argv)
-            return subprocess.CompletedProcess(argv, code)
+            return subprocess.CompletedProcess(argv, dry_run if "--dry-run" in argv else code,
+                                               b"", stderr.encode())
         if argv[0] == "git" or argv[1:3] == ["-I", "-c"] and argv[3] in checks:
             return real(argv, **kw)
         raise AssertionError(f"measure.py ran a command the test does not know: {argv[:4]}")
@@ -1193,6 +1197,114 @@ def test_a_hosted_run_resumes_after_failed_invocations(tmp_path, monkeypatch):
     for _ in range(3):
         assert measure.run(measure.Hosted(), data, manifest, runs) == 2
     assert [c["event"] for c in read_checks(runs)] == ["start", "after"] + ["resume", "after"] * 2
+
+
+REFUSED_RESUME = ("skillchecker: --resume: the manifest in {run}/judge does not match this run's "
+                  "inputs; start a new run in an empty --out\n")
+LOCKED = ("skillchecker: {run}/judge/lock exists: another invocation is using this run, or one "
+          "stopped before removing it; if none is running, delete {run}/judge/lock\n")
+
+
+# The judge refuses to resume before any call. Its dry run finds a manifest that names another
+# skillchecker, as after an upgrade; it takes no lock, so a lock left by a killed invocation
+# is refused by the invocation alone.
+@pytest.mark.parametrize("dry_run,stderr,lock,message", [
+    (2, REFUSED_RESUME, False, "does not match this run's inputs"),
+    (0, LOCKED, True, "lock exists: another invocation is using the run"),
+])
+def test_a_resume_the_judge_refuses_leaves_a_finished_run_scoreable(
+        tmp_path, monkeypatch, capsys, dry_run, stderr, lock, message):
+    # The run is not continued, and it scores as before, as no call was sent and no stored
+    # call changed.
+    data, manifest, run = scored_run(tmp_path, monkeypatch, identity=FRESH_IDENTITY)
+    for i in SCORED:
+        (tmp_path / "tmp" / "validation" / i).mkdir(parents=True)
+        (tmp_path / "tmp" / "validation" / i / "SKILL.md").write_bytes(text_of(i).encode())
+    (run / "judge" / "manifest.json").write_text("{}", "utf-8")  # the child is a fake
+    if lock:
+        (run / "judge" / "lock").write_text("", "utf-8")
+    scored, checks = score.score(data, manifest, run), (run / "checks.jsonl").read_bytes()
+    fresh_track(monkeypatch)
+    recorded_runs(monkeypatch, code=2, stderr=stderr.format(run=run), dry_run=dry_run)
+    assert measure.main(["--server", "no-server.json", "--data", str(data), "--manifest",
+                         str(manifest), "--out", str(run)]) == 2
+    assert score.score(data, manifest, run) == scored
+    assert (run / "checks.jsonl").read_bytes() == checks
+    assert message in capsys.readouterr().err
+
+
+def test_an_invocation_on_a_run_another_holds_writes_no_check_line(tmp_path, monkeypatch):
+    # Started while another invocation checks its resume, so both read the same checks: the
+    # later one is refused before it reads them, and the checks bracket the earlier one alone.
+    data, manifest = small_split(tmp_path, monkeypatch)
+    runs = tmp_path / "runs" / "validation"
+    recorded_runs(monkeypatch)
+    assert measure.run(measure.Hosted(), data, manifest, runs) == 0
+    recorder, refused = measure.subprocess.run, []
+
+    def run(argv, **kw):
+        if "--dry-run" in argv and not refused:
+            refused.append("the later invocation ran")
+            try:
+                measure.run(measure.Hosted(), data, manifest, runs)
+            except measure.MeasureError as exc:
+                refused[0] = str(exc)
+        return recorder(argv, **kw)
+
+    monkeypatch.setattr(measure.subprocess, "run", run)
+    assert measure.run(measure.Hosted(), data, manifest, runs) == 0
+    [message] = refused
+    assert "another measure.py is using this run" in message
+    assert events(runs) == ["start", "after", "resume", "after"]
+    assert not (runs / measure.MEASURE_LOCK).exists()
+
+
+def test_a_failed_invocation_names_its_own_call_when_another_has_started(
+        tmp_path, monkeypatch, capsys):
+    # Another invocation starts as soon as this one releases the run, and writes its resume
+    # check before this one reports how it ended: the report still names this one's call.
+    data, manifest = small_split(tmp_path, monkeypatch)
+    runs = tmp_path / "runs" / "validation"
+    recorded_runs(monkeypatch, code=2)
+    recorder, hold, me = measure.subprocess.run, measure._hold, threading.get_ident()
+    calling, reported, later = threading.Event(), threading.Event(), []
+
+    def run(argv, **kw):
+        # The later invocation's judge call lasts until this one has reported.
+        if (threading.get_ident() != me and argv[1:4] == ["-I", "-c", measure._RUN]
+                and "--dry-run" not in argv):
+            calling.set()
+            reported.wait(60)
+        return recorder(argv, **kw)
+
+    def another():
+        try:
+            later.append(measure.run(measure.Hosted(), data, manifest, runs))
+        finally:
+            calling.set()
+
+    @contextlib.contextmanager
+    def hold_then_start_another(out):
+        with hold(out):
+            yield
+        if threading.get_ident() == me:
+            later.append(threading.Thread(target=another))
+            later[0].start()
+            calling.wait(60)
+
+    monkeypatch.setattr(measure.subprocess, "run", run)
+    monkeypatch.setattr(measure, "_hold", hold_then_start_another)
+    try:
+        code = measure.main(["--hosted", "--data", str(data), "--manifest", str(manifest),
+                             "--out", str(runs)])
+    finally:
+        reported.set()
+        if later:
+            later[0].join()
+    assert code == 2
+    assert "the call for validation/S1/SKILL.md is not stored" in capsys.readouterr().err
+    assert later[1:] == [2]
+    assert events(runs) == ["start", "after", "resume", "after"]
 
 
 def test_a_run_judges_with_the_skillchecker_it_checked_from_any_directory(
@@ -1392,6 +1504,20 @@ def test_a_run_is_scored_and_resumes_with_its_identity_checked(data, server, mod
     report = json.loads((runs / "judge" / "security-judge.json").read_text("utf-8"))
     # The replies name the model the judge names, not the model file's path.
     assert report["accounting"][0]["returned_model"] == {"matched": 4, "changed": 0, "missing": 0}
+
+    # As after an upgrade, the run's judge manifest records another skillchecker: the judge
+    # refuses to resume it, before the resume check, so the finished run still scores.
+    stored = runs / "judge" / "manifest.json"
+    stored.write_text(json.dumps({**json.loads(stored.read_text("utf-8")),
+                                  "skillchecker": "0.0.1"}), "utf-8")
+    with pytest.raises(measure.MeasureError, match="does not match this run's inputs"):
+        measure.run(measure.Local(server), data, manifest, runs)
+    assert score.score(data, manifest, runs) == doc
+    # Without its manifest, the judge would start the run afresh, and refuses its calls.
+    stored.unlink()
+    with pytest.raises(measure.MeasureError, match="is not empty"):
+        measure.run(measure.Local(server), data, manifest, runs)
+    assert score.score(data, manifest, runs) == doc
 
     model.write_bytes(b"other weights")
     with pytest.raises(llama.LlamaError, match="model_sha256"):

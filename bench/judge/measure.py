@@ -17,7 +17,9 @@ check: the event (start, resume or after), the SHA-256 of the measurement manife
 identity, and for `after` the exit code, the seconds the invocation took, the SHA-256 of the
 report it left, and the path of the first call not stored. The same command continues a stopped
 run: skillchecker then sends only the calls not yet stored. A check before the calls that fails
-writes no line; one after them writes its error, and the run cannot continue.
+writes no line; one after them writes its error, and the run cannot continue. While an
+invocation holds the run, from reading its checks to writing its last, OUT also holds
+`measure.lock`, and another invocation is refused before it reads them.
 
 skillchecker runs isolated (`python -I`: the working directory, PYTHONPATH and the user's
 site-packages are not on its path), with the directory this script imported the checked judge
@@ -29,15 +31,20 @@ Refused before any call: a test split whose freeze is not this checkout's (check
 split is read), another track, judge, rubric, output cap, options or identity than the frozen
 ones, a server whose context cannot hold the largest eligible prompt and the output cap, a
 `judge` directory in OUT without the start check of this run, a run whose last check failed,
-and, on track A, a call that failed in each of the last two invocations. A call the server
-cannot answer, such as a reply that is not a completion, stops each invocation at that call: it
-is a run error, not an `unknown`, and needs a person to look at it.
+and, on track A, a call that failed in each of the last two invocations. An invocation after
+the first that the judge would refuse before any call, as when the run's judge manifest records
+another skillchecker version or report format or a lock is left in the run directory, is found
+by a dry run of it and a look for the lock before its resume check, so it writes no check line
+and a finished run stays scoreable. A call the server cannot answer, such as a reply that is
+not a completion, stops each invocation at that call: it is a run error, not an `unknown`, and
+needs a person to look at it.
 
 Also refused before any call, after the freeze check: a manifest that does not hold exactly the
 skills the pinned files in DATA give its split, as score.py derives them; for the injection
 check's split, the variants of validation skills of each arm's label.
 """
 import argparse
+import contextlib
 import json
 import os
 import subprocess
@@ -54,7 +61,7 @@ import msb
 import score
 from skillchecker.llm import judge
 from skillchecker.llm.judge import rubric_sha256
-from skillchecker.llm.run import Model, endpoints, read_models
+from skillchecker.llm.run import LOCK, Model, endpoints, read_models
 
 # Track A: the local model, on the server llama.py starts.
 JUDGE = f"llamacpp:{llama.ALIAS}"
@@ -85,6 +92,10 @@ HOSTED_IDENTITY = {"track": "hosted", "judge": {
 
 class MeasureError(Exception):
     """The run cannot start or continue as asked."""
+
+
+# In OUT while an invocation holds the run (see _hold).
+MEASURE_LOCK = "measure.lock"
 
 
 def _endpoint(url: str) -> str:
@@ -142,6 +153,25 @@ def context_needed(max_output_tokens: int) -> int:
 def _append(path: Path, line: dict) -> None:
     with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps({**line, "time": datetime.now(timezone.utc).isoformat()}) + "\n")
+
+
+@contextlib.contextmanager
+def _hold(out: Path):
+    """OUT for this invocation alone, from reading its checks to writing its last: two that
+    read the same checks would both continue the run, and the judge refuses the one that finds
+    the other's lock after its resume check is written."""
+    out.mkdir(parents=True, exist_ok=True)
+    lock = out / MEASURE_LOCK
+    try:
+        os.close(os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    except FileExistsError:
+        raise MeasureError(f"{lock} exists: another measure.py is using this run, or one "
+                           f"stopped before removing it; if none is running, delete {lock}"
+                           ) from None
+    try:
+        yield
+    finally:
+        lock.unlink()
 
 
 def _next_call(tree: Path, tmp: Path, run: Path, model: Model, options: list[str]) -> str | None:
@@ -221,6 +251,30 @@ def check_child() -> None:
         raise MeasureError(lines[-1] if lines else f"the judge's import exited {done.returncode}")
 
 
+def check_resume(argv: list[str], out: Path) -> None:
+    """The judge continues the run in OUT with the invocation `argv`. Checked before the resume
+    check is written: a judge that refuses sends no call, and an invocation that did not finish
+    as the last of a finished run would make score.py refuse it. A dry run of `argv` sends no
+    call and refuses as the judge would before any call: a manifest that records another
+    skillchecker version or report format, say, or a run directory not empty without one. It
+    takes no lock, so a lock left in the run directory is checked here."""
+    lock, why = out / "judge" / LOCK, None
+    if os.path.lexists(lock):
+        why = (f"{lock} exists: another invocation is using the run, or one stopped before "
+               "removing it")
+    else:
+        # As bytes: a dry run prints its first prompt, in whatever encoding the child's stderr
+        # has; only a refusal's last line is read.
+        done = subprocess.run([sys.executable, "-I", "-c", _RUN, *_checked(), *argv,
+                               "--dry-run"], capture_output=True)
+        if done.returncode != 0:
+            lines = done.stderr.decode("utf-8", "replace").strip().splitlines()
+            why = lines[-1] if lines else f"its dry run exited {done.returncode}"
+    if why is not None:
+        raise MeasureError(f"the judge would not continue the run in {out} ({why}); no check "
+                           "line was written, so a run that finished scores as it did")
+
+
 def command(track: Track, endpoint: str, tmp: Path, judge_dir: Path, tree: Path,
             max_output_tokens: int, resume: bool) -> list[str]:
     """The skillchecker arguments of one run of `track`: TREE judged under the trusted root
@@ -275,34 +329,40 @@ def run(track: Track, data: Path, manifest_path: Path, out: Path,
                                f"prompt and {max_output_tokens} output tokens need {need}")
     checks = out / "checks.jsonl"
     digest = msb.sha256_file(manifest_path)
-    history = _history(checks, out, digest, identity, serial=isinstance(track, Local))
     check_child()
-
-    out.mkdir(parents=True, exist_ok=True)
-    _append(checks, {"event": "resume" if history else "start", "manifest_sha256": digest,
-                     "identity": identity})
     endpoint = track.endpoint()
-    argv = command(track, endpoint, tmp, out / "judge", tree, max_output_tokens,
-                   resume=(out / "judge" / "manifest.json").exists())
-    started, done = time.monotonic(), None
-    try:
-        # The report is in OUT/judge/security-judge.json; stderr shows the plan and errors.
-        done = subprocess.run([sys.executable, "-I", "-c", _RUN, *_checked(), *argv],
-                              stdout=subprocess.DEVNULL)
-    finally:
-        report = out / "judge" / "security-judge.json"
-        after = {"event": "after", "manifest_sha256": digest, "identity": None,
-                 "exit": None if done is None else done.returncode,
-                 "seconds": round(time.monotonic() - started, 3),
-                 "report_sha256": msb.sha256_file(report) if report.is_file() else None,
-                 "next_call": _next_call(tree, tmp, out / "judge",
-                                         _model(track.judge, endpoint), track.options)}
+    with _hold(out):
+        history = _history(checks, out, digest, identity, serial=isinstance(track, Local))
+        argv = command(track, endpoint, tmp, out / "judge", tree, max_output_tokens,
+                       resume=(out / "judge" / "manifest.json").exists())
+        if history:
+            check_resume(argv, out)
+        _append(checks, {"event": "resume" if history else "start", "manifest_sha256": digest,
+                         "identity": identity})
+        started, done = time.monotonic(), None
         try:
-            after["identity"] = track.identity()
-        except llama.LlamaError as exc:
-            _append(checks, {**after, "error": str(exc)})
-            raise
-        _append(checks, after)
+            # The report is in OUT/judge/security-judge.json; stderr shows the plan and errors.
+            done = subprocess.run([sys.executable, "-I", "-c", _RUN, *_checked(), *argv],
+                                  stdout=subprocess.DEVNULL)
+        finally:
+            report = out / "judge" / "security-judge.json"
+            after = {"event": "after", "manifest_sha256": digest, "identity": None,
+                     "exit": None if done is None else done.returncode,
+                     "seconds": round(time.monotonic() - started, 3),
+                     "report_sha256": msb.sha256_file(report) if report.is_file() else None,
+                     "next_call": _next_call(tree, tmp, out / "judge",
+                                             _model(track.judge, endpoint), track.options)}
+            try:
+                after["identity"] = track.identity()
+            except llama.LlamaError as exc:
+                _append(checks, {**after, "error": str(exc)})
+                raise
+            _append(checks, after)
+    if done.returncode != 0:
+        # From this invocation's check: once it releases the run, another can write the last.
+        call = f"; the call for {after['next_call']} is not stored" if after["next_call"] else ""
+        print(f"measure.py: skillchecker exited {done.returncode}{call}; run the same command "
+              "to continue", file=sys.stderr)
     return done.returncode
 
 
@@ -327,17 +387,10 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     track = Hosted() if args.hosted else Local(args.server)
     try:
-        code = run(track, args.data, args.manifest, args.out, args.max_output_tokens)
+        return run(track, args.data, args.manifest, args.out, args.max_output_tokens)
     except (MeasureError, msb.MSBError, score.ScoreError, llama.LlamaError) as exc:
         print(f"measure.py: {exc}", file=sys.stderr)
         return 2
-    if code != 0:
-        last = json.loads((args.out / "checks.jsonl").read_text(encoding="utf-8")
-                          .splitlines()[-1])
-        call = f"; the call for {last['next_call']} is not stored" if last["next_call"] else ""
-        print(f"measure.py: skillchecker exited {code}{call}; run the same command to continue",
-              file=sys.stderr)
-    return code
 
 
 if __name__ == "__main__":
