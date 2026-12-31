@@ -611,13 +611,15 @@ def workspace_settings(root: Path, files: Iterable[str]) -> SettingsLocations:
 
 def _in_settings_location(setting: str, ctx: Context) -> bool:
     """The file is one that a location the workspace settings add for `setting` holds. Like
-    VS Code, the check compares names, by _name_key, and does not follow links."""
+    VS Code, the check compares names, by _name_key, and does not follow links. Whether the
+    location is the workspace folder itself VS Code tells by their URIs, with case
+    (resources.ts isEqual), so the names compare as written there."""
     names = ctx.path.split("/")
     same = [_name_key(name) for name in names]
     for location, workspace in ctx.settings.locations.get(setting, ()):
         folded = [_name_key(name) for name in location]
         if same[:len(folded)] == folded and len(names) > len(folded) and SETTING_FILES[setting](
-                names[len(folded):], folded == [_name_key(name) for name in workspace]):
+                names[len(folded):], location == workspace):
             return True
     return False
 

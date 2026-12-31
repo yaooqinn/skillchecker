@@ -1036,7 +1036,9 @@ As the settings' descriptions in VS Code say (microsoft/vscode at a0a27bd, chat.
   location holds `*.instructions.md` files, also in its subfolders, as
   [instruction directories are searched recursively](https://code.visualstudio.com/docs/agents/reference/custom-instructions-reference#_additional-search-locations):
   up to 5 folders down, and not below a location that is the workspace folder itself
-  ([promptFilesLocator.ts](https://github.com/microsoft/vscode/blob/a0a27bd31de88356f7d2987455c630a646d66462/src/vs/workbench/contrib/chat/common/promptSyntax/utils/promptFilesLocator.ts#L641-L676)).
+  ([promptFilesLocator.ts](https://github.com/microsoft/vscode/blob/a0a27bd31de88356f7d2987455c630a646d66462/src/vs/workbench/contrib/chat/common/promptSyntax/utils/promptFilesLocator.ts#L641-L676)),
+  which VS Code tells with case
+  ([resources.ts](https://github.com/microsoft/vscode/blob/a0a27bd31de88356f7d2987455c630a646d66462/src/vs/base/common/resources.ts#L341-L374)).
 
 "Paths must be relative or start with '~/'. Absolute paths and '\\' separators are not
 supported", and for instructions "Glob patterns are deprecated": a path in the home folder
