@@ -321,13 +321,16 @@ once the red-team class passes the shape check. `fresh.py split --set 3` writes 
 
 The identity holds no host path: the `--version` line, and from `GET /props` the build, the
 model file's name with the SHA-256 of the file the server loaded, its type, the SHA-256 of
-`chat_template`, `default_generation_settings` and the slots; the settings above; and the
-devices `llama-server --list-devices` names, without their memory figures, which change from
-call to call. `GET /props` names no backend, and a GPU or BLAS build reports the same version
-and build as the CPU-only build of its commit: the devices tell them apart. The server and the
-device list run in the binary's directory, as llama.cpp
-also loads backends from the working directory. The process's command line is read from
-`/proc`, so the launcher runs on Linux.
+`chat_template`, `default_generation_settings` and the slots; the settings above; and, from
+`llama-server -lv 4 --list-devices`, the file name of each backend library the binary loads
+(`backends`, such as `CPU: libggml-cpu-haswell.so`, the CPU variant it picks for this host's
+CPU) and each device it lists (`devices`, a GPU or an accelerator such as BLAS) without the
+memory figures, which change from call to call. `GET /props` names no backend, and a GPU or
+BLAS build reports the same version and build as the CPU-only build of its commit: these two
+lists tell apart what each can use on this host. A GPU build on a host where its backend finds
+no device lists none, as it cannot use one. The server and the device list run in the binary's
+directory, as llama.cpp also loads backends from the working directory. The process's command
+line is read from `/proc`, so the launcher runs on Linux.
 
 ### The context size
 

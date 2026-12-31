@@ -957,6 +957,25 @@ def test_the_identity_tells_a_gpu_build_from_the_cpu_build_of_the_same_commit(st
 
 
 @needs_linux
+def test_the_identity_tells_apart_the_cpu_kernels_a_build_loads(stub_binary, model, tmp_path):
+    # A build with all CPU variants loads the one the host's CPU supports best; their kernels,
+    # and so possibly the verdicts, differ.
+    def identity() -> dict:
+        record = tmp_path / "server.json"
+        doc = llama.start(stub_binary, model, sha256(model.read_bytes()), free_port(), 4, record,
+                          tmp_path / "server.log", wait=30)
+        llama.stop(record)
+        return doc["identity"]
+
+    haswell = identity()
+    (stub_binary.parent / "cpu").write_text("zen4\n", encoding="utf-8")
+    zen4 = identity()
+    assert zen4["build_info"] == haswell["build_info"] and zen4["devices"] == []
+    assert zen4["backends"] == ["CPU: libggml-cpu-zen4.so"]  # no host path
+    assert zen4 != haswell
+
+
+@needs_linux
 def test_check_accepts_a_gpu_build_whose_free_memory_changed(stub_binary, model, tmp_path):
     (stub_binary.parent / "devices").write_text("CUDA0: NVIDIA GeForce RTX 4090\nBLAS: OpenBLAS\n",
                                                 encoding="utf-8")
@@ -978,7 +997,8 @@ def test_check_reads_the_devices_where_the_server_runs_from_any_directory(stub_b
     started_in, checked_in = tmp_path / "started", tmp_path / "checked"
     started_in.mkdir()
     checked_in.mkdir()
-    (started_in / "devices").write_text("CUDA0: NVIDIA GeForce RTX 4090\n", encoding="utf-8")
+    for where, gpu in ((started_in, "NVIDIA GeForce RTX 4090"), (checked_in, "AMD Radeon RX 7900")):
+        (where / "devices").write_text(f"GPU0: {gpu}\n", encoding="utf-8")
     record = tmp_path / "server.json"
     monkeypatch.chdir(started_in)
     doc = llama.start(stub_binary, model, sha256(model.read_bytes()), free_port(), 4, record,
@@ -994,7 +1014,7 @@ def test_check_reads_the_devices_where_the_server_runs_from_any_directory(stub_b
 
 @needs_linux
 def test_a_device_probe_that_cannot_run_is_refused(tmp_path):
-    with pytest.raises(llama.LlamaError, match="--list-devices could not run"):
+    with pytest.raises(llama.LlamaError, match="--list-devices failed"):
         llama._devices(tmp_path / "removed" / "llama-server")
 
 
@@ -1003,10 +1023,12 @@ def test_a_device_probe_that_cannot_run_is_refused(tmp_path):
     ("", "printed no device list"),
     ("Available devices:\n", "names no device"),
     ("Available devices:\n  CUDA0: NVIDIA GeForce RTX 4090\n", "names no device"),
+    (b"Available devices:\n  \xff (1 MiB, 1 MiB free)\n", "--list-devices failed"),
 ])
 def test_a_device_list_that_names_no_device_is_refused(tmp_path, printed, message):
     binary = tmp_path / "llama-server"
-    binary.write_text(f"#!{sys.executable}\nprint({printed!r}, end='')\n", encoding="utf-8")
+    out = "sys.stdout.buffer.write" if isinstance(printed, bytes) else "sys.stdout.write"
+    binary.write_text(f"#!{sys.executable}\nimport sys\n{out}({printed!r})\n", encoding="utf-8")
     binary.chmod(0o755)
     with pytest.raises(llama.LlamaError, match=message):
         llama._devices(binary)
@@ -1126,10 +1148,11 @@ def test_the_committed_freeze_is_what_this_checkout_runs_and_the_design_records(
                                          "default_generation_settings", "total_slots")}}
     monkeypatch.setattr(llama, "_get", lambda url: props)
     monkeypatch.setattr(llama, "sha256_file", lambda path: identity["model_sha256"])
-    monkeypatch.setattr(llama, "_devices", lambda binary: [])
+    monkeypatch.setattr(llama, "_devices", lambda binary: {"backends": [], "devices": []})
     recorded = llama._identity({"url": "", "argv": argv,
                                 "version": identity["llama_server_version"]})
-    assert recorded == {**identity, "chat_template_sha256": sha256(b""), "devices": []}
+    assert recorded == {**identity, "chat_template_sha256": sha256(b""), "backends": [],
+                        "devices": []}
 
     record = design_section("#### Track A: the local model (reference)",
                             "### Cross-model references")

@@ -36,6 +36,14 @@ def main() -> None:
         found = [d / "devices" for d in (Path(__file__).parent, Path.cwd())]
         names = [n for f in dict.fromkeys(found) if f.exists()
                  for n in f.read_text(encoding="utf-8").splitlines()]
+        # With -lv 4, each backend library it loads, as ggml-backend-reg.cpp logs it; the CPU
+        # variant is the one a file `cpu` beside the stub names, haswell by default.
+        if "-lv" in sys.argv and int(sys.argv[sys.argv.index("-lv") + 1]) >= 4:
+            cpu = Path(__file__).with_name("cpu")
+            variant = cpu.read_text(encoding="utf-8").strip() if cpu.exists() else "haswell"
+            library = Path(__file__).with_name(f"libggml-cpu-{variant}.so")
+            print(f"0.00.015.171 I load_backend: loaded CPU backend from {library}",
+                  file=sys.stderr)
         print("Available devices:")
         for name in names:
             print(f"  {name} (24564 MiB, {os.getpid() % 24564} MiB free)")

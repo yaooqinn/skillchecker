@@ -12,8 +12,9 @@ variables as settings), waits for /health, and writes the record: the URL, the p
 command line and the identity. The identity is what decides a reply and holds no host path:
 `llama-server --version`, and from GET /props the build, the model file's name and the SHA-256 of
 the file the server loaded, its type, the SHA-256 of the chat template, the generation defaults
-and the slots; the settings of the command line; and the devices `llama-server --list-devices`
-names, which tell a GPU or BLAS build from the CPU-only build of the same commit.
+and the slots; the settings of the command line; and the backend libraries and devices
+`llama-server -lv 4 --list-devices` names, which tell a GPU or BLAS build, or another CPU
+variant, from the CPU-only build of the same commit.
 `check` reads them again and refuses any
 difference, a server that is not running, or one whose command line is not the recorded one.
 
@@ -82,27 +83,32 @@ def _environment(binary: Path) -> dict:
     return {"LD_LIBRARY_PATH": str(binary.parent)}
 
 
-def _devices(binary: Path) -> list[str]:
-    """The devices the binary can use, as `--list-devices` names them (llama.cpp's
-    common_print_available_devices, common/arg.cpp): every device that is not the CPU, such as a
-    GPU or an accelerator like BLAS, or none for a CPU-only build. Without the memory figures,
-    which change from call to call. Run where the server runs, its binary's directory: llama.cpp
-    also loads backends from the working directory."""
+def _devices(binary: Path) -> dict[str, list[str]]:
+    """What the binary computes with, from `-lv 4 --list-devices`, without host paths or memory
+    figures, which change from call to call. `backends`: each backend library it loads, as
+    ggml_backend_load_all logs it at that verbosity (ggml/src/ggml-backend-reg.cpp), such as the
+    CPU variant for this host's CPU, or none for a build with its backends built in. `devices`:
+    each device that is not the CPU (common_print_available_devices, common/arg.cpp), such as a
+    GPU or an accelerator like BLAS, or none. Run where the server runs, its binary's directory:
+    llama.cpp also loads backends from the working directory."""
     try:
-        shown = subprocess.run([str(binary), "--list-devices"], env=_environment(binary),
-                               cwd=binary.parent, capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise LlamaError(f"{binary} --list-devices could not run: {exc}") from exc
+        shown = subprocess.run([str(binary), "-lv", "4", "--list-devices"],
+                               env=_environment(binary), cwd=binary.parent, capture_output=True,
+                               text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as exc:
+        raise LlamaError(f"{binary} --list-devices failed: {exc}") from exc
     lines = shown.stdout.splitlines()
     if shown.returncode != 0 or "Available devices:" not in lines:
         raise LlamaError(f"{binary} --list-devices printed no device list")
+    backends = [f"{m[1]}: {Path(m[2]).name}" for line in shown.stderr.splitlines()
+                if (m := re.search(r"load_backend: loaded (\S+) backend from (.+)$", line))]
     listed = lines[lines.index("Available devices:") + 1:]
     if listed == ["  (none)"]:
-        return []
+        return {"backends": backends, "devices": []}
     devices = [re.fullmatch(r"  (.+) \(\d+ MiB, \d+ MiB free\)", line) for line in listed]
     if not devices or None in devices:
         raise LlamaError(f"{binary} --list-devices printed a line that names no device")
-    return [d[1] for d in devices]
+    return {"backends": backends, "devices": [d[1] for d in devices]}
 
 
 def _healthy(url: str) -> bool:
@@ -180,7 +186,7 @@ def _identity(doc: dict) -> dict:
         "total_slots": props["total_slots"],
         "settings": argv[argv.index("--port") + 2:],
         # /props names no backend, and a GPU or BLAS build reports the CPU-only build's version.
-        "devices": _devices(Path(argv[0])),
+        **_devices(Path(argv[0])),
     }
 
 

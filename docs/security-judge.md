@@ -693,8 +693,9 @@ So the model is named by what the server runs, and the measurement manifest reco
 - the server's command line, the SHA-256 of `chat_template` and the
   `default_generation_settings` from `GET /props`. No adapter sends sampling fields, so these
   defaults decide them ([llm-layer.md](llm-layer.md#decision-three-standard-library-adapters));
-- the devices the server's binary can use, as `llama-server --list-devices` names them: the
-  server runs with `--device none`, on CPU, but an accelerator such as BLAS still applies, and
+- the backend libraries and devices the server's binary loads and lists, from
+  `llama-server -lv 4 --list-devices`: the server runs with `--device none`, on CPU, but the
+  CPU variant it loads depends on the host's CPU, an accelerator such as BLAS still applies, and
   a GPU build reports the same version as the CPU-only build of its commit.
 
 Gemma 4 26B is the family of Cisco's judge. That does not make the results comparable: weights
@@ -1036,13 +1037,14 @@ Two choices the protocol left open:
 - **16 threads.** They change speed, not the prompt, but `--threads` is in the identity, so a
   run checked against this identity uses the same value.
 
-This identity records no devices: its run predates them. `llama.py` now records them and starts
-the server with `--device none`, so this reference's identity is no identity a new server has
-([#106](https://github.com/yaooqinn/skillchecker/issues/106)). No run is checked against it: it
-is measured on validation only, and a test split needs an acceptance freeze. An acceptance
-freeze whose identity lacks a field `llama.py` now records is refused by `measure.py`, which
-names the field and asks for a new freeze. Assuming a CPU-only build's devices for such a freeze
-would be a guess: `--list-devices` names accelerators such as BLAS too.
+This identity records no backends or devices: its run predates them. `llama.py` now records
+them and starts the server with `--device none`, so this reference's identity is no identity a
+new server has ([#106](https://github.com/yaooqinn/skillchecker/issues/106)). No run is checked
+against it: it is measured on validation only, and a test split needs an acceptance freeze. An
+acceptance freeze whose identity lacks a field `llama.py` now records is refused by
+`measure.py`, which names the field and asks for a new freeze. Assuming a CPU-only build's
+values for such a freeze would be a guess: the CPU variant depends on the host, and
+`--list-devices` names accelerators such as BLAS too.
 
 ### Acceptance on public benchmarks
 
