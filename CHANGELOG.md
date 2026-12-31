@@ -43,14 +43,15 @@ All notable changes to this project are listed here. The format follows
   and no `host.vscode.name-format` finding is reported.
 - **Judge server identity (`bench/judge`, not part of the package; #106):** `llama.py` records
   in the server's identity the backend libraries its binary loads (`backends`), the devices it
-  lists (`devices`) and the features each backend's kernels were compiled for
+  lists (`devices`) and the features each backend reports in llama.cpp's `system_info` line
   (`backend_features`), and starts the server with `--device none`, so it runs on CPU whatever
   the build: a GPU, BLAS or other CPU-variant build of one llama.cpp commit had the identity of
   its CPU-only build. So a server record that 0.26.0's `llama.py start` wrote lacks these
-  fields, and `llama.py check` refuses it, as does `measure.py` on track A: start the server
-  again. A track A run started under such a server cannot continue under the new one. A freeze
-  whose identity lacks one of these fields is refused by `measure.py`, which names the field
-  and asks for a new freeze.
+  fields, and `llama.py check` refuses it, as does `measure.py` on track A: stop that server
+  (`llama.py stop` with its record) and start it again. A track A run started under such a
+  server cannot continue under the new one. A track A freeze whose identity lacks one of these
+  fields is refused by `measure.py`, which names the field and asks for a new freeze; track B's
+  identity records none of them.
 
 ## [0.26.0] - 2026-12-31
 
