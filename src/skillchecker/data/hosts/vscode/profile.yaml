@@ -25,12 +25,13 @@ kinds:
         severity: error
         message: name and description are required, each a non-empty string
         source: "https://code.visualstudio.com/docs/agents/reference/agent-skills-reference#_header-required (name: Required Yes, only lowercase letters, numbers, and hyphens, maximum 64 characters; description: Required Yes, a description of what the skill does and when to use it, maximum 1024 characters)"
-      # VS Code's editor marks such a name an error, and the reference says the skill silently
-      # fails to load, but VS Code 1.151.1 loaded a name with capitals (docs/eval-trigger-vscode.md).
+      # VS Code's editor marks a non-empty name with another character an error, and the
+      # reference says the skill silently fails to load, but VS Code 1.151.1 loaded a name with
+      # capitals (docs/eval-trigger-vscode.md).
       - id: host.vscode.name-format
         severity: error
         message: name is not one or more lowercase letters, digits and hyphens; the VS Code reference says such a skill silently fails to load, but VS Code 1.151.1 still loads a name with capitals
-        source: "https://code.visualstudio.com/docs/agents/reference/agent-skills-reference#_header-required (name: only lowercase letters, numbers, and hyphens are allowed; names with invalid characters cause the skill to silently fail to load); https://github.com/microsoft/vscode/blob/5333c1dd678257d8b3d71cbd683e0923ad2d3d0d/src/vs/workbench/contrib/chat/common/promptSyntax/languageProviders/promptValidator.ts#L95-L101 (VS Code 1.151.1: such a name gets an error marker); docs/eval-trigger-vscode.md (VS Code 1.151.1, Copilot harness: a skill named Upper-Case is listed to the model)"
+        source: "https://code.visualstudio.com/docs/agents/reference/agent-skills-reference#_header-required (name: only lowercase letters, numbers, and hyphens are allowed; names with invalid characters cause the skill to silently fail to load); https://github.com/microsoft/vscode/blob/5333c1dd678257d8b3d71cbd683e0923ad2d3d0d/src/vs/workbench/contrib/chat/common/promptSyntax/languageProviders/promptValidator.ts#L93-L101 (VS Code 1.151.1: a name that is not empty once trimmed and has another character gets an error marker); docs/eval-trigger-vscode.md (VS Code 1.151.1, Copilot harness: a skill named Upper-Case is listed to the model)"
         check: {type: field-pattern, field: name, pattern: "\\A[a-z0-9-]+\\Z"}
       - id: host.vscode.name-max-length
         severity: error

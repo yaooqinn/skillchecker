@@ -3442,10 +3442,11 @@ def test_vscode_loads_skills_from_the_personal_copilot_and_agents_skill_folders(
                                             ("host.vscode.name-matches-dir", path, 2)]
 
 
-def test_vscode_takes_only_a_skill_folder_directly_in_a_personal_skill_folder(tree):
+@pytest.mark.parametrize("location", ["~/.copilot/skills", "~/.agents/skills"])
+def test_vscode_takes_only_a_skill_folder_directly_in_a_personal_skill_folder(tree, location):
     # As in the project roots, `<name>/SKILL.md`: not a SKILL.md at the top, nor one deeper.
     root = tree({"SKILL.md": skill("a"), "group/b/SKILL.md": skill("b"), "c/SKILL.md": skill("c"),
-                 ".skillchecker.yaml": {"version": 1, "user-dirs": {"~/.copilot/skills": ["."]}}})
+                 ".skillchecker.yaml": {"version": 1, "user-dirs": {location: ["."]}}})
     assert found(run(root, ["vscode"])) == [("host.vscode.not-in-root", "SKILL.md", None),
                                             ("host.vscode.not-in-root", "group/b/SKILL.md", None)]
 

@@ -53,7 +53,7 @@ The method is the CLI capture's, with the editor in place of the CLI:
    probe skills), and a user-data folder whose settings turn telemetry, experiments and
    workspace trust off, turn on `chat.agentHost.byokModels.enabled`, and set
    `editor.editContext` to `false` (without it, inserted text does not reach the chat input).
-3. Add one model of vendor `customendpoint` in the user-data folder's `chatLanguageModels.json`,
+3. Add one model of vendor `customendpoint` in `User/chatLanguageModels.json` below the user-data folder,
    pointing at a stand-in OpenAI chat-completions server on `127.0.0.1` that records each
    request and streams `ok`. No sign-in and no key are needed.
 4. Enter a network namespace whose only interface is loopback (`unshare -rn`) and bring `lo`
