@@ -468,14 +468,13 @@ jobs:
   # job, last in a scheduled run, opens or comments on one issue when a job failed and closes it
   # when a later run passes (scripts/scheduled_issue.py). A manual run does the same, on its
   # branch's issue, only when asked to (tracking-issue), as after a fix. It needs every other
-  # job of the workflow (tests/test_scheduled_issue.py checks that), and two reporters of one
-  # branch take turns, so they never both open the issue.
+  # job of the workflow (tests/test_scheduled_issue.py checks that). It has no concurrency group:
+  # a third run in a group cancels the one waiting, whose failure would then go unreported.
   scheduled-issue:
     needs: [test, bench-judge, hermes-scan, copilot-capture, eval-trigger-recipe,
             eval-trigger-copilot-recipe, eval-trigger-copilot-log, action,
             action-without-setup-python]
     if: always() && (github.event_name == 'schedule' || inputs.tracking-issue)
-    concurrency: scheduled-issue-${{ github.workflow }}-${{ github.ref }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

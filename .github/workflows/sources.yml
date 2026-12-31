@@ -33,7 +33,6 @@ jobs:
   scheduled-issue:
     needs: [check]
     if: always() && (github.event_name == 'schedule' || inputs.tracking-issue)
-    concurrency: scheduled-issue-${{ github.workflow }}-${{ github.ref }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

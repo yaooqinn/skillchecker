@@ -29,7 +29,8 @@ OWN_JOB = {"name": "scheduled-issue", "status": "in_progress", "conclusion": Non
 PASSED = [{"name": "test (3.13)", "status": "completed", "conclusion": "success"},
           {"name": "bench-judge", "status": "completed", "conclusion": "skipped"}, OWN_JOB]
 FAILED = PASSED + [{"name": "test (3.10, macos-latest)", "status": "completed", "conclusion": "failure"},
-                   {"name": "action (macos-latest)", "status": "completed", "conclusion": "cancelled"}]
+                   {"name": "action (macos-latest)", "status": "completed", "conclusion": "cancelled"},
+                   {"name": "check", "status": "completed", "conclusion": "timed_out"}]
 
 
 class FakeGh:
@@ -64,8 +65,8 @@ def issue(number, title, *reported_runs, quoted=()):
 
 
 FAILED_BODY = (f"The run {RUN_URL} failed on `main` at abc123.\n\nJobs that did not succeed:\n"
-               "- `test (3.10, macos-latest)`: failure\n- `action (macos-latest)`: cancelled\n\n"
-               "<!-- scheduled-issue: run 7 failed -->\n")
+               "- `test (3.10, macos-latest)`: failure\n- `action (macos-latest)`: cancelled\n"
+               "- `check`: timed_out\n\n<!-- scheduled-issue: run 7 failed -->\n")
 
 
 def test_a_failed_run_opens_the_issue_with_the_jobs_that_did_not_succeed(scheduled_issue):
@@ -105,8 +106,9 @@ def test_a_passed_run_closes_the_open_issue(scheduled_issue):
                            f"The run {RUN_URL} passed on `main` at abc123."), None)]
 
 
-def test_a_passed_re_run_of_an_older_run_leaves_a_later_failure_open(scheduled_issue):
-    gh = FakeGh(PASSED, [issue(5, "Scheduled CI failed on main", 2, 8)])
+@pytest.mark.parametrize("reported", [(8,), (2, 8)], ids=["in its text", "in a comment"])
+def test_a_passed_re_run_of_an_older_run_leaves_a_later_failure_open(scheduled_issue, reported):
+    gh = FakeGh(PASSED, [issue(5, "Scheduled CI failed on main", *reported)])
     scheduled_issue.main(ENV, gh)
     assert gh.writes == []
 
@@ -138,8 +140,9 @@ def test_a_scheduled_workflow_reports_to_the_issue_after_every_other_job(name, w
     # a manual run that asks for it.
     assert sorted(job["needs"]) == sorted(set(workflow["jobs"]) - {"scheduled-issue"})
     assert job["if"] == "always() && (github.event_name == 'schedule' || inputs.tracking-issue)"
-    # Two reporters of one workflow and branch take turns, so they never both open the issue.
-    assert job["concurrency"] == "scheduled-issue-${{ github.workflow }}-${{ github.ref }}"
+    # No concurrency group: a third run in a group cancels the one waiting, which would leave
+    # its failure unreported.
+    assert "concurrency" not in job
     on = workflow.get("on", workflow.get(True))
     assert on["workflow_dispatch"]["inputs"]["tracking-issue"]["default"] is False
     # Only this job may write issues.
