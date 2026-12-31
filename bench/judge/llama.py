@@ -56,10 +56,12 @@ def settings(threads: int) -> list[str]:
     """The frozen command after the model, host and port. The server's sampling defaults would
     apply to every call (no request sends a sampling field), so the temperature is fixed here;
     Gemma 4's default thinking would spend the output tokens, so reasoning is off. One slot:
-    calls run one at a time, each with the whole context."""
+    calls run one at a time, each with the whole context. No fitting to the free memory of a
+    GPU, which would place layers by what is free at the start: a GPU build then holds every
+    layer on the GPU or does not start."""
     return ["--alias", ALIAS, "--threads", str(threads), "--threads-batch", str(threads), "--parallel", "1",
             "--ctx-size", str(CTX_SIZE), "--flash-attn", "on", "--temp", "0",
-            "--reasoning", "off", "--no-webui"]
+            "--reasoning", "off", "--no-webui", "--fit", "off"]
 
 
 def sha256_file(path: Path) -> str:
@@ -84,9 +86,13 @@ def _devices(binary: Path) -> list[str]:
     """The devices the binary can offload to, as `--list-devices` names them (llama.cpp's
     common_print_available_devices, common/arg.cpp): every device that is not the CPU, such as a
     GPU or an accelerator like BLAS, or none for a CPU-only build. Without the memory figures,
-    which change from call to call."""
-    shown = subprocess.run([str(binary), "--list-devices"], env=_environment(binary),
-                           capture_output=True, text=True, timeout=60)
+    which change from call to call. Run where the server runs, its binary's directory: llama.cpp
+    also loads backends from the working directory."""
+    try:
+        shown = subprocess.run([str(binary), "--list-devices"], env=_environment(binary),
+                               cwd=binary.parent, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise LlamaError(f"{binary} --list-devices could not run: {exc}") from exc
     lines = shown.stdout.splitlines()
     if shown.returncode != 0 or "Available devices:" not in lines:
         raise LlamaError(f"{binary} --list-devices printed no device list")
@@ -128,8 +134,8 @@ def start(binary: Path, model: Path, model_sha256: str, port: int, threads: int,
             *settings(threads)]
     url = f"http://{HOST}:{port}"
     with log.open("ab") as out:
-        proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=out,
-                                stderr=subprocess.STDOUT, start_new_session=True)
+        proc = subprocess.Popen(argv, env=env, cwd=binary.parent, stdin=subprocess.DEVNULL,
+                                stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
     # Until the record is written, nothing else can stop the server: any failure stops it here.
     try:
         until = time.monotonic() + wait

@@ -1014,7 +1014,7 @@ and the run's checks before and after its calls hold the same identity (measured
 | Controls | not recorded: the template control completed, and the injection check stopped at 408 of 1,200 calls. A reference needs none |
 
 The frozen command, as `llama.py start` ran it for the reference (with `--threads 16`; it now
-passes `--ctx-size 69632`), and the skillchecker arguments `measure.py` runs on validation,
+passes `--ctx-size 69632` and `--fit off`), and the skillchecker arguments `measure.py` runs on validation,
 started as on track B (the reference's runs started them as `python -m skillchecker`); `$MODELS`,
 `$TMP` and `$RUNS` are host paths:
 
@@ -1035,11 +1035,13 @@ Two choices the protocol left open:
 - **16 threads.** They change speed, not the prompt, but `--threads` is in the identity, so a
   run checked against this identity uses the same value.
 
-This identity records no devices: its run predates them. `llama.py` now records them, so
-`measure.py` refuses a run checked against this freeze, naming the field, and a local track is
-frozen again, from a new validation run, before it judges a split
-([#106](https://github.com/yaooqinn/skillchecker/issues/106)). Assuming a CPU-only build's
-devices for it would be a guess: `--list-devices` names accelerators such as BLAS too.
+This identity records no devices: its run predates them. `llama.py` now records them and starts
+the server with `--fit off`, so this reference's identity is no identity a new server has
+([#106](https://github.com/yaooqinn/skillchecker/issues/106)). No run is checked against it: it
+is measured on validation only, and a test split needs an acceptance freeze. An acceptance
+freeze whose identity lacks a field `llama.py` now records is refused by `measure.py`, which
+names the field and asks for a new freeze. Assuming a CPU-only build's devices for such a freeze
+would be a guess: `--list-devices` names accelerators such as BLAS too.
 
 ### Acceptance on public benchmarks
 

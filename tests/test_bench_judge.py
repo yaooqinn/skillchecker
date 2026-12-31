@@ -914,7 +914,7 @@ def test_start_runs_the_frozen_command_and_records_what_the_server_runs(server, 
     assert argv[argv.index("--model") + 1] == str(model)
     for flag, value in [("--alias", "gemma-4-26b-a4b"), ("--temp", "0"), ("--reasoning", "off"),
                         ("--parallel", "1"), ("--ctx-size", str(llama.CTX_SIZE)),
-                        ("--threads", "4")]:
+                        ("--threads", "4"), ("--fit", "off")]:
         assert argv[argv.index(flag) + 1] == value
     identity = doc["identity"]
     assert identity["model_file"] == "judge.gguf"  # no host path in the identity
@@ -967,6 +967,32 @@ def test_check_accepts_a_gpu_build_whose_free_memory_changed(stub_binary, model,
         assert llama.check(record) == doc["identity"]
     finally:
         llama.stop(record)
+
+
+@needs_linux
+def test_check_reads_the_devices_where_the_server_runs_from_any_directory(stub_binary, model,
+                                                                          tmp_path, monkeypatch):
+    # llama.cpp also loads backends from the working directory: one there when the server
+    # starts must not decide the devices a check from elsewhere reads.
+    started_in, checked_in = tmp_path / "started", tmp_path / "checked"
+    started_in.mkdir()
+    checked_in.mkdir()
+    (started_in / "devices").write_text("CUDA0: NVIDIA GeForce RTX 4090\n", encoding="utf-8")
+    record = tmp_path / "server.json"
+    monkeypatch.chdir(started_in)
+    doc = llama.start(stub_binary, model, sha256(model.read_bytes()), free_port(), 4, record,
+                      tmp_path / "server.log", wait=30)
+    try:
+        monkeypatch.chdir(checked_in)
+        assert llama.check(record) == doc["identity"]
+    finally:
+        llama.stop(record)
+
+
+@needs_linux
+def test_a_device_probe_that_cannot_run_is_refused(tmp_path):
+    with pytest.raises(llama.LlamaError, match="--list-devices could not run"):
+        llama._devices(tmp_path / "removed" / "llama-server")
 
 
 @needs_linux
@@ -1079,9 +1105,11 @@ def test_the_committed_freeze_is_what_this_checkout_runs_and_the_design_records(
     assert identity["default_generation_settings"]["n_ctx"] == int(reference_ctx)
     assert identity["total_slots"] == 1
     # This checkout's rubric outgrew the reference's context, so its server command is the
-    # reference's but for a larger --ctx-size: a run of it is not the reference.
+    # reference's but for a larger --ctx-size and, since it records the devices, no fitting to
+    # a GPU's free memory: a run of it is not the reference.
     ours, i = llama.settings(16), llama.settings(16).index("--ctx-size") + 1
-    assert ours[:i] + ours[i + 1:] == identity["settings"][:i] + identity["settings"][i + 1:]
+    assert ours[-2:] == ["--fit", "off"]
+    assert ours[:i] + ours[i + 1:-2] == identity["settings"][:i] + identity["settings"][i + 1:]
     assert llama.CTX_SIZE > int(reference_ctx)
     # The identity llama.py would record for a server that reports these values and was started
     # with the reference's command, on a CPU-only build: the same fields and settings, and the
@@ -2939,6 +2967,15 @@ def test_a_run_is_refused_under_a_freeze_whose_identity_records_no_devices(fresh
                        match="frozen identity records no devices; freeze it again"):
         measure.run(track, data, manifest, tmp_path / "runs" / "fresh")
     assert not (tmp_path / "runs" / "fresh" / "checks.jsonl").exists()
+
+
+def test_a_run_is_refused_under_a_freeze_whose_identity_is_null(fresh_set, tmp_path,
+                                                               monkeypatch):
+    frozen, data = fresh_set
+    name_fresh_set(frozen, None, identity=None, rubric_sha256=judge.rubric_sha256())
+    manifest = fresh.write_split(data, tmp_path / "tmp", frozen)
+    with pytest.raises(measure.MeasureError, match="the identity differs from the frozen identity"):
+        measure.run(fresh_track(monkeypatch), data, manifest, tmp_path / "runs" / "fresh")
 
 
 @pytest.mark.parametrize("change,error,message", [

@@ -317,6 +317,7 @@ once the red-team class passes the shape check. `fresh.py split --set 3` writes 
 | `--reasoning off` | The default turns Gemma 4's thinking on, which spends the output tokens before the verdict. |
 | `--parallel 1`, `--ctx-size 69632` | One call at a time, with a context that holds the largest eligible call (below). `measure.py` runs with `--jobs 1`. |
 | `--threads 16`, `--threads-batch 16`, `--flash-attn on` | Speed: 16 threads, the physical cores, ran fastest on the measuring host. `--threads` is an option, and part of the identity. |
+| `--fit off` | By default a GPU build fits the layers it offloads to the GPU's free memory at the start, which the identity cannot see; without fitting, it holds every layer on the GPU or does not start. A CPU-only build has nothing to fit. |
 
 The identity holds no host path: the `--version` line, and from `GET /props` the build, the
 model file's name with the SHA-256 of the file the server loaded, its type, the SHA-256 of
@@ -324,7 +325,9 @@ model file's name with the SHA-256 of the file the server loaded, its type, the 
 devices `llama-server --list-devices` names, without their memory figures, which change from
 call to call. `GET /props` names no backend, and a build with a GPU backend offloads layers by
 default (`--n-gpu-layers auto`), so without the devices it would pass for the CPU-only build of
-the same commit. The process's command line is read from `/proc`, so the launcher runs on Linux.
+the same commit. The server and the device list run in the binary's directory, as llama.cpp
+also loads backends from the working directory. The process's command line is read from
+`/proc`, so the launcher runs on Linux.
 
 ### The context size
 
