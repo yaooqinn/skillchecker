@@ -16,7 +16,7 @@ All notable changes to this project are listed here. The format follows
   says an extension's skill (`chatSkills`) with a mismatch is not loaded, a case the capture
   did not cover. So a run with the default `--fail-on error` that 0.26.0 failed only for
   this finding can pass, and the SARIF `level` of the finding is `warning`. The finding keeps
-  its fingerprint, so a baseline entry for it still matches. On the release trials' 29 public
+  its fingerprint, so a baseline entry for it still matches. On the release trials' 32 public
   repositories no such finding is reported; the one in this repository's fixtures (in three
   of the trials' trees) changed severity and message, and none came or went.
 - **Personal skill folders for `vscode` (#181):** `host.vscode.not-in-root` now accepts a
@@ -38,8 +38,20 @@ All notable changes to this project are listed here. The format follows
   names the personal folders `~/.copilot/skills` and `~/.agents/skills` and `user-dirs`. The
   `source` of `host.vscode.not-in-root`, `host.vscode.name-format` and
   `host.vscode.name-matches-dir` cites the VS Code 1.151.1 source and the capture. Each finding
-  keeps its fingerprint. On the release trials, 2,912 `host.vscode.not-in-root` findings differ
-  in message and `source`, and no `host.vscode.name-format` finding is reported.
+  keeps its fingerprint. On the release trials, 21,975 `host.vscode.not-in-root` findings differ
+  in message and `source` (21,951 in the 32 public repositories, 24 in this repository's trees),
+  and no `host.vscode.name-format` finding is reported.
+- **Judge server identity (`bench/judge`, not part of the package; #106):** `llama.py` records
+  in the server's identity the backend libraries its binary loads (`backends`), the devices it
+  lists (`devices`) and the features each backend reports in llama.cpp's `system_info` line
+  (`backend_features`), and starts the server with `--device none`, so it runs on CPU whatever
+  the build: a GPU, BLAS or other CPU-variant build of one llama.cpp commit had the identity of
+  its CPU-only build. So a server record that 0.26.0's `llama.py start` wrote lacks these
+  fields, and `llama.py check` refuses it, as does `measure.py` on track A: stop that server
+  (`llama.py stop` with its record) and start it again. A track A run started under such a
+  server cannot continue under the new one. A track A acceptance freeze whose identity lacks one
+  of these fields is refused by `measure.py`, which names the field and asks for a new freeze;
+  track B's identity records none of them.
 
 ## [0.26.0] - 2026-12-31
 
