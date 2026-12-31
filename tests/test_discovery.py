@@ -628,39 +628,50 @@ for _ in range(5):
         pass
     steps.append(now - start)
 tick = max(steps)
+# Each sample spans 20 ms of CPU time, or 50 steps of the clock where a step is longer, so a
+# step of the clock or a short stall moves it little.
+window = max(50 * tick, 0.02)
 
 
 def cpu_seconds(root, size, calls):
-    best = float("inf")
-    for _ in range(3):
-        runs, start = 0, time.process_time()
-        while (seconds := time.process_time() - start) < 50 * tick or not runs:
-            with files.same_tree():
-                for _ in range(calls):
-                    # Not an assert: python -O drops it.
-                    if not files.exists_inside(root, ["a", *["."] * size, "x"]):
-                        sys.exit("a/x not found")
-            runs += 1
-        best = min(best, seconds / runs)
-    return best
+    runs, start = 0, time.process_time()
+    while (seconds := time.process_time() - start) < window or not runs:
+        with files.same_tree():
+            for _ in range(calls):
+                # Not an assert: python -O drops it.
+                if not files.exists_inside(root, ["a", *["."] * size, "x"]):
+                    sys.exit("a/x not found")
+        runs += 1
+    return seconds / runs
 
 
 with tempfile.TemporaryDirectory() as tmp:
     root = os.path.realpath(tmp)
     os.mkdir(os.path.join(root, "a"))
     open(os.path.join(root, "a", "x"), "w").close()
-    print(json.dumps([cpu_seconds(root, 8000, 1) / cpu_seconds(root, 1000, 8), tick]))
+    # The two sizes take turns, so a slow stretch of the machine slows both; the fastest
+    # sample of each counts.
+    big = small = float("inf")
+    for _ in range(5):
+        big = min(big, cpu_seconds(root, 8000, 1))
+        small = min(small, cpu_seconds(root, 1000, 8))
+    print(json.dumps([big / small, tick]))
 """
 
 
 def test_a_lookup_in_a_run_takes_time_linear_in_the_names_of_the_path():
     # A link's target in a file may hold any number of '.' names. In CPU seconds in one
-    # process: the same work when the time grows with the number of names.
+    # process, one lookup of 8,000 names against eight of 1,000: the same work when the time
+    # grows with the number of names, 8 times as much when it grows with its square. It took
+    # 0.7 to 1.2 times as long on a busy Linux host; 5.7 to 6.5 times with a copy of the names
+    # left at each '.', and 62 to 65 times with each start of the path remembered by its
+    # names. Samples of 50 steps of the clock, one size after the other, came out at up to 2.3
+    # on a macOS runner.
     proc = subprocess.run([sys.executable, "-c", TIMED_LOOKUP], capture_output=True, text=True,
                           timeout=600)
     assert proc.returncode == 0, proc.stderr
     ratio, tick = json.loads(proc.stdout)
-    assert ratio < 2, (ratio, tick)
+    assert ratio < 3, (ratio, tick)
 
 
 @needs_symlinks
