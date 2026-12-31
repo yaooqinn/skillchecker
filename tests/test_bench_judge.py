@@ -1219,7 +1219,7 @@ def test_a_resume_the_judge_refuses_leaves_a_finished_run_scoreable(
     data, manifest, run = scored_run(tmp_path, monkeypatch, identity=FRESH_IDENTITY)
     for i in SCORED:
         (tmp_path / "tmp" / "validation" / i).mkdir(parents=True)
-        (tmp_path / "tmp" / "validation" / i / "SKILL.md").write_text(text_of(i), "utf-8")
+        (tmp_path / "tmp" / "validation" / i / "SKILL.md").write_bytes(text_of(i).encode())
     (run / "judge" / "manifest.json").write_text("{}", "utf-8")  # the child is a fake
     if lock:
         (run / "judge" / "lock").write_text("", "utf-8")
