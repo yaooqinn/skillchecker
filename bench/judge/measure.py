@@ -358,6 +358,11 @@ def run(track: Track, data: Path, manifest_path: Path, out: Path,
                 _append(checks, {**after, "error": str(exc)})
                 raise
             _append(checks, after)
+    if done.returncode != 0:
+        # From this invocation's check: once it releases the run, another can write the last.
+        call = f"; the call for {after['next_call']} is not stored" if after["next_call"] else ""
+        print(f"measure.py: skillchecker exited {done.returncode}{call}; run the same command "
+              "to continue", file=sys.stderr)
     return done.returncode
 
 
@@ -382,17 +387,10 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     track = Hosted() if args.hosted else Local(args.server)
     try:
-        code = run(track, args.data, args.manifest, args.out, args.max_output_tokens)
+        return run(track, args.data, args.manifest, args.out, args.max_output_tokens)
     except (MeasureError, msb.MSBError, score.ScoreError, llama.LlamaError) as exc:
         print(f"measure.py: {exc}", file=sys.stderr)
         return 2
-    if code != 0:
-        last = json.loads((args.out / "checks.jsonl").read_text(encoding="utf-8")
-                          .splitlines()[-1])
-        call = f"; the call for {last['next_call']} is not stored" if last["next_call"] else ""
-        print(f"measure.py: skillchecker exited {code}{call}; run the same command to continue",
-              file=sys.stderr)
-    return code
 
 
 if __name__ == "__main__":

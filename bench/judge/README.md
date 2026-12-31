@@ -60,6 +60,14 @@ call fails in two invocations in a row, it refuses to run again. A
 check after the calls that fails is written with its error, and the run cannot continue: its
 calls cannot be bound to an identity. Start a new run in an empty `--out`.
 
+A resume the judge refuses before any call leaves a finished run scoreable only when its dry
+run or the look for a lock finds the refusal. Two refusals neither can find still end the run
+with an `after` check that did not finish, so `score.py` refuses it: a `skillchecker` started by
+hand on `OUT/judge`, not through `measure.py`, that takes the judge's lock after the look and
+before the invocation does, and an `OUT/judge` the invocation cannot lock, such as one on a
+read-only mount, while `checks.jsonl` stays writable. Use the run directory only through
+`measure.py`, on a writable `--out`.
+
 ## Track B: the hosted model
 
 Track B is the acceptance track; track A, above, is the open-model reference. The same steps,

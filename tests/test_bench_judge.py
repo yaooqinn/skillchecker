@@ -7,6 +7,7 @@ launcher's need Linux (/proc and a script run as llama-server); each is skipped 
 except in CI's bench-judge job, which installs pyarrow: there none skips for want of it. The
 scorer's own tests read a stand-in for the Parquet file, so they run without pyarrow.
 """
+import contextlib
 import csv
 import hashlib
 import http.client
@@ -1256,6 +1257,54 @@ def test_an_invocation_on_a_run_another_holds_writes_no_check_line(tmp_path, mon
     assert "another measure.py is using this run" in message
     assert events(runs) == ["start", "after", "resume", "after"]
     assert not (runs / measure.MEASURE_LOCK).exists()
+
+
+def test_a_failed_invocation_names_its_own_call_when_another_has_started(
+        tmp_path, monkeypatch, capsys):
+    # Another invocation starts as soon as this one releases the run, and writes its resume
+    # check before this one reports how it ended: the report still names this one's call.
+    data, manifest = small_split(tmp_path, monkeypatch)
+    runs = tmp_path / "runs" / "validation"
+    recorded_runs(monkeypatch, code=2)
+    recorder, hold, me = measure.subprocess.run, measure._hold, threading.get_ident()
+    calling, reported, later = threading.Event(), threading.Event(), []
+
+    def run(argv, **kw):
+        # The later invocation's judge call lasts until this one has reported.
+        if (threading.get_ident() != me and argv[1:4] == ["-I", "-c", measure._RUN]
+                and "--dry-run" not in argv):
+            calling.set()
+            reported.wait(60)
+        return recorder(argv, **kw)
+
+    def another():
+        try:
+            later.append(measure.run(measure.Hosted(), data, manifest, runs))
+        finally:
+            calling.set()
+
+    @contextlib.contextmanager
+    def hold_then_start_another(out):
+        with hold(out):
+            yield
+        if threading.get_ident() == me:
+            later.append(threading.Thread(target=another))
+            later[0].start()
+            calling.wait(60)
+
+    monkeypatch.setattr(measure.subprocess, "run", run)
+    monkeypatch.setattr(measure, "_hold", hold_then_start_another)
+    try:
+        code = measure.main(["--hosted", "--data", str(data), "--manifest", str(manifest),
+                             "--out", str(runs)])
+    finally:
+        reported.set()
+        if later:
+            later[0].join()
+    assert code == 2
+    assert "the call for validation/S1/SKILL.md is not stored" in capsys.readouterr().err
+    assert later[1:] == [2]
+    assert events(runs) == ["start", "after", "resume", "after"]
 
 
 def test_a_run_judges_with_the_skillchecker_it_checked_from_any_directory(

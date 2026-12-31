@@ -19,7 +19,11 @@ All notable changes to this project are listed here. The format follows
   message and writes no check line, so a run that finished scores as before. A run the judge
   would not resume is still not continued. One invocation now holds the run from reading its
   checks to writing its last, with `measure.lock` in `--out`, so a second started meanwhile is
-  refused before it reads them and writes no check line.
+  refused before it reads them and writes no check line. An invocation whose judge exits
+  non-zero names its own first call not stored, where it could stop with a `KeyError` when
+  another invocation had written a check since. A `skillchecker` started by hand on the run
+  directory, or a run directory the judge cannot lock while `checks.jsonl` stays writable, can
+  still leave a finished run unscoreable (`bench/judge/README.md`).
 
 ## [0.25.0] - 2026-12-30
 
