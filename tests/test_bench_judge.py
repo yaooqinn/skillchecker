@@ -976,6 +976,51 @@ def test_the_identity_tells_apart_the_cpu_kernels_a_build_loads(stub_binary, mod
 
 
 @needs_linux
+def test_check_refuses_a_build_whose_cpu_features_differ(server, stub_binary):
+    # Two builds of one commit with their CPU kernels linked in load no CPU library and list no
+    # device, so their backends and devices are the same: only the features their kernels were
+    # compiled for, which llama.cpp reports, tell them apart.
+    (stub_binary.parent / "features").write_text(
+        "CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | "
+        "AVX512 = 1 | AVX512_VNNI = 1 | LLAMAFILE = 1 | OPENMP = 1 | REPACK = 1 |\n",
+        encoding="utf-8")
+    with pytest.raises(llama.LlamaError, match="differs from .* in backend_features$"):
+        llama.check(server)
+
+
+@needs_linux
+def test_the_identity_records_the_cpu_features_without_the_thread_counts(server):
+    # The thread counts and the host's processor count lead the line: the settings hold the
+    # first, and the second is the host's, not the build's.
+    identity = json.loads(server.read_text(encoding="utf-8"))["identity"]
+    assert identity["backend_features"] == {"CPU": {
+        "SSE3": "1", "SSSE3": "1", "AVX": "1", "AVX2": "1", "F16C": "1", "FMA": "1", "BMI2": "1",
+        "LLAMAFILE": "1", "OPENMP": "1", "REPACK": "1"}}
+
+
+@needs_linux
+@pytest.mark.parametrize("printed,message", [
+    ("", "printed 0 system_info lines"),
+    ("system_info: n_threads = 4 / 8 | AVX2 = 1 | \n", "names no backend for 'AVX2 = 1'"),
+    ("system_info: n_threads = 4 / 8 | CPU : AVX2 |\n", "names no backend for 'CPU : AVX2'"),
+    ("system_info: n_threads = 4 / 8 | CPU : AVX2 = 1 |\n" * 2, "printed 2 system_info lines"),
+])
+def test_a_feature_report_that_cannot_be_read_is_refused(tmp_path, printed, message):
+    binary = tmp_path / "llama-server"
+    binary.write_text(f"#!{sys.executable}\nimport sys\nsys.stderr.write({printed!r})\n",
+                      encoding="utf-8")
+    binary.chmod(0o755)
+    with pytest.raises(llama.LlamaError, match=re.escape(message)):
+        llama._features(binary)
+
+
+@needs_linux
+def test_a_feature_probe_that_cannot_run_is_refused(tmp_path):
+    with pytest.raises(llama.LlamaError, match="-lv 4 failed"):
+        llama._features(tmp_path / "removed" / "llama-server")
+
+
+@needs_linux
 def test_check_accepts_a_gpu_build_whose_free_memory_changed(stub_binary, model, tmp_path):
     (stub_binary.parent / "devices").write_text("CUDA0: NVIDIA GeForce RTX 4090\nBLAS: OpenBLAS\n",
                                                 encoding="utf-8")
@@ -1138,8 +1183,8 @@ def test_the_committed_freeze_is_what_this_checkout_runs_and_the_design_records(
     assert llama.CTX_SIZE > int(reference_ctx)
     # The identity llama.py would record for a server that reports these values and was started
     # with the reference's command, on a CPU-only build: the same fields and settings, and the
-    # devices, which the reference's run did not record, so measure.py refuses a run against
-    # this freeze.
+    # devices and CPU features, which the reference's run did not record, so measure.py refuses a
+    # run against this freeze.
     model = f"/models/{identity['model_file']}"
     argv = ["llama-server", "--model", model, "--host", llama.HOST, "--port", "8080",
             *identity["settings"]]
@@ -1149,10 +1194,11 @@ def test_the_committed_freeze_is_what_this_checkout_runs_and_the_design_records(
     monkeypatch.setattr(llama, "_get", lambda url: props)
     monkeypatch.setattr(llama, "sha256_file", lambda path: identity["model_sha256"])
     monkeypatch.setattr(llama, "_devices", lambda binary: {"backends": [], "devices": []})
+    monkeypatch.setattr(llama, "_features", lambda binary: {"CPU": {"AVX2": "1"}})
     recorded = llama._identity({"url": "", "argv": argv,
                                 "version": identity["llama_server_version"]})
     assert recorded == {**identity, "chat_template_sha256": sha256(b""), "backends": [],
-                        "devices": []}
+                        "devices": [], "backend_features": {"CPU": {"AVX2": "1"}}}
 
     record = design_section("#### Track A: the local model (reference)",
                             "### Cross-model references")
@@ -2980,17 +3026,20 @@ def test_a_fresh_run_judges_the_set_under_the_freeze_that_names_it(fresh_set, tm
     assert [c["event"] for c in read_checks(runs)] == ["start", "after"]
 
 
-def test_a_run_is_refused_under_a_freeze_whose_identity_records_no_devices(fresh_set, tmp_path,
-                                                                          monkeypatch):
-    # A freeze from before llama.py recorded the devices does not say whether its server
-    # offloaded to a GPU, so no server's identity can be shown to be the frozen one.
+@pytest.mark.parametrize("field,value", [("devices", []), ("backend_features", {"CPU": {}})])
+def test_a_run_is_refused_under_a_freeze_whose_identity_lacks_a_new_field(fresh_set, tmp_path,
+                                                                         monkeypatch, field,
+                                                                         value):
+    # A freeze from before llama.py recorded the devices or the CPU features does not say whether
+    # its server offloaded to a GPU or which kernels it ran, so no server's identity can be shown
+    # to be the frozen one.
     frozen, data = fresh_set
     name_fresh_set_for_this_judge(frozen)
     manifest = fresh.write_split(data, tmp_path / "tmp", frozen)
     track = fresh_track(monkeypatch)
-    monkeypatch.setattr(measure.Local, "identity", lambda self: {**FRESH_IDENTITY, "devices": []})
+    monkeypatch.setattr(measure.Local, "identity", lambda self: {**FRESH_IDENTITY, field: value})
     with pytest.raises(measure.MeasureError,
-                       match="frozen identity records no devices; freeze it again"):
+                       match=f"frozen identity records no {field}; freeze it again"):
         measure.run(track, data, manifest, tmp_path / "runs" / "fresh")
     assert not (tmp_path / "runs" / "fresh" / "checks.jsonl").exists()
 

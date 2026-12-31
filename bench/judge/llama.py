@@ -12,9 +12,11 @@ variables as settings), waits for /health, and writes the record: the URL, the p
 command line and the identity. The identity is what decides a reply and holds no host path:
 `llama-server --version`, and from GET /props the build, the model file's name and the SHA-256 of
 the file the server loaded, its type, the SHA-256 of the chat template, the generation defaults
-and the slots; the settings of the command line; and the backend libraries and devices
+and the slots; the settings of the command line; the backend libraries and devices
 `llama-server -lv 4 --list-devices` names, which tell a GPU or BLAS build, or another CPU
-variant, from the CPU-only build of the same commit.
+variant, from the CPU-only build of the same commit; and the features each backend's kernels
+were compiled for, from the `system_info` line it logs at `-lv 4`, which tell apart builds that
+link their CPU kernels in.
 `check` reads them again and refuses any
 difference, a server that is not running, or one whose command line is not the recorded one.
 
@@ -29,6 +31,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -111,6 +114,41 @@ def _devices(binary: Path) -> dict[str, list[str]]:
     return {"backends": backends, "devices": [d[1] for d in devices]}
 
 
+def _features(binary: Path) -> dict[str, dict[str, str]]:
+    """What each backend's kernels were compiled for, as llama.cpp reports it: for each backend
+    that names its features, such as the CPU backend, each feature and its value (the `system_info`
+    line of common_params_get_system_info, common/common.cpp, after the thread counts, which are
+    in the settings and the host's). Two builds of one commit with their CPU kernels linked in
+    load no CPU library and list no device; these tell them apart. The server logs the line only
+    at trace verbosity and serves it nowhere, so this runs the binary with `-lv 4`, as an instance
+    with an absent model on a port held here: it logs the line (common_params_print_info,
+    tools/server/server.cpp) and exits when it cannot bind, before it loads any model."""
+    with tempfile.TemporaryDirectory() as tmp, socket.socket() as held:
+        held.bind((HOST, 0))
+        held.listen()
+        try:
+            shown = subprocess.run(
+                [str(binary), "-lv", "4", "--model", str(Path(tmp) / "absent.gguf"),
+                 "--host", HOST, "--port", str(held.getsockname()[1])],
+                env=_environment(binary), cwd=binary.parent, stdin=subprocess.DEVNULL,
+                capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as exc:
+            raise LlamaError(f"{binary} -lv 4 failed: {exc}") from exc
+    found = [m[1] for line in shown.stderr.splitlines() if (m := re.search(
+        r"system_info: n_threads = \d+(?: \(n_threads_batch = \d+\))? / \d+ \| (.*)$", line))]
+    if len(found) != 1:
+        raise LlamaError(f"{binary} -lv 4 printed {len(found)} system_info lines, not one")
+    features: dict[str, dict[str, str]] = {}
+    backend = None
+    for item in filter(None, (part.strip() for part in found[0].split("|"))):
+        m = re.fullmatch(r"(?:(\S+) : )?(\S+) = (.*)", item)
+        if m is None or (m[1] or backend) is None:
+            raise LlamaError(f"{binary} system_info names no backend for {item!r}")
+        backend = m[1] or backend
+        features.setdefault(backend, {})[m[2]] = m[3]
+    return features
+
+
 def _healthy(url: str) -> bool:
     try:
         return _get(f"{url}/health").get("status") == "ok"
@@ -187,6 +225,7 @@ def _identity(doc: dict) -> dict:
         "settings": argv[argv.index("--port") + 2:],
         # /props names no backend, and a GPU or BLAS build reports the CPU-only build's version.
         **_devices(Path(argv[0])),
+        "backend_features": _features(Path(argv[0])),
     }
 
 

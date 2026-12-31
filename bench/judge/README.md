@@ -329,7 +329,19 @@ memory figures, which change from call to call. `GET /props` names no backend, a
 BLAS build reports the same version and build as the CPU-only build of its commit: these two
 lists tell apart what each can use on this host. A GPU build on a host where its backend finds
 no device lists none, as it cannot use one. The server and the device list run in the binary's
-directory, as llama.cpp also loads backends from the working directory. The process's command
+directory, as llama.cpp also loads backends from the working directory. Two builds of one commit
+that link their CPU kernels into the binary load no CPU library and list no device, so these
+lists are the same for both while their kernels differ; the identity also records
+`backend_features`, what each backend's kernels were compiled for, as llama.cpp reports it in
+the `system_info` line (`common_params_get_system_info`, `common/common.cpp`, from
+`llama_print_system_info`, `src/llama.cpp`; for the CPU backend each feature is a compile-time
+macro, `ggml_cpu_has_*` in `ggml/src/ggml-cpu/ggml-cpu.c`), without the thread counts that lead
+it. The server logs that line only at `-lv 4` and serves it nowhere, so `llama.py` runs the
+binary at `-lv 4` with an absent model on a port it holds: it logs the line and exits when it
+cannot bind, before it loads a model. On the `b13045` CPU build from the release archive this is
+`{"CPU": {"SSE3": "1", "SSSE3": "1", "AVX": "1", "AVX2": "1", "F16C": "1", "FMA": "1", "BMI2":
+"1", "LLAMAFILE": "1", "OPENMP": "1", "REPACK": "1"}}`, with the backends `RPC:
+libggml-rpc.so` and `CPU: libggml-cpu-haswell.so`. The process's command
 line is read from `/proc`, so the launcher runs on Linux.
 
 ### The context size
