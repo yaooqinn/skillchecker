@@ -3928,7 +3928,7 @@ READ, INSIDE, OUTSIDE = (["host.vscode.name-matches-dir"], ["host.vscode.not-in-
     # Folding case before the decomposition would miss this pair: U+0345 sorts after U+0301,
     # and its case fold, U+03B9, is a base letter that ends the sequence of marks.
     ("\u03b1\u0301\u0345", "\u03b1\u0345\u0301", (INSIDE, INSIDE, READ)),
-    # A compatibility form is another name with each rule: '²' is not '2'.
+    # Compatibility normalization is not applied with any rule: '²' is not '2'.
     ("x\u00b2", "x2", (INSIDE, INSIDE, INSIDE)),
     # A name other than the root's in any case is outside the root with each rule.
     ("my-skills", "../{ROOT}x/my-skills", (OUTSIDE, OUTSIDE, OUTSIDE)),

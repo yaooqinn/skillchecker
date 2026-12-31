@@ -1026,7 +1026,8 @@ As the settings' descriptions in VS Code say (microsoft/vscode at a0a27bd, chat.
   ([APFS FAQ](https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/APFS_Guide/FAQ/FAQ.html):
   "a filename can be found with any of its normalization variants"): `Café` with `é` written
   as `e` and U+0301 (NFD) or as U+00E9 (NFC), but not `x²` and `x2`, which only NFKC and NFKD
-  join. HFS+ does not decompose U+2000 to U+2FFF and U+F900 to U+FAFF
+  join. Which names are canonically equivalent follows the Unicode tables of the Python that
+  runs skillchecker. HFS+ does not decompose U+2000 to U+2FFF and U+F900 to U+FAFF
   ([TN1150](https://developer.apple.com/library/archive/technotes/tn/tn1150.html)), so on an
   HFS+ volume a name with one of those, such as U+2126 OHM SIGN, can name another folder than
   its NFD form. Elsewhere names

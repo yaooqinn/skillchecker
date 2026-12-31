@@ -23,8 +23,8 @@ All notable changes to this project are listed here. The format follows
     `my-skills`, or `STRASSE` for `straße`, now holds that folder's files.
   - One whose names are in another Unicode normal form than the lint root's or a folder's,
     such as `Café` written with `e` and a combining acute accent (NFD) for a folder whose `é`
-    is one code point (NFC), is read and holds that folder's files in the same way. A
-    compatibility form is still another name: `x²` does not match `x2`. On an HFS+ volume,
+    is one code point (NFC), is read and holds that folder's files in the same way.
+    Compatibility normalization is not applied: `x²` does not match `x2`. On an HFS+ volume,
     which does not decompose U+2000 to U+2FFF and U+F900 to U+FAFF, a name with one of those,
     such as U+2126 OHM SIGN, can name another folder than its NFD form.
 
