@@ -13,6 +13,8 @@ job of the run is done. It reads their conclusions:
   run before it, and a re-run keeps its id, so a re-run of an older run leaves the issue open.
 
 A scheduled run is on main; a manual run that asks for it reports on its own branch's issue.
+Two runs of one branch that report at the same moment can open two issues: the job has no
+concurrency group, which would cancel a waiting report.
 
 It reads the run from the variables GitHub Actions sets (GITHUB_REPOSITORY, GITHUB_RUN_ID,
 GITHUB_SHA, GITHUB_REF_NAME, GITHUB_SERVER_URL, GITHUB_WORKFLOW and GITHUB_JOB, its own job),
