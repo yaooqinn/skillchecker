@@ -173,4 +173,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    sys.exit("fails on purpose, to test the scheduled-issue job (this branch is never merged)")
     sys.exit(main())
