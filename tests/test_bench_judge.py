@@ -1015,6 +1015,23 @@ def test_a_feature_report_that_cannot_be_read_is_refused(tmp_path, printed, mess
 
 
 @needs_linux
+@pytest.mark.parametrize("report,features", [
+    # A CPU build with every feature the report names turned off reports none; the CPU backend
+    # is registered last, so its empty section ends the line.
+    ("CPU : ", {"CPU": {}}),
+    ("CUDA : ARCHS = 890 | USE_GRAPHS = 1 | CPU : ",
+     {"CUDA": {"ARCHS": "890", "USE_GRAPHS": "1"}, "CPU": {}}),
+])
+def test_a_backend_that_reports_no_feature_is_recorded(tmp_path, report, features):
+    binary = tmp_path / "llama-server"
+    printed = f"system_info: n_threads = 4 / 8 | {report}\n"
+    binary.write_text(f"#!{sys.executable}\nimport sys\nsys.stderr.write({printed!r})\n",
+                      encoding="utf-8")
+    binary.chmod(0o755)
+    assert llama._features(binary) == features
+
+
+@needs_linux
 def test_a_feature_probe_that_cannot_run_is_refused(tmp_path):
     with pytest.raises(llama.LlamaError, match="-lv 4 failed"):
         llama._features(tmp_path / "removed" / "llama-server")

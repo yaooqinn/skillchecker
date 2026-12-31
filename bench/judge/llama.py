@@ -141,11 +141,15 @@ def _features(binary: Path) -> dict[str, dict[str, str]]:
     features: dict[str, dict[str, str]] = {}
     backend = None
     for item in filter(None, (part.strip() for part in found[0].split("|"))):
-        m = re.fullmatch(r"(?:(\S+) : )?(\S+) = (.*)", item)
+        # A backend that reports no feature, such as a CPU build with every feature the report
+        # names turned off, prints its name alone: `CPU : `.
+        m = re.fullmatch(r"(?:(\S+) :(?: |$))?(?:(\S+) = (.*))?", item)
         if m is None or (m[1] or backend) is None:
             raise LlamaError(f"{binary} system_info names no backend for {item!r}")
         backend = m[1] or backend
-        features.setdefault(backend, {})[m[2]] = m[3]
+        section = features.setdefault(backend, {})
+        if m[2] is not None:
+            section[m[2]] = m[3]
     return features
 
 

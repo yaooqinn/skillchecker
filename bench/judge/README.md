@@ -342,7 +342,10 @@ binary at `-lv 4` with an absent model on a port it holds: it logs the line and 
 cannot bind, before it loads a model. On the `b13045` CPU build from the release archive this is
 `{"CPU": {"SSE3": "1", "SSSE3": "1", "AVX": "1", "AVX2": "1", "F16C": "1", "FMA": "1", "BMI2":
 "1", "LLAMAFILE": "1", "OPENMP": "1", "REPACK": "1"}}`, with the backends `RPC:
-libggml-rpc.so` and `CPU: libggml-cpu-haswell.so`. The process's command
+libggml-rpc.so` and `CPU: libggml-cpu-haswell.so`. A backend that reports no feature, such as
+a CPU build with every feature the report names turned off (`OPENMP` and `REPACK` are on by
+default: `GGML_OPENMP` and `GGML_CPU_REPACK` in `ggml/CMakeLists.txt`), is recorded with none:
+`{"CPU": {}}`. The process's command
 line is read from `/proc`, so the launcher runs on Linux.
 
 ### What the identity does not tell apart
@@ -369,15 +372,9 @@ can share an identity and still compute different numbers (all at `b13045`):
 A digest of the binary and of each library it loads would close the first three; it is not
 recorded ([#525](https://github.com/yaooqinn/skillchecker/issues/525)).
 
-Two faults of the probe refuse or stop a run rather than mislabel it:
-
-- A build that reports no feature for a backend prints an empty section (`CPU : `), which the
-  parser refuses, so `start` stops the server. The CPU backend reports `OPENMP` and `REPACK`
-  unless both are turned off (`GGML_OPENMP` and `GGML_CPU_REPACK` are on by default in
-  `ggml/CMakeLists.txt`).
-- A failure to make the probe's temporary directory or to hold a loopback port raises
-  `OSError`, not `LlamaError`, so `measure.py` records no failed check for it and the run stops
-  with a traceback.
+A fault of the probe stops a run rather than mislabel it: a failure to make the probe's
+temporary directory or to hold a loopback port raises `OSError`, not `LlamaError`, so
+`measure.py` records no failed check for it and the run stops with a traceback.
 
 ### The context size
 
