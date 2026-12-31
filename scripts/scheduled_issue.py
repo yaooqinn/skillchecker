@@ -6,10 +6,13 @@ last job of each scheduled workflow runs this script with the workflow's token, 
 job of the run is done. It reads their conclusions:
 
 - one did not succeed (a failure, a cancellation or a time-out): it comments on the open issue
-  titled "Scheduled <workflow> failed on main", labelled `scheduled-ci`, or opens that issue,
-  with the run, the commit and those jobs;
+  titled "Scheduled <workflow> failed on <branch>", labelled `scheduled-ci`, or opens that
+  issue, with the run, the commit and those jobs;
 - each succeeded or was skipped: it closes that issue, if one is open, with a comment naming
-  the run.
+  the run, unless a later run reported the failure there: a new run gets a larger id than any
+  run before it, and a re-run keeps its id, so a re-run of an older run leaves the issue open.
+
+A scheduled run is on main; a manual run that asks for it reports on its own branch's issue.
 
 It reads the run from the variables GitHub Actions sets (GITHUB_REPOSITORY, GITHUB_RUN_ID,
 GITHUB_SHA, GITHUB_REF_NAME, GITHUB_SERVER_URL, GITHUB_WORKFLOW and GITHUB_JOB, its own job),
@@ -19,11 +22,14 @@ Usage: python scripts/scheduled_issue.py
 """
 import json
 import os
+import re
 import subprocess
 from collections.abc import Callable, Mapping
 
 LABEL = "scheduled-ci"
 PASSED = frozenset({"success", "skipped"})
+# The id of the run in each failure report this script writes.
+REPORTED = re.compile(r"/actions/runs/(\d+) failed on ")
 
 Gh = Callable[..., str]
 
@@ -31,10 +37,6 @@ Gh = Callable[..., str]
 def run_gh(*args: str, stdin: str | None = None) -> str:
     return subprocess.run(["gh", *args], input=stdin, stdout=subprocess.PIPE, text=True,
                           check=True).stdout
-
-
-def title_of(workflow: str) -> str:
-    return f"Scheduled {workflow} failed on main"
 
 
 def failed_jobs(env: Mapping[str, str], gh: Gh) -> list[tuple[str, str]]:
@@ -55,9 +57,17 @@ def open_issues(title: str, gh: Gh) -> list[int]:
     return sorted(issue["number"] for issue in found if issue["title"] == title)
 
 
+def last_reported_run(number: int, gh: Gh) -> int:
+    """The id of the last run whose failure the issue reports, in its text or a comment."""
+    issue = json.loads(gh("issue", "view", str(number), "--json", "body,comments"))
+    texts = [issue["body"], *(comment["body"] for comment in issue["comments"])]
+    return max((int(run) for text in texts for run in REPORTED.findall(text)), default=0)
+
+
 def main(env: Mapping[str, str] = os.environ, gh: Gh = run_gh) -> None:
-    title = title_of(env["GITHUB_WORKFLOW"])
-    run_url = f"{env['GITHUB_SERVER_URL']}/{env['GITHUB_REPOSITORY']}/actions/runs/{env['GITHUB_RUN_ID']}"
+    run_id = int(env["GITHUB_RUN_ID"])
+    title = f"Scheduled {env['GITHUB_WORKFLOW']} failed on {env['GITHUB_REF_NAME']}"
+    run_url = f"{env['GITHUB_SERVER_URL']}/{env['GITHUB_REPOSITORY']}/actions/runs/{run_id}"
     where = f"`{env['GITHUB_REF_NAME']}` at {env['GITHUB_SHA']}"
     failed = failed_jobs(env, gh)
     issues = open_issues(title, gh)
@@ -73,12 +83,15 @@ def main(env: Mapping[str, str] = os.environ, gh: Gh = run_gh) -> None:
             url = gh("issue", "create", "--title", title, "--label", LABEL, "--body-file", "-",
                      stdin=body).strip()
             print(f"opened {url}: {len(failed)} job(s) did not succeed")
-    else:
-        for number in issues:
-            gh("issue", "close", str(number), "--comment", f"The run {run_url} passed on {where}.")
-            print(f"closed #{number}")
-        if not issues:
-            print("every job passed; no issue is open")
+        return
+    for number in issues:
+        if (later := last_reported_run(number, gh)) > run_id:
+            print(f"left #{number} open: the later run {later} failed")
+            continue
+        gh("issue", "close", str(number), "--comment", f"The run {run_url} passed on {where}.")
+        print(f"closed #{number}")
+    if not issues:
+        print("every job passed; no issue is open")
 
 
 if __name__ == "__main__":

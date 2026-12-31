@@ -44,9 +44,20 @@ class FakeGh:
             return "".join(json.dumps(job) + "\n" for job in self.jobs)
         if args[:2] == ("issue", "list"):
             assert args[2:6] == ("--state", "open", "--label", "scheduled-ci")
-            return json.dumps(self.issues)
+            return json.dumps([{"number": i["number"], "title": i["title"]} for i in self.issues])
+        if args[:2] == ("issue", "view"):
+            [issue] = [i for i in self.issues if str(i["number"]) == args[2]]
+            return json.dumps({"body": issue["body"],
+                               "comments": [{"body": text} for text in issue["comments"]]})
         self.writes.append((args, stdin))
         return "https://github.com/o/r/issues/9\n" if args[:2] == ("issue", "create") else ""
+
+
+def issue(number, title, *reported_runs):
+    """An open issue whose text and comments report the failures of `reported_runs`."""
+    texts = [f"The run https://github.com/o/r/actions/runs/{run} failed on `main` at 0.\n"
+             for run in reported_runs]
+    return {"number": number, "title": title, "body": texts[0], "comments": texts[1:]}
 
 
 FAILED_BODY = (f"The run {RUN_URL} failed on `main` at abc123.\n\nJobs that did not succeed:\n"
@@ -54,7 +65,7 @@ FAILED_BODY = (f"The run {RUN_URL} failed on `main` at abc123.\n\nJobs that did 
 
 
 def test_a_failed_run_opens_the_issue_with_the_jobs_that_did_not_succeed(scheduled_issue):
-    gh = FakeGh(FAILED, [{"number": 3, "title": "Scheduled Rule sources failed on main"}])
+    gh = FakeGh(FAILED, [issue(3, "Scheduled Rule sources failed on main", 2)])
     scheduled_issue.main(ENV, gh)
     assert [args[:3] for args, _ in gh.writes] == [("label", "create", "scheduled-ci"),
                                                     ("issue", "create", "--title")]
@@ -64,17 +75,35 @@ def test_a_failed_run_opens_the_issue_with_the_jobs_that_did_not_succeed(schedul
 
 
 def test_a_failed_run_comments_on_the_open_issue(scheduled_issue):
-    gh = FakeGh(FAILED, [{"number": 5, "title": "Scheduled CI failed on main"}])
+    gh = FakeGh(FAILED, [issue(5, "Scheduled CI failed on main", 2)])
     scheduled_issue.main(ENV, gh)
     assert gh.writes == [(("issue", "comment", "5", "--body-file", "-"), FAILED_BODY)]
 
 
+def test_a_run_on_a_branch_reports_on_the_branch_issue_only(scheduled_issue):
+    gh = FakeGh(FAILED, [issue(5, "Scheduled CI failed on main", 2)])
+    scheduled_issue.main({**ENV, "GITHUB_REF_NAME": "topic"}, gh)
+    assert [args[:4] for args, _ in gh.writes] == [
+        ("label", "create", "scheduled-ci", "--force"),
+        ("issue", "create", "--title", "Scheduled CI failed on topic")]
+    gh = FakeGh(PASSED, [issue(5, "Scheduled CI failed on main", 2)])
+    scheduled_issue.main({**ENV, "GITHUB_REF_NAME": "topic"}, gh)
+    assert gh.writes == []
+
+
 def test_a_passed_run_closes_the_open_issue(scheduled_issue):
-    gh = FakeGh(PASSED, [{"number": 5, "title": "Scheduled CI failed on main"},
-                         {"number": 6, "title": "Scheduled CI failed on main (old)"}])
+    # The same run, re-run, closes the issue it opened.
+    gh = FakeGh(PASSED, [issue(5, "Scheduled CI failed on main", 2, 7),
+                         issue(6, "Scheduled CI failed on main (old)", 2)])
     scheduled_issue.main(ENV, gh)
     assert gh.writes == [(("issue", "close", "5", "--comment",
                            f"The run {RUN_URL} passed on `main` at abc123."), None)]
+
+
+def test_a_passed_re_run_of_an_older_run_leaves_a_later_failure_open(scheduled_issue):
+    gh = FakeGh(PASSED, [issue(5, "Scheduled CI failed on main", 2, 8)])
+    scheduled_issue.main(ENV, gh)
+    assert gh.writes == []
 
 
 def test_a_passed_run_with_no_open_issue_writes_nothing(scheduled_issue):
@@ -104,6 +133,8 @@ def test_a_scheduled_workflow_reports_to_the_issue_after_every_other_job(name, w
     # a manual run that asks for it.
     assert sorted(job["needs"]) == sorted(set(workflow["jobs"]) - {"scheduled-issue"})
     assert job["if"] == "always() && (github.event_name == 'schedule' || inputs.tracking-issue)"
+    # Two reporters of one workflow and branch take turns, so they never both open the issue.
+    assert job["concurrency"] == "scheduled-issue-${{ github.workflow }}-${{ github.ref }}"
     on = workflow.get("on", workflow.get(True))
     assert on["workflow_dispatch"]["inputs"]["tracking-issue"]["default"] is False
     # Only this job may write issues.
