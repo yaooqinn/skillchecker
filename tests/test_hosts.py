@@ -3937,6 +3937,20 @@ def test_vscode_compares_a_settings_location_with_the_system_rule_for_case(
 
 
 @pytest.mark.parametrize("key, found", [
+    ("../{root}./my-skills", OUTSIDE), ("../{root} /my-skills", OUTSIDE), ("my-skills.", INSIDE),
+], ids=["period-in-a-folder", "space-in-a-folder", "period-at-the-end"])
+def test_vscode_compares_a_settings_location_name_with_a_trailing_period_as_written(
+        tree, key, found):
+    # VS Code reads a path through Node.js, which on Windows hands it over with a \\?\ prefix,
+    # so Windows trims no trailing '.' or space from a name: 'Repo.' is not 'Repo' there.
+    root = tree({"my-skills/a/SKILL.md": skill("b")})
+    (root / ".vscode").mkdir()
+    (root / ".vscode/settings.json").write_bytes(json.dumps(
+        {"chat.agentSkillsLocations": {key.format(root=root.name): True}}).encode())
+    assert [f.id for f in run(root, ["vscode"])] == found
+
+
+@pytest.mark.parametrize("key, found", [
     # VS Code reads a drive only at the start of a path, and only a letter as one; Python's
     # Windows paths read any character and a ':' as one at the start of each part joined.
     ("1:/../my-skills", ["host.vscode.name-matches-dir"]),

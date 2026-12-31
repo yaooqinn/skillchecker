@@ -548,9 +548,12 @@ def _name_key(name: str) -> str:
 def _below(top: str, path: str) -> tuple[str, ...] | None:
     """The names of `path`, normalised, below the folder `top`, which is absolute and normal;
     None when it is not at or below `top`. As the system's paths: on Windows, '..' stops at a
-    drive or a share, and a drive compares without case; a name compares by _name_key. The
-    part after the drive is normalised and compared on its own: Python 3.10 normalises nothing
-    under a \\\\?\\ prefix, and its relpath reads a name such as 'D:x' as a drive."""
+    drive or a share, and a drive compares without case; a name compares by _name_key, also
+    one that ends in '.' or a space, which Windows trims from a path it normalises: Node.js,
+    through which VS Code reads, hands each path to Windows with a \\\\?\\ prefix, which turns
+    that off. The part after the drive is normalised and compared on its own: Python 3.10
+    normalises nothing under a \\\\?\\ prefix, and its relpath reads a name such as 'D:x' as a
+    drive."""
     drive, rest = os.path.splitdrive(path)
     top_drive, top_rest = os.path.splitdrive(top)
 

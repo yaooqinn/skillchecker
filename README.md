@@ -1022,7 +1022,15 @@ As the settings' descriptions in VS Code say (microsoft/vscode at a0a27bd, chat.
   `MY-SKILLS` and `my-skills`, also `STRASSE` and `straße`. The same holds on a volume
   formatted case-sensitive, where such a location can name another folder; elsewhere names
   match as written. These are the rules of the system that runs skillchecker, not of the one
-  where the workspace is opened;
+  where the workspace is opened. A name that ends in `.` or a space is compared as written on
+  Windows too, although Windows trims those from a path it normalises
+  ([File path formats on Windows systems](https://learn.microsoft.com/en-us/dotnet/standard/io/file-path-formats#trim-characters)):
+  VS Code reads through Node.js, which hands each path to Windows with a `\\?\` prefix
+  ([toNamespacedPath](https://github.com/nodejs/node/blob/v20.0.0/lib/path.js#L622-L651), as
+  [`fs.promises.readdir`](https://github.com/nodejs/node/blob/v20.0.0/lib/internal/fs/promises.js#L776)
+  and [`lstat`](https://github.com/nodejs/node/blob/v20.0.0/lib/internal/fs/promises.js#L818)
+  call it), and Windows normalises no such path
+  ([Skip normalization](https://learn.microsoft.com/en-us/dotnet/standard/io/file-path-formats#skip-normalization));
 - a skills location holds skill folders, each with a `SKILL.md` ("add `my-skills` if you have
   `my-skills/skillA/SKILL.md`"); an agents location holds `*.agent.md` files; an instructions
   location holds `*.instructions.md` files, also in its subfolders, as
