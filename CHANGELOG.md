@@ -6,6 +6,36 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Upgrading from 0.26.0
+
+- **`host.vscode.name-matches-dir` is a warning (#181):** a skill whose `name` is not its
+  folder's name got this finding as an error; it is now a warning. VS Code 1.151.1 still loads
+  such a skill, by its `name` in the Copilot harness and by its folder's name in Local, and its
+  own editor marks the mismatch a warning ([findings](docs/eval-trigger-vscode.md)). The
+  message now says so. So a run with the default `--fail-on error` that 0.26.0 failed only for
+  this finding can pass, and the SARIF `level` of the finding is `warning`. The finding keeps
+  its fingerprint, so a baseline entry for it still matches. On the release trials' 29 public
+  repositories no such finding is reported; the one in this repository's fixtures (in three
+  of the trials' trees) changed severity and message, and none came or went.
+- **Personal skill folders for `vscode` (#181):** `host.vscode.not-in-root` now accepts a
+  `<name>/SKILL.md` in a folder that the config's `user-dirs` names `~/.copilot/skills` or
+  `~/.agents/skills`, or below a folder it names `~` or `~/.copilot`, as
+  `host.copilot.not-in-root` does: VS Code's Copilot harness reads these two personal folders,
+  and not `~/.claude/skills`. Such a file loses its `host.vscode.not-in-root` (warning) and
+  gets the host's other checks, so findings can come, such as `host.vscode.name-format`
+  (error), and a run that 0.26.0 passed can fail. A config without `user-dirs` sees no change;
+  no tree of the release trials has one.
+
+### Changed
+
+- **`vscode` skill rule texts (#181):** the message of `host.vscode.name-format` no longer says
+  that VS Code does not load such a skill: it says the VS Code reference says so, and that VS
+  Code 1.151.1 still loads a name with capitals. Its severity, error, is unchanged, as VS Code's
+  editor marks such a name an error. The `source` of `host.vscode.not-in-root`,
+  `host.vscode.name-format` and `host.vscode.name-matches-dir` cites the VS Code 1.151.1 source
+  and the capture. On the release trials, 2,912 `host.vscode.not-in-root` findings differ only
+  in `source`; no `host.vscode.name-format` finding is reported there.
+
 ## [0.26.0] - 2026-12-31
 
 ### Upgrading from 0.25.0

@@ -3403,10 +3403,28 @@ def test_vscode_skill_name_is_at_most_64_characters(tree):
     assert got == [("host.vscode.name-max-length", f".github/skills/{long}/SKILL.md", 2, "error")]
 
 
-def test_vscode_skill_name_matches_its_directory(tree):
+def test_vscode_warns_when_a_skill_name_differs_from_its_directory(tree):
+    # The reference says the name must match, but VS Code 1.151.1 still loads such a skill,
+    # so a mismatch is a warning, not an error (docs/eval-trigger-vscode.md).
     root = tree({".github/skills/a/SKILL.md": skill("b")})
     got = [(f.id, f.line, f.severity.value) for f in run(root, ["vscode"])]
-    assert got == [("host.vscode.name-matches-dir", 2, "error")]
+    assert got == [("host.vscode.name-matches-dir", 2, "warning")]
+
+
+@pytest.mark.parametrize("user_dirs, path", [
+    ({"~/.copilot/skills": ["."]}, "a/SKILL.md"),
+    ({"~/.agents/skills": ["."]}, "a/SKILL.md"),
+    ({"~": ["home"]}, "home/.copilot/skills/a/SKILL.md"),
+    ({"~/.copilot": ["home"]}, "home/skills/a/SKILL.md"),
+])
+def test_vscode_loads_skills_from_the_personal_copilot_and_agents_skill_folders(tree, user_dirs,
+                                                                                 path):
+    # Outside a location, the file gets only the location warning; in one, the other checks.
+    root = tree({path: skill("A")})
+    assert found(run(root, ["vscode"])) == [("host.vscode.not-in-root", path, None)]
+    tree({".skillchecker.yaml": {"version": 1, "user-dirs": user_dirs}})
+    assert found(run(root, ["vscode"])) == [("host.vscode.name-format", path, 2),
+                                            ("host.vscode.name-matches-dir", path, 2)]
 
 
 def test_vscode_skill_description_is_at_most_1024_characters(tree):
