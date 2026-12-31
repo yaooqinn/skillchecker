@@ -3395,6 +3395,18 @@ def test_vscode_skill_name_holds_only_lowercase_letters_digits_and_hyphens(tree)
                          for n in names[1:])
 
 
+def test_vscode_name_format_message_cites_the_reference_and_what_vs_code_loaded(tree):
+    # The reference says such a skill fails to load, but VS Code 1.151.1 listed `Upper-Case`:
+    # the message must not state non-loading as fact, and must fit an empty name too.
+    root = tree({".github/skills/Web-Test/SKILL.md": skill("Web-Test"),
+                 ".github/skills/e/SKILL.md": skill("''")})
+    messages = [f.message for f in run(root, ["vscode"]) if f.id == "host.vscode.name-format"]
+    assert len(messages) == 2
+    for message in messages:
+        assert message.startswith("name is not one or more lowercase letters, digits and hyphens")
+        assert "the VS Code reference says" in message and "1.151.1 still loads" in message
+
+
 def test_vscode_skill_name_is_at_most_64_characters(tree):
     ok, long = "a" * 64, "b" * 65
     root = tree({f".github/skills/{ok}/SKILL.md": skill(ok),
@@ -3409,6 +3421,9 @@ def test_vscode_warns_when_a_skill_name_differs_from_its_directory(tree):
     root = tree({".github/skills/a/SKILL.md": skill("b")})
     got = [(f.id, f.line, f.severity.value) for f in run(root, ["vscode"])]
     assert got == [("host.vscode.name-matches-dir", 2, "warning")]
+    # Extension skills were not captured, and the reference says theirs are not loaded.
+    [finding] = run(root, ["vscode"])
+    assert "chatSkills" in finding.message
 
 
 @pytest.mark.parametrize("user_dirs, path", [
@@ -3425,6 +3440,19 @@ def test_vscode_loads_skills_from_the_personal_copilot_and_agents_skill_folders(
     tree({".skillchecker.yaml": {"version": 1, "user-dirs": user_dirs}})
     assert found(run(root, ["vscode"])) == [("host.vscode.name-format", path, 2),
                                             ("host.vscode.name-matches-dir", path, 2)]
+
+
+def test_vscode_takes_only_a_skill_folder_directly_in_a_personal_skill_folder(tree):
+    # As in the project roots, `<name>/SKILL.md`: not a SKILL.md at the top, nor one deeper.
+    root = tree({"SKILL.md": skill("a"), "group/b/SKILL.md": skill("b"), "c/SKILL.md": skill("c"),
+                 ".skillchecker.yaml": {"version": 1, "user-dirs": {"~/.copilot/skills": ["."]}}})
+    assert found(run(root, ["vscode"])) == [("host.vscode.not-in-root", "SKILL.md", None),
+                                            ("host.vscode.not-in-root", "group/b/SKILL.md", None)]
+
+
+def test_vscode_skill_location_finding_names_the_personal_skill_folders(tree):
+    [finding] = run(tree({"a/SKILL.md": skill("a")}), ["vscode"])
+    assert "~/.copilot/skills" in finding.message and "user-dirs" in finding.message
 
 
 def test_vscode_skill_description_is_at_most_1024_characters(tree):

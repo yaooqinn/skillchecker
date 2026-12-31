@@ -56,13 +56,15 @@ The method is the CLI capture's, with the editor in place of the CLI:
 3. Add one model of vendor `customendpoint` in the user-data folder's `chatLanguageModels.json`,
    pointing at a stand-in OpenAI chat-completions server on `127.0.0.1` that records each
    request and streams `ok`. No sign-in and no key are needed.
-4. Inside a network namespace whose only interface is loopback (`unshare -rn`), start the
-   desktop build with `--ozone-platform=headless`, `--no-sandbox` (needed when running as root)
-   and `--remote-debugging-port`. No X server is needed.
-5. Over the Chrome DevTools Protocol: open the model picker's add-models entry, wait for the
+4. Enter a network namespace whose only interface is loopback (`unshare -rn`) and bring `lo`
+   up. Everything else runs inside it: a fresh namespace has its own loopback, so a stand-in
+   started outside is out of reach.
+5. Start the stand-in, then the desktop build with `--ozone-platform=headless`, `--no-sandbox`
+   (needed when running as root) and `--remote-debugging-port`. No X server is needed.
+6. Over the Chrome DevTools Protocol, from a client in the same namespace: open the model picker's add-models entry, wait for the
    agent host to log that it found the custom model, close the dialog, focus the chat input,
    insert a prompt and press Enter.
-6. Keep the one `POST /v1/chat/completions` the stand-in records, and stop only the processes
+7. Keep the one `POST /v1/chat/completions` the stand-in records, and stop only the processes
    the driver started.
 
 One case took 35.6 s of wall time (a single measurement). The same probe tree in three runs gave
@@ -82,7 +84,7 @@ CLI's `a24818d9…`, 762), as the runtime is newer.
 | A name in several roots | the `.github` copy wins over the `.agents` and `.claude` copies; `.agents` against `.claude` alone was not probed | `.github`, then `.agents`, then `.claude` |
 | Order of project skills | one list sorted by name, capitals first | same |
 | Escaping, folded YAML | XML-escaped; a folded value is one line | same |
-| Description of 1,024 / 1,025 characters | listed whole / not loaded | same |
+| Description of 1,024 / 1,025 ASCII characters | listed whole / not loaded | same; the CLI's limit is 1,024 UTF-16 code units, so 1,023 letters and an emoji are not loaded; VS Code's non-ASCII boundary was not probed |
 | A skill below a grouping folder (`nested/deeper`) | found | same |
 | `name` differs from its folder (`other-name` in `nofm-name-mismatch`) | loaded, listed as `other-name` | same |
 | `name` with capitals (`Upper-Case`) | loaded | same |
@@ -105,9 +107,9 @@ matched changes nothing.
 
 | Finding | Lint before | Change |
 |---|---|---|
-| `name` differs from its folder and the skill still loads | `host.vscode.name-matches-dir`, an error. The reference says the name must match. | Now a **warning**. VS Code loads such a skill: the Copilot harness by its `name` (this capture), the Local harness by its folder's name (`promptsServiceImpl.ts` at `5333c1dd`, lines 1525-1528), and VS Code's own editor marks the mismatch a warning (`promptValidator.ts`, lines 108-113). The message says so. Extension skills, for which the reference also says a mismatch is not loaded, were not captured. |
-| A name with capitals loads | `host.vscode.name-format`, an error whose message said VS Code does not load such a skill | Stays an error, as VS Code's editor marks it one (`promptValidator.ts`, lines 95-101) and the reference says such a skill silently fails to load. The message now says that the reference says so, and that 1.151.1 still loads a name with capitals. Other characters were not captured. |
-| Personal roots `~/.copilot/skills` and `~/.agents/skills`, not `~/.claude/skills` | No user locations: a skill in a folder that `user-dirs` names `~/.copilot/skills` got `host.vscode.not-in-root`, while the `copilot` host accepted it | `host.vscode.not-in-root` lists `~/.copilot/skills` and `~/.agents/skills` under `user-roots`, with the layout `<name>/SKILL.md`, as the `copilot` host does. `~/.claude/skills` stays a location no host knows. |
+| `name` differs from its folder and the skill still loads | `host.vscode.name-matches-dir`, an error. The reference says the name must match. | Now a **warning**. VS Code loads such a skill: the Copilot harness by its `name` (this capture), the Local harness by its folder's name (`promptsServiceImpl.ts` at `5333c1dd`, lines 1525-1528), and VS Code's own editor marks the mismatch a warning (`promptValidator.ts`, lines 108-113). The message says so, and that the reference says an extension's skill (`chatSkills`) with a mismatch is not loaded: that case was not captured. |
+| A name with capitals loads | `host.vscode.name-format`, an error whose message said VS Code does not load such a skill | Stays an error, as VS Code's editor marks it one (`promptValidator.ts`, lines 95-101) and the reference says such a skill silently fails to load. The message now says the name is not one or more lowercase letters, digits and hyphens, that the reference says such a skill fails to load, and that 1.151.1 still loads a name with capitals. Other characters were not captured. |
+| Personal roots `~/.copilot/skills` and `~/.agents/skills`, not `~/.claude/skills` | No user locations: a skill in a folder that `user-dirs` names `~/.copilot/skills` got `host.vscode.not-in-root`, while the `copilot` host accepted it | `host.vscode.not-in-root` lists `~/.copilot/skills` and `~/.agents/skills` under `user-roots`, with the layout `<name>/SKILL.md`, as the `copilot` host does, and its message names them and `user-dirs`. `~/.claude/skills` stays a location no host knows. |
 | `disable-model-invocation: true` hides a skill | Accepted as a documented field, no finding | None: VS Code does what its reference says, and the same as the CLI. |
 | Project root precedence | No host has a rule for a name in several roots | None: VS Code matches the CLI. |
 | Extension-contributed skills | `extension-contributes: chatSkills` accepts a skill an extension lists | None. |

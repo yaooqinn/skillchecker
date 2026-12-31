@@ -10,9 +10,11 @@ All notable changes to this project are listed here. The format follows
 
 - **`host.vscode.name-matches-dir` is a warning (#181):** a skill whose `name` is not its
   folder's name got this finding as an error; it is now a warning. VS Code 1.151.1 still loads
-  such a skill, by its `name` in the Copilot harness and by its folder's name in Local, and its
-  own editor marks the mismatch a warning ([findings](docs/eval-trigger-vscode.md)). The
-  message now says so. So a run with the default `--fail-on error` that 0.26.0 failed only for
+  such a skill from a skill folder, by its `name` in the Copilot harness and by its folder's
+  name in Local, and its own editor marks the mismatch a warning
+  ([findings](docs/eval-trigger-vscode.md)). The message now says so, and that the reference
+  says an extension's skill (`chatSkills`) with a mismatch is not loaded, a case the capture
+  did not cover. So a run with the default `--fail-on error` that 0.26.0 failed only for
   this finding can pass, and the SARIF `level` of the finding is `warning`. The finding keeps
   its fingerprint, so a baseline entry for it still matches. On the release trials' 29 public
   repositories no such finding is reported; the one in this repository's fixtures (in three
@@ -29,12 +31,15 @@ All notable changes to this project are listed here. The format follows
 ### Changed
 
 - **`vscode` skill rule texts (#181):** the message of `host.vscode.name-format` no longer says
-  that VS Code does not load such a skill: it says the VS Code reference says so, and that VS
-  Code 1.151.1 still loads a name with capitals. Its severity, error, is unchanged, as VS Code's
-  editor marks such a name an error. The `source` of `host.vscode.not-in-root`,
-  `host.vscode.name-format` and `host.vscode.name-matches-dir` cites the VS Code 1.151.1 source
-  and the capture. On the release trials, 2,912 `host.vscode.not-in-root` findings differ only
-  in `source`; no `host.vscode.name-format` finding is reported there.
+  that VS Code does not load such a skill: it says the name is not one or more lowercase
+  letters, digits and hyphens, that the VS Code reference says such a skill fails to load, and
+  that VS Code 1.151.1 still loads a name with capitals. Its severity, error, is unchanged, as
+  VS Code's editor marks such a name an error. The message of `host.vscode.not-in-root` also
+  names the personal folders `~/.copilot/skills` and `~/.agents/skills` and `user-dirs`. The
+  `source` of `host.vscode.not-in-root`, `host.vscode.name-format` and
+  `host.vscode.name-matches-dir` cites the VS Code 1.151.1 source and the capture. Each finding
+  keeps its fingerprint. On the release trials, 2,912 `host.vscode.not-in-root` findings differ
+  in message and `source`, and no `host.vscode.name-format` finding is reported.
 
 ## [0.26.0] - 2026-12-31
 

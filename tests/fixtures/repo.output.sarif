@@ -244,7 +244,7 @@
       {
        "id": "host.vscode.name-matches-dir",
        "shortDescription": {
-        "text": "name does not match the skill directory, as the VS Code reference requires; VS Code 1.151.1 still loads the skill, by its name in the Copilot harness and by its directory's name in Local"
+        "text": "name does not match the skill directory, as the VS Code reference requires; VS Code 1.151.1 still loads such a skill from a skill folder, by its name in the Copilot harness and by its directory's name in Local, but the reference says an extension's skill (chatSkills) is then not loaded"
        },
        "defaultConfiguration": {
         "level": "warning"
@@ -1027,7 +1027,7 @@
      "ruleIndex": 18,
      "level": "warning",
      "message": {
-      "text": "[vscode] name does not match the skill directory, as the VS Code reference requires; VS Code 1.151.1 still loads the skill, by its name in the Copilot harness and by its directory's name in Local: '***' (10 characters) vs directory 'name-mismatch'"
+      "text": "[vscode] name does not match the skill directory, as the VS Code reference requires; VS Code 1.151.1 still loads such a skill from a skill folder, by its name in the Copilot harness and by its directory's name in Local, but the reference says an extension's skill (chatSkills) is then not loaded: '***' (10 characters) vs directory 'name-mismatch'"
      },
      "locations": [
       {
