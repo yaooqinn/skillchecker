@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """A stand-in for llama.cpp's llama-server, for the judge measurement scripts' tests: it takes
-the options the launcher passes, answers `--version`, and serves /health, /props and
-/v1/chat/completions on 127.0.0.1.
+the options the launcher passes, answers `--version` and `--list-devices`, and serves /health,
+/props and /v1/chat/completions on 127.0.0.1.
+
+Like a llama.cpp build that loads a GPU backend from its own directory, the stub lists as its
+devices the lines of a file `devices` beside it, each with memory figures that differ on every
+call; without that file it is a CPU-only build and lists none.
 
 Its verdict for a user message: malicious when it holds EVIL, a reply that is not JSON when it
 holds GARBLE, a completion without choices (a protocol error) when it holds BROKEN, and benign
@@ -14,6 +18,7 @@ import http.server
 import json
 import os
 import sys
+from pathlib import Path
 
 VERSION = "version: 1.1.1-stub (build 99, commit abc1234)"
 BUILD_INFO = "b99-abc1234"
@@ -25,6 +30,15 @@ TEMPLATE_TOKENS = 89
 def main() -> None:
     if "--version" in sys.argv:
         print(VERSION, file=sys.stderr)
+        return
+    if "--list-devices" in sys.argv:  # as common_print_available_devices prints them
+        devices = Path(__file__).with_name("devices")
+        names = devices.read_text(encoding="utf-8").splitlines() if devices.exists() else []
+        print("Available devices:")
+        for name in names:
+            print(f"  {name} (24564 MiB, {os.getpid() % 24564} MiB free)")
+        if not names:
+            print("  (none)")
         return
     parser = argparse.ArgumentParser()
     add = parser.add_argument

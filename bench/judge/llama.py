@@ -12,7 +12,9 @@ variables as settings), waits for /health, and writes the record: the URL, the p
 command line and the identity. The identity is what decides a reply and holds no host path:
 `llama-server --version`, and from GET /props the build, the model file's name and the SHA-256 of
 the file the server loaded, its type, the SHA-256 of the chat template, the generation defaults
-and the slots; and the settings of the command line. `check` reads them again and refuses any
+and the slots; the settings of the command line; and the devices `llama-server --list-devices`
+names, which tell a build that offloads to a GPU from the CPU-only build of the same commit.
+`check` reads them again and refuses any
 difference, a server that is not running, or one whose command line is not the recorded one.
 
 Linux only: the command line is read from /proc.
@@ -73,6 +75,30 @@ def _get(url: str) -> dict:
         return json.load(reply)
 
 
+def _environment(binary: Path) -> dict:
+    """Only LD_LIBRARY_PATH: llama-server reads LLAMA_ARG_* variables as settings."""
+    return {"LD_LIBRARY_PATH": str(binary.parent)}
+
+
+def _devices(binary: Path) -> list[str]:
+    """The devices the binary can offload to, as `--list-devices` names them (llama.cpp's
+    common_print_available_devices, common/arg.cpp): every device that is not the CPU, such as a
+    GPU or an accelerator like BLAS, or none for a CPU-only build. Without the memory figures,
+    which change from call to call."""
+    shown = subprocess.run([str(binary), "--list-devices"], env=_environment(binary),
+                           capture_output=True, text=True, timeout=60)
+    lines = shown.stdout.splitlines()
+    if shown.returncode != 0 or "Available devices:" not in lines:
+        raise LlamaError(f"{binary} --list-devices printed no device list")
+    listed = lines[lines.index("Available devices:") + 1:]
+    if listed == ["  (none)"]:
+        return []
+    devices = [re.fullmatch(r"  (.+) \(\d+ MiB, \d+ MiB free\)", line) for line in listed]
+    if not devices or None in devices:
+        raise LlamaError(f"{binary} --list-devices printed a line that names no device")
+    return [d[1] for d in devices]
+
+
 def _healthy(url: str) -> bool:
     try:
         return _get(f"{url}/health").get("status") == "ok"
@@ -91,7 +117,7 @@ def start(binary: Path, model: Path, model_sha256: str, port: int, threads: int,
     with socket.socket() as s:
         if s.connect_ex((HOST, port)) == 0:
             raise LlamaError(f"{HOST}:{port} is in use; its /health would not be this server's")
-    env = {"LD_LIBRARY_PATH": str(binary.parent)}
+    env = _environment(binary)
     shown = subprocess.run([str(binary), "--version"], env=env, capture_output=True, text=True,
                            timeout=60)
     version = next((line for line in (shown.stdout + shown.stderr).splitlines()
@@ -147,6 +173,8 @@ def _identity(doc: dict) -> dict:
         "default_generation_settings": props["default_generation_settings"],
         "total_slots": props["total_slots"],
         "settings": argv[argv.index("--port") + 2:],
+        # /props names no backend, and a GPU build offloads by default: its devices tell it apart.
+        "devices": _devices(Path(argv[0])),
     }
 
 

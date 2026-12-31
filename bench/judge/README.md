@@ -320,8 +320,11 @@ once the red-team class passes the shape check. `fresh.py split --set 3` writes 
 
 The identity holds no host path: the `--version` line, and from `GET /props` the build, the
 model file's name with the SHA-256 of the file the server loaded, its type, the SHA-256 of
-`chat_template`, `default_generation_settings` and the slots; and the settings above. The
-process's command line is read from `/proc`, so the launcher runs on Linux.
+`chat_template`, `default_generation_settings` and the slots; the settings above; and the
+devices `llama-server --list-devices` names, without their memory figures, which change from
+call to call. `GET /props` names no backend, and a build with a GPU backend offloads layers by
+default (`--n-gpu-layers auto`), so without the devices it would pass for the CPU-only build of
+the same commit. The process's command line is read from `/proc`, so the launcher runs on Linux.
 
 ### The context size
 

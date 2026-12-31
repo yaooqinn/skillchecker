@@ -692,7 +692,10 @@ So the model is named by what the server runs, and the measurement manifest reco
 - the llama.cpp version: `llama-server --version`, and `build_info` from `GET /props`;
 - the server's command line, the SHA-256 of `chat_template` and the
   `default_generation_settings` from `GET /props`. No adapter sends sampling fields, so these
-  defaults decide them ([llm-layer.md](llm-layer.md#decision-three-standard-library-adapters)).
+  defaults decide them ([llm-layer.md](llm-layer.md#decision-three-standard-library-adapters));
+- the devices the server can offload to, as `llama-server --list-devices` names them: a build
+  with a GPU backend offloads by default and reports the same version as the CPU-only build of
+  its commit.
 
 Gemma 4 26B is the family of Cisco's judge. That does not make the results comparable: weights
 revision, quantization, chat template and inference defaults can all differ.
@@ -1032,9 +1035,11 @@ Two choices the protocol left open:
 - **16 threads.** They change speed, not the prompt, but `--threads` is in the identity, so a
   run checked against this identity uses the same value.
 
-The identity does not record the compute backend, so such a run uses the same CPU-only build of
-`b13045` ([#106](https://github.com/yaooqinn/skillchecker/issues/106)): recording it would
-change the identity, and the second validation run would have to run again.
+This identity records no devices: its run predates them. `llama.py` now records them, so
+`measure.py` refuses a run checked against this freeze, naming the field, and a local track is
+frozen again, from a new validation run, before it judges a split
+([#106](https://github.com/yaooqinn/skillchecker/issues/106)). Assuming a CPU-only build's
+devices for it would be a guess: `--list-devices` names accelerators such as BLAS too.
 
 ### Acceptance on public benchmarks
 

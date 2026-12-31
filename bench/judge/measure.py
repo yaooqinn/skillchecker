@@ -319,6 +319,10 @@ def run(track: Track, data: Path, manifest_path: Path, out: Path,
     msb.verify_tree(tree, manifest)
     identity = track.identity()
     if frozen is not None and identity != frozen["identity"]:
+        missing = sorted(set(identity) - set(frozen["identity"]))
+        if missing:  # recorded since the freeze: no server can be shown to match it
+            raise MeasureError(f"the frozen identity records no {', '.join(missing)}; freeze it "
+                               f"again with the identity this checkout records")
         raise MeasureError("the identity differs from the frozen identity")
     if isinstance(track, Local):
         settings = identity["settings"]

@@ -935,6 +935,55 @@ def test_check_refuses_a_model_file_that_changed(server, model):
 
 
 @needs_linux
+def test_the_identity_tells_a_gpu_build_from_the_cpu_build_of_the_same_commit(stub_binary, model,
+                                                                              tmp_path):
+    # A build with a GPU backend offloads layers by default (--n-gpu-layers auto), so its
+    # numerics, and so possibly its verdicts, can differ from the CPU-only build's, whose version
+    # and build_info it shares.
+    def identity() -> dict:
+        record = tmp_path / "server.json"
+        doc = llama.start(stub_binary, model, sha256(model.read_bytes()), free_port(), 4, record,
+                          tmp_path / "server.log", wait=30)
+        llama.stop(record)
+        return doc["identity"]
+
+    cpu = identity()
+    (stub_binary.parent / "devices").write_text("CUDA0: NVIDIA GeForce RTX 4090\n",
+                                                encoding="utf-8")
+    gpu = identity()
+    assert gpu["build_info"] == cpu["build_info"]
+    assert gpu != cpu
+
+
+@needs_linux
+def test_check_accepts_a_gpu_build_whose_free_memory_changed(stub_binary, model, tmp_path):
+    (stub_binary.parent / "devices").write_text("CUDA0: NVIDIA GeForce RTX 4090\n",
+                                                encoding="utf-8")
+    record = tmp_path / "server.json"
+    doc = llama.start(stub_binary, model, sha256(model.read_bytes()), free_port(), 4, record,
+                      tmp_path / "server.log", wait=30)
+    try:
+        assert doc["identity"]["devices"] == ["CUDA0: NVIDIA GeForce RTX 4090"]
+        assert llama.check(record) == doc["identity"]
+    finally:
+        llama.stop(record)
+
+
+@needs_linux
+@pytest.mark.parametrize("printed,message", [
+    ("", "printed no device list"),
+    ("Available devices:\n", "names no device"),
+    ("Available devices:\n  CUDA0: NVIDIA GeForce RTX 4090\n", "names no device"),
+])
+def test_a_device_list_that_names_no_device_is_refused(tmp_path, printed, message):
+    binary = tmp_path / "llama-server"
+    binary.write_text(f"#!{sys.executable}\nprint({printed!r}, end='')\n", encoding="utf-8")
+    binary.chmod(0o755)
+    with pytest.raises(llama.LlamaError, match=message):
+        llama._devices(binary)
+
+
+@needs_linux
 def test_stop_ends_the_server_and_check_then_refuses(server):
     llama.stop(server)
     assert not llama.running(server)
@@ -1035,7 +1084,9 @@ def test_the_committed_freeze_is_what_this_checkout_runs_and_the_design_records(
     assert ours[:i] + ours[i + 1:] == identity["settings"][:i] + identity["settings"][i + 1:]
     assert llama.CTX_SIZE > int(reference_ctx)
     # The identity llama.py would record for a server that reports these values and was started
-    # with the reference's command: the same fields and settings, or measure.py refuses it.
+    # with the reference's command, on a CPU-only build: the same fields and settings, and the
+    # devices, which the reference's run did not record, so measure.py refuses a run against
+    # this freeze.
     model = f"/models/{identity['model_file']}"
     argv = ["llama-server", "--model", model, "--host", llama.HOST, "--port", "8080",
             *identity["settings"]]
@@ -1044,9 +1095,10 @@ def test_the_committed_freeze_is_what_this_checkout_runs_and_the_design_records(
                                          "default_generation_settings", "total_slots")}}
     monkeypatch.setattr(llama, "_get", lambda url: props)
     monkeypatch.setattr(llama, "sha256_file", lambda path: identity["model_sha256"])
+    monkeypatch.setattr(llama, "_devices", lambda binary: [])
     recorded = llama._identity({"url": "", "argv": argv,
                                 "version": identity["llama_server_version"]})
-    assert recorded == {**identity, "chat_template_sha256": sha256(b"")}
+    assert recorded == {**identity, "chat_template_sha256": sha256(b""), "devices": []}
 
     record = design_section("#### Track A: the local model (reference)",
                             "### Cross-model references")
@@ -2872,6 +2924,21 @@ def test_a_fresh_run_judges_the_set_under_the_freeze_that_names_it(fresh_set, tm
     [argv] = ran
     assert argv[-1] == str(tmp_path / "tmp" / "fresh")
     assert [c["event"] for c in read_checks(runs)] == ["start", "after"]
+
+
+def test_a_run_is_refused_under_a_freeze_whose_identity_records_no_devices(fresh_set, tmp_path,
+                                                                          monkeypatch):
+    # A freeze from before llama.py recorded the devices does not say whether its server
+    # offloaded to a GPU, so no server's identity can be shown to be the frozen one.
+    frozen, data = fresh_set
+    name_fresh_set_for_this_judge(frozen)
+    manifest = fresh.write_split(data, tmp_path / "tmp", frozen)
+    track = fresh_track(monkeypatch)
+    monkeypatch.setattr(measure.Local, "identity", lambda self: {**FRESH_IDENTITY, "devices": []})
+    with pytest.raises(measure.MeasureError,
+                       match="frozen identity records no devices; freeze it again"):
+        measure.run(track, data, manifest, tmp_path / "runs" / "fresh")
+    assert not (tmp_path / "runs" / "fresh" / "checks.jsonl").exists()
 
 
 @pytest.mark.parametrize("change,error,message", [
