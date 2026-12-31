@@ -36,6 +36,10 @@ PASSED = frozenset({"success", "skipped"})
 # comment that quotes a report does not carry it.
 MARK = "<!-- scheduled-issue: run number {} failed -->"
 REPORTED = re.compile(r"^<!-- scheduled-issue: run number (\d+) failed -->\r?$", re.M)
+# The mark with the run's id that this script wrote before it ordered runs by number. A re-run
+# of a run from then still reads it, so each report keeps it: then such a re-run leaves open an
+# issue that reports a later failure.
+ID_MARK = "<!-- scheduled-issue: run {} failed -->"
 
 Gh = Callable[..., str]
 
@@ -81,7 +85,7 @@ def main(env: Mapping[str, str] = os.environ, gh: Gh = run_gh) -> None:
     if failed:
         body = "\n".join([f"The run {run_url} failed on {where}.", "", "Jobs that did not succeed:",
                           *(f"- `{name}`: {conclusion}" for name, conclusion in failed),
-                          "", MARK.format(run_number)]) + "\n"
+                          "", ID_MARK.format(run_id), MARK.format(run_number)]) + "\n"
         if issues:
             gh("issue", "comment", str(issues[0]), "--body-file", "-", stdin=body)
             print(f"commented on #{issues[0]}: {len(failed)} job(s) did not succeed")

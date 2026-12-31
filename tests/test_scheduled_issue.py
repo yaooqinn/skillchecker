@@ -66,9 +66,12 @@ def issue(number, title, *reported_runs, quoted=()):
     return {"number": number, "title": title, "body": texts[0], "comments": texts[1:]}
 
 
+# A report carries its run's id in the mark that the reporter before run numbers reads, so a
+# re-run of a run from before them leaves open an issue that reports a later failure.
 FAILED_BODY = (f"The run {RUN_URL} failed on `main` at abc123.\n\nJobs that did not succeed:\n"
                "- `test (3.10, macos-latest)`: failure\n- `action (macos-latest)`: cancelled\n"
-               "- `check`: timed_out\n\n<!-- scheduled-issue: run number 30 failed -->\n")
+               "- `check`: timed_out\n\n<!-- scheduled-issue: run 7 failed -->\n"
+               "<!-- scheduled-issue: run number 30 failed -->\n")
 
 
 def test_a_failed_run_opens_the_issue_with_the_jobs_that_did_not_succeed(scheduled_issue):
