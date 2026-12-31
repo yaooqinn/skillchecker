@@ -3921,9 +3921,16 @@ READ, INSIDE, OUTSIDE = (["host.vscode.name-matches-dir"], ["host.vscode.not-in-
     ("my-skills", "../{ROOT}/my-skills", (OUTSIDE, READ, READ)),
     ("My-Skills", "mY-sKILLS", (INSIDE, READ, READ)),
     ("my-straße", "MY-STRASSE", (INSIDE, INSIDE, READ)),
+    # APFS finds a name in either of its Unicode normal forms, such as 'é' as one code point
+    # (NFC) or as 'e' and a combining acute accent (NFD); Linux and Windows do not.
+    ("Caf\u00e9", "Cafe\u0301", (INSIDE, INSIDE, READ)),
+    ("cafe\u0301", "CAF\u00c9", (INSIDE, INSIDE, READ)),
+    # A compatibility form is another name with each rule: '²' is not '2'.
+    ("x\u00b2", "x2", (INSIDE, INSIDE, INSIDE)),
     # A name other than the root's in any case is outside the root with each rule.
     ("my-skills", "../{ROOT}x/my-skills", (OUTSIDE, OUTSIDE, OUTSIDE)),
-], ids=["root-in-other-case", "location-in-other-case", "full-case-folding", "other-root"])
+], ids=["root-in-other-case", "location-in-other-case", "full-case-folding", "nfc-as-nfd",
+        "nfd-as-nfc-in-other-case", "compatibility-form", "other-root"])
 def test_vscode_compares_a_settings_location_with_the_system_rule_for_case(
         tree, monkeypatch, platform, folder, key, found):
     root = tree({f"{folder}/a/SKILL.md": skill("b")})
@@ -3934,6 +3941,18 @@ def test_vscode_compares_a_settings_location_with_the_system_rule_for_case(
     monkeypatch.setattr(sys, "platform", platform)
     rule = 2 if platform == "darwin" else 1 if os.name == "nt" else 0
     assert [f.id for f in run(root, ["vscode"])] == found[rule]
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_vscode_reads_a_settings_location_with_the_root_name_in_another_normal_form(
+        tree, monkeypatch, platform):
+    # The lint root's name is NFC on disk; the location comes back into it by its NFD form.
+    root = tree({"Caf\u00e9/my-skills/a/SKILL.md": skill("b")}) / "Caf\u00e9"
+    (root / ".vscode").mkdir()
+    (root / ".vscode/settings.json").write_bytes(json.dumps(
+        {"chat.agentSkillsLocations": {"../Cafe\u0301/my-skills": True}}).encode())
+    monkeypatch.setattr(sys, "platform", platform)
+    assert [f.id for f in run(root, ["vscode"])] == (READ if platform == "darwin" else OUTSIDE)
 
 
 @pytest.mark.parametrize("platform", ["darwin", "linux"])

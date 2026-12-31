@@ -541,8 +541,14 @@ def _name_key(name: str) -> str:
     as os.path.normcase folds it; on macOS with Unicode's full case folding, as the default
     volume (APFS) folds it, which also folds whatever HFS+ folds. A volume formatted case
     sensitive is not told apart: a name that differs only in case may name the same folder,
-    so it is taken as that folder."""
-    return name.casefold() if sys.platform == "darwin" else os.path.normcase(name)
+    so it is taken as that folder. APFS on macOS also finds a name in any of its canonically
+    equivalent forms, such as 'é' as one code point or as 'e' and a combining accent: it looks
+    a name up by its canonical decomposition (NFD), not by NFKD, which would also join other
+    names such as '²' and '2'. So on macOS names match by Unicode's canonical caseless match,
+    NFD(casefold(NFD(name))) (The Unicode Standard, 3.13, D145)."""
+    if sys.platform == "darwin":
+        return unicodedata.normalize("NFD", unicodedata.normalize("NFD", name).casefold())
+    return os.path.normcase(name)
 
 
 def _names(path: str) -> list[str]:

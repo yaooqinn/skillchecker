@@ -1020,7 +1020,12 @@ As the settings' descriptions in VS Code say (microsoft/vscode at a0a27bd, chat.
   macOS with Unicode's full case folding, as its default volume, case-insensitive APFS, matches
   them ([HFS+ and APFS handle case-insensitivity differently](https://eclecticlight.co/2026/12/07/hfs-and-apfs-handle-case-insensitivity-differentlly)):
   `MY-SKILLS` and `my-skills`, also `STRASSE` and `straße`. The same holds on a volume
-  formatted case-sensitive, where such a location can name another folder; elsewhere names
+  formatted case-sensitive, where such a location can name another folder. On macOS names
+  also match in any Unicode normal form, as APFS, case-sensitive or not, finds a name by its
+  canonical decomposition, NFD
+  ([APFS FAQ](https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/APFS_Guide/FAQ/FAQ.html):
+  "a filename can be found with any of its normalization variants"): `Café` with `é` written
+  as `e` and U+0301 (NFD) or as U+00E9 (NFC), but not `x²` and `x2`. Elsewhere names
   match as written. These are the rules of the system that runs skillchecker, not of the one
   where the workspace is opened. A name that ends in `.` or a space is compared as written on
   Windows too, although Windows trims those from a path it normalises
