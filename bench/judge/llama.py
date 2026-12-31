@@ -13,7 +13,7 @@ command line and the identity. The identity is what decides a reply and holds no
 `llama-server --version`, and from GET /props the build, the model file's name and the SHA-256 of
 the file the server loaded, its type, the SHA-256 of the chat template, the generation defaults
 and the slots; the settings of the command line; and the devices `llama-server --list-devices`
-names, which tell a build that offloads to a GPU from the CPU-only build of the same commit.
+names, which tell a GPU or BLAS build from the CPU-only build of the same commit.
 `check` reads them again and refuses any
 difference, a server that is not running, or one whose command line is not the recorded one.
 
@@ -56,12 +56,12 @@ def settings(threads: int) -> list[str]:
     """The frozen command after the model, host and port. The server's sampling defaults would
     apply to every call (no request sends a sampling field), so the temperature is fixed here;
     Gemma 4's default thinking would spend the output tokens, so reasoning is off. One slot:
-    calls run one at a time, each with the whole context. No fitting to the free memory of a
-    GPU, which would place layers by what is free at the start: a GPU build then holds every
-    layer on the GPU or does not start."""
+    calls run one at a time, each with the whole context. On CPU whatever the build: with no
+    device to offload to, the model and its cache stay in host memory, and a GPU build places
+    no layer by the free memory of its GPUs."""
     return ["--alias", ALIAS, "--threads", str(threads), "--threads-batch", str(threads), "--parallel", "1",
             "--ctx-size", str(CTX_SIZE), "--flash-attn", "on", "--temp", "0",
-            "--reasoning", "off", "--no-webui", "--fit", "off"]
+            "--reasoning", "off", "--no-webui", "--device", "none"]
 
 
 def sha256_file(path: Path) -> str:
@@ -83,7 +83,7 @@ def _environment(binary: Path) -> dict:
 
 
 def _devices(binary: Path) -> list[str]:
-    """The devices the binary can offload to, as `--list-devices` names them (llama.cpp's
+    """The devices the binary can use, as `--list-devices` names them (llama.cpp's
     common_print_available_devices, common/arg.cpp): every device that is not the CPU, such as a
     GPU or an accelerator like BLAS, or none for a CPU-only build. Without the memory figures,
     which change from call to call. Run where the server runs, its binary's directory: llama.cpp
@@ -179,7 +179,7 @@ def _identity(doc: dict) -> dict:
         "default_generation_settings": props["default_generation_settings"],
         "total_slots": props["total_slots"],
         "settings": argv[argv.index("--port") + 2:],
-        # /props names no backend, and a GPU build offloads by default: its devices tell it apart.
+        # /props names no backend, and a GPU or BLAS build reports the CPU-only build's version.
         "devices": _devices(Path(argv[0])),
     }
 

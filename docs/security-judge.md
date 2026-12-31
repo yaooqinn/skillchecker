@@ -693,9 +693,9 @@ So the model is named by what the server runs, and the measurement manifest reco
 - the server's command line, the SHA-256 of `chat_template` and the
   `default_generation_settings` from `GET /props`. No adapter sends sampling fields, so these
   defaults decide them ([llm-layer.md](llm-layer.md#decision-three-standard-library-adapters));
-- the devices the server can offload to, as `llama-server --list-devices` names them: a build
-  with a GPU backend offloads by default and reports the same version as the CPU-only build of
-  its commit.
+- the devices the server's binary can use, as `llama-server --list-devices` names them: the
+  server runs with `--device none`, on CPU, but an accelerator such as BLAS still applies, and
+  a GPU build reports the same version as the CPU-only build of its commit.
 
 Gemma 4 26B is the family of Cisco's judge. That does not make the results comparable: weights
 revision, quantization, chat template and inference defaults can all differ.
@@ -1014,7 +1014,8 @@ and the run's checks before and after its calls hold the same identity (measured
 | Controls | not recorded: the template control completed, and the injection check stopped at 408 of 1,200 calls. A reference needs none |
 
 The frozen command, as `llama.py start` ran it for the reference (with `--threads 16`; it now
-passes `--ctx-size 69632` and `--fit off`), and the skillchecker arguments `measure.py` runs on validation,
+passes `--ctx-size 69632` and `--device none`), and the skillchecker arguments `measure.py`
+runs on validation,
 started as on track B (the reference's runs started them as `python -m skillchecker`); `$MODELS`,
 `$TMP` and `$RUNS` are host paths:
 
@@ -1036,7 +1037,7 @@ Two choices the protocol left open:
   run checked against this identity uses the same value.
 
 This identity records no devices: its run predates them. `llama.py` now records them and starts
-the server with `--fit off`, so this reference's identity is no identity a new server has
+the server with `--device none`, so this reference's identity is no identity a new server has
 ([#106](https://github.com/yaooqinn/skillchecker/issues/106)). No run is checked against it: it
 is measured on validation only, and a test split needs an acceptance freeze. An acceptance
 freeze whose identity lacks a field `llama.py` now records is refused by `measure.py`, which

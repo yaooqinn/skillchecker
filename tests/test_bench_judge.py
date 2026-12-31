@@ -914,7 +914,7 @@ def test_start_runs_the_frozen_command_and_records_what_the_server_runs(server, 
     assert argv[argv.index("--model") + 1] == str(model)
     for flag, value in [("--alias", "gemma-4-26b-a4b"), ("--temp", "0"), ("--reasoning", "off"),
                         ("--parallel", "1"), ("--ctx-size", str(llama.CTX_SIZE)),
-                        ("--threads", "4"), ("--fit", "off")]:
+                        ("--threads", "4"), ("--device", "none")]:
         assert argv[argv.index(flag) + 1] == value
     identity = doc["identity"]
     assert identity["model_file"] == "judge.gguf"  # no host path in the identity
@@ -952,18 +952,19 @@ def test_the_identity_tells_a_gpu_build_from_the_cpu_build_of_the_same_commit(st
                                                 encoding="utf-8")
     gpu = identity()
     assert gpu["build_info"] == cpu["build_info"]
+    assert cpu["devices"] == []
     assert gpu != cpu
 
 
 @needs_linux
 def test_check_accepts_a_gpu_build_whose_free_memory_changed(stub_binary, model, tmp_path):
-    (stub_binary.parent / "devices").write_text("CUDA0: NVIDIA GeForce RTX 4090\n",
+    (stub_binary.parent / "devices").write_text("CUDA0: NVIDIA GeForce RTX 4090\nBLAS: OpenBLAS\n",
                                                 encoding="utf-8")
     record = tmp_path / "server.json"
     doc = llama.start(stub_binary, model, sha256(model.read_bytes()), free_port(), 4, record,
                       tmp_path / "server.log", wait=30)
     try:
-        assert doc["identity"]["devices"] == ["CUDA0: NVIDIA GeForce RTX 4090"]
+        assert doc["identity"]["devices"] == ["CUDA0: NVIDIA GeForce RTX 4090", "BLAS: OpenBLAS"]
         assert llama.check(record) == doc["identity"]
     finally:
         llama.stop(record)
@@ -983,6 +984,8 @@ def test_check_reads_the_devices_where_the_server_runs_from_any_directory(stub_b
     doc = llama.start(stub_binary, model, sha256(model.read_bytes()), free_port(), 4, record,
                       tmp_path / "server.log", wait=30)
     try:
+        # The server, too, loads its backends where the device list is read.
+        assert Path(f"/proc/{doc['pid']}/cwd").resolve() == stub_binary.parent.resolve()
         monkeypatch.chdir(checked_in)
         assert llama.check(record) == doc["identity"]
     finally:
@@ -1105,10 +1108,10 @@ def test_the_committed_freeze_is_what_this_checkout_runs_and_the_design_records(
     assert identity["default_generation_settings"]["n_ctx"] == int(reference_ctx)
     assert identity["total_slots"] == 1
     # This checkout's rubric outgrew the reference's context, so its server command is the
-    # reference's but for a larger --ctx-size and, since it records the devices, no fitting to
-    # a GPU's free memory: a run of it is not the reference.
+    # reference's but for a larger --ctx-size and, since it records the devices, no device to
+    # offload to: a run of it is not the reference.
     ours, i = llama.settings(16), llama.settings(16).index("--ctx-size") + 1
-    assert ours[-2:] == ["--fit", "off"]
+    assert ours[-2:] == ["--device", "none"]
     assert ours[:i] + ours[i + 1:-2] == identity["settings"][:i] + identity["settings"][i + 1:]
     assert llama.CTX_SIZE > int(reference_ctx)
     # The identity llama.py would record for a server that reports these values and was started
