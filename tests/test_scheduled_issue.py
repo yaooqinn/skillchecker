@@ -53,15 +53,19 @@ class FakeGh:
         return "https://github.com/o/r/issues/9\n" if args[:2] == ("issue", "create") else ""
 
 
-def issue(number, title, *reported_runs):
-    """An open issue whose text and comments report the failures of `reported_runs`."""
-    texts = [f"The run https://github.com/o/r/actions/runs/{run} failed on `main` at 0.\n"
-             for run in reported_runs]
+def issue(number, title, *reported_runs, quoted=()):
+    """An open issue whose text and comments report the failures of `reported_runs`, and whose
+    other comments quote the visible text of the reports of `quoted`."""
+    texts = [f"The run https://github.com/o/r/actions/runs/{run} failed on `main` at 0.\n\n"
+             f"<!-- scheduled-issue: run {run} failed -->\r\n" for run in reported_runs]
+    texts += [f"> The run https://github.com/o/r/actions/runs/{run} failed on `main` at 0.\n"
+              for run in quoted]
     return {"number": number, "title": title, "body": texts[0], "comments": texts[1:]}
 
 
 FAILED_BODY = (f"The run {RUN_URL} failed on `main` at abc123.\n\nJobs that did not succeed:\n"
-               "- `test (3.10, macos-latest)`: failure\n- `action (macos-latest)`: cancelled\n")
+               "- `test (3.10, macos-latest)`: failure\n- `action (macos-latest)`: cancelled\n\n"
+               "<!-- scheduled-issue: run 7 failed -->\n")
 
 
 def test_a_failed_run_opens_the_issue_with_the_jobs_that_did_not_succeed(scheduled_issue):
@@ -92,8 +96,9 @@ def test_a_run_on_a_branch_reports_on_the_branch_issue_only(scheduled_issue):
 
 
 def test_a_passed_run_closes_the_open_issue(scheduled_issue):
-    # The same run, re-run, closes the issue it opened.
-    gh = FakeGh(PASSED, [issue(5, "Scheduled CI failed on main", 2, 7),
+    # The same run, re-run, closes the issue it opened; a comment that quotes a later report
+    # does not count as one.
+    gh = FakeGh(PASSED, [issue(5, "Scheduled CI failed on main", 2, 7, quoted=[9]),
                          issue(6, "Scheduled CI failed on main (old)", 2)])
     scheduled_issue.main(ENV, gh)
     assert gh.writes == [(("issue", "close", "5", "--comment",
