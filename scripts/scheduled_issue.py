@@ -9,16 +9,18 @@ job of the run is done. It reads their conclusions:
   titled "Scheduled <workflow> failed on <branch>", labelled `scheduled-ci`, or opens that
   issue, with the run, the commit and those jobs;
 - each succeeded or was skipped: it closes that issue, if one is open, with a comment naming
-  the run, unless a later run reported the failure there: a new run gets a larger id than any
-  run before it, and a re-run keeps its id, so a re-run of an older run leaves the issue open.
+  the run, unless a later run reported the failure there. Runs are ordered by their run
+  number, which GitHub documents as growing by one with each new run of a workflow and kept by
+  a re-run; a run's id is unique but not documented as ordered. So a passed re-run of the run
+  that failed last closes the issue, and one of an older run leaves it open.
 
 A scheduled run is on main; a manual run that asks for it reports on its own branch's issue.
 Two runs of one branch that report at the same moment can open two issues: the job has no
 concurrency group, which would cancel a waiting report.
 
 It reads the run from the variables GitHub Actions sets (GITHUB_REPOSITORY, GITHUB_RUN_ID,
-GITHUB_SHA, GITHUB_REF_NAME, GITHUB_SERVER_URL, GITHUB_WORKFLOW and GITHUB_JOB, its own job),
-and calls `gh`, which reads the token from GH_TOKEN.
+GITHUB_RUN_NUMBER, GITHUB_SHA, GITHUB_REF_NAME, GITHUB_SERVER_URL, GITHUB_WORKFLOW and
+GITHUB_JOB, its own job), and calls `gh`, which reads the token from GH_TOKEN.
 
 Usage: python scripts/scheduled_issue.py
 """
@@ -30,10 +32,10 @@ from collections.abc import Callable, Mapping
 
 LABEL = "scheduled-ci"
 PASSED = frozenset({"success", "skipped"})
-# Ends each failure report this script writes, with the run's id. Hidden on the page, so a
+# Ends each failure report this script writes, with the run's number. Hidden on the page, so a
 # comment that quotes a report does not carry it.
-MARK = "<!-- scheduled-issue: run {} failed -->"
-REPORTED = re.compile(r"^<!-- scheduled-issue: run (\d+) failed -->\r?$", re.M)
+MARK = "<!-- scheduled-issue: run number {} failed -->"
+REPORTED = re.compile(r"^<!-- scheduled-issue: run number (\d+) failed -->\r?$", re.M)
 
 Gh = Callable[..., str]
 
@@ -62,7 +64,7 @@ def open_issues(title: str, gh: Gh) -> list[int]:
 
 
 def last_reported_run(number: int, gh: Gh) -> int:
-    """The id of the last run whose failure the issue reports, in its text or a comment."""
+    """The number of the last run whose failure the issue reports, in its text or a comment."""
     issue = json.loads(gh("issue", "view", str(number), "--json", "body,comments"))
     texts = [issue["body"], *(comment["body"] for comment in issue["comments"])]
     return max((int(run) for text in texts for run in REPORTED.findall(text)), default=0)
@@ -70,6 +72,7 @@ def last_reported_run(number: int, gh: Gh) -> int:
 
 def main(env: Mapping[str, str] = os.environ, gh: Gh = run_gh) -> None:
     run_id = int(env["GITHUB_RUN_ID"])
+    run_number = int(env["GITHUB_RUN_NUMBER"])
     title = f"Scheduled {env['GITHUB_WORKFLOW']} failed on {env['GITHUB_REF_NAME']}"
     run_url = f"{env['GITHUB_SERVER_URL']}/{env['GITHUB_REPOSITORY']}/actions/runs/{run_id}"
     where = f"`{env['GITHUB_REF_NAME']}` at {env['GITHUB_SHA']}"
@@ -78,7 +81,7 @@ def main(env: Mapping[str, str] = os.environ, gh: Gh = run_gh) -> None:
     if failed:
         body = "\n".join([f"The run {run_url} failed on {where}.", "", "Jobs that did not succeed:",
                           *(f"- `{name}`: {conclusion}" for name, conclusion in failed),
-                          "", MARK.format(run_id)]) + "\n"
+                          "", MARK.format(run_number)]) + "\n"
         if issues:
             gh("issue", "comment", str(issues[0]), "--body-file", "-", stdin=body)
             print(f"commented on #{issues[0]}: {len(failed)} job(s) did not succeed")
@@ -90,8 +93,8 @@ def main(env: Mapping[str, str] = os.environ, gh: Gh = run_gh) -> None:
             print(f"opened {url}: {len(failed)} job(s) did not succeed")
         return
     for number in issues:
-        if (later := last_reported_run(number, gh)) > run_id:
-            print(f"left #{number} open: the later run {later} failed")
+        if (later := last_reported_run(number, gh)) > run_number:
+            print(f"left #{number} open: the later run number {later} failed")
             continue
         gh("issue", "close", str(number), "--comment", f"The run {run_url} passed on {where}.")
         print(f"closed #{number}")
