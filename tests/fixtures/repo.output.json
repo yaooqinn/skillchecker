@@ -246,9 +246,9 @@
    "path": "repo/.agents/skills/name-mismatch/SKILL.md",
    "line": 2,
    "host": "vscode",
-   "severity": "error",
-   "source": "https://code.visualstudio.com/docs/agents/reference/agent-skills-reference#_header-required (name: must match the parent directory name); https://code.visualstudio.com/docs/agents/reference/agent-skills-reference#_register-the-skill-in-packagejson (if the name does not match, the skill is not loaded)",
-   "message": "name does not match the skill directory: '***' (10 characters) vs directory 'name-mismatch'",
+   "severity": "warning",
+   "source": "https://code.visualstudio.com/docs/agents/reference/agent-skills-reference#_header-required (name: must match the parent directory name); https://code.visualstudio.com/docs/agents/reference/agent-skills-reference#_register-the-skill-in-packagejson (if the name does not match, the skill is not loaded); https://github.com/microsoft/vscode/blob/5333c1dd678257d8b3d71cbd683e0923ad2d3d0d/src/vs/workbench/contrib/chat/common/promptSyntax/languageProviders/promptValidator.ts#L108-L113 (VS Code 1.151.1: a name that is not the folder's name gets a warning marker); https://github.com/microsoft/vscode/blob/5333c1dd678257d8b3d71cbd683e0923ad2d3d0d/src/vs/workbench/contrib/chat/common/promptSyntax/service/promptsServiceImpl.ts#L1525-L1528 (VS Code 1.151.1, Local: such a skill is loaded under its folder's name); docs/eval-trigger-vscode.md (VS Code 1.151.1, Copilot harness: a skill in .github/skills/nofm-name-mismatch with name other-name is listed to the model as other-name)",
+   "message": "name does not match the skill directory, as the VS Code reference requires; VS Code 1.151.1 still loads the skill, by its name in the Copilot harness and by its directory's name in Local: '***' (10 characters) vs directory 'name-mismatch'",
    "fingerprint": "eab556ec99e08436-1"
   },
   {

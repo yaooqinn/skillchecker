@@ -22,7 +22,7 @@ repo/.agents/skills/long-description/SKILL.md:3: error host.vscode.description-m
 repo/.agents/skills/name-mismatch/SKILL.md: warning host.claude-code.not-in-root [claude-code] Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md
 repo/.agents/skills/name-mismatch/SKILL.md:2: warning host.hermes.name-matches-dir [hermes] str(name) differs from the skill directory: '***' (10 characters) vs directory 'name-mismatch'
 repo/.agents/skills/name-mismatch/SKILL.md:2: error spec.name-matches-dir [spec] name differs from the parent directory: '***' (10 characters) vs directory 'name-mismatch'
-repo/.agents/skills/name-mismatch/SKILL.md:2: error host.vscode.name-matches-dir [vscode] name does not match the skill directory: '***' (10 characters) vs directory 'name-mismatch'
+repo/.agents/skills/name-mismatch/SKILL.md:2: warning host.vscode.name-matches-dir [vscode] name does not match the skill directory, as the VS Code reference requires; VS Code 1.151.1 still loads the skill, by its name in the Copilot harness and by its directory's name in Local: '***' (10 characters) vs directory 'name-mismatch'
 repo/.agents/skills/no-trigger/SKILL.md: warning host.claude-code.not-in-root [claude-code] Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md
 repo/.agents/skills/no-trigger/SKILL.md:3: warning repo.description-trigger [repo] description has no 'Use when' or 'Apply when' trigger: description (pattern)
 repo/.agents/skills/platforms-flow/SKILL.md: warning host.claude-code.not-in-root [claude-code] Claude Code does not load a skill outside .claude/skills or a plugin's skills: roots **/.claude/skills/*/SKILL.md
