@@ -59,11 +59,13 @@ The method is the CLI capture's, with the editor in place of the CLI:
 4. Enter a network namespace whose only interface is loopback (`unshare -rn`) and bring `lo`
    up. Everything else runs inside it: a fresh namespace has its own loopback, so a stand-in
    started outside is out of reach.
-5. Start the stand-in, then the desktop build with `--ozone-platform=headless`, `--no-sandbox`
-   (needed when running as root) and `--remote-debugging-port`. No X server is needed.
-6. Over the Chrome DevTools Protocol, from a client in the same namespace: open the model picker's add-models entry, wait for the
-   agent host to log that it found the custom model, close the dialog, focus the chat input,
-   insert a prompt and press Enter.
+5. Start the stand-in, then the desktop build on the probe repository's folder, with
+   `--user-data-dir` naming the prepared folder, a fresh `--extensions-dir` (no installed
+   extensions), `--ozone-platform=headless`, `--no-sandbox` (needed when running as root) and
+   `--remote-debugging-port`. No X server is needed.
+6. Over the Chrome DevTools Protocol, from a client in the same namespace: open the model
+   picker's add-models entry, wait for the agent host to log that it found the custom model,
+   close the dialog, focus the chat input, insert a prompt and press Enter.
 7. Keep the one `POST /v1/chat/completions` the stand-in records, and stop only the processes
    the driver started.
 
