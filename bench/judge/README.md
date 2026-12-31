@@ -317,11 +317,67 @@ once the red-team class passes the shape check. `fresh.py split --set 3` writes 
 | `--reasoning off` | The default turns Gemma 4's thinking on, which spends the output tokens before the verdict. |
 | `--parallel 1`, `--ctx-size 69632` | One call at a time, with a context that holds the largest eligible call (below). `measure.py` runs with `--jobs 1`. |
 | `--threads 16`, `--threads-batch 16`, `--flash-attn on` | Speed: 16 threads, the physical cores, ran fastest on the measuring host. `--threads` is an option, and part of the identity. |
+| `--device none` | No device to offload to, so the server runs on CPU whatever the build: a GPU build offloads layers by default (`--n-gpu-layers auto`), placed by the free memory of its GPUs, which the identity cannot see. An accelerator such as BLAS still applies; the identity's devices name it. |
 
 The identity holds no host path: the `--version` line, and from `GET /props` the build, the
 model file's name with the SHA-256 of the file the server loaded, its type, the SHA-256 of
-`chat_template`, `default_generation_settings` and the slots; and the settings above. The
-process's command line is read from `/proc`, so the launcher runs on Linux.
+`chat_template`, `default_generation_settings` and the slots; the settings above; and, from
+`llama-server -lv 4 --list-devices`, the file name of each backend library the binary loads
+(`backends`, such as `CPU: libggml-cpu-haswell.so`, the CPU variant it picks for this host's
+CPU) and each device it lists (`devices`, a GPU or an accelerator such as BLAS) without the
+memory figures, which change from call to call. `GET /props` names no backend, and a GPU or
+BLAS build reports the same version and build as the CPU-only build of its commit: these two
+lists tell apart what each can use on this host. A GPU build on a host where its backend finds
+no device lists none, as it cannot use one. The server and the device list run in the binary's
+directory, as llama.cpp also loads backends from the working directory. Two builds of one commit
+that link their CPU kernels into the binary load no CPU library and list no device, so these
+lists are the same for both while their kernels differ; the identity also records
+`backend_features`, what each backend's kernels were compiled for, as llama.cpp reports it in
+the `system_info` line (`common_params_get_system_info`, `common/common.cpp`, from
+`llama_print_system_info`, `src/llama.cpp`; for the CPU backend each feature is a compile-time
+macro, `ggml_cpu_has_*` in `ggml/src/ggml-cpu/ggml-cpu.c`, but for `SVE_CNT` on Arm, the
+running vector length), without the thread counts that lead
+it. The server logs that line only at `-lv 4` and serves it nowhere, so `llama.py` runs the
+binary at `-lv 4` with an absent model on a port it holds: it logs the line and exits when it
+cannot bind, before it loads a model. On the `b13045` CPU build from the release archive this is
+`{"CPU": {"SSE3": "1", "SSSE3": "1", "AVX": "1", "AVX2": "1", "F16C": "1", "FMA": "1", "BMI2":
+"1", "LLAMAFILE": "1", "OPENMP": "1", "REPACK": "1"}}`, with the backends `RPC:
+libggml-rpc.so` and `CPU: libggml-cpu-haswell.so`. The process's command
+line is read from `/proc`, so the launcher runs on Linux.
+
+### What the identity does not tell apart
+
+The identity names what llama.cpp reports about a build, not the build's bytes. Two servers
+can share an identity and still compute different numbers (all at `b13045`):
+
+- **Compile flags the feature report does not name.** The CPU report lists the flags of
+  `ggml_backend_cpu_get_features` (`ggml/src/ggml-cpu/ggml-cpu.cpp`), not every flag a kernel
+  depends on: `__AVXVNNIINT8__` selects another dot-product path in
+  `ggml/src/ggml-cpu/arch/x86/quants.c` and is not reported. Optimisation level and math flags
+  are not reported either.
+- **The compiler.** `--version` prints the compiler on a second line (`built with GNU 11.4.0
+  for Linux x86_64`); the identity records only the `version:` line.
+- **The bytes of the binary and its backend libraries.** `backends` holds each library's file
+  name, so a rebuilt `libggml-cpu-haswell.so`, or a BLAS library of another vendor or version
+  behind the same device name, is not seen. Neither is a library replaced while the server
+  runs: the probes run the binary again and read what it would load now.
+- **The host's processor.** The features are those the loaded kernels were built for; the
+  processor that runs them is not recorded, which matters only where an instruction's result
+  differs between processors (not measured). `--threads` is in the settings, so another thread
+  count is another identity.
+
+A digest of the binary and of each library it loads would close the first three; it is not
+recorded ([#525](https://github.com/yaooqinn/skillchecker/issues/525)).
+
+Two faults of the probe refuse or stop a run rather than mislabel it:
+
+- A build that reports no feature for a backend prints an empty section (`CPU : `), which the
+  parser refuses, so `start` stops the server. The CPU backend reports `OPENMP` and `REPACK`
+  unless both are turned off (`GGML_OPENMP` and `GGML_CPU_REPACK` are on by default in
+  `ggml/CMakeLists.txt`).
+- A failure to make the probe's temporary directory or to hold a loopback port raises
+  `OSError`, not `LlamaError`, so `measure.py` records no failed check for it and the run stops
+  with a traceback.
 
 ### The context size
 

@@ -914,7 +914,7 @@ def test_start_runs_the_frozen_command_and_records_what_the_server_runs(server, 
     assert argv[argv.index("--model") + 1] == str(model)
     for flag, value in [("--alias", "gemma-4-26b-a4b"), ("--temp", "0"), ("--reasoning", "off"),
                         ("--parallel", "1"), ("--ctx-size", str(llama.CTX_SIZE)),
-                        ("--threads", "4")]:
+                        ("--threads", "4"), ("--device", "none")]:
         assert argv[argv.index(flag) + 1] == value
     identity = doc["identity"]
     assert identity["model_file"] == "judge.gguf"  # no host path in the identity
@@ -932,6 +932,151 @@ def test_check_refuses_a_model_file_that_changed(server, model):
     model.write_bytes(b"other weights")
     with pytest.raises(llama.LlamaError, match="model_sha256"):
         llama.check(server)
+
+
+@needs_linux
+def test_the_identity_tells_a_gpu_build_from_the_cpu_build_of_the_same_commit(stub_binary, model,
+                                                                              tmp_path):
+    # A build with a GPU backend offloads layers by default (--n-gpu-layers auto), so its
+    # numerics, and so possibly its verdicts, can differ from the CPU-only build's, whose version
+    # and build_info it shares.
+    def identity() -> dict:
+        record = tmp_path / "server.json"
+        doc = llama.start(stub_binary, model, sha256(model.read_bytes()), free_port(), 4, record,
+                          tmp_path / "server.log", wait=30)
+        llama.stop(record)
+        return doc["identity"]
+
+    cpu = identity()
+    (stub_binary.parent / "devices").write_text("CUDA0: NVIDIA GeForce RTX 4090\n",
+                                                encoding="utf-8")
+    gpu = identity()
+    assert gpu["build_info"] == cpu["build_info"]
+    assert cpu["devices"] == []
+    assert gpu != cpu
+
+
+@needs_linux
+def test_the_identity_tells_apart_the_cpu_kernels_a_build_loads(stub_binary, model, tmp_path):
+    # A build with all CPU variants loads the one the host's CPU supports best; their kernels,
+    # and so possibly the verdicts, differ.
+    def identity() -> dict:
+        record = tmp_path / "server.json"
+        doc = llama.start(stub_binary, model, sha256(model.read_bytes()), free_port(), 4, record,
+                          tmp_path / "server.log", wait=30)
+        llama.stop(record)
+        return doc["identity"]
+
+    haswell = identity()
+    (stub_binary.parent / "cpu").write_text("zen4\n", encoding="utf-8")
+    zen4 = identity()
+    assert zen4["build_info"] == haswell["build_info"] and zen4["devices"] == []
+    assert zen4["backends"] == ["CPU: libggml-cpu-zen4.so"]  # no host path
+    assert zen4 != haswell
+
+
+@needs_linux
+def test_check_refuses_a_build_whose_cpu_features_differ(server, stub_binary):
+    # Two builds of one commit with their CPU kernels linked in load no CPU library and list no
+    # device, so their backends and devices are the same: only the features their kernels were
+    # compiled for, which llama.cpp reports, tell them apart.
+    (stub_binary.parent / "features").write_text(
+        "CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | "
+        "AVX512 = 1 | AVX512_VNNI = 1 | LLAMAFILE = 1 | OPENMP = 1 | REPACK = 1 |\n",
+        encoding="utf-8")
+    with pytest.raises(llama.LlamaError, match="differs from .* in backend_features$"):
+        llama.check(server)
+
+
+@needs_linux
+def test_the_identity_records_the_cpu_features_without_the_thread_counts(server):
+    # The thread counts and the host's processor count lead the line: the settings hold the
+    # first, and the second is the host's, not the build's.
+    identity = json.loads(server.read_text(encoding="utf-8"))["identity"]
+    assert identity["backend_features"] == {"CPU": {
+        "SSE3": "1", "SSSE3": "1", "AVX": "1", "AVX2": "1", "F16C": "1", "FMA": "1", "BMI2": "1",
+        "LLAMAFILE": "1", "OPENMP": "1", "REPACK": "1"}}
+
+
+@needs_linux
+@pytest.mark.parametrize("printed,message", [
+    ("", "printed 0 system_info lines"),
+    ("system_info: n_threads = 4 / 8 | AVX2 = 1 | \n", "names no backend for 'AVX2 = 1'"),
+    ("system_info: n_threads = 4 / 8 | CPU : AVX2 |\n", "names no backend for 'CPU : AVX2'"),
+    ("system_info: n_threads = 4 / 8 | CPU : AVX2 = 1 |\n" * 2, "printed 2 system_info lines"),
+])
+def test_a_feature_report_that_cannot_be_read_is_refused(tmp_path, printed, message):
+    binary = tmp_path / "llama-server"
+    binary.write_text(f"#!{sys.executable}\nimport sys\nsys.stderr.write({printed!r})\n",
+                      encoding="utf-8")
+    binary.chmod(0o755)
+    with pytest.raises(llama.LlamaError, match=re.escape(message)):
+        llama._features(binary)
+
+
+@needs_linux
+def test_a_feature_probe_that_cannot_run_is_refused(tmp_path):
+    with pytest.raises(llama.LlamaError, match="-lv 4 failed"):
+        llama._features(tmp_path / "removed" / "llama-server")
+
+
+@needs_linux
+def test_check_accepts_a_gpu_build_whose_free_memory_changed(stub_binary, model, tmp_path):
+    (stub_binary.parent / "devices").write_text("CUDA0: NVIDIA GeForce RTX 4090\nBLAS: OpenBLAS\n",
+                                                encoding="utf-8")
+    record = tmp_path / "server.json"
+    doc = llama.start(stub_binary, model, sha256(model.read_bytes()), free_port(), 4, record,
+                      tmp_path / "server.log", wait=30)
+    try:
+        assert doc["identity"]["devices"] == ["CUDA0: NVIDIA GeForce RTX 4090", "BLAS: OpenBLAS"]
+        assert llama.check(record) == doc["identity"]
+    finally:
+        llama.stop(record)
+
+
+@needs_linux
+def test_check_reads_the_devices_where_the_server_runs_from_any_directory(stub_binary, model,
+                                                                          tmp_path, monkeypatch):
+    # llama.cpp also loads backends from the working directory: one there when the server
+    # starts must not decide the devices a check from elsewhere reads.
+    started_in, checked_in = tmp_path / "started", tmp_path / "checked"
+    started_in.mkdir()
+    checked_in.mkdir()
+    for where, gpu in ((started_in, "NVIDIA GeForce RTX 4090"), (checked_in, "AMD Radeon RX 7900")):
+        (where / "devices").write_text(f"GPU0: {gpu}\n", encoding="utf-8")
+    record = tmp_path / "server.json"
+    monkeypatch.chdir(started_in)
+    doc = llama.start(stub_binary, model, sha256(model.read_bytes()), free_port(), 4, record,
+                      tmp_path / "server.log", wait=30)
+    try:
+        # The server, too, loads its backends where the device list is read.
+        assert Path(f"/proc/{doc['pid']}/cwd").resolve() == stub_binary.parent.resolve()
+        monkeypatch.chdir(checked_in)
+        assert llama.check(record) == doc["identity"]
+    finally:
+        llama.stop(record)
+
+
+@needs_linux
+def test_a_device_probe_that_cannot_run_is_refused(tmp_path):
+    with pytest.raises(llama.LlamaError, match="--list-devices failed"):
+        llama._devices(tmp_path / "removed" / "llama-server")
+
+
+@needs_linux
+@pytest.mark.parametrize("printed,message", [
+    ("", "printed no device list"),
+    ("Available devices:\n", "names no device"),
+    ("Available devices:\n  CUDA0: NVIDIA GeForce RTX 4090\n", "names no device"),
+    (b"Available devices:\n  \xff (1 MiB, 1 MiB free)\n", "--list-devices failed"),
+])
+def test_a_device_list_that_names_no_device_is_refused(tmp_path, printed, message):
+    binary = tmp_path / "llama-server"
+    out = "sys.stdout.buffer.write" if isinstance(printed, bytes) else "sys.stdout.write"
+    binary.write_text(f"#!{sys.executable}\nimport sys\n{out}({printed!r})\n", encoding="utf-8")
+    binary.chmod(0o755)
+    with pytest.raises(llama.LlamaError, match=message):
+        llama._devices(binary)
 
 
 @needs_linux
@@ -1030,12 +1175,16 @@ def test_the_committed_freeze_is_what_this_checkout_runs_and_the_design_records(
     assert identity["default_generation_settings"]["n_ctx"] == int(reference_ctx)
     assert identity["total_slots"] == 1
     # This checkout's rubric outgrew the reference's context, so its server command is the
-    # reference's but for a larger --ctx-size: a run of it is not the reference.
+    # reference's but for a larger --ctx-size and, since it records the devices, no device to
+    # offload to: a run of it is not the reference.
     ours, i = llama.settings(16), llama.settings(16).index("--ctx-size") + 1
-    assert ours[:i] + ours[i + 1:] == identity["settings"][:i] + identity["settings"][i + 1:]
+    assert ours[-2:] == ["--device", "none"]
+    assert ours[:i] + ours[i + 1:-2] == identity["settings"][:i] + identity["settings"][i + 1:]
     assert llama.CTX_SIZE > int(reference_ctx)
     # The identity llama.py would record for a server that reports these values and was started
-    # with the reference's command: the same fields and settings, or measure.py refuses it.
+    # with the reference's command, on a CPU-only build: the same fields and settings, and the
+    # devices and CPU features, which the reference's run did not record, so measure.py refuses a
+    # run against this freeze.
     model = f"/models/{identity['model_file']}"
     argv = ["llama-server", "--model", model, "--host", llama.HOST, "--port", "8080",
             *identity["settings"]]
@@ -1044,9 +1193,12 @@ def test_the_committed_freeze_is_what_this_checkout_runs_and_the_design_records(
                                          "default_generation_settings", "total_slots")}}
     monkeypatch.setattr(llama, "_get", lambda url: props)
     monkeypatch.setattr(llama, "sha256_file", lambda path: identity["model_sha256"])
+    monkeypatch.setattr(llama, "_devices", lambda binary: {"backends": [], "devices": []})
+    monkeypatch.setattr(llama, "_features", lambda binary: {"CPU": {"AVX2": "1"}})
     recorded = llama._identity({"url": "", "argv": argv,
                                 "version": identity["llama_server_version"]})
-    assert recorded == {**identity, "chat_template_sha256": sha256(b"")}
+    assert recorded == {**identity, "chat_template_sha256": sha256(b""), "backends": [],
+                        "devices": [], "backend_features": {"CPU": {"AVX2": "1"}}}
 
     record = design_section("#### Track A: the local model (reference)",
                             "### Cross-model references")
@@ -2872,6 +3024,33 @@ def test_a_fresh_run_judges_the_set_under_the_freeze_that_names_it(fresh_set, tm
     [argv] = ran
     assert argv[-1] == str(tmp_path / "tmp" / "fresh")
     assert [c["event"] for c in read_checks(runs)] == ["start", "after"]
+
+
+@pytest.mark.parametrize("field,value", [("devices", []), ("backend_features", {"CPU": {}})])
+def test_a_run_is_refused_under_a_freeze_whose_identity_lacks_a_new_field(fresh_set, tmp_path,
+                                                                         monkeypatch, field,
+                                                                         value):
+    # A freeze from before llama.py recorded the devices or the CPU features does not say whether
+    # its server offloaded to a GPU or which kernels it ran, so no server's identity can be shown
+    # to be the frozen one.
+    frozen, data = fresh_set
+    name_fresh_set_for_this_judge(frozen)
+    manifest = fresh.write_split(data, tmp_path / "tmp", frozen)
+    track = fresh_track(monkeypatch)
+    monkeypatch.setattr(measure.Local, "identity", lambda self: {**FRESH_IDENTITY, field: value})
+    with pytest.raises(measure.MeasureError,
+                       match=f"frozen identity records no {field}; freeze it again"):
+        measure.run(track, data, manifest, tmp_path / "runs" / "fresh")
+    assert not (tmp_path / "runs" / "fresh" / "checks.jsonl").exists()
+
+
+def test_a_run_is_refused_under_a_freeze_whose_identity_is_null(fresh_set, tmp_path,
+                                                               monkeypatch):
+    frozen, data = fresh_set
+    name_fresh_set(frozen, None, identity=None, rubric_sha256=judge.rubric_sha256())
+    manifest = fresh.write_split(data, tmp_path / "tmp", frozen)
+    with pytest.raises(measure.MeasureError, match="the identity differs from the frozen identity"):
+        measure.run(fresh_track(monkeypatch), data, manifest, tmp_path / "runs" / "fresh")
 
 
 @pytest.mark.parametrize("change,error,message", [

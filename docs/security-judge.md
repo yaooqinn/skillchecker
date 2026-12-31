@@ -692,7 +692,14 @@ So the model is named by what the server runs, and the measurement manifest reco
 - the llama.cpp version: `llama-server --version`, and `build_info` from `GET /props`;
 - the server's command line, the SHA-256 of `chat_template` and the
   `default_generation_settings` from `GET /props`. No adapter sends sampling fields, so these
-  defaults decide them ([llm-layer.md](llm-layer.md#decision-three-standard-library-adapters)).
+  defaults decide them ([llm-layer.md](llm-layer.md#decision-three-standard-library-adapters));
+- the backend libraries and devices the server's binary loads and lists, from
+  `llama-server -lv 4 --list-devices`: the server runs with `--device none`, on CPU, but the
+  CPU variant it loads depends on the host's CPU, an accelerator such as BLAS still applies, and
+  a GPU build reports the same version as the CPU-only build of its commit;
+- the features each backend's kernels were compiled for, from the `system_info` line the binary
+  logs at `-lv 4`: builds of one commit that link their CPU kernels in load and list the same
+  backends and devices.
 
 Gemma 4 26B is the family of Cisco's judge. That does not make the results comparable: weights
 revision, quantization, chat template and inference defaults can all differ.
@@ -1011,7 +1018,8 @@ and the run's checks before and after its calls hold the same identity (measured
 | Controls | not recorded: the template control completed, and the injection check stopped at 408 of 1,200 calls. A reference needs none |
 
 The frozen command, as `llama.py start` ran it for the reference (with `--threads 16`; it now
-passes `--ctx-size 69632`), and the skillchecker arguments `measure.py` runs on validation,
+passes `--ctx-size 69632` and `--device none`), and the skillchecker arguments `measure.py`
+runs on validation,
 started as on track B (the reference's runs started them as `python -m skillchecker`); `$MODELS`,
 `$TMP` and `$RUNS` are host paths:
 
@@ -1032,9 +1040,14 @@ Two choices the protocol left open:
 - **16 threads.** They change speed, not the prompt, but `--threads` is in the identity, so a
   run checked against this identity uses the same value.
 
-The identity does not record the compute backend, so such a run uses the same CPU-only build of
-`b13045` ([#106](https://github.com/yaooqinn/skillchecker/issues/106)): recording it would
-change the identity, and the second validation run would have to run again.
+This identity records no backends, devices or backend features: its run predates them.
+`llama.py` now records them and starts the server with `--device none`, so this reference's
+identity is no identity a new server has ([#106](https://github.com/yaooqinn/skillchecker/issues/106)). No run is checked
+against it: it is measured on validation only, and a test split needs an acceptance freeze. An
+acceptance freeze whose identity lacks a field `llama.py` now records is refused by
+`measure.py`, which names the field and asks for a new freeze. Assuming a CPU-only build's
+values for such a freeze would be a guess: the CPU variant depends on the host, and
+`--list-devices` names accelerators such as BLAS too.
 
 ### Acceptance on public benchmarks
 
