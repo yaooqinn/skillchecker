@@ -6,6 +6,7 @@ import posixpath
 import re
 import shlex
 import stat
+import sys
 import unicodedata
 from collections import Counter
 from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
@@ -535,12 +536,21 @@ def _settings_value(root: Path, rel: str) -> dict | str | None:
     return "not JSON with comments, so no location in it is read"
 
 
+def _name_key(name: str) -> str:
+    """The form in which a file name matches another on the system: on Windows without case,
+    as os.path.normcase folds it; on macOS with Unicode's full case folding, as the default
+    volume (APFS) folds it, which also folds whatever HFS+ folds. A volume formatted case
+    sensitive is not told apart: a name that differs only in case may name the same folder,
+    so it is taken as that folder."""
+    return name.casefold() if sys.platform == "darwin" else os.path.normcase(name)
+
+
 def _below(top: str, path: str) -> tuple[str, ...] | None:
     """The names of `path`, normalised, below the folder `top`, which is absolute and normal;
     None when it is not at or below `top`. As the system's paths: on Windows, '..' stops at a
-    drive or a share, and a drive and a name compare without case. The part after the drive is
-    normalised and compared on its own: Python 3.10 normalises nothing under a \\\\?\\ prefix,
-    and its relpath reads a name such as 'D:x' as a drive."""
+    drive or a share, and a drive compares without case; a name compares by _name_key. The
+    part after the drive is normalised and compared on its own: Python 3.10 normalises nothing
+    under a \\\\?\\ prefix, and its relpath reads a name such as 'D:x' as a drive."""
     drive, rest = os.path.splitdrive(path)
     top_drive, top_rest = os.path.splitdrive(top)
 
@@ -551,8 +561,8 @@ def _below(top: str, path: str) -> tuple[str, ...] | None:
 
     names, top_names = split(rest), split(top_rest)
     if (os.path.normcase(drive) != os.path.normcase(top_drive)
-            or [os.path.normcase(n) for n in names[:len(top_names)]]
-            != [os.path.normcase(n) for n in top_names]):
+            or [_name_key(n) for n in names[:len(top_names)]]
+            != [_name_key(n) for n in top_names]):
         return None
     return tuple(names[len(top_names):])
 
@@ -598,13 +608,13 @@ def workspace_settings(root: Path, files: Iterable[str]) -> SettingsLocations:
 
 def _in_settings_location(setting: str, ctx: Context) -> bool:
     """The file is one that a location the workspace settings add for `setting` holds. Like
-    VS Code, the check compares names and does not follow links; on Windows, without case."""
+    VS Code, the check compares names, by _name_key, and does not follow links."""
     names = ctx.path.split("/")
-    same = [os.path.normcase(name) for name in names]
+    same = [_name_key(name) for name in names]
     for location, workspace in ctx.settings.locations.get(setting, ()):
-        folded = [os.path.normcase(name) for name in location]
+        folded = [_name_key(name) for name in location]
         if same[:len(folded)] == folded and len(names) > len(folded) and SETTING_FILES[setting](
-                names[len(folded):], folded == [os.path.normcase(name) for name in workspace]):
+                names[len(folded):], folded == [_name_key(name) for name in workspace]):
             return True
     return False
 

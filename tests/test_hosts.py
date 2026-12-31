@@ -3909,15 +3909,31 @@ def test_vscode_reads_settings_paths_as_vscode_does(tree, text, read):
     assert got == ([] if read else ["host.vscode.not-in-root"])
 
 
-def test_vscode_compares_a_settings_location_without_case_on_windows(tree):
-    root = tree({"my-skills/a/SKILL.md": skill("b")})
+READ, INSIDE, OUTSIDE = (["host.vscode.name-matches-dir"], ["host.vscode.not-in-root"],
+                         ["repo.settings-location-ignored", "host.vscode.not-in-root"])
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+@pytest.mark.parametrize("folder, key, found", [
+    # What each rule of names finds, as (as written, as Windows, as macOS): Linux compares
+    # names as written; Windows without case; macOS's default volume, APFS, with Unicode's
+    # full case folding, which also folds 'ß' as 'ss'.
+    ("my-skills", "../{ROOT}/my-skills", (OUTSIDE, READ, READ)),
+    ("My-Skills", "mY-sKILLS", (INSIDE, READ, READ)),
+    ("my-straße", "MY-STRASSE", (INSIDE, INSIDE, READ)),
+    # A name other than the root's in any case is outside the root with each rule.
+    ("my-skills", "../{ROOT}x/my-skills", (OUTSIDE, OUTSIDE, OUTSIDE)),
+], ids=["root-in-other-case", "location-in-other-case", "full-case-folding", "other-root"])
+def test_vscode_compares_a_settings_location_with_the_system_rule_for_case(
+        tree, monkeypatch, platform, folder, key, found):
+    root = tree({f"{folder}/a/SKILL.md": skill("b")})
     (root / ".vscode").mkdir()
-    (root / ".vscode/settings.json").write_text(
-        '{"chat.agentSkillsLocations": {"../' + root.name.swapcase() + '/my-skills": true}}',
-        "utf-8")
-    got = [f.id for f in run(root, ["vscode"])]
-    assert got == (["host.vscode.name-matches-dir"] if os.name == "nt" else
-                   ["repo.settings-location-ignored", "host.vscode.not-in-root"])
+    # As bytes, so that no platform writes other line ends.
+    (root / ".vscode/settings.json").write_bytes(json.dumps(
+        {"chat.agentSkillsLocations": {key.format(ROOT=root.name.swapcase()): True}}).encode())
+    monkeypatch.setattr(sys, "platform", platform)
+    rule = 1 if os.name == "nt" else 2 if platform == "darwin" else 0
+    assert [f.id for f in run(root, ["vscode"])] == found[rule]
 
 
 @pytest.mark.parametrize("key, found", [

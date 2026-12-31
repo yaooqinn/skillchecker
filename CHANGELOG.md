@@ -6,8 +6,33 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Upgrading from 0.25.0
+
+- **VS Code settings locations on macOS (#353):** on macOS, a location that a
+  `.vscode/settings.json` inside the lint root adds (`chat.agentSkillsLocations`,
+  `chat.agentFilesLocations`, `chat.instructionsFilesLocations`), as the `in-root` checks with
+  `settings:` read it (the `vscode` host's, and those of a host profile from `host-dirs` or a
+  repository rule), now matches the lint root's names and a checked file's without case, by
+  Unicode's full case folding, as macOS's default volume does. Such a location can now be
+  read where 0.25.0 did not read it, for example `../repo/skills` in a root named `Repo`, or
+  `My-Skills` for a folder `my-skills`, or `STRASSE` for `straße`. Then its
+  `repo.settings-location-ignored` (info) "outside the lint root" goes, unless another
+  location of that setting in that file is outside the lint root too, and a file in it that
+  no other location holds loses the finding of each such check (`host.vscode.not-in-root`,
+  `host.vscode.agent-not-in-root` or `host.vscode.instructions-not-in-root` for `vscode`) and
+  can get the other checks of the host that loads it, so their findings can come, such as
+  `host.vscode.name-matches-dir` (error). So a run can pass where 0.25.0 failed, or fail where
+  it passed. A finding that goes leaves its baseline entry reported unused
+  (`repo.baseline-unused`); a finding that comes is new and no baseline entry accepts it, and
+  a `-N` changes where one before it with the same 16 hex digits comes or goes. On a volume
+  formatted case-sensitive such a location can name another folder, which VS Code reads
+  instead. On Linux and Windows nothing changes.
+
 ### Fixed
 
+- On macOS, a VS Code settings location that names the lint root or a folder in it in another
+  case is read, as VS Code reads it on the default, case-insensitive volume; it was reported
+  outside the lint root, or matched no file (#353).
 - The judge measurement's `measure.py` (`bench/judge`, not part of the package) no longer makes
   a finished run unscoreable when the judge refuses to resume it (#141). Run again on a run in
   `--out`, it wrote a `resume` check, ran `skillchecker security --judge --resume`, and wrote

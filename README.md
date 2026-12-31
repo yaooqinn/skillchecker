@@ -1015,8 +1015,14 @@ As the settings' descriptions in VS Code say (microsoft/vscode at a0a27bd, chat.
   to the folder that holds `.vscode`, and `..` may lead to another folder of the lint root.
   It is joined by the system's rules, as VS Code joins it on Windows with `win32.join`
   ([uri.ts](https://github.com/microsoft/vscode/blob/a0a27bd31de88356f7d2987455c630a646d66462/src/vs/base/common/uri.ts#L360-L371)):
-  there `..` stops at a drive or the top of a share, and a name matches the lint root's
-  without case, as Windows file names do;
+  there `..` stops at a drive or the top of a share. Its names match the lint root's, and
+  those of a checked file, as the system's file names match: without case on Windows; on
+  macOS with Unicode's full case folding, as its default volume, case-insensitive APFS, matches
+  them ([HFS+ and APFS handle case-insensitivity differently](https://eclecticlight.co/2026/12/07/hfs-and-apfs-handle-case-insensitivity-differentlly)):
+  `MY-SKILLS` and `my-skills`, also `STRASSE` and `straße`. The same holds on a volume
+  formatted case-sensitive, where such a location can name another folder; elsewhere names
+  match as written. These are the rules of the system that runs skillchecker, not of the one
+  where the workspace is opened;
 - a skills location holds skill folders, each with a `SKILL.md` ("add `my-skills` if you have
   `my-skills/skillA/SKILL.md`"); an agents location holds `*.agent.md` files; an instructions
   location holds `*.instructions.md` files, also in its subfolders, as
