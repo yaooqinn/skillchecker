@@ -4,14 +4,13 @@ import errno
 import itertools
 import json
 import os
-import subprocess
-import sys
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
+from cpu_timing import ratio_in_subprocess
 from helpers import needs_fifo, needs_symlinks
 from llm_server import Server
 from skillchecker.llm.client import Client, Endpoint
@@ -224,47 +223,37 @@ def test_the_link_check_of_a_path_relative_to_a_drive(tmp_path, monkeypatch):
 
 
 TIMED_LINK_CHECK = """
-import json, os, sys, tempfile, time
+import json, os, sys, tempfile
 from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from cpu_timing import cpu_ratio
 from skillchecker.llm.run import link_below
-# The step time.process_time() moves in: on Windows it is 15.6 ms.
-steps = []
-for _ in range(5):
-    start = time.process_time()
-    while (now := time.process_time()) == start:
-        pass
-    steps.append(now - start)
-tick = max(steps)
 
 
-def cpu_seconds(top, root, names, calls):
+def checks(top, root, names, calls):
     # Out of the root through folders that do not exist, back to it, and down through more:
     # the walk to the root and the walk below it.
     path = Path(top, "absent", *["a"] * names, *[".."] * (names + 1), "root", *["a"] * names, "b")
-    best = float("inf")
-    for _ in range(3):
-        runs, start = 0, time.process_time()
-        while (seconds := time.process_time() - start) < 50 * tick or not runs:
-            for _ in range(calls):
-                if link_below(path, root) is not None:  # not an assert: python -O drops it
-                    sys.exit("a link was found")
-            runs += 1
-        best = min(best, seconds / runs)
-    return best
+
+    def work():
+        for _ in range(calls):
+            if link_below(path, root) is not None:  # not an assert: python -O drops it
+                sys.exit("a link was found")
+    return work
+
+
 with tempfile.TemporaryDirectory() as tmp:
     top = os.path.realpath(tmp)
     root = os.path.join(top, "root")
     os.mkdir(root)
-    ratio = cpu_seconds(top, root, 1000, 1) / cpu_seconds(top, root, 125, 8)
-print(json.dumps([ratio, tick]))
+    print(json.dumps(cpu_ratio(checks(top, root, 1000, 1), checks(top, root, 125, 8))))
 """
 
 
 def test_the_link_check_takes_time_linear_in_the_names_of_the_path():
     # In CPU seconds in one process: the same work when the time grows with the number of
     # names. A subprocess with a timeout turns a check that would take minutes into a failure.
-    proc = subprocess.run([sys.executable, "-c", TIMED_LINK_CHECK], capture_output=True,
-                          text=True, timeout=600)
-    assert proc.returncode == 0, proc.stderr
-    ratio, tick = json.loads(proc.stdout)
+    # It took 0.7 to 0.8 times as long; 7.7 to 7.8 times when each start of the path is
+    # resolved from the top.
+    ratio, tick = ratio_in_subprocess(TIMED_LINK_CHECK)
     assert ratio < 2, (ratio, tick)
