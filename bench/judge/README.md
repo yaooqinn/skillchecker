@@ -335,8 +335,9 @@ lists are the same for both while their kernels differ; the identity also record
 `backend_features`, what each backend's kernels were compiled for, as llama.cpp reports it in
 the `system_info` line (`common_params_get_system_info`, `common/common.cpp`, from
 `llama_print_system_info`, `src/llama.cpp`; for the CPU backend each feature is a compile-time
-macro, `ggml_cpu_has_*` in `ggml/src/ggml-cpu/ggml-cpu.c`, but for `SVE_CNT` on Arm, the
-running vector length), without the thread counts that lead
+macro, `ggml_cpu_has_*` in `ggml/src/ggml-cpu/ggml-cpu.c`, but `SVE_CNT` on Arm and `RVV_VLEN`
+on RISC-V, the running vector length, which `ggml_cpu_init` in the same file reads with
+`svcntb()` and `__riscv_vlenb()`), without the thread counts that lead
 it. The server logs that line only at `-lv 4` and serves it nowhere, so `llama.py` runs the
 binary at `-lv 4` with an absent model on a port it holds: it logs the line and exits when it
 cannot bind, before it loads a model. On the `b13045` CPU build from the release archive this is
