@@ -1,5 +1,6 @@
 """`skillchecker security --judge` end to end: the command line, against a local model server on
 127.0.0.1."""
+import errno
 import hashlib
 import json
 import os
@@ -761,8 +762,14 @@ def test_with_judge_files_all_a_file_name_is_one_line_of_the_judged_text(ws, cap
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows file names hold no byte that is not UTF-8")
 def test_with_judge_files_all_a_file_name_that_is_not_utf_8_is_escaped(ws, capsys):
-    with open(os.fsencode(ws.skills / "evil") + b"/bad\xff.bin", "wb") as file:
-        file.write(b"\x00")
+    try:
+        with open(os.fsencode(ws.skills / "evil") + b"/bad\xff.bin", "wb") as file:
+            file.write(b"\x00")
+    except OSError as error:
+        if error.errno != errno.EILSEQ:
+            raise
+        pytest.skip("the file system refuses a file name that is not UTF-8 (EILSEQ), as APFS "
+                    "on macOS does, so no folder can hold one")
     server, _, _ = _all(ws, capsys)
     assert _sent(server, SKILLS["evil/SKILL.md"]).endswith(NOT_SHOWN + "bad\\xff.bin\n")
 
