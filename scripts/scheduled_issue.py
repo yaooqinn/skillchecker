@@ -37,8 +37,8 @@ PASSED = frozenset({"success", "skipped"})
 MARK = "<!-- scheduled-issue: run number {} failed -->"
 REPORTED = re.compile(r"^<!-- scheduled-issue: run number (\d+) failed -->\r?$", re.M)
 # The mark with the run's id that this script wrote before it ordered runs by number. A re-run
-# of a run from then still reads it, so each report keeps it: then such a re-run leaves open an
-# issue that reports a later failure.
+# of a run from then reads only that mark, so each report keeps it: such a re-run then still
+# sees the report and compares run ids, as it did before.
 ID_MARK = "<!-- scheduled-issue: run {} failed -->"
 
 Gh = Callable[..., str]

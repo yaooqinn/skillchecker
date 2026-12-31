@@ -66,8 +66,8 @@ def issue(number, title, *reported_runs, quoted=()):
     return {"number": number, "title": title, "body": texts[0], "comments": texts[1:]}
 
 
-# A report carries its run's id in the mark that the reporter before run numbers reads, so a
-# re-run of a run from before them leaves open an issue that reports a later failure.
+# A report also carries its run's id in the mark that the reporter before run numbers reads, so
+# a re-run of a run from before them still sees it.
 FAILED_BODY = (f"The run {RUN_URL} failed on `main` at abc123.\n\nJobs that did not succeed:\n"
                "- `test (3.10, macos-latest)`: failure\n- `action (macos-latest)`: cancelled\n"
                "- `check`: timed_out\n\n<!-- scheduled-issue: run 7 failed -->\n"
