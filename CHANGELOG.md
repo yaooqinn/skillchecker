@@ -38,15 +38,17 @@ All notable changes to this project are listed here. The format follows
   be reported unused (`repo.baseline-unused`) or match another finding. On a volume
   formatted case-sensitive such a location can name another folder, which VS Code reads
   instead. On Linux nothing changes.
-- **An instructions location that names its workspace folder in another case (#353):** on
-  macOS and Windows, a `chat.instructionsFilesLocations` location that names the folder that
-  holds `.vscode` in another case, such as `../work` from a folder `Work`, or `../repo` from a
-  lint root `Repo`, is now searched up to 5 folders down, as VS Code searches it: it searches
-  only the top of a location that is the workspace folder itself, which it tells with case.
-  0.25.0 searched only the top on Windows, and on macOS found no file in such a location (see
-  above). A `*.instructions.md` file in a subfolder there that no other location holds loses
-  its `host.vscode.instructions-not-in-root` and gets the host's other checks, so findings go
-  and come, with the same effects on a run, the `-N` and a baseline as above.
+- **An instructions location that names its workspace folder in another case or normal form
+  (#353, #514):** on macOS and Windows, a `chat.instructionsFilesLocations` location that
+  names the folder that holds `.vscode` in another case, such as `../work` from a folder
+  `Work`, or `../repo` from a lint root `Repo`, and on macOS one that names it in another
+  Unicode normal form, such as `../Café` in NFD from a folder `Café` in NFC, is now searched
+  up to 5 folders down, as VS Code searches it: it searches only the top of a location that is
+  the workspace folder itself, which it tells by its names as written, with case and normal
+  form. 0.25.0 searched only the top on Windows, and on macOS found no file in such a location
+  (see above). A `*.instructions.md` file in a subfolder there that no other location holds
+  loses its `host.vscode.instructions-not-in-root` and gets the host's other checks, so
+  findings go and come, with the same effects on a run, the `-N` and a baseline as above.
 - **An instructions location that ends in `/` (#353):** on every system, a
   `chat.instructionsFilesLocations` location that ends in `/` and names the folder that holds
   `.vscode`, such as `./`, is now searched up to 5 folders down, as VS Code searches it: it
