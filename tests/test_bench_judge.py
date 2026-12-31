@@ -9,6 +9,7 @@ scorer's own tests read a stand-in for the Parquet file, so they run without pya
 """
 import contextlib
 import csv
+import errno
 import hashlib
 import http.client
 import http.server
@@ -1017,11 +1018,14 @@ def test_a_feature_report_that_cannot_be_read_is_refused(tmp_path, printed, mess
 
 @needs_linux
 @pytest.mark.parametrize("report,features", [
-    # A CPU build with every feature the report names turned off reports none; the CPU backend
-    # is registered last, so its empty section ends the line.
+    # A CPU build with every feature the report names turned off reports none. Each backend's
+    # name and " : " come with no separator before the next backend's (llama_print_system_info,
+    # src/llama.cpp), so an empty section ends the line or runs into the next one: a linked-in
+    # CPU backend registers before a backend loaded from a library.
     ("CPU : ", {"CPU": {}}),
     ("CUDA : ARCHS = 890 | USE_GRAPHS = 1 | CPU : ",
      {"CUDA": {"ARCHS": "890", "USE_GRAPHS": "1"}, "CPU": {}}),
+    ("CPU : CUDA : ARCHS = 890 | ", {"CPU": {}, "CUDA": {"ARCHS": "890"}}),
 ])
 def test_a_backend_that_reports_no_feature_is_recorded(tmp_path, report, features):
     binary = tmp_path / "llama-server"
@@ -1043,11 +1047,13 @@ def test_a_feature_probe_that_cannot_run_is_refused(tmp_path):
 def test_a_feature_probe_that_cannot_be_set_up_is_refused(tmp_path, monkeypatch, where):
     # A LlamaError, not an OSError: measure.py records a failed check only for a LlamaError.
     if where == "port":
-        monkeypatch.setattr(llama, "HOST", "192.0.2.1")  # TEST-NET-1: no local interface has it
+        def unbound(self, address):
+            raise OSError(errno.EADDRNOTAVAIL, "Cannot assign requested address")
+        monkeypatch.setattr(socket.socket, "bind", unbound)
     else:
         monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "removed"))
     with pytest.raises(llama.LlamaError,
-                       match="cannot make its temporary directory or hold a loopback port"):
+                       match="probe failed on its temporary directory or loopback port"):
         llama._features(tmp_path / "llama-server")
 
 

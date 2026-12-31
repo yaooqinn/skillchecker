@@ -135,9 +135,9 @@ def _features(binary: Path) -> dict[str, dict[str, str]]:
                     capture_output=True, text=True, timeout=60)
             except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as exc:
                 raise LlamaError(f"{binary} -lv 4 failed: {exc}") from exc
-    except OSError as exc:
-        raise LlamaError(f"the {binary} -lv 4 probe cannot make its temporary directory or hold "
-                         f"a loopback port: {exc}") from exc
+    except OSError as exc:  # making or removing the directory, or holding the port
+        raise LlamaError(f"the {binary} -lv 4 probe failed on its temporary directory or "
+                         f"loopback port: {exc}") from exc
     found = [m[1] for line in shown.stderr.splitlines() if (m := re.search(
         r"system_info: n_threads = \d+(?: \(n_threads_batch = \d+\))? / \d+ \| (.*)$", line))]
     if len(found) != 1:
@@ -146,14 +146,17 @@ def _features(binary: Path) -> dict[str, dict[str, str]]:
     backend = None
     for item in filter(None, (part.strip() for part in found[0].split("|"))):
         # A backend that reports no feature, such as a CPU build with every feature the report
-        # names turned off, prints its name alone: `CPU : `.
-        m = re.fullmatch(r"(?:(\S+) :(?: |$))?(?:(\S+) = (.*))?", item)
-        if m is None or (m[1] or backend) is None:
+        # names turned off, prints its name alone (`CPU : `), with no separator before the next
+        # backend's name.
+        m = re.fullmatch(r"((?:\S+ :(?: |$))*)(?:(\S+) = (.*))?", item)
+        if m is None:
             raise LlamaError(f"{binary} system_info names no backend for {item!r}")
-        backend = m[1] or backend
-        section = features.setdefault(backend, {})
+        for backend in re.findall(r"(\S+) :", m[1]):  # the last one owns a feature that follows
+            features.setdefault(backend, {})
         if m[2] is not None:
-            section[m[2]] = m[3]
+            if backend is None:
+                raise LlamaError(f"{binary} system_info names no backend for {item!r}")
+            features[backend][m[2]] = m[3]
     return features
 
 
