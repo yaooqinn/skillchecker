@@ -21,7 +21,8 @@ def scheduled_issue():
     return module
 
 
-ENV = {"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "7", "GITHUB_SHA": "abc123",
+ENV = {"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "7", "GITHUB_RUN_NUMBER": "30",
+       "GITHUB_SHA": "abc123",
        "GITHUB_REF_NAME": "main", "GITHUB_SERVER_URL": "https://github.com",
        "GITHUB_WORKFLOW": "CI", "GITHUB_JOB": "scheduled-issue"}
 RUN_URL = "https://github.com/o/r/actions/runs/7"
@@ -36,12 +37,13 @@ FAILED = PASSED + [{"name": "test (3.10, macos-latest)", "status": "completed", 
 class FakeGh:
     """`gh` for one run: the run's jobs and the open issues it lists; the writes it records."""
 
-    def __init__(self, jobs, issues):
-        self.jobs, self.issues, self.writes = jobs, issues, []
+    def __init__(self, jobs, issues, run_id=7):
+        self.jobs, self.issues, self.run_id, self.writes = jobs, issues, run_id, []
 
     def __call__(self, *args, stdin=None):
         if args[:2] == ("api", "--paginate"):
-            assert args[2] == "repos/o/r/actions/runs/7/jobs?filter=latest&per_page=100"
+            assert args[2] == (f"repos/o/r/actions/runs/{self.run_id}"
+                               "/jobs?filter=latest&per_page=100")
             return "".join(json.dumps(job) + "\n" for job in self.jobs)
         if args[:2] == ("issue", "list"):
             assert args[2:6] == ("--state", "open", "--label", "scheduled-ci")
@@ -55,18 +57,21 @@ class FakeGh:
 
 
 def issue(number, title, *reported_runs, quoted=()):
-    """An open issue whose text and comments report the failures of `reported_runs`, and whose
-    other comments quote the visible text of the reports of `quoted`."""
+    """An open issue whose text and comments report the failures of the runs numbered
+    `reported_runs`, and whose other comments quote the visible text of the reports of `quoted`."""
     texts = [f"The run https://github.com/o/r/actions/runs/{run} failed on `main` at 0.\n\n"
-             f"<!-- scheduled-issue: run {run} failed -->\r\n" for run in reported_runs]
+             f"<!-- scheduled-issue: run number {run} failed -->\r\n" for run in reported_runs]
     texts += [f"> The run https://github.com/o/r/actions/runs/{run} failed on `main` at 0.\n"
               for run in quoted]
     return {"number": number, "title": title, "body": texts[0], "comments": texts[1:]}
 
 
+# A report also carries its run's id in the mark that the reporter before run numbers reads, so
+# a re-run of a run from before them still sees it.
 FAILED_BODY = (f"The run {RUN_URL} failed on `main` at abc123.\n\nJobs that did not succeed:\n"
                "- `test (3.10, macos-latest)`: failure\n- `action (macos-latest)`: cancelled\n"
-               "- `check`: timed_out\n\n<!-- scheduled-issue: run 7 failed -->\n")
+               "- `check`: timed_out\n\n<!-- scheduled-issue: run 7 failed -->\n"
+               "<!-- scheduled-issue: run number 30 failed -->\n")
 
 
 def test_a_failed_run_opens_the_issue_with_the_jobs_that_did_not_succeed(scheduled_issue):
@@ -99,18 +104,38 @@ def test_a_run_on_a_branch_reports_on_the_branch_issue_only(scheduled_issue):
 def test_a_passed_run_closes_the_open_issue(scheduled_issue):
     # The same run, re-run, closes the issue it opened; a comment that quotes a later report
     # does not count as one.
-    gh = FakeGh(PASSED, [issue(5, "Scheduled CI failed on main", 2, 7, quoted=[9]),
+    gh = FakeGh(PASSED, [issue(5, "Scheduled CI failed on main", 2, 30, quoted=[31]),
                          issue(6, "Scheduled CI failed on main (old)", 2)])
     scheduled_issue.main(ENV, gh)
     assert gh.writes == [(("issue", "close", "5", "--comment",
                            f"The run {RUN_URL} passed on `main` at abc123."), None)]
 
 
-@pytest.mark.parametrize("reported", [(8,), (2, 8)], ids=["in its text", "in a comment"])
+@pytest.mark.parametrize("reported", [(31,), (2, 31)], ids=["in its text", "in a comment"])
 def test_a_passed_re_run_of_an_older_run_leaves_a_later_failure_open(scheduled_issue, reported):
     gh = FakeGh(PASSED, [issue(5, "Scheduled CI failed on main", *reported)])
     scheduled_issue.main(ENV, gh)
     assert gh.writes == []
+
+
+@pytest.mark.parametrize("failed,passed,closed", [((8, 19), (7, 20), True),
+                                                  ((7, 20), (8, 19), False)],
+                         ids=["a later run passes", "an older run is re-run"])
+def test_a_passed_run_closes_the_issue_only_after_the_failure_it_reports(scheduled_issue, failed,
+                                                                          passed, closed):
+    # Each run is (id, number). GitHub documents only the run number as growing with each new
+    # run of a workflow; ids here go the other way.
+    def env(run):
+        return {**ENV, "GITHUB_RUN_ID": str(run[0]), "GITHUB_RUN_NUMBER": str(run[1])}
+
+    title = "Scheduled CI failed on main"
+    gh = FakeGh(FAILED, [], run_id=failed[0])
+    scheduled_issue.main(env(failed), gh)
+    [(_, report)] = [(args, body) for args, body in gh.writes if args[:2] == ("issue", "create")]
+    gh = FakeGh(PASSED, [{"number": 5, "title": title, "body": report, "comments": []}],
+                run_id=passed[0])
+    scheduled_issue.main(env(passed), gh)
+    assert [args[:3] for args, _ in gh.writes] == ([("issue", "close", "5")] if closed else [])
 
 
 def test_a_passed_run_with_no_open_issue_writes_nothing(scheduled_issue):
