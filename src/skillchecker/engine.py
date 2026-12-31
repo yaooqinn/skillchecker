@@ -509,9 +509,9 @@ def _unread_reason(key: str) -> str | None:
 @dataclass(frozen=True)
 class SettingsLocations:
     """The folders that the VS Code workspace settings inside the lint root add, by setting, as
-    (names of the location from the root; names of the folder that holds `.vscode`), and
-    (settings file, detail) of each note on what is not read."""
-    locations: dict[str, tuple[tuple[tuple[str, ...], tuple[str, ...]], ...]]
+    (names of the location from the root; whether it is the folder that holds `.vscode`
+    itself), and (settings file, detail) of each note on what is not read."""
+    locations: dict[str, tuple[tuple[tuple[str, ...], bool], ...]]
     notes: tuple[tuple[str, str], ...]
 
 
@@ -545,6 +545,14 @@ def _name_key(name: str) -> str:
     return name.casefold() if sys.platform == "darwin" else os.path.normcase(name)
 
 
+def _names(path: str) -> list[str]:
+    """The names of `path` after its drive, with '.' and '..' folded by name."""
+    rest = os.path.splitdrive(path)[1]
+    # posixpath folds in one pass; ntpath's Python fallback deletes from a list per name.
+    folded = posixpath.normpath(rest.replace(os.sep, "/") or "/")
+    return [name for name in folded.split("/") if name]
+
+
 def _below(top: str, path: str) -> tuple[str, ...] | None:
     """The names of `path`, normalised, below the folder `top`, which is absolute and normal;
     None when it is not at or below `top`. As the system's paths: on Windows, '..' stops at a
@@ -554,16 +562,9 @@ def _below(top: str, path: str) -> tuple[str, ...] | None:
     that off. The part after the drive is normalised and compared on its own: Python 3.10
     normalises nothing under a \\\\?\\ prefix, and its relpath reads a name such as 'D:x' as a
     drive."""
-    drive, rest = os.path.splitdrive(path)
-    top_drive, top_rest = os.path.splitdrive(top)
-
-    def split(part: str) -> list[str]:
-        # posixpath folds in one pass; ntpath's Python fallback deletes from a list per name.
-        folded = posixpath.normpath(part.replace(os.sep, "/") or "/")
-        return [name for name in folded.split("/") if name]
-
-    names, top_names = split(rest), split(top_rest)
-    if (os.path.normcase(drive) != os.path.normcase(top_drive)
+    names, top_names = _names(path), _names(top)
+    if (os.path.normcase(os.path.splitdrive(path)[0])
+            != os.path.normcase(os.path.splitdrive(top)[0])
             or [_name_key(n) for n in names[:len(top_names)]]
             != [_name_key(n) for n in top_names]):
         return None
@@ -581,7 +582,7 @@ def workspace_settings(root: Path, files: Iterable[str]) -> SettingsLocations:
     top = plain(os.path.abspath(root))
     folders = sorted({"/".join(parts[:i]) for parts in (f.split("/") for f in files)
                       for i in range(len(parts))})
-    locations: dict[str, list[tuple[tuple[str, ...], tuple[str, ...]]]] = {
+    locations: dict[str, list[tuple[tuple[str, ...], bool]]] = {
         setting: [] for setting in SETTING_FILES}
     notes: list[tuple[str, str]] = []
     for folder in folders:
@@ -600,10 +601,13 @@ def workspace_settings(root: Path, files: Iterable[str]) -> SettingsLocations:
                 reason = _unread_reason(key)
                 # After './', so that Windows reads no drive in it, such as '1:', which VS Code
                 # reads as a name.
-                names = None if reason else _below(
-                    top, os.path.join(top, folder, os.curdir + os.sep + key))
+                path = os.path.join(top, folder, os.curdir + os.sep + key)
+                names = None if reason else _below(top, path)
                 if names is not None:
-                    locations[setting].append((names, tuple(folder.split("/")) if folder else ()))
+                    # VS Code tells the workspace folder itself by its URI, with case
+                    # (resources.ts isEqual), so by its names as written.
+                    locations[setting].append(
+                        (names, _names(path) == _names(os.path.join(top, folder))))
                 else:
                     notes.append((rel, f"{setting}, {reason or 'outside the lint root'}"))
     return SettingsLocations({k: tuple(v) for k, v in locations.items()}, tuple(notes))
@@ -611,15 +615,13 @@ def workspace_settings(root: Path, files: Iterable[str]) -> SettingsLocations:
 
 def _in_settings_location(setting: str, ctx: Context) -> bool:
     """The file is one that a location the workspace settings add for `setting` holds. Like
-    VS Code, the check compares names, by _name_key, and does not follow links. Whether the
-    location is the workspace folder itself VS Code tells by their URIs, with case
-    (resources.ts isEqual), so the names compare as written there."""
+    VS Code, the check compares names, by _name_key, and does not follow links."""
     names = ctx.path.split("/")
     same = [_name_key(name) for name in names]
     for location, workspace in ctx.settings.locations.get(setting, ()):
         folded = [_name_key(name) for name in location]
         if same[:len(folded)] == folded and len(names) > len(folded) and SETTING_FILES[setting](
-                names[len(folded):], location == workspace):
+                names[len(folded):], workspace):
             return True
     return False
 

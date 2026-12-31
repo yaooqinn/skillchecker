@@ -34,7 +34,8 @@ All notable changes to this project are listed here. The format follows
   instead. On Linux nothing changes.
 - **An instructions location that names its workspace folder in another case (#353):** on
   macOS and Windows, a `chat.instructionsFilesLocations` location that names the folder that
-  holds `.vscode` in another case, such as `../work` from a folder `Work`, is now searched
+  holds `.vscode` in another case, such as `../work` from a folder `Work`, or `../repo` from a
+  lint root `Repo`, is now searched
   up to 5 folders down, as VS Code searches it: it searches only the top of a location that
   is the workspace folder itself, which it tells with case. 0.25.0 searched only the top on
   Windows, and on macOS found no file in such a location (see above). A `*.instructions.md`

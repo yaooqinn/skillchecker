@@ -3937,19 +3937,24 @@ def test_vscode_compares_a_settings_location_with_the_system_rule_for_case(
 
 
 @pytest.mark.parametrize("platform", ["darwin", "linux"])
+@pytest.mark.parametrize("folder, key, as_written", [
+    ("Work/", "../work", ["host.vscode.instructions-not-in-root"]),
+    # The workspace folder is the lint root.
+    ("", "../{ROOT}", ["repo.settings-location-ignored", "host.vscode.instructions-not-in-root"]),
+], ids=["folder-in-the-root", "the-root"])
 def test_vscode_searches_below_an_instructions_location_that_names_its_folder_in_other_case(
-        tree, monkeypatch, platform):
+        tree, monkeypatch, platform, folder, key, as_written):
     # VS Code does not search below a location that is the workspace folder itself, which it
     # tells by its URI, with case (resources.ts isEqual): so it searches below '../work' from
     # 'Work' wherever that names the folder.
-    root = tree({"Work/sub/a.instructions.md": vsc_agent("applyTo: '**'")})
-    (root / "Work/.vscode").mkdir()
-    (root / "Work/.vscode/settings.json").write_bytes(
-        b'{"chat.instructionsFilesLocations": {"../work": true}}')
+    root = tree({f"{folder}sub/a.instructions.md": vsc_agent("applyTo: '**'")})
+    (root / folder / ".vscode").mkdir()
+    (root / folder / ".vscode/settings.json").write_bytes(json.dumps(
+        {"chat.instructionsFilesLocations": {key.format(ROOT=root.name.swapcase()): True}}
+    ).encode())
     monkeypatch.setattr(sys, "platform", platform)
     folds = platform == "darwin" or os.name == "nt"
-    assert [f.id for f in run(root, ["vscode"])] == (
-        [] if folds else ["host.vscode.instructions-not-in-root"])
+    assert [f.id for f in run(root, ["vscode"])] == ([] if folds else as_written)
 
 
 @pytest.mark.parametrize("key, found", [
