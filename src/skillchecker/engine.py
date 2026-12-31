@@ -605,9 +605,10 @@ def workspace_settings(root: Path, files: Iterable[str]) -> SettingsLocations:
                 names = None if reason else _below(top, path)
                 if names is not None:
                     # VS Code tells the workspace folder itself by its URI, with case
-                    # (resources.ts isEqual), so by its names as written.
-                    locations[setting].append(
-                        (names, _names(path) == _names(os.path.join(top, folder))))
+                    # (resources.ts isEqual), so by its names as written; joinPath keeps a
+                    # trailing '/', which makes another URI.
+                    locations[setting].append((names, not key.endswith("/") and _names(path)
+                                               == _names(os.path.join(top, folder))))
                 else:
                     notes.append((rel, f"{setting}, {reason or 'outside the lint root'}"))
     return SettingsLocations({k: tuple(v) for k, v in locations.items()}, tuple(notes))

@@ -3957,6 +3957,16 @@ def test_vscode_searches_below_an_instructions_location_that_names_its_folder_in
     assert [f.id for f in run(root, ["vscode"])] == ([] if folds else as_written)
 
 
+def test_vscode_searches_below_an_instructions_location_that_ends_in_a_slash(tree):
+    # VS Code keeps a trailing '/' when it joins a location (uri.ts joinPath), so './' is not
+    # the workspace folder's URI (resources.ts isEqual), and VS Code searches below it.
+    root = tree({"sub/a.instructions.md": vsc_agent("applyTo: '**'")})
+    (root / ".vscode").mkdir()
+    (root / ".vscode/settings.json").write_bytes(
+        b'{"chat.instructionsFilesLocations": {"./": true}}')
+    assert [f.id for f in run(root, ["vscode"])] == []
+
+
 @pytest.mark.parametrize("key, found", [
     ("../{root}./my-skills", OUTSIDE), ("../{root} /my-skills", OUTSIDE), ("my-skills.", INSIDE),
 ], ids=["period-in-a-folder", "space-in-a-folder", "period-at-the-end"])

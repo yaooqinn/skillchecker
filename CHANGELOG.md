@@ -41,6 +41,13 @@ All notable changes to this project are listed here. The format follows
   above). A `*.instructions.md` file in a subfolder there that no other location holds loses
   its `host.vscode.instructions-not-in-root` and gets the host's other checks, so findings go
   and come, with the same effects on a run, the `-N` and a baseline as above.
+- **An instructions location that ends in `/` (#353):** on every system, a
+  `chat.instructionsFilesLocations` location that ends in `/` and names the folder that holds
+  `.vscode`, such as `./`, is now searched up to 5 folders down, as VS Code searches it: it
+  keeps the `/` when it joins the location, so the location is not the workspace folder
+  itself to it. 0.25.0 searched only its top. A file in a subfolder there loses its finding and
+  gets the host's other checks as above. A location without the `/`, such as `.`, is still
+  searched only at its top.
 
 ### Fixed
 
@@ -49,6 +56,9 @@ All notable changes to this project are listed here. The format follows
   outside the lint root, or matched no file (#353).
 - On Windows, a VS Code instructions location that names its workspace folder in another case
   is searched in its subfolders, as VS Code searches it; only its top was searched (#353).
+- A VS Code instructions location that ends in `/` and names its workspace folder, such as
+  `./`, is searched in its subfolders, as VS Code searches it; only its top was searched
+  (#353).
 - The judge measurement's `measure.py` (`bench/judge`, not part of the package) no longer makes
   a finished run unscoreable when the judge refuses to resume it (#141). Run again on a run in
   `--out`, it wrote a `resume` check, ran `skillchecker security --judge --resume`, and wrote
