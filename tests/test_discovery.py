@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from cpu_timing import ratio_in_subprocess
 from helpers import link_chain, needs_fifo, needs_symlinks, skill, v2
 from skillchecker import config, engine, files
 from skillchecker.cli import main, run
@@ -618,44 +619,27 @@ def test_a_run_looks_up_again_a_folder_that_a_link_replaced_after_the_run_before
 
 
 TIMED_LOOKUP = """
-import json, os, sys, tempfile, time
+import json, os, sys, tempfile
+sys.path.insert(0, sys.argv[1])
+from cpu_timing import cpu_ratio
 from skillchecker import files
-# The step time.process_time() moves in: on Windows it is 15.6 ms.
-steps = []
-for _ in range(5):
-    start = time.process_time()
-    while (now := time.process_time()) == start:
-        pass
-    steps.append(now - start)
-tick = max(steps)
-# Each sample spans 20 ms of CPU time, or 50 steps of the clock where a step is longer, so a
-# step of the clock or a short stall moves it little.
-window = max(50 * tick, 0.02)
 
 
-def cpu_seconds(root, size, calls):
-    runs, start = 0, time.process_time()
-    while (seconds := time.process_time() - start) < window or not runs:
+def lookups(root, size, calls):
+    def work():
         with files.same_tree():
             for _ in range(calls):
                 # Not an assert: python -O drops it.
                 if not files.exists_inside(root, ["a", *["."] * size, "x"]):
                     sys.exit("a/x not found")
-        runs += 1
-    return seconds / runs
+    return work
 
 
 with tempfile.TemporaryDirectory() as tmp:
     root = os.path.realpath(tmp)
     os.mkdir(os.path.join(root, "a"))
     open(os.path.join(root, "a", "x"), "w").close()
-    # The two sizes take turns, so a slow stretch of the machine slows both; the fastest
-    # sample of each counts.
-    big = small = float("inf")
-    for _ in range(5):
-        big = min(big, cpu_seconds(root, 8000, 1))
-        small = min(small, cpu_seconds(root, 1000, 8))
-    print(json.dumps([big / small, tick]))
+    print(json.dumps(cpu_ratio(lookups(root, 8000, 1), lookups(root, 1000, 8))))
 """
 
 
@@ -667,10 +651,7 @@ def test_a_lookup_in_a_run_takes_time_linear_in_the_names_of_the_path():
     # left at each '.', and 62 to 65 times with each start of the path remembered by its
     # names. Samples of 50 steps of the clock, one size after the other, came out at up to 2.3
     # on a macOS runner.
-    proc = subprocess.run([sys.executable, "-c", TIMED_LOOKUP], capture_output=True, text=True,
-                          timeout=600)
-    assert proc.returncode == 0, proc.stderr
-    ratio, tick = json.loads(proc.stdout)
+    ratio, tick = ratio_in_subprocess(TIMED_LOOKUP)
     assert ratio < 3, (ratio, tick)
 
 
@@ -964,47 +945,36 @@ def test_a_glob_matches_the_paths_its_regex_matched():
 
 
 TIMED_GLOB = """
-import json, sys, time
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from cpu_timing import cpu_ratio
 from skillchecker.engine import glob_match
-# The step time.process_time() moves in: on Windows it is 15.6 ms.
-steps = []
-for _ in range(5):
-    start = time.process_time()
-    while (now := time.process_time()) == start:
-        pass
-    steps.append(now - start)
-tick = max(steps)
 glob = "**a" * 6 + "**b**c"  # a backtracking regex tries every split of the 'a's among the '**'s
 
 
 made = 0
 
 
-def cpu_seconds(size, calls):
-    global made
-    best = float("inf")
-    for _ in range(3):
-        runs, start = 0, time.process_time()
-        while (seconds := time.process_time() - start) < 50 * tick or not runs:
-            for _ in range(calls):
-                made += 1  # a path never matched before, so no cache answers
-                if glob_match(glob, f"{made}{'a' * size}c"):  # not an assert: python -O drops it
-                    sys.exit("the glob matched")
-            runs += 1
-        best = min(best, seconds / runs)
-    return best
-print(json.dumps([cpu_seconds(8000, 1) / cpu_seconds(1000, 8), tick]))
+def matches(size, calls):
+    def work():
+        global made
+        for _ in range(calls):
+            made += 1  # a path never matched before, so no cache answers
+            if glob_match(glob, f"{made}{'a' * size}c"):  # not an assert: python -O drops it
+                sys.exit("the glob matched")
+    return work
+
+
+print(json.dumps(cpu_ratio(matches(8000, 1), matches(1000, 8))))
 """
 
 
 def test_matching_a_glob_takes_time_linear_in_the_path():
     # In CPU seconds in one process: the same work when the time grows with the length of the
     # path. A subprocess with a timeout turns a backtracking matcher, which would not finish,
-    # into a failure.
-    proc = subprocess.run([sys.executable, "-c", TIMED_GLOB], capture_output=True, text=True,
-                          timeout=600)
-    assert proc.returncode == 0, proc.stderr
-    ratio, tick = json.loads(proc.stdout)
+    # into a failure. It took 1.1 to 1.3 times as long, and 1.4 to 1.6 with other processes
+    # copying memory on every core.
+    ratio, tick = ratio_in_subprocess(TIMED_GLOB)
     assert ratio < 2, (ratio, tick)
 
 
