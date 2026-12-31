@@ -28,8 +28,10 @@ from collections.abc import Callable, Mapping
 
 LABEL = "scheduled-ci"
 PASSED = frozenset({"success", "skipped"})
-# The id of the run in each failure report this script writes.
-REPORTED = re.compile(r"/actions/runs/(\d+) failed on ")
+# Ends each failure report this script writes, with the run's id. Hidden on the page, so a
+# comment that quotes a report does not carry it.
+MARK = "<!-- scheduled-issue: run {} failed -->"
+REPORTED = re.compile(r"^<!-- scheduled-issue: run (\d+) failed -->\r?$", re.M)
 
 Gh = Callable[..., str]
 
@@ -73,7 +75,8 @@ def main(env: Mapping[str, str] = os.environ, gh: Gh = run_gh) -> None:
     issues = open_issues(title, gh)
     if failed:
         body = "\n".join([f"The run {run_url} failed on {where}.", "", "Jobs that did not succeed:",
-                          *(f"- `{name}`: {conclusion}" for name, conclusion in failed)]) + "\n"
+                          *(f"- `{name}`: {conclusion}" for name, conclusion in failed),
+                          "", MARK.format(run_id)]) + "\n"
         if issues:
             gh("issue", "comment", str(issues[0]), "--body-file", "-", stdin=body)
             print(f"commented on #{issues[0]}: {len(failed)} job(s) did not succeed")
