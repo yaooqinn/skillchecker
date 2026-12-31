@@ -1015,14 +1015,31 @@ As the settings' descriptions in VS Code say (microsoft/vscode at a0a27bd, chat.
   to the folder that holds `.vscode`, and `..` may lead to another folder of the lint root.
   It is joined by the system's rules, as VS Code joins it on Windows with `win32.join`
   ([uri.ts](https://github.com/microsoft/vscode/blob/a0a27bd31de88356f7d2987455c630a646d66462/src/vs/base/common/uri.ts#L360-L371)):
-  there `..` stops at a drive or the top of a share, and a name matches the lint root's
-  without case, as Windows file names do;
+  there `..` stops at a drive or the top of a share. Its names match the lint root's, and
+  those of a checked file, as the system's file names match: without case on Windows; on
+  macOS with Unicode's full case folding, as its default volume, case-insensitive APFS, matches
+  them ([HFS+ and APFS handle case-insensitivity differently](https://eclecticlight.co/2026/12/07/hfs-and-apfs-handle-case-insensitivity-differentlly)):
+  `MY-SKILLS` and `my-skills`, also `STRASSE` and `straße`. The same holds on a volume
+  formatted case-sensitive, where such a location can name another folder; elsewhere names
+  match as written. These are the rules of the system that runs skillchecker, not of the one
+  where the workspace is opened. A name that ends in `.` or a space is compared as written on
+  Windows too, although Windows trims those from a path it normalises
+  ([File path formats on Windows systems](https://learn.microsoft.com/en-us/dotnet/standard/io/file-path-formats#trim-characters)):
+  VS Code reads through Node.js, which hands each path to Windows with a `\\?\` prefix
+  ([toNamespacedPath](https://github.com/nodejs/node/blob/v20.0.0/lib/path.js#L622-L651), as
+  [`fs.promises.readdir`](https://github.com/nodejs/node/blob/v20.0.0/lib/internal/fs/promises.js#L776)
+  and [`lstat`](https://github.com/nodejs/node/blob/v20.0.0/lib/internal/fs/promises.js#L818)
+  call it), and Windows normalises no such path
+  ([Skip normalization](https://learn.microsoft.com/en-us/dotnet/standard/io/file-path-formats#skip-normalization));
 - a skills location holds skill folders, each with a `SKILL.md` ("add `my-skills` if you have
   `my-skills/skillA/SKILL.md`"); an agents location holds `*.agent.md` files; an instructions
   location holds `*.instructions.md` files, also in its subfolders, as
   [instruction directories are searched recursively](https://code.visualstudio.com/docs/agents/reference/custom-instructions-reference#_additional-search-locations):
   up to 5 folders down, and not below a location that is the workspace folder itself
-  ([promptFilesLocator.ts](https://github.com/microsoft/vscode/blob/a0a27bd31de88356f7d2987455c630a646d66462/src/vs/workbench/contrib/chat/common/promptSyntax/utils/promptFilesLocator.ts#L641-L676)).
+  ([promptFilesLocator.ts](https://github.com/microsoft/vscode/blob/a0a27bd31de88356f7d2987455c630a646d66462/src/vs/workbench/contrib/chat/common/promptSyntax/utils/promptFilesLocator.ts#L641-L676)),
+  which VS Code tells with case
+  ([resources.ts](https://github.com/microsoft/vscode/blob/a0a27bd31de88356f7d2987455c630a646d66462/src/vs/base/common/resources.ts#L341-L374)),
+  and with a trailing `/`, which its join keeps: `./` is searched below, `.` is not.
 
 "Paths must be relative or start with '~/'. Absolute paths and '\\' separators are not
 supported", and for instructions "Glob patterns are deprecated": a path in the home folder

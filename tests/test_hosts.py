@@ -3909,15 +3909,76 @@ def test_vscode_reads_settings_paths_as_vscode_does(tree, text, read):
     assert got == ([] if read else ["host.vscode.not-in-root"])
 
 
-def test_vscode_compares_a_settings_location_without_case_on_windows(tree):
+READ, INSIDE, OUTSIDE = (["host.vscode.name-matches-dir"], ["host.vscode.not-in-root"],
+                         ["repo.settings-location-ignored", "host.vscode.not-in-root"])
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+@pytest.mark.parametrize("folder, key, found", [
+    # What each rule of names finds, as (as written, as Windows, as macOS): Linux compares
+    # names as written; Windows without case; macOS's default volume, APFS, with Unicode's
+    # full case folding, which also folds 'ß' as 'ss'.
+    ("my-skills", "../{ROOT}/my-skills", (OUTSIDE, READ, READ)),
+    ("My-Skills", "mY-sKILLS", (INSIDE, READ, READ)),
+    ("my-straße", "MY-STRASSE", (INSIDE, INSIDE, READ)),
+    # A name other than the root's in any case is outside the root with each rule.
+    ("my-skills", "../{ROOT}x/my-skills", (OUTSIDE, OUTSIDE, OUTSIDE)),
+], ids=["root-in-other-case", "location-in-other-case", "full-case-folding", "other-root"])
+def test_vscode_compares_a_settings_location_with_the_system_rule_for_case(
+        tree, monkeypatch, platform, folder, key, found):
+    root = tree({f"{folder}/a/SKILL.md": skill("b")})
+    (root / ".vscode").mkdir()
+    # As bytes, so that no platform writes other line ends.
+    (root / ".vscode/settings.json").write_bytes(json.dumps(
+        {"chat.agentSkillsLocations": {key.format(ROOT=root.name.swapcase()): True}}).encode())
+    monkeypatch.setattr(sys, "platform", platform)
+    rule = 2 if platform == "darwin" else 1 if os.name == "nt" else 0
+    assert [f.id for f in run(root, ["vscode"])] == found[rule]
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+@pytest.mark.parametrize("folder, key, as_written", [
+    ("Work/", "../work", ["host.vscode.instructions-not-in-root"]),
+    # The workspace folder is the lint root.
+    ("", "../{ROOT}", ["repo.settings-location-ignored", "host.vscode.instructions-not-in-root"]),
+], ids=["folder-in-the-root", "the-root"])
+def test_vscode_searches_below_an_instructions_location_that_names_its_folder_in_other_case(
+        tree, monkeypatch, platform, folder, key, as_written):
+    # VS Code does not search below a location that is the workspace folder itself, which it
+    # tells by its URI, with case (resources.ts isEqual): so it searches below '../work' from
+    # 'Work' wherever that names the folder.
+    root = tree({f"{folder}sub/a.instructions.md": vsc_agent("applyTo: '**'")})
+    (root / folder / ".vscode").mkdir()
+    (root / folder / ".vscode/settings.json").write_bytes(json.dumps(
+        {"chat.instructionsFilesLocations": {key.format(ROOT=root.name.swapcase()): True}}
+    ).encode())
+    monkeypatch.setattr(sys, "platform", platform)
+    folds = platform == "darwin" or os.name == "nt"
+    assert [f.id for f in run(root, ["vscode"])] == ([] if folds else as_written)
+
+
+def test_vscode_searches_below_an_instructions_location_that_ends_in_a_slash(tree):
+    # VS Code keeps a trailing '/' when it joins a location (uri.ts joinPath), so './' is not
+    # the workspace folder's URI (resources.ts isEqual), and VS Code searches below it.
+    root = tree({"sub/a.instructions.md": vsc_agent("applyTo: '**'")})
+    (root / ".vscode").mkdir()
+    (root / ".vscode/settings.json").write_bytes(
+        b'{"chat.instructionsFilesLocations": {"./": true}}')
+    assert [f.id for f in run(root, ["vscode"])] == []
+
+
+@pytest.mark.parametrize("key, found", [
+    ("../{root}./my-skills", OUTSIDE), ("../{root} /my-skills", OUTSIDE), ("my-skills.", INSIDE),
+], ids=["period-in-a-folder", "space-in-a-folder", "period-at-the-end"])
+def test_vscode_compares_a_settings_location_name_with_a_trailing_period_as_written(
+        tree, key, found):
+    # VS Code reads a path through Node.js, which on Windows hands it over with a \\?\ prefix,
+    # so Windows trims no trailing '.' or space from a name: 'Repo.' is not 'Repo' there.
     root = tree({"my-skills/a/SKILL.md": skill("b")})
     (root / ".vscode").mkdir()
-    (root / ".vscode/settings.json").write_text(
-        '{"chat.agentSkillsLocations": {"../' + root.name.swapcase() + '/my-skills": true}}',
-        "utf-8")
-    got = [f.id for f in run(root, ["vscode"])]
-    assert got == (["host.vscode.name-matches-dir"] if os.name == "nt" else
-                   ["repo.settings-location-ignored", "host.vscode.not-in-root"])
+    (root / ".vscode/settings.json").write_bytes(json.dumps(
+        {"chat.agentSkillsLocations": {key.format(root=root.name): True}}).encode())
+    assert [f.id for f in run(root, ["vscode"])] == found
 
 
 @pytest.mark.parametrize("key, found", [

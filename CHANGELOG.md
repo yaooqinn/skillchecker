@@ -6,8 +6,59 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Upgrading from 0.25.0
+
+- **VS Code settings locations on macOS (#353):** on macOS, a location that a
+  `.vscode/settings.json` inside the lint root adds (`chat.agentSkillsLocations`,
+  `chat.agentFilesLocations`, `chat.instructionsFilesLocations`), as the `in-root` checks with
+  `settings:` read it (the `vscode` host's, and those of a host profile from `host-dirs` or a
+  repository rule), now matches the lint root's names and a checked file's without case, by
+  Unicode's full case folding, as macOS's default volume does. So such a location can hold
+  files that 0.25.0 did not find in it:
+  - One that leaves the lint root and comes back with the root's name in another case, such
+    as `../repo/skills` in a root named `Repo`, is now read. Its
+    `repo.settings-location-ignored` (info) "outside the lint root" goes, unless another
+    location of that setting in that file is outside the lint root too.
+  - One inside the root in another case than its folder, such as `My-Skills` for a folder
+    `my-skills`, or `STRASSE` for `straße`, now holds that folder's files.
+
+  A file in such a location that no other location holds loses the finding of each such check
+  (`host.vscode.not-in-root`, `host.vscode.agent-not-in-root` or
+  `host.vscode.instructions-not-in-root` for `vscode`) and can get the other checks of the
+  host that loads it, so their findings can come, such as `host.vscode.name-matches-dir`
+  (error). So a run can pass where 0.25.0 failed, or fail where it passed. A finding of each
+  check keeps its 16 hex digits; its `-N` changes where one before it with the same 16 hex
+  digits comes or goes, and a baseline entry for a finding that goes, or for an old `-N`, can
+  be reported unused (`repo.baseline-unused`) or match another finding. On a volume
+  formatted case-sensitive such a location can name another folder, which VS Code reads
+  instead. On Linux nothing changes.
+- **An instructions location that names its workspace folder in another case (#353):** on
+  macOS and Windows, a `chat.instructionsFilesLocations` location that names the folder that
+  holds `.vscode` in another case, such as `../work` from a folder `Work`, or `../repo` from a
+  lint root `Repo`, is now searched up to 5 folders down, as VS Code searches it: it searches
+  only the top of a location that is the workspace folder itself, which it tells with case.
+  0.25.0 searched only the top on Windows, and on macOS found no file in such a location (see
+  above). A `*.instructions.md` file in a subfolder there that no other location holds loses
+  its `host.vscode.instructions-not-in-root` and gets the host's other checks, so findings go
+  and come, with the same effects on a run, the `-N` and a baseline as above.
+- **An instructions location that ends in `/` (#353):** on every system, a
+  `chat.instructionsFilesLocations` location that ends in `/` and names the folder that holds
+  `.vscode`, such as `./`, is now searched up to 5 folders down, as VS Code searches it: it
+  keeps the `/` when it joins the location, so the location is not the workspace folder
+  itself to it. 0.25.0 searched only its top. A file in a subfolder there loses its finding and
+  gets the host's other checks as above. A location without the `/`, such as `.`, is still
+  searched only at its top.
+
 ### Fixed
 
+- On macOS, a VS Code settings location that names the lint root or a folder in it in another
+  case is read, as VS Code reads it on the default, case-insensitive volume; it was reported
+  outside the lint root, or matched no file (#353).
+- On Windows, a VS Code instructions location that names its workspace folder in another case
+  is searched in its subfolders, as VS Code searches it; only its top was searched (#353).
+- A VS Code instructions location that ends in `/` and names its workspace folder, such as
+  `./`, is searched in its subfolders, as VS Code searches it; only its top was searched
+  (#353).
 - The judge measurement's `measure.py` (`bench/judge`, not part of the package) no longer makes
   a finished run unscoreable when the judge refuses to resume it (#141). Run again on a run in
   `--out`, it wrote a `resume` check, ran `skillchecker security --judge --resume`, and wrote
