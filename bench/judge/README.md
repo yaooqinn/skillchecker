@@ -372,10 +372,6 @@ can share an identity and still compute different numbers (all at `b13045`):
 A digest of the binary and of each library it loads would close the first three; it is not
 recorded ([#525](https://github.com/yaooqinn/skillchecker/issues/525)).
 
-A fault of the probe stops a run rather than mislabel it: a failure to make the probe's
-temporary directory or to hold a loopback port raises `OSError`, not `LlamaError`, so
-`measure.py` records no failed check for it and the run stops with a traceback.
-
 ### The context size
 
 The context must hold the largest eligible call, so that the server refuses none for its size.

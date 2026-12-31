@@ -22,6 +22,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import urllib.error
 from collections import Counter
@@ -1035,6 +1036,19 @@ def test_a_backend_that_reports_no_feature_is_recorded(tmp_path, report, feature
 def test_a_feature_probe_that_cannot_run_is_refused(tmp_path):
     with pytest.raises(llama.LlamaError, match="-lv 4 failed"):
         llama._features(tmp_path / "removed" / "llama-server")
+
+
+@needs_linux
+@pytest.mark.parametrize("where", ["temporary directory", "port"])
+def test_a_feature_probe_that_cannot_be_set_up_is_refused(tmp_path, monkeypatch, where):
+    # A LlamaError, not an OSError: measure.py records a failed check only for a LlamaError.
+    if where == "port":
+        monkeypatch.setattr(llama, "HOST", "192.0.2.1")  # TEST-NET-1: no local interface has it
+    else:
+        monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "removed"))
+    with pytest.raises(llama.LlamaError,
+                       match="cannot make its temporary directory or hold a loopback port"):
+        llama._features(tmp_path / "llama-server")
 
 
 @needs_linux

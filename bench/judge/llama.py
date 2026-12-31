@@ -123,17 +123,21 @@ def _features(binary: Path) -> dict[str, dict[str, str]]:
     at trace verbosity and serves it nowhere, so this runs the binary with `-lv 4`, as an instance
     with an absent model on a port held here: it logs the line (common_params_print_info,
     tools/server/server.cpp) and exits when it cannot bind, before it loads any model."""
-    with tempfile.TemporaryDirectory() as tmp, socket.socket() as held:
-        held.bind((HOST, 0))
-        held.listen()
-        try:
-            shown = subprocess.run(
-                [str(binary), "-lv", "4", "--model", str(Path(tmp) / "absent.gguf"),
-                 "--host", HOST, "--port", str(held.getsockname()[1])],
-                env=_environment(binary), cwd=binary.parent, stdin=subprocess.DEVNULL,
-                capture_output=True, text=True, timeout=60)
-        except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as exc:
-            raise LlamaError(f"{binary} -lv 4 failed: {exc}") from exc
+    try:
+        with tempfile.TemporaryDirectory() as tmp, socket.socket() as held:
+            held.bind((HOST, 0))
+            held.listen()
+            try:
+                shown = subprocess.run(
+                    [str(binary), "-lv", "4", "--model", str(Path(tmp) / "absent.gguf"),
+                     "--host", HOST, "--port", str(held.getsockname()[1])],
+                    env=_environment(binary), cwd=binary.parent, stdin=subprocess.DEVNULL,
+                    capture_output=True, text=True, timeout=60)
+            except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as exc:
+                raise LlamaError(f"{binary} -lv 4 failed: {exc}") from exc
+    except OSError as exc:
+        raise LlamaError(f"the {binary} -lv 4 probe cannot make its temporary directory or hold "
+                         f"a loopback port: {exc}") from exc
     found = [m[1] for line in shown.stderr.splitlines() if (m := re.search(
         r"system_info: n_threads = \d+(?: \(n_threads_batch = \d+\))? / \d+ \| (.*)$", line))]
     if len(found) != 1:
