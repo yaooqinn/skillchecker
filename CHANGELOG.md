@@ -26,23 +26,21 @@ All notable changes to this project are listed here. The format follows
   (`host.vscode.not-in-root`, `host.vscode.agent-not-in-root` or
   `host.vscode.instructions-not-in-root` for `vscode`) and can get the other checks of the
   host that loads it, so their findings can come, such as `host.vscode.name-matches-dir`
-  (error). So a run can pass where 0.25.0 failed, or fail where it passed. A finding that goes
-  leaves its baseline entry reported unused (`repo.baseline-unused`); a finding that comes is
-  new to a baseline that 0.25.0 wrote on macOS or Linux, which does not accept it, and a `-N`
-  changes where one before it with the same 16 hex digits comes or goes. On a volume
+  (error). So a run can pass where 0.25.0 failed, or fail where it passed. A finding of each
+  check keeps its 16 hex digits; its `-N` changes where one before it with the same 16 hex
+  digits comes or goes, and a baseline entry for a finding that goes, or for an old `-N`, can
+  be reported unused (`repo.baseline-unused`) or match another finding. On a volume
   formatted case-sensitive such a location can name another folder, which VS Code reads
   instead. On Linux nothing changes.
 - **An instructions location that names its workspace folder in another case (#353):** on
   macOS and Windows, a `chat.instructionsFilesLocations` location that names the folder that
   holds `.vscode` in another case, such as `../work` from a folder `Work`, or `../repo` from a
-  lint root `Repo`, is now searched
-  up to 5 folders down, as VS Code searches it: it searches only the top of a location that
-  is the workspace folder itself, which it tells with case. 0.25.0 searched only the top on
-  Windows, and on macOS found no file in such a location (see above). A `*.instructions.md`
-  file in a subfolder there that no other location holds loses its
-  `host.vscode.instructions-not-in-root` and gets the host's other checks: findings go and
-  come as above, and a baseline that 0.25.0 wrote on the same system does not accept one
-  that comes.
+  lint root `Repo`, is now searched up to 5 folders down, as VS Code searches it: it searches
+  only the top of a location that is the workspace folder itself, which it tells with case.
+  0.25.0 searched only the top on Windows, and on macOS found no file in such a location (see
+  above). A `*.instructions.md` file in a subfolder there that no other location holds loses
+  its `host.vscode.instructions-not-in-root` and gets the host's other checks, so findings go
+  and come, with the same effects on a run, the `-N` and a baseline as above.
 
 ### Fixed
 
