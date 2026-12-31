@@ -545,7 +545,10 @@ def _name_key(name: str) -> str:
     equivalent forms, such as 'é' as one code point or as 'e' and a combining accent: it looks
     a name up by its canonical decomposition (NFD), not by NFKD, which would also join other
     names such as '²' and '2'. So on macOS names match by Unicode's canonical caseless match,
-    NFD(casefold(NFD(name))) (The Unicode Standard, 3.13, D145)."""
+    NFD(casefold(NFD(name))) (The Unicode Standard, 3.13, D145). HFS+ does not decompose the
+    characters U+2000 to U+2FFF and U+F900 to U+FAFF (TN1150), so on an HFS+ volume a name
+    with one of those that has a canonical decomposition, such as U+2126 OHM SIGN, can name
+    another folder than its NFD form."""
     if sys.platform == "darwin":
         return unicodedata.normalize("NFD", unicodedata.normalize("NFD", name).casefold())
     return os.path.normcase(name)

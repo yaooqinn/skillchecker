@@ -3925,12 +3925,15 @@ READ, INSIDE, OUTSIDE = (["host.vscode.name-matches-dir"], ["host.vscode.not-in-
     # (NFC) or as 'e' and a combining acute accent (NFD); Linux and Windows do not.
     ("Caf\u00e9", "Cafe\u0301", (INSIDE, INSIDE, READ)),
     ("cafe\u0301", "CAF\u00c9", (INSIDE, INSIDE, READ)),
+    # Folding case before the decomposition would miss this pair: U+0345 sorts after U+0301,
+    # and its case fold, U+03B9, is a base letter that ends the sequence of marks.
+    ("\u03b1\u0301\u0345", "\u03b1\u0345\u0301", (INSIDE, INSIDE, READ)),
     # A compatibility form is another name with each rule: '²' is not '2'.
     ("x\u00b2", "x2", (INSIDE, INSIDE, INSIDE)),
     # A name other than the root's in any case is outside the root with each rule.
     ("my-skills", "../{ROOT}x/my-skills", (OUTSIDE, OUTSIDE, OUTSIDE)),
 ], ids=["root-in-other-case", "location-in-other-case", "full-case-folding", "nfc-as-nfd",
-        "nfd-as-nfc-in-other-case", "compatibility-form", "other-root"])
+        "nfd-as-nfc-in-other-case", "marks-in-other-order", "compatibility-form", "other-root"])
 def test_vscode_compares_a_settings_location_with_the_system_rule_for_case(
         tree, monkeypatch, platform, folder, key, found):
     root = tree({f"{folder}/a/SKILL.md": skill("b")})

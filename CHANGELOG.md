@@ -13,8 +13,8 @@ All notable changes to this project are listed here. The format follows
   `chat.agentFilesLocations`, `chat.instructionsFilesLocations`), as the `in-root` checks with
   `settings:` read it (the `vscode` host's, and those of a host profile from `host-dirs` or a
   repository rule), now matches the lint root's names and a checked file's without case, by
-  Unicode's full case folding, and in any Unicode normal form, as macOS's default volume does.
-  So such a location can hold files that 0.25.0 did not find in it:
+  Unicode's full case folding, and in either canonical normal form (NFC or NFD), as macOS's
+  default volume does. So such a location can hold files that 0.25.0 did not find in it:
   - One that leaves the lint root and comes back with the root's name in another case, such
     as `../repo/skills` in a root named `Repo`, is now read. Its
     `repo.settings-location-ignored` (info) "outside the lint root" goes, unless another
@@ -24,7 +24,9 @@ All notable changes to this project are listed here. The format follows
   - One whose names are in another Unicode normal form than the lint root's or a folder's,
     such as `Café` written with `e` and a combining acute accent (NFD) for a folder whose `é`
     is one code point (NFC), is read and holds that folder's files in the same way. A
-    compatibility form is still another name: `x²` does not match `x2`.
+    compatibility form is still another name: `x²` does not match `x2`. On an HFS+ volume,
+    which does not decompose U+2000 to U+2FFF and U+F900 to U+FAFF, a name with one of those,
+    such as U+2126 OHM SIGN, can name another folder than its NFD form.
 
   A file in such a location that no other location holds loses the finding of each such check
   (`host.vscode.not-in-root`, `host.vscode.agent-not-in-root` or
@@ -60,7 +62,7 @@ All notable changes to this project are listed here. The format follows
   outside the lint root, or matched no file (#353).
 - On macOS, a VS Code settings location whose names are in another Unicode normal form than
   the lint root's or a folder's in it, such as `Café` in NFD for a folder named in NFC, is
-  read, as APFS finds a name in any of its normal forms; it was reported outside the lint
+  read, as APFS finds a name in either canonical normal form; it was reported outside the lint
   root, or matched no file (#514).
 - On Windows, a VS Code instructions location that names its workspace folder in another case
   is searched in its subfolders, as VS Code searches it; only its top was searched (#353).
