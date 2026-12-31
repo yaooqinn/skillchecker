@@ -335,14 +335,18 @@ lists are the same for both while their kernels differ; the identity also record
 `backend_features`, what each backend's kernels were compiled for, as llama.cpp reports it in
 the `system_info` line (`common_params_get_system_info`, `common/common.cpp`, from
 `llama_print_system_info`, `src/llama.cpp`; for the CPU backend each feature is a compile-time
-macro, `ggml_cpu_has_*` in `ggml/src/ggml-cpu/ggml-cpu.c`, but for `SVE_CNT` on Arm, the
-running vector length), without the thread counts that lead
+macro, `ggml_cpu_has_*` in `ggml/src/ggml-cpu/ggml-cpu.c`, but `SVE_CNT` on Arm and `RVV_VLEN`
+on RISC-V, the running vector length, which `ggml_cpu_init` in the same file reads with
+`svcntb()` and `__riscv_vlenb()`), without the thread counts that lead
 it. The server logs that line only at `-lv 4` and serves it nowhere, so `llama.py` runs the
 binary at `-lv 4` with an absent model on a port it holds: it logs the line and exits when it
 cannot bind, before it loads a model. On the `b13045` CPU build from the release archive this is
 `{"CPU": {"SSE3": "1", "SSSE3": "1", "AVX": "1", "AVX2": "1", "F16C": "1", "FMA": "1", "BMI2":
 "1", "LLAMAFILE": "1", "OPENMP": "1", "REPACK": "1"}}`, with the backends `RPC:
-libggml-rpc.so` and `CPU: libggml-cpu-haswell.so`. The process's command
+libggml-rpc.so` and `CPU: libggml-cpu-haswell.so`. A backend that reports no feature, such as
+a CPU build with every feature the report names turned off (`OPENMP` and `REPACK` are on by
+default: `GGML_OPENMP` and `GGML_CPU_REPACK` in `ggml/CMakeLists.txt`), is recorded with none:
+`{"CPU": {}}`. The process's command
 line is read from `/proc`, so the launcher runs on Linux.
 
 ### What the identity does not tell apart
@@ -368,16 +372,6 @@ can share an identity and still compute different numbers (all at `b13045`):
 
 A digest of the binary and of each library it loads would close the first three; it is not
 recorded ([#525](https://github.com/yaooqinn/skillchecker/issues/525)).
-
-Two faults of the probe refuse or stop a run rather than mislabel it:
-
-- A build that reports no feature for a backend prints an empty section (`CPU : `), which the
-  parser refuses, so `start` stops the server. The CPU backend reports `OPENMP` and `REPACK`
-  unless both are turned off (`GGML_OPENMP` and `GGML_CPU_REPACK` are on by default in
-  `ggml/CMakeLists.txt`).
-- A failure to make the probe's temporary directory or to hold a loopback port raises
-  `OSError`, not `LlamaError`, so `measure.py` records no failed check for it and the run stops
-  with a traceback.
 
 ### The context size
 
