@@ -7,6 +7,9 @@ correct verdicts.
     python bench/judge/jury.py pilot --public PUB --tree PILOT
     python bench/judge/jury.py score --sample SAMPLE.json --tree TREE \\
         --juror RUN[=NAME] --juror RUN[=NAME] [--causes CAUSES.json] [--out SCORE.json]
+    python bench/judge/jury.py reask --public PUB --sample SAMPLE.json --tree REASK_TREE
+    python bench/judge/jury.py control --sample SAMPLE.json --tree TREE --reask-tree REASK_TREE \\
+        --reask RUN --juror RUN[=NAME] --juror RUN[=NAME] [--causes CAUSES.json] [--out OUT.json]
 
 PUB is the rerun's directory: `items/<bench>.json`, the plan's folders with their labels;
 `runs/<bench>/security-judge.json`, the report, which must have the SHA-256 that
@@ -17,7 +20,10 @@ digest the rerun's report holds, so a juror is sent the texts the judge was. Eac
 TREE with the product command (the doc gives it) into its own run directory; `score` binds each
 run to the sample and the frozen file, and gives the verdicts of the judge alone and of the
 jury. NAME is the model name the provider's replies give for the configured one, where it
-writes it otherwise. Prints and writes counts, digests and folder names, never a text or a
+writes it otherwise. `reask` and `control` are the re-ask control the doc adds: `reask` copies
+into REASK_TREE the sampled folders whose judged texts fit the calls approved for one fresh run
+of the frozen judge, and `control` compares that judge's fresh verdicts, alone and in the jury,
+with its recorded ones. Prints and writes counts, digests and folder names, never a text or a
 reply.
 """
 import argparse
@@ -257,11 +263,16 @@ def decision(fixed: int, broken: int, pooled_fpr: float) -> dict:
     return {**parts, "build": all(parts.values())}
 
 
-def score_sample(doc: dict, tree: Path, jurors: list[tuple[Path, str | None]],
-                 causes: dict) -> dict:
-    frozen = _read(FROZEN)
+def _jurors(doc: dict, tree: Path, jurors: list[tuple[Path, str | None]], frozen: dict,
+            causes: dict) -> list[tuple[str, dict]]:
+    """The two jurors' bound runs, after the causes are checked against the sample."""
     if len(jurors) != 2:
         raise JuryError("the jury takes two jurors beside the judge")
+    # A folder or SKILL.md listed twice would count its one set of calls twice.
+    names = [(f["bench"], f["folder"]) for f in doc["folders"]]
+    paths = [s["path"] for f in doc["folders"] for s in f["skills"]]
+    if len(set(names)) != len(names) or len(set(paths)) != len(paths):
+        raise JuryError("the sample lists a folder or a SKILL.md more than once")
     runs = [juror(run, tree, doc, frozen, name) for run, name in jurors]
     models = {ref.split(":", 1)[1] for ref, _ in runs}
     if len(models) != 2 or frozen["judge"].split(":", 1)[1] in models:
@@ -269,6 +280,13 @@ def score_sample(doc: dict, tree: Path, jurors: list[tuple[Path, str | None]],
     errors = {f"{f['bench']}/{f['folder']}" for f in doc["folders"] if stratum(f).endswith("error")}
     if not set(causes) <= errors or not set(causes.values()) <= set(CAUSES):
         raise JuryError("a cause names a folder that is not an error of the sample, or no cause")
+    return runs
+
+
+def score_sample(doc: dict, tree: Path, jurors: list[tuple[Path, str | None]],
+                 causes: dict) -> dict:
+    frozen = _read(FROZEN)
+    runs = _jurors(doc, tree, jurors, frozen, causes)
     cells = {s: Counter() for s in STRATA}
     alone = {ref: Counter() for ref, _ in runs}
     by_cause = defaultdict(Counter)
@@ -326,6 +344,156 @@ def score_sample(doc: dict, tree: Path, jurors: list[tuple[Path, str | None]],
         "decision": decision(b, c, fpr)}
 
 
+# -- the re-ask control ----------------------------------------------------------------------
+
+REASK_BUDGET = 434  # the calls approved for the control: one per sampled folder
+ARMS = ("S0", "S1", "J0", "J1")  # recorded judge, fresh judge, and the jury of each
+
+
+def reask_folders(folders: list[dict], budget: int = REASK_BUDGET) -> tuple[list, list]:
+    """The folders the re-ask judges and those it leaves out: while the distinct judged texts
+    exceed the budget, the folder with the most is left out, the first in sample order on a
+    tie. The errors are a census, so a budget that would leave one out is refused."""
+    kept, left = list(folders), []
+    while distinct_texts(kept) > budget:
+        drop = max(kept, key=lambda f: distinct_texts([f]))
+        if stratum(drop).endswith("error"):
+            raise JuryError("the re-ask would leave out an error, and the errors are a census")
+        kept.remove(drop)
+        left.append(drop)
+    if {stratum(f) for f in kept} != {stratum(f) for f in folders}:
+        raise JuryError("the re-ask would leave a stratum of the sample with no folder")
+    return kept, left
+
+
+def reask(public: Path, sample_path: Path, tree: Path, budget: int = REASK_BUDGET) -> dict:
+    """Copy the folders the re-ask judges into TREE, checked as the sample's copy is."""
+    kept, left = reask_folders(_read(sample_path)["folders"], budget)
+    # The sample is a file, so its names are checked before they become paths to write.
+    if any(f["bench"] not in POOL or f["folder"] in ("", ".", "..")
+           or Path(f["folder"]).name != f["folder"] for f in kept):
+        raise JuryError("the sample names a folder that is not one directory of a pool benchmark")
+    _copy(public, tree, kept)
+    return {"folders": len(kept), "calls": distinct_texts(kept),
+            "left_out": [f"{f['bench']}/{f['folder']}" for f in left]}
+
+
+def stratified(parts: list[tuple[float, int, int]]) -> dict:
+    """The sum of w x k/n over independent strata, with the MOVER 95% interval built from each
+    stratum's Wilson interval (Zou and Donner 2008). Each stratum's k/n is treated as binomial,
+    so a census stratum's interval carries the call-to-call variance of its verdicts; a count of
+    0 or n still has a Wilson interval of positive width. A stratum of no weight adds nothing."""
+    parts = [(w, k, n) for w, k, n in parts if w]
+    if any(n == 0 for _, _, n in parts):
+        raise JuryError("a stratum of the pool has no folder in the sample")
+    point = sum(w * k / n for w, k, n in parts)
+    bounds = [(w, k / n, *score.wilson(k, n)) for w, k, n in parts]
+    lo = point - sum((w * (p - low)) ** 2 for w, p, low, _ in bounds) ** 0.5
+    hi = point + sum((w * (high - p)) ** 2 for w, p, _, high in bounds) ** 0.5
+    return {"value": point, "ci95": [max(0.0, lo), min(1.0, hi)]}
+
+
+def score_control(doc: dict, tree: Path, reask_tree: Path, reask_run: Path,
+                  jurors: list[tuple[Path, str | None]], causes: dict,
+                  budget: int = REASK_BUDGET) -> dict:
+    """The re-ask control: S0, the judge's recorded verdict; S1, a fresh call of the frozen
+    judge; J0 and J1, the majority of each with the same two jurors. The primary comparison is
+    J1 against S1 on the folders the re-ask judged."""
+    frozen = _read(FROZEN)
+    runs = _jurors(doc, tree, jurors, frozen, causes)
+    kept, left = reask_folders(doc["folders"], budget)
+    report = _read(reask_run / "security-judge.json")
+    if report["manifest"]["judge"] != frozen["identity"]["judge"]:
+        raise JuryError(f"{reask_run}: not a run of the frozen judge")
+    _, fresh = juror(reask_run, reask_tree, {"folders": kept}, frozen, None)
+    # attempts.jsonl holds every request of every invocation, resumed ones and retries too.
+    if fresh["requests"] > budget:
+        raise JuryError(f"{reask_run}: {fresh['requests']} requests, over the budget of {budget}")
+    attempts = [a["attempts"] for a in report.get("accounting", [])]
+    if attempts != [{"this_run": fresh["requests"], "total": fresh["requests"]}]:
+        raise JuryError(f"{reask_run}: not one invocation that made every request")
+    # Each stored call took at least one request of this invocation: none was copied in.
+    stored = len(list((reask_run / "calls").iterdir()))
+    if fresh["requests"] < stored:
+        raise JuryError(f"{reask_run}: more stored calls than requests")
+    # Folders of the same judged texts get the same verdicts from every model: one draw.
+    holders = Counter(t for f in kept for t in {s["text_sha256"] for s in f["skills"]} if t)
+    n, right = Counter(), {a: Counter() for a in ARMS}
+    discordant, flips = {s: Counter() for s in STRATA}, {label: Counter() for label in CLASSES}
+    by_cause = defaultdict(Counter)
+    shared = 0
+    for f in kept:
+        v = {"S0": f["single"],
+             "S1": folder_verdict(fresh["verdicts"][s["path"]] for s in f["skills"])}
+        votes = [folder_verdict(r["verdicts"][s["path"]] for s in f["skills"]) for _, r in runs]
+        v["J0"], v["J1"] = majority([v["S0"], *votes]), majority([v["S1"], *votes])
+        ok = {a: v[a] == f["label"] for a in ARMS}
+        s = stratum(f)
+        n[s] += 1
+        for a in ARMS:
+            right[a][s] += ok[a]
+        if ok["J1"] != ok["S1"]:
+            discordant[s]["J1 right, S1 wrong" if ok["J1"] else "S1 right, J1 wrong"] += 1
+            shared += any(holders[x["text_sha256"]] > 1 for x in f["skills"] if x["text_sha256"])
+        flips[f["label"]]["verdict changed"] += v["S0"] != v["S1"]
+        if ok["S0"] != ok["S1"]:
+            flips[f["label"]]["wrong to right" if ok["S1"] else "right to wrong"] += 1
+        if s.endswith("error"):
+            cell = by_cause[f"{f['label']}: {causes.get(f['bench'] + '/' + f['folder'], 'other')}"]
+            cell["errors"] += 1
+            for a in ("S1", "J0", "J1"):
+                cell[f"{a} right"] += ok[a]
+            cell["J0 right and S1 right"] += ok["J0"] and ok["S1"]
+    pool = doc["pool"]
+    if any(n[s] != pool[s] for s in ("malicious-error", "benign-error")):
+        raise JuryError("the sample's errors are not the pool's")
+    m_total = pool["malicious-error"] + pool["malicious-correct"]
+    b_total = pool["benign-error"] + pool["benign-correct"]
+
+    def arm(a):
+        k, sample_m = right[a], n["malicious-error"] + n["malicious-correct"]
+        sample_b = n["benign-error"] + n["benign-correct"]
+        charged = {s: n[s] - k[s] for s in ("benign-error", "benign-correct")}
+        out = {"right": dict(k),
+               "sample": {"recall": score.rate(k["malicious-error"] + k["malicious-correct"],
+                                               sample_m),
+                          "charged_fpr": score.rate(sum(charged.values()), sample_b)}}
+        if a == "S0":  # the recorded run itself, a census of the pool
+            out["pooled"] = {"recall": score.rate(pool["malicious-correct"], m_total),
+                             "charged_fpr": score.rate(pool["benign-error"], b_total)}
+        else:
+            out["pooled"] = {
+                "recall": stratified([(pool[s] / m_total, k[s], n[s])
+                                      for s in ("malicious-error", "malicious-correct")]),
+                "charged_fpr": stratified([(pool[s] / b_total, charged[s], n[s])
+                                           for s in ("benign-error", "benign-correct")])}
+        return out
+
+    arms = {a: arm(a) for a in ARMS}
+    b, c = (sum(d[k] for d in discordant.values())
+            for k in ("J1 right, S1 wrong", "S1 right, J1 wrong"))
+    rule = decision(b, c, arms["J1"]["pooled"]["charged_fpr"]["value"])
+    # The exact test takes each discordant folder as a draw of its own calls; where a folder
+    # shares a text with another, it is not, so the rule withholds the build.
+    rule["pairs_independent"] = shared == 0
+    rule["build"] = rule["build"] and rule["pairs_independent"]
+    reports = {ref: run / "security-judge.json" for (ref, _), (run, _) in zip(runs, jurors)}
+    reports[frozen["judge"]] = reask_run / "security-judge.json"
+    return {
+        "reports_sha256": {ref: hashlib.sha256(p.read_bytes()).hexdigest()
+                           for ref, p in reports.items()},
+        "reask": {"folders": len(kept), "left_out": [f"{f['bench']}/{f['folder']}" for f in left],
+                  "requests": fresh["requests"], "stored_calls": stored,
+                  "unknown": fresh["unknown"]},
+        "n": dict(n), "arms": arms,
+        "primary": {"J1 right, S1 wrong": b, "S1 right, J1 wrong": c, "net": b - c,
+                    "mcnemar_p": score.mcnemar(b, c),
+                    "by_stratum": {s: dict(discordant[s]) for s in STRATA},
+                    "sharing_a_text": shared, "decision": rule},
+        "flips": {label: dict(flips[label]) for label in CLASSES},
+        "by_cause": {k: dict(v) for k, v in sorted(by_cause.items())}}
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="jury.py", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -342,6 +510,18 @@ def main(argv: list[str]) -> int:
     c.add_argument("--juror", action="append", required=True, metavar="RUN[=NAME]")
     c.add_argument("--causes", type=Path)
     c.add_argument("--out", type=Path)
+    r = sub.add_parser("reask")
+    r.add_argument("--public", type=Path, required=True)
+    r.add_argument("--sample", type=Path, required=True)
+    r.add_argument("--tree", type=Path, required=True)
+    k = sub.add_parser("control")
+    k.add_argument("--sample", type=Path, required=True)
+    k.add_argument("--tree", type=Path, required=True)
+    k.add_argument("--reask-tree", type=Path, required=True)
+    k.add_argument("--reask", type=Path, required=True, metavar="RUN")
+    k.add_argument("--juror", action="append", required=True, metavar="RUN[=NAME]")
+    k.add_argument("--causes", type=Path)
+    k.add_argument("--out", type=Path)
     args = parser.parse_args(argv)
     try:
         if args.command == "sample":
@@ -349,10 +529,17 @@ def main(argv: list[str]) -> int:
             out = {k: doc[k] for k in ("seed", "n_correct", "pool", "sample", "calls_per_juror")}
         elif args.command == "pilot":
             out = pilot(args.public, args.tree)
+        elif args.command == "reask":
+            out = reask(args.public, args.sample, args.tree)
         else:
             jurors = [(Path(j.partition("=")[0]), j.partition("=")[2] or None) for j in args.juror]
             causes = _read(args.causes) if args.causes else {}
-            out = score_sample(_read(args.sample), args.tree, jurors, causes)
+            if args.command == "score":
+                out = score_sample(_read(args.sample), args.tree, jurors, causes)
+            else:
+                out = score_control(_read(args.sample), args.tree, args.reask_tree, args.reask,
+                                    jurors, causes)
+                out["sample_sha256"] = hashlib.sha256(args.sample.read_bytes()).hexdigest()
             if args.out:
                 args.out.write_text(json.dumps(out, indent=1) + "\n", encoding="utf-8")
     except JuryError as exc:
