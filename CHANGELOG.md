@@ -14,7 +14,8 @@ All notable changes to this project are listed here. The format follows
   makes three times the calls. A skill's verdict is the one at least two of the three votes
   give, else `unknown` as `no majority`: an `unknown` vote counts for neither verdict, and a
   text not sent, such as one over 64 KiB, stays `unknown` with its reason. The rule is the
-  measurement's, one function that `bench/judge/jury.py` now imports from the package. Each
+  measurement's, one function that `bench/judge/jury.py` now imports from the package. No two of
+  the three may be the same model at the same URL, under one endpoint name or two. Each
   report row records every model's vote (`votes`), the manifest names the jurors (`jurors`), so
   a `--resume` with other jurors, in another order or without them exits `2`, and the
   accounting has a row per juror. Every juror whose host is not loopback needs

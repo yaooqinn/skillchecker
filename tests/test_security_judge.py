@@ -1251,7 +1251,8 @@ def test_a_remote_juror_without_allow_remote_exits_2_before_any_call(ws, capsys,
     assert not ws.out.exists()
 
 
-def test_a_juror_s_missing_key_names_the_juror(ws, capsys):
+def test_a_juror_s_missing_key_names_the_juror(ws, capsys, monkeypatch):
+    monkeypatch.delenv("JUROR_KEY_UNSET", raising=False)
     other = "other=openai-chat,http://127.0.0.1:9/v1,key=JUROR_KEY_UNSET,cap=max_tokens"
     code, _, err = run(capsys, ws.argv("http://127.0.0.1:9/v1", "--endpoint", other,
                                        "--jury", "local:j1,other:j2"))
@@ -1303,14 +1304,19 @@ def test_with_a_jury_the_plan_counts_the_calls_to_each_host(ws, capsys):
 @pytest.mark.parametrize("jury,error", [
     (["local:j1"], "--jury names two jurors"),
     (["local:j1,local:j2,local:j3"], "--jury names two jurors"),
-    (["local:j1,local:m"], "a juror repeats the judge"),
+    (["local:j1,local:m"], "juror 2 repeats the judge"),
     (["local:j1,local:j1"], "juror 2 repeats an earlier juror"),
     (["local:j1,nowhere:j2"], "juror 2: unknown endpoint"),
     (["local:j1", "local:j2"], "--jury is given once"),
+    # Another name for the same endpoint is not another voter.
+    (["alias:m,local:j2"], "juror 1 repeats the judge: the same model at the same URL"),
+    (["local:j1,alias:j1"], "juror 2 repeats juror 1: the same model at the same URL"),
 ])
 def test_a_jury_that_is_not_two_other_models_exits_2_with_zero_calls(ws, capsys, jury, error):
     with judge_server() as server:
-        code, _, err = run(capsys, ws.argv(server.url, *(a for j in jury for a in ("--jury", j))))
+        alias = f"alias=openai-chat,{server.url},key=JUDGE_KEY,cap=max_tokens"
+        code, _, err = run(capsys, ws.argv(server.url, "--endpoint", alias,
+                                           *(a for j in jury for a in ("--jury", j))))
     assert code == 2 and error in err
     assert server.requests == []
     assert not ws.out.exists()

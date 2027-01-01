@@ -182,8 +182,9 @@ which `bench/judge/jury.py` imports, so the two cannot differ.
 
 ### Inputs, cost and the report
 
-- `--jury` is given once, with two references, each `ENDPOINT:MODEL` as `--judge` takes it,
-  neither the judge's and not the same twice. Anything else exits `2` before any key is loaded.
+- `--jury` is given once, with two references, each `ENDPOINT:MODEL` as `--judge` takes it. No
+  two of the three may be the same model at the same URL, under one endpoint name or two.
+  Anything else exits `2` before any key is loaded.
 - **Consent.** Every model's endpoint is checked as the judge's is: one whose host is not
   loopback needs `--allow-remote`, and without it the run exits `2` before any key is loaded,
   naming the model by its role and position (`juror 2`), not by its host. Each juror's provider
@@ -574,7 +575,10 @@ after a fix, start a new run in an empty `--out`. If the provider rejects every 
 more texts, the run exits `2` on every attempt, a resume or a new `--out` included; judge a
 smaller `PATH`, or with another model, to get a report. One call cannot tell a setup mistake from a
 text the provider rejects, so a run of one skill, as a pull request that adds one, keeps its 400
-as `unknown`, and a run with any other outcome counts its 400s by kind in the totals.
+as `unknown`, and a run with any other outcome counts its 400s by kind in the totals; with
+`--jury`, a model's 400 is its vote's kind in the skill's `votes`, and the totals count the
+jury's verdicts. The rule holds per model: a run exits `2` when any one model, the judge or a
+juror, has two or more stored calls and every one of them got HTTP 400.
 
 Each distinct `SKILL.md` gets one call. An answer is the verdict; a no answer is `unknown`, with
 its kind. Repeats are not in the first version: they are added only if
@@ -626,7 +630,7 @@ per juror and a majority rule ([The vote](#the-vote)).
 | Code | Meaning |
 |---|---|
 | `0` | The run finished. Any mix of `malicious`, `benign` and `unknown`. |
-| `2` | Error: no `--judge`, a `--jury` that is not two models other than the judge, a non-loopback endpoint of the judge or a juror without `--allow-remote`, a `PATH`, link, `--out` or `--log` that breaks [Inputs and trust](#inputs-and-trust), a `SKILL.md`, a judged text or a file name in a skill folder that holds a loaded key, with `--judge-files all` a file of a skill folder that cannot be read, an unknown endpoint, a URL or proxy that breaks the transport rules, a missing or empty key variable, a manifest mismatch on resume, a run another invocation holds, the request ceiling or the run deadline, a call left unanswered, or HTTP 400 on every stored call of two or more. |
+| `2` | Error: no `--judge`, a `--jury` that is not two models other than the judge, a non-loopback endpoint of the judge or a juror without `--allow-remote`, a `PATH`, link, `--out` or `--log` that breaks [Inputs and trust](#inputs-and-trust), a `SKILL.md`, a judged text or a file name in a skill folder that holds a loaded key, with `--judge-files all` a file of a skill folder that cannot be read, an unknown endpoint, a URL or proxy that breaks the transport rules, a missing or empty key variable, a manifest mismatch on resume, a run another invocation holds, the request ceiling or the run deadline, a call left unanswered, or HTTP 400 on every stored call, two or more, of one model. |
 
 Exit `1` is not used, so a judge verdict cannot fail a build. An `unknown` is not a pass.
 

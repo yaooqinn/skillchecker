@@ -234,8 +234,8 @@ times the calls, and a skill's verdict is the one at least two of the three give
 alone was wrong on 25 of 433 folders and wrong where it was right on 2 (exact McNemar p =
 5.6e-6); weighted to the benchmarks not designated development data, recall rose from 92.6% to
 94.2% and the charged false-positive rate fell from 5.9% to 4.8%, with overlapping intervals
-([Jury](docs/security-judge.md#jury)). Each juror's endpoint needs `--allow-remote` as the
-judge's does, and its provider is sent what the judge's is.
+([Jury](docs/security-judge.md#jury)). A juror whose endpoint's host is not loopback needs
+`--allow-remote`, as the judge does, and its provider is sent what the judge's is.
 
 ```bash
 skillchecker security --judge ollama:llama3:8b --trusted-root . --out ../judge-run skills

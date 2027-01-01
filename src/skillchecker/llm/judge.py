@@ -466,8 +466,13 @@ def _read_jury(given: list[str] | None, known: dict, judge: Model) -> list[Model
         raise JudgeError("--jury names two jurors, ENDPOINT:MODEL,ENDPOINT:MODEL: the jury "
                          "measured is the judge and two jurors")
     jurors = read_models(refs, known, "juror")
-    if any(j.ref == judge.ref for j in jurors):
-        raise JudgeError("a juror repeats the judge")
+    # A model is its URL and name: another endpoint name for the same URL is not another voter.
+    seen = {(judge.endpoint.base_url.url, judge.model): "the judge"}
+    for n, j in enumerate(jurors, 1):
+        same = seen.setdefault((j.endpoint.base_url.url, j.model), f"juror {n}")
+        if same != f"juror {n}":
+            raise JudgeError(f"juror {n} repeats {same}: the same model at the same URL; the "
+                             "jury is three models")
     return jurors
 
 
