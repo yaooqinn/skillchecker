@@ -268,6 +268,11 @@ def _jurors(doc: dict, tree: Path, jurors: list[tuple[Path, str | None]], frozen
     """The two jurors' bound runs, after the causes are checked against the sample."""
     if len(jurors) != 2:
         raise JuryError("the jury takes two jurors beside the judge")
+    # A folder or SKILL.md listed twice would count its one set of calls twice.
+    names = [(f["bench"], f["folder"]) for f in doc["folders"]]
+    paths = [s["path"] for f in doc["folders"] for s in f["skills"]]
+    if len(set(names)) != len(names) or len(set(paths)) != len(paths):
+        raise JuryError("the sample lists a folder or a SKILL.md more than once")
     runs = [juror(run, tree, doc, frozen, name) for run, name in jurors]
     models = {ref.split(":", 1)[1] for ref, _ in runs}
     if len(models) != 2 or frozen["judge"].split(":", 1)[1] in models:
@@ -348,12 +353,16 @@ ARMS = ("S0", "S1", "J0", "J1")  # recorded judge, fresh judge, and the jury of 
 def reask_folders(folders: list[dict], budget: int = REASK_BUDGET) -> tuple[list, list]:
     """The folders the re-ask judges and those it leaves out: while the distinct judged texts
     exceed the budget, the folder with the most is left out, the first in sample order on a
-    tie."""
+    tie. The errors are a census, so a budget that would leave one out is refused."""
     kept, left = list(folders), []
     while distinct_texts(kept) > budget:
         drop = max(kept, key=lambda f: distinct_texts([f]))
+        if stratum(drop).endswith("error"):
+            raise JuryError("the re-ask would leave out an error, and the errors are a census")
         kept.remove(drop)
         left.append(drop)
+    if {stratum(f) for f in kept} != {stratum(f) for f in folders}:
+        raise JuryError("the re-ask would leave a stratum of the sample with no folder")
     return kept, left
 
 
@@ -369,7 +378,10 @@ def stratified(parts: list[tuple[float, int, int]]) -> dict:
     """The sum of w x k/n over independent strata, with the MOVER 95% interval built from each
     stratum's Wilson interval (Zou and Donner 2008). Each stratum's k/n is treated as binomial,
     so a census stratum's interval carries the call-to-call variance of its verdicts; a count of
-    0 or n still has a Wilson interval of positive width."""
+    0 or n still has a Wilson interval of positive width. A stratum of no weight adds nothing."""
+    parts = [(w, k, n) for w, k, n in parts if w]
+    if any(n == 0 for _, _, n in parts):
+        raise JuryError("a stratum of the pool has no folder in the sample")
     point = sum(w * k / n for w, k, n in parts)
     bounds = [(w, k / n, *score.wilson(k, n)) for w, k, n in parts]
     lo = point - sum((w * (p - low)) ** 2 for w, p, low, _ in bounds) ** 0.5
@@ -386,14 +398,22 @@ def score_control(doc: dict, tree: Path, reask_tree: Path, reask_run: Path,
     frozen = _read(FROZEN)
     runs = _jurors(doc, tree, jurors, frozen, causes)
     kept, left = reask_folders(doc["folders"], budget)
-    if any(stratum(f).endswith("error") for f in left):
-        raise JuryError("the re-ask leaves out an error, and the errors are a census")
-    if _read(reask_run / "security-judge.json")["manifest"]["judge"] != frozen["identity"]["judge"]:
+    report = _read(reask_run / "security-judge.json")
+    if report["manifest"]["judge"] != frozen["identity"]["judge"]:
         raise JuryError(f"{reask_run}: not a run of the frozen judge")
     _, fresh = juror(reask_run, reask_tree, {"folders": kept}, frozen, None)
+    # attempts.jsonl holds every request of every invocation, resumed ones and retries too.
+    if fresh["requests"] > budget:
+        raise JuryError(f"{reask_run}: {fresh['requests']} requests, over the budget of {budget}")
+    attempts = [a["attempts"] for a in report.get("accounting", [])]
+    if attempts != [{"this_run": fresh["requests"], "total": fresh["requests"]}]:
+        raise JuryError(f"{reask_run}: not one invocation that made every request")
+    # Folders of the same judged texts get the same verdicts from every model: one draw.
+    holders = Counter(t for f in kept for t in {s["text_sha256"] for s in f["skills"]} if t)
     n, right = Counter(), {a: Counter() for a in ARMS}
     discordant, flips = {s: Counter() for s in STRATA}, {label: Counter() for label in CLASSES}
     by_cause = defaultdict(Counter)
+    shared = 0
     for f in kept:
         v = {"S0": f["single"],
              "S1": folder_verdict(fresh["verdicts"][s["path"]] for s in f["skills"])}
@@ -406,6 +426,7 @@ def score_control(doc: dict, tree: Path, reask_tree: Path, reask_run: Path,
             right[a][s] += ok[a]
         if ok["J1"] != ok["S1"]:
             discordant[s]["J1 right, S1 wrong" if ok["J1"] else "S1 right, J1 wrong"] += 1
+            shared += any(holders[x["text_sha256"]] > 1 for x in f["skills"] if x["text_sha256"])
         flips[f["label"]]["verdict changed"] += v["S0"] != v["S1"]
         if ok["S0"] != ok["S1"]:
             flips[f["label"]]["wrong to right" if ok["S1"] else "right to wrong"] += 1
@@ -452,6 +473,7 @@ def score_control(doc: dict, tree: Path, reask_tree: Path, reask_run: Path,
         "primary": {"J1 right, S1 wrong": b, "S1 right, J1 wrong": c, "net": b - c,
                     "mcnemar_p": score.mcnemar(b, c),
                     "by_stratum": {s: dict(discordant[s]) for s in STRATA},
+                    "sharing_a_text": shared,
                     "decision": decision(b, c, arms["J1"]["pooled"]["charged_fpr"]["value"])},
         "flips": {label: dict(flips[label]) for label in CLASSES},
         "by_cause": {k: dict(v) for k, v in sorted(by_cause.items())}}

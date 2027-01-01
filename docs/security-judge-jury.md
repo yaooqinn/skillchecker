@@ -339,10 +339,10 @@ intervals computed by it. Fresh report SHA-256 `dfc77365...`; the juror reports 
 above.
 
 **The calls.** The quota check made 1 request, answered by a reply that names `gpt-6.2-astra`.
-The re-ask run completed and passed every check of `jury.py control`: 429 requests for 429
-stored calls, none retried, every stored reply naming `gpt-6.2-astra`. It has 3 `unknown`s: the
-2 texts over 64 KiB, not sent, and 1 HTTP 400, on the canary-host folder of agent-skill-poisoning
-whose rerun row was an HTTP 400 too. Calls in all: 430 of the 435 allowed.
+The re-ask run completed in one invocation and passed every check of `jury.py control`: 429
+requests for 429 stored calls, none retried, every stored reply naming `gpt-6.2-astra`. It has
+3 `unknown`s: the 2 texts over 64 KiB, not sent, and 1 HTTP 400, on the canary-host folder of
+agent-skill-poisoning whose rerun row was an HTTP 400 too. Calls in all: 430 of the 435 allowed.
 
 **The arms on the 433 folders** (238 malicious, 195 benign), right verdicts per stratum:
 
@@ -362,15 +362,17 @@ was neither.
 charged benign, 1 correct malicious and 1 correct benign, the last two folders S1 got wrong
 that the jurors outvoted. S1 was right and J1 wrong on 2: 1 charged benign folder S1 cleared
 and the jurors charged again, and 1 correct benign folder. Net 25 - 2 = 23; exact McNemar
-p = 5.6e-6.
+p = 5.6e-6. No discordant folder shares a judged text with another folder, so each pair is a
+draw of its own calls (two pairs of govbench folders share one, and neither pair is
+discordant).
 
 **The decision rule.** All three conditions hold: net 23 > 0; p = 5.6e-6 < 0.05; J1's pooled
 charged FPR 4.8% <= 15.4%. By the rule fixed before the control's calls, **the recommendation
 is to build `security --jury`.**
 
 **Re-ask flips.** S1 alone is right on 2 of J0's 25 fixes, both misses whose act the recall
-diagnosis places in a file the folder does not hold; the other 23 fixes a fresh call of the
-judge alone did not make. By cause, over the 134 errors:
+diagnosis places in a file the folder does not hold; the other 23 the fresh call did not make.
+By cause, over the 134 errors:
 
 | Cause | Errors | S1 right | J0 right | J1 right | J0's fixes S1 also makes |
 |---|---|---|---|---|---|
@@ -407,11 +409,19 @@ fixes' variance included is J0's row above: [91.7, 94.7] and [4.1, 7.9].
 
 **What the control adds and what it still cannot say.**
 
-- Few of the fixes are the judge's run-to-run variance: a fresh call of the judge alone made 2
-  of the 25, and a jury with the fresh call still beats the fresh call alone, 25 to 2.
+- One fresh call repeated 2 of the 25 fixes, so the other 23 are not fixes a second call of the
+  judge alone made; a further call could still make some of them, so this does not say how many
+  of the 25 the judge's run-to-run variance could reach. What it does show is that a jury with
+  a fresh call beats that same fresh call, 25 to 2.
 - The folders are still the ones the judge got wrong once, so they hold more of the folders the
   jurors can help on than the pool does; the pooled figures weigh that, and the pooled gain
   stays small, with every arm's intervals overlapping.
+- The 149 correctly judged benign folders stand for the pool's 776 as the seeded sample less
+  one folder left out for its size. Both jurors judged all 24 of its `SKILL.md` files benign
+  (measured), so J1 is right on it whatever S1 would say: with it, J1's pooled charged FPR is
+  (34 + 1 x 776/150)/822 = 4.8% and the primary count gains at most one folder for J1, net 23 or
+  24, and the rule's outcome is the same either way; S1's pooled charged FPR would be 5.9% if S1
+  cleared it and 6.5% if it charged it (computed).
 - J1 reuses the jurors' calls that J0 used; the jurors' own run-to-run variance is not sampled,
   and a `--jury` that makes its three calls together was not run. The benchmarks are public and
   not held out.
