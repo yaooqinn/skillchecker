@@ -6,6 +6,24 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `security --judge ... --jury ENDPOINT:MODEL,ENDPOINT:MODEL`, opt-in, adds two juror models to
+  the judge, as measured in [security-judge-jury.md](docs/security-judge-jury.md) (#531, #532).
+  Each juror is sent every text the judge is, with the same rubric, files and options, so a run
+  makes three times the calls. A skill's verdict is the one at least two of the three votes
+  give, else `unknown` as `no majority`: an `unknown` vote counts for neither verdict, and a
+  text not sent, such as one over 64 KiB, stays `unknown` with its reason. The rule is the
+  measurement's, one function that `bench/judge/jury.py` now imports from the package. Each
+  report row records every model's vote (`votes`), the manifest names the jurors (`jurors`), so
+  a `--resume` with other jurors, in another order or without them exits `2`, and the
+  accounting has a row per juror. Every juror whose host is not loopback needs
+  `--allow-remote`, as the judge does, checked before any key is loaded; `--max-requests`
+  counts every model's calls; the preflight counts the calls to each host; and a juror whose
+  every call, two or more, got HTTP 400 exits `2`, as the judge does. The default stays the
+  judge alone, and a run without `--jury` writes the same report as before. The command stays
+  advisory, and `lint`, the GitHub Action and the Azure Pipelines template do not run it.
+
 ## [0.27.0] - 2026-12-31
 
 ### Upgrading from 0.26.0

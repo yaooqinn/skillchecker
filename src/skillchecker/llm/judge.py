@@ -1,5 +1,6 @@
 """`skillchecker security --judge`: one model judges whether each SKILL.md under the given
-paths is malicious or benign. The contract is docs/security-judge.md.
+paths is malicious or benign; with --jury, two more models vote with it. The contract is
+docs/security-judge.md.
 
 The verdict is advisory: the command exits 0 whatever the verdicts are, and 2 on an error.
 Every text written to a file or a stream passes run.serialize, which refuses one that holds a
@@ -111,11 +112,11 @@ class JudgeError(RunError):
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="skillchecker security",
-        description="Ask one model whether each SKILL.md under PATH is malicious or benign. "
-                    "The verdict is advisory, and every judged SKILL.md is sent to "
-                    "the judge's endpoint; with --judge-files all, so are the other text files "
-                    f"of its folder, such as scripts and configs. Without --judge, nothing runs: "
-                    f"{LINT}.")
+        description="Ask one model, or with --jury three, whether each SKILL.md under PATH is "
+                    "malicious or benign. The verdict is advisory, and every judged SKILL.md is "
+                    "sent to each model's endpoint; with --judge-files all, so are the other text "
+                    "files of its folder, such as scripts and configs. Without --judge, nothing "
+                    f"runs: {LINT}.")
     add = parser.add_argument
     # Checked by the command, not by argparse, so that a run without it can name lint and a
     # second one is refused, not silently taken instead of the first.
@@ -125,9 +126,15 @@ def _parser() -> argparse.ArgumentParser:
              "files of its folder, such as scripts and configs, at most 64 KiB in all; the "
              "report lists each file not judged")
     add("--allow-remote", action="store_true",
-        help="allow an endpoint whose host is not loopback, which every judged SKILL.md is sent "
-             "to, and with --judge-files all the other text files of its folder, such as "
-             "scripts and configs")
+        help="allow an endpoint, the judge's or a juror's, whose host is not loopback, which "
+             "every judged SKILL.md is sent to, and with --judge-files all the other text files "
+             "of its folder, such as scripts and configs")
+    # Checked by the command, as --judge is.
+    add("--jury", action="append", metavar="ENDPOINT:MODEL,ENDPOINT:MODEL",
+        help="two juror models beside the judge: each is sent every text the judge is, with the "
+             "same rubric, files and options, so a run makes three times the calls; a skill's "
+             "verdict is the one at least two of the three give, else unknown (an unknown vote "
+             "counts for neither)")
     add("--trusted-root", type=Path,
         help="each PATH must resolve inside it (default: the git top level of the current "
              "directory)")
@@ -431,31 +438,68 @@ def parse_verdict(text: str) -> str | None:
     return None
 
 
+def majority(votes) -> str:
+    """The verdict at least two of the three votes give, else unknown: an unknown vote counts
+    for neither verdict. The rule docs/security-judge-jury.md measured, which bench/judge/jury.py
+    scores with this function."""
+    votes = list(votes)
+    if len(votes) != 3:
+        raise ValueError(f"a jury takes 3 votes, not {len(votes)}")
+    verdict, n = Counter(votes).most_common(1)[0]
+    return verdict if n >= 2 and verdict != "unknown" else "unknown"
+
+
 def _call(judge: Model, s: Skill) -> Call | None:
     """The call that judges `s`; None when it is not judged."""
     return None if s.text is None else Call(judge, _sha256(s.text.encode("utf-8")), s.text)
 
 
-def _plan(judge: Model, skills: list[Skill]) -> list[Call]:
-    """One call per distinct judged text, in the order of their first paths."""
+def _read_jury(given: list[str] | None, known: dict, judge: Model) -> list[Model]:
+    """The jurors of --jury: none without it, else exactly two, each ENDPOINT:MODEL, neither
+    the judge. Two, because the rule measured is a majority of three votes."""
+    if given is None:
+        return []
+    if len(given) > 1:
+        raise JudgeError("--jury is given once, with both jurors")
+    refs = given[0].split(",")
+    if len(refs) != 2:
+        raise JudgeError("--jury names two jurors, ENDPOINT:MODEL,ENDPOINT:MODEL: the jury "
+                         "measured is the judge and two jurors")
+    jurors = read_models(refs, known, "juror")
+    if any(j.ref == judge.ref for j in jurors):
+        raise JudgeError("a juror repeats the judge")
+    return jurors
+
+
+def _plan(models: list[Model], skills: list[Skill]) -> list[Call]:
+    """One call per distinct judged text and model, in the order of the texts' first paths,
+    and for each text in the order of the models: the judge, then each juror."""
     calls: dict[str, Call] = {}
     for s in skills:
-        call = _call(judge, s)
-        if call is not None and call.skill not in calls:
-            calls[call.skill] = call
+        for model in models:
+            call = _call(model, s)
+            if call is not None and call.name not in calls:
+                calls[call.name] = call
     return list(calls.values())
 
 
 # -- the report ------------------------------------------------------------------------------
 
 
-def _manifest(args, root: str, judge: Model, client: Client, skills: list[Skill]) -> dict:
-    """Everything that decides a call or a verdict: a run resumes only with all of it equal."""
+def _model(role: str, model: Model, client: Client) -> dict:
+    return {role: model.ref, "wire": model.endpoint.wire.value,
+            "base_url": model.endpoint.base_url.url, "cap_field": model.endpoint.cap,
+            "headers": list(client.header_names)}
+
+
+def _manifest(args, root: str, judge: Model, jurors: list[Model], clients: dict[str, Client],
+              skills: list[Skill]) -> dict:
+    """Everything that decides a call or a verdict: a run resumes only with all of it equal.
+    A run with jurors names each, in order; a run without has no "jurors" key."""
+    jury = {"jurors": [_model("juror", j, clients[j.ref]) for j in jurors]} if jurors else {}
     return {
         "format": FORMAT, "skillchecker": version("skillchecker"),
-        "judge": {"judge": judge.ref, "wire": judge.endpoint.wire.value,
-                  "base_url": judge.endpoint.base_url.url, "cap_field": judge.endpoint.cap,
-                  "headers": list(client.header_names)},
+        "judge": _model("judge", judge, clients[judge.ref]), **jury,
         "allow_remote": args.allow_remote, "trusted_root": root,
         "rubric_sha256": rubric_sha256(), "max_output_tokens": args.max_output_tokens,
         "max_bytes": MAX_BYTES, "judge_files": args.judge_files,
@@ -464,32 +508,55 @@ def _manifest(args, root: str, judge: Model, client: Client, skills: list[Skill]
     }
 
 
-def _verdicts(skills: list[Skill], judge: Model, records: dict[str, dict]) -> list[dict]:
-    """Each skill's verdict. A reply becomes one of two verdicts, and a no answer the kind of
-    its unknown, so no model text reaches the report."""
+def _vote(model: Model, s: Skill, records: dict[str, dict]) -> tuple[str, str | None]:
+    """One model's verdict on `s`, and the kind of an unknown. A reply becomes one of two
+    verdicts, and a no answer the kind of its unknown, so no model text reaches the report."""
+    call = _call(model, s)
+    if call is None:
+        return "unknown", s.unread
+    record = records[call.name]
+    if record["outcome"] == Kind.ANSWER.value:
+        return record["verdict"], None
+    return "unknown", record["outcome"]
+
+
+def _verdicts(skills: list[Skill], judge: Model, jurors: list[Model],
+              records: dict[str, dict]) -> list[dict]:
+    """Each skill's verdict: the judge's, or with jurors the majority of the three votes, each
+    vote recorded."""
     rows = []
     for s in skills:
-        verdict, unknown = "unknown", s.unread
-        call = _call(judge, s)
-        if call is not None:
-            record = records[call.name]
-            if record["outcome"] == Kind.ANSWER.value:
-                verdict, unknown = record["verdict"], None
-            else:
-                unknown = record["outcome"]
+        verdict, unknown = _vote(judge, s, records)
+        jury = {}
+        if jurors:
+            votes = [(m, *_vote(m, s, records)) for m in (judge, *jurors)]
+            verdict = majority(v for _, v, _ in votes)
+            # A text not sent has no vote; one sent whose votes give no verdict has no majority.
+            unknown = None if verdict != "unknown" else s.unread or "no majority"
+            jury = {"votes": [{"model": m.ref, "verdict": v, "unknown": kind}
+                              for m, v, kind in votes]}
         rows.append({"path": s.path, "sha256": s.sha256, "text_sha256": s.text_sha256,
-                     "verdict": verdict, "unknown": unknown,
+                     "verdict": verdict, "unknown": unknown, **jury,
                      "files_not_judged": [{"path": p, "reason": why} for p, why in s.not_judged]})
     return rows
 
 
 def _text_report(doc: dict) -> list[str]:
     lines = [f"security --judge: {doc['judged']}"]
+    judges = [a for a in doc["accounting"] if "judge" in a]
+    jurors = [a for a in doc["accounting"] if "juror" in a]
+    if jurors:
+        lines.append(f"jury: {judges[0]['judge']}, {jurors[0]['juror']} and {jurors[1]['juror']}; "
+                     "a skill's verdict is the one at least two of the three give, else unknown")
     listed = doc["manifest"]["judge_files"] == ALL  # by default, every other file is not judged
     for row in sorted(doc["skills"], key=lambda r: (VERDICTS.index(r["verdict"]), r["path"])):
         kind = f": {row['unknown']}" if row["unknown"] is not None else ""
         lines.append(f"{row['verdict']} {row['path']}{kind} ({len(row['files_not_judged'])} "
                      "other files not judged)")
+        for n, vote in enumerate(row.get("votes", [])):
+            why = f": {vote['unknown']}" if vote["unknown"] is not None else ""
+            lines.append(f"  vote of {'juror' if n else 'judge'} {vote['model']}: "
+                         f"{vote['verdict']}{why}")
         if listed:
             lines += [f"  not judged: {f['path']} ({f['reason']})"
                       for f in row["files_not_judged"]]
@@ -498,7 +565,30 @@ def _text_report(doc: dict) -> list[str]:
     unknown = f"{t['unknown']} unknown" + (f" ({kinds})" if kinds else "")
     lines.append(f"totals: {t['malicious']} malicious, {unknown}, {t['benign']} benign; "
                  f"{t['files_not_judged']} other files not judged")
-    return lines + run.accounting_lines(doc["accounting"], "judge")
+    return lines + _accounting_lines(doc["accounting"])
+
+
+def _accounting(judge: Model, jurors: list[Model], plan: list[Call], records: dict[str, dict],
+                unanswered: list[Call], files: RunFiles) -> list[dict]:
+    """The judge's accounting row, then each juror's, named by its role."""
+    return (run.accounting([judge], "judge", plan, records, unanswered, files)
+            + run.accounting(jurors, "juror", plan, records, unanswered, files))
+
+
+def _accounting_lines(rows: list[dict]) -> list[str]:
+    return [line for row in rows
+            for line in run.accounting_lines([row], "judge" if "judge" in row else "juror")]
+
+
+def _rejected_only(models: list[Model], plan: list[Call],
+                   records: dict[str, dict]) -> list[tuple[Model, int]]:
+    """Each model with two or more stored calls, every one of them HTTP 400, with the count."""
+    found = []
+    for m in models:
+        mine = [records[c.name] for c in plan if c.ref == m.ref and c.name in records]
+        if len(mine) > 1 and all(r["outcome"] == Kind.REJECTED.value for r in mine):
+            found.append((m, len(mine)))
+    return found
 
 
 # -- the run ---------------------------------------------------------------------------------
@@ -513,20 +603,26 @@ def _judge(args, keyring: Keyring, started: float) -> int:
         raise JudgeError("security --judge needs --out and exactly one PATH")
     [path] = args.paths
     policy = call_policy(args)
-    [judge] = read_models(args.judge, endpoints(args.endpoint), "judge")
-    if not judge.endpoint.base_url.loopback and not args.allow_remote:
-        # No key is loaded yet to scrub one typed into the host, so the host is not named.
-        raise JudgeError(f"judge 1: the endpoint's host is not loopback, and "
-                         f"{SENT[args.judge_files]} would be sent there; pass --allow-remote to "
-                         "allow it")
+    known = endpoints(args.endpoint)
+    [judge] = read_models(args.judge, known, "judge")
+    jurors = _read_jury(args.jury, known, judge)
+    models = [judge, *jurors]
+    # Each model's label in errors: its role and its position.
+    labels = {judge.ref: "judge 1", **{j.ref: f"juror {n}" for n, j in enumerate(jurors, 1)}}
+    for m in models:
+        if not m.endpoint.base_url.loopback and not args.allow_remote:
+            # No key is loaded yet to scrub one typed into the host, so the host is not named.
+            raise JudgeError(f"{labels[m.ref]}: the endpoint's host is not loopback, and "
+                             f"{SENT[args.judge_files]} would be sent there; pass --allow-remote "
+                             "to allow it")
     root = trusted_root(args.trusted_root)
     _check_paths(path, args, root)
     skills = _discover(path, root, args.judge_files)
     deadline_at = None if args.deadline is None else started + args.deadline
     files = RunFiles(args.out, keyring, deadline_at, args.log)
-    clients = run.clients([judge], "judge", args, keyring, policy, files)
+    clients = run.clients(models, [labels[m.ref] for m in models], args, keyring, policy, files)
     _check_inputs(args, skills, keyring)
-    manifest = _manifest(args, root, judge, clients[judge.ref], skills)
+    manifest = _manifest(args, root, judge, jurors, clients, skills)
     if args.resume:
         stored = json.loads((args.out / "manifest.json").read_text(encoding="utf-8"))
         if stored != json.loads(serialize(manifest, keyring, "document")):
@@ -535,19 +631,25 @@ def _judge(args, keyring: Keyring, started: float) -> int:
     # From planning to the report, this invocation alone holds the run. A dry run writes
     # nothing, so it takes no lock.
     with contextlib.nullcontext() if args.dry_run else files.lock(fresh=not args.resume):
-        plan = _plan(judge, skills)
+        plan = _plan(models, skills)
         done = files.stored()
         to_send = [c for c in plan if c.name not in done]
         if args.max_requests is not None and len(to_send) > args.max_requests:
             raise JudgeError(f"{len(to_send)} calls are not yet stored, more than "
                              f"--max-requests {args.max_requests}")
         ceiling = "none" if args.max_requests is None else args.max_requests
-        say([f"{judge.endpoint.base_url.host}: {len(to_send)} calls planned", f"request ceiling: {ceiling}"], keyring,
-            sys.stderr)
+        # The calls to each host, a host with none included, in the order of the models.
+        hosts: dict[str, int] = {}
+        for m in models:
+            host = m.endpoint.base_url.host
+            hosts[host] = hosts.get(host, 0) + sum(c.ref == m.ref for c in to_send)
+        say([f"{host}: {n} calls planned" for host, n in hosts.items()]
+            + [f"request ceiling: {ceiling}"], keyring, sys.stderr)
         if args.dry_run:
             if plan:
-                system, user = prompt((to_send or plan)[0])
-                say([f"first call: judge {judge.ref}"]
+                first = (to_send or plan)[0]
+                system, user = prompt(first)
+                say([f"first call: {'judge' if first.ref == judge.ref else 'juror'} {first.ref}"]
                     + [f"system | {line}" for line in system.split("\n")]
                     + [f"user | {line}" for line in user.split("\n")], keyring, sys.stderr)
             return 0
@@ -556,29 +658,31 @@ def _judge(args, keyring: Keyring, started: float) -> int:
             files.create(manifest)
         exchange = Exchange(prompt, parse_verdict, "verdict", rejected=True)
         errors = send(to_send, clients, exchange, files, args.jobs)
-        records = files.records(plan, exchange.field, [judge])
+        records = files.records(plan, exchange.field, models)
         unanswered = [c for c, exc in errors if isinstance(exc, (ProtocolError, TransportError))]
-        accounting = run.accounting([judge], "judge", plan, records, unanswered, files)
+        accounting = _accounting(judge, jurors, plan, records, unanswered, files)
         head = {"format": FORMAT, "judged": SCOPE if args.judge_files == SKILL_MD else SCOPE_ALL}
         # A wrong model or a missing header gets HTTP 400 on every call from some providers,
-        # as a text the provider rejects does on one: with no other outcome, no skill was judged.
-        # One call cannot tell the two apart, so a run of one skill keeps its 400 as unknown.
-        rejected_only = len(records) > 1 and all(
-            r["outcome"] == Kind.REJECTED.value for r in records.values())
+        # as a text the provider rejects does on one: with no other outcome, no skill was judged
+        # by that model. One call cannot tell the two apart, so a model of one call keeps its
+        # 400 as unknown.
+        rejected_only = _rejected_only(models, plan, records)
         if errors or rejected_only:
             write(args.out / "security-judge.json", serialize({
                 **head, "complete": False, "manifest": manifest, "accounting": accounting},
                 keyring, "document"))
-            say(run.accounting_lines(accounting, "judge"), keyring, sys.stderr)
+            say(_accounting_lines(accounting), keyring, sys.stderr)
             if not errors:
-                raise JudgeError(f"judge 1: every one of {len(records)} calls got HTTP 400: a "
+                m, n = rejected_only[0]
+                option = "--judge" if m is judge else "--jury"
+                raise JudgeError(f"{labels[m.ref]}: every one of {n} calls got HTTP 400: a "
                                  "wrong model name or a missing header can cause this, or the "
-                                 "provider rejects each of these texts; check --judge and "
+                                 f"provider rejects each of these texts; check {option} and "
                                  "--endpoint, then start a new run in an empty --out")
-            _, exc = errors[0]
-            raise JudgeError(f"judge 1: {exc}; {len(records)} of {len(plan)} calls stored; "
-                             "continue with --resume")
-        rows = _verdicts(skills, judge, records)
+            call, exc = errors[0]
+            raise JudgeError(f"{labels[call.ref]}: {exc}; {len(records)} of {len(plan)} calls "
+                             "stored; continue with --resume")
+        rows = _verdicts(skills, judge, jurors, records)
         totals = {v: sum(r["verdict"] == v for r in rows) for v in VERDICTS}
         totals["files_not_judged"] = sum(len(r["files_not_judged"]) for r in rows)
         totals["unknown_by_kind"] = dict(sorted(Counter(

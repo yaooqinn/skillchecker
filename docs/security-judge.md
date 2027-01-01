@@ -136,6 +136,85 @@ before any call; the command looks for no other secret. `security-judge.json` ho
 digests, verdicts and counts, and no model text; the run directory and the `--log` file hold
 replies and skill text ([Threat model](#threat-model)).
 
+## Jury
+
+`--jury ENDPOINT:MODEL,ENDPOINT:MODEL` adds two juror models to the judge. It is opt-in: the
+default stays the judge alone, and a run without `--jury` writes the report it wrote before.
+
+### What the jury measurement found
+
+[security-judge-jury.md](security-judge-jury.md) measured a jury of three: the acceptance track's
+judge, `copilot:gpt-6.2-astra` at the freeze `6986667`, and the jurors `grok-4.7` (xAI) and
+`mai-code-2` (Microsoft), all through the GitHub Copilot API with `--judge-files all` and the
+frozen options. In its re-ask control
+([#532](https://github.com/yaooqinn/skillchecker/pull/532)), a fresh call of the judge in the
+jury against the same fresh call alone, on 433 folders of the public benchmarks not designated
+development data: the jury was right where the judge alone was wrong on 25 folders and wrong
+where it was right on 2, exact McNemar p = 5.6e-6. Weighted to the pool, recall went from
+92.6% to 94.2% and the charged false-positive rate from 5.9% to 4.8%
+([Re-ask control: results](security-judge-jury.md#re-ask-control-results)).
+
+What it does not mean:
+
+- **The pooled intervals overlap.** Each arm's 95% interval overlaps the other's on both rates
+  (recall [89.8, 93.3] alone, [91.9, 94.9] in the jury; charged false-positive rate [5.1, 8.7]
+  and [3.8, 7.7]): the paired count above is the evidence, and the pooled gain is small.
+- **One set of jurors, one run each.** The jurors' own run-to-run variance was not sampled, and
+  a run that makes its three calls together was not run. No other juror was scored.
+- **Not held out.** The benchmarks are public, and the sample holds every folder the judge got
+  wrong in its recorded run, so it holds more of the folders a jury can help on than the pool
+  does; the pooled figures weigh that.
+- **By folder, not by `SKILL.md`.** The measurement took each model's folder verdict
+  (`malicious` if any of its `SKILL.md` files is, else `unknown` if any is, else `benign`) and
+  then the vote; the command votes on each `SKILL.md`. The two are the same for a folder with
+  one `SKILL.md`.
+
+### The vote
+
+Each juror is sent every text the judge is, with the same rubric, files (`--judge-files`) and
+options, in a call of its own with its own nonce. A skill's verdict is the one at least two of
+the three votes give, else `unknown`: an `unknown` vote, whatever its kind, counts for neither
+verdict. So `malicious`, `malicious`, `unknown` is `malicious`; `malicious`, `benign`, `unknown`
+and any two `unknown`s are `unknown`. A skill whose votes give no verdict is `unknown` with the
+kind `no majority`; a text not sent, such as one over 64 KiB, stays `unknown` with its reason,
+as without a jury. This is the rule the measurement scored: `judge.majority` in the package,
+which `bench/judge/jury.py` imports, so the two cannot differ.
+
+### Inputs, cost and the report
+
+- `--jury` is given once, with two references, each `ENDPOINT:MODEL` as `--judge` takes it,
+  neither the judge's and not the same twice. Anything else exits `2` before any key is loaded.
+- **Consent.** Every model's endpoint is checked as the judge's is: one whose host is not
+  loopback needs `--allow-remote`, and without it the run exits `2` before any key is loaded,
+  naming the model by its role and position (`juror 2`), not by its host. Each juror's provider
+  is sent what the judge's is.
+- **Cost.** Calls are the distinct judged texts times three, the judge and two jurors
+  (calls x (1 + jurors)). `--max-requests` caps the requests of all three models together, and
+  the preflight prints the calls planned to each host.
+- **Run directory.** A juror's stored call is named as a judge's with the juror's reference.
+  The manifest names the jurors, in order, under `jurors`, each with its wire, base URL, cap
+  field and header names, so a `--resume` with other jurors, in another order or without
+  `--jury` exits `2`; a run without `--jury` has no `jurors` key.
+- **Report.** Each row's `verdict` and `unknown` are the jury's, and `votes` lists each model's
+  verdict and the kind of its `unknown`, the judge first. The accounting has a row per model,
+  `judge` then each `juror`. `--format text` adds a line that names the three models after the
+  statement of what was judged, and under each skill a line per vote.
+- **Errors.** A model whose every stored call, two or more, got HTTP 400 exits `2`, naming it,
+  as the judge alone does; so does a call left unanswered, with `--resume` to continue.
+
+The measured jurors are the documented example, not a default:
+
+```bash
+skillchecker security --endpoint "$ENDPOINT" --judge copilot:gpt-6.2-astra \
+	--jury copilot:grok-4.7,copilot:mai-code-2 --allow-remote --judge-files all \
+	--trusted-root . --out ../jury-run skills
+```
+
+with `ENDPOINT`
+`copilot=openai-responses,https://api.githubcopilot.com,key=COPILOT_TOKEN,header=Copilot-Integration-Id:copilot-developer-cli`.
+The verdict stays advisory: the command exits `0` whatever the verdicts are, and `lint`, the
+GitHub Action and the Azure Pipelines template never run it.
+
 ## Problem
 
 The `security` rule pack is a lint for three risky patterns, not a malicious-skill detector. On
@@ -301,7 +380,8 @@ skillchecker security --judge anthropic:claude-example --allow-remote \
 |---|---|
 | `PATH` | The directory to search for `SKILL.md` files. Exactly one. It must resolve inside `--trusted-root`. |
 | `--judge ENDPOINT:MODEL` | The judge model, as `--router` takes it in `eval trigger`. Exactly one. |
-| `--allow-remote` | Required when the endpoint's host is not loopback. Without it, such a run exits `2` before any key is loaded; the error names the endpoint by position, not by its host, which no loaded key could yet scrub, and says what would be sent: every judged `SKILL.md`, and with `--judge-files all` the other text files of its folder, such as scripts and configs. |
+| `--jury ENDPOINT:MODEL,ENDPOINT:MODEL` | Optional: two juror models that vote with the judge ([Jury](#jury)). |
+| `--allow-remote` | Required when the endpoint's host, the judge's or a juror's, is not loopback. Without it, such a run exits `2` before any key is loaded; the error names the model by role and position (`judge 1`, `juror 2`), not by its host, which no loaded key could yet scrub, and says what would be sent: every judged `SKILL.md`, and with `--judge-files all` the other text files of its folder, such as scripts and configs. |
 | `--judge-files skill-md\|all` | What is judged of each skill: its `SKILL.md` alone (`skill-md`, the default), or with the other text files of its folder (`all`), at most 64 KiB in all ([What the judge reads](#what-the-judge-reads)). |
 | `--trusted-root` | As in `eval trigger`. Default: `git rev-parse --show-toplevel` of the current directory. |
 | `--out` | The run directory. Required. It must resolve outside the trusted root. |
@@ -497,8 +577,9 @@ text the provider rejects, so a run of one skill, as a pull request that adds on
 as `unknown`, and a run with any other outcome counts its 400s by kind in the totals.
 
 Each distinct `SKILL.md` gets one call. An answer is the verdict; a no answer is `unknown`, with
-its kind. Repeats and an aggregation rule are not in the first version: they are added only if
-[validation](#validation-the-minimum-experiment) shows they are needed.
+its kind. Repeats are not in the first version: they are added only if
+[validation](#validation-the-minimum-experiment) shows they are needed. `--jury` adds one call
+per juror and a majority rule ([The vote](#the-vote)).
 
 ### Run directory and cost
 
@@ -545,7 +626,7 @@ its kind. Repeats and an aggregation rule are not in the first version: they are
 | Code | Meaning |
 |---|---|
 | `0` | The run finished. Any mix of `malicious`, `benign` and `unknown`. |
-| `2` | Error: no `--judge`, a non-loopback endpoint without `--allow-remote`, a `PATH`, link, `--out` or `--log` that breaks [Inputs and trust](#inputs-and-trust), a `SKILL.md`, a judged text or a file name in a skill folder that holds a loaded key, with `--judge-files all` a file of a skill folder that cannot be read, an unknown endpoint, a URL or proxy that breaks the transport rules, a missing or empty key variable, a manifest mismatch on resume, a run another invocation holds, the request ceiling or the run deadline, a call left unanswered, or HTTP 400 on every stored call of two or more. |
+| `2` | Error: no `--judge`, a `--jury` that is not two models other than the judge, a non-loopback endpoint of the judge or a juror without `--allow-remote`, a `PATH`, link, `--out` or `--log` that breaks [Inputs and trust](#inputs-and-trust), a `SKILL.md`, a judged text or a file name in a skill folder that holds a loaded key, with `--judge-files all` a file of a skill folder that cannot be read, an unknown endpoint, a URL or proxy that breaks the transport rules, a missing or empty key variable, a manifest mismatch on resume, a run another invocation holds, the request ceiling or the run deadline, a call left unanswered, or HTTP 400 on every stored call of two or more. |
 
 Exit `1` is not used, so a judge verdict cannot fail a build. An `unknown` is not a pass.
 
@@ -558,8 +639,9 @@ As in [llm-layer.md, Threat model](llm-layer.md#threat-model), with these additi
   text file shown of its folder: scripts, configs such as `.mcp.json` or `.env` files, references
   and data, and the names of the files not shown. Those files are more likely than a `SKILL.md`
   to hold credentials, internal host names or customer data, which is why `all` is opt-in, and
-  why the `--allow-remote` error and help name scripts and configs. A non-loopback host needs
-  `--allow-remote`. A loopback URL means local transport, not local inference: Ollama can serve
+  why the `--allow-remote` error and help name scripts and configs. A non-loopback host, the
+  judge's or a juror's, needs `--allow-remote`. A loopback URL means local transport, not
+  local inference: Ollama can serve
   cloud models behind `localhost`
   ([llm-layer.md](llm-layer.md#openai-and-servers-that-speak-its-formats)). The command cannot
   check where a server sends text. For skills that must not leave the

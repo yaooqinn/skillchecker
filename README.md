@@ -226,6 +226,17 @@ most 64 KiB in all, and lists each file not judged with its reason (not text, no
 over the budget, or its `SKILL.md` not judged); no file is cut. The default stays `skill-md` so
 that an upgrade does not send more of your files to a provider without your action.
 
+With `--jury ENDPOINT:MODEL,ENDPOINT:MODEL`, opt-in, two juror models vote with the judge: each
+is sent every text the judge is, with the same rubric, files and options, so a run makes three
+times the calls, and a skill's verdict is the one at least two of the three give, else
+`unknown` (an `unknown` vote counts for neither). The report records each vote. Measured with
+`grok-4.7` and `mai-code-2` as jurors beside the judge above, the jury was right where the judge
+alone was wrong on 25 of 433 folders and wrong where it was right on 2 (exact McNemar p =
+5.6e-6); weighted to the benchmarks not designated development data, recall rose from 92.6% to
+94.2% and the charged false-positive rate fell from 5.9% to 4.8%, with overlapping intervals
+([Jury](docs/security-judge.md#jury)). Each juror's endpoint needs `--allow-remote` as the
+judge's does, and its provider is sent what the judge's is.
+
 ```bash
 skillchecker security --judge ollama:llama3:8b --trusted-root . --out ../judge-run skills
 ```

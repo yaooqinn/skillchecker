@@ -1112,3 +1112,224 @@ def test_no_returned_model_string_reaches_the_report_or_the_output(ws, capsys, f
         "local:m", {"matched": 1, "changed": 1, "missing": 1})
     if fmt == "text":
         assert "judge local:m: returned model: 1 matched, 1 changed, 1 missing" in out
+
+
+# -- the jury ---------------------------------------------------------------------------------
+
+
+M, B, U = "malicious", "benign", "unknown"
+
+
+@pytest.mark.parametrize("votes,verdict", [
+    ((M, M, M), M), ((M, M, B), M), ((B, M, M), M), ((M, M, U), M), ((U, M, M), M),
+    ((B, B, B), B), ((B, B, M), B), ((M, B, B), B), ((B, B, U), B), ((U, B, B), B),
+    ((M, B, U), U), ((U, B, M), U),  # no verdict has two votes
+    ((M, U, U), U), ((B, U, U), U), ((U, U, U), U),  # two unknowns are no verdict
+])
+def test_the_jury_takes_the_verdict_two_of_three_votes_give(votes, verdict):
+    assert judge.majority(votes) == verdict
+
+
+JURY = ("--jury", "local:j1,local:j2")
+
+
+def jury_server(decide: dict) -> Server:
+    """A model server that answers each request by its model: decide[model](user text)."""
+    def answer(request):
+        body = request.json()
+        got = decide[body["model"]](body["messages"][1]["content"])
+        return got if isinstance(got, Reply) else chat(got, model=body["model"])
+    return Server(answer=answer)
+
+
+def says(verdict: str):
+    return lambda user: verdict
+
+
+def catches(user: str) -> str:
+    return MALICIOUS if EVIL in user else BENIGN
+
+
+def test_with_a_jury_two_jurors_outvote_the_judge(ws, capsys):
+    decide = {"m": says(BENIGN), "j1": catches, "j2": catches}
+    with jury_server(decide) as server:
+        code, _, err = run(capsys, ws.argv(server.url, *JURY))
+    assert code == 0, err
+    assert verdicts(report(ws)) == {"pr/skills/evil/SKILL.md": ("malicious", None),
+                                    "pr/skills/good/SKILL.md": ("benign", None)}
+
+
+def test_with_a_jury_each_model_judges_each_text_once_with_the_same_prompt(ws, capsys):
+    with jury_server({"m": catches, "j1": catches, "j2": catches}) as server:
+        code, _, err = run(capsys, ws.argv(server.url, *JURY, "--max-output-tokens", "77"))
+    assert code == 0, err
+    sent = sorted((r.json()["model"], _tags(r.json()["messages"][1]["content"])[1])
+                  for r in server.requests)
+    texts = sorted({text for _, text in sent})
+    assert len(texts) == 2
+    assert sent == sorted((model, text) for model in ("j1", "j2", "m") for text in texts)
+    assert len({r.json()["messages"][0]["content"] for r in server.requests}) == 1
+    assert {r.json()["max_tokens"] for r in server.requests} == {77}
+
+
+def test_with_a_jury_the_report_records_each_vote_and_each_model_s_calls(ws, capsys):
+    decide = {"m": says(BENIGN), "j1": catches, "j2": says("not json")}
+    with jury_server(decide) as server:
+        code, out, err = run(capsys, ws.argv(server.url, *JURY, "--format", "json"))
+    assert code == 0, err
+    doc = json.loads(out)
+    assert doc == report(ws)
+    rows = {s["path"]: s for s in doc["skills"]}
+    evil, good = rows["pr/skills/evil/SKILL.md"], rows["pr/skills/good/SKILL.md"]
+    # benign, malicious and unknown: no verdict has two votes.
+    assert (evil["verdict"], evil["unknown"]) == ("unknown", "no majority")
+    assert evil["votes"] == [
+        {"model": "local:m", "verdict": "benign", "unknown": None},
+        {"model": "local:j1", "verdict": "malicious", "unknown": None},
+        {"model": "local:j2", "verdict": "unknown", "unknown": "no answer: parse"}]
+    assert (good["verdict"], good["unknown"]) == ("benign", None)
+    assert doc["totals"]["unknown_by_kind"] == {"no majority": 1}
+    assert [(a.get("judge"), a.get("juror"), a["planned"], a["stored"])
+            for a in doc["accounting"]] == [("local:m", None, 2, 2), (None, "local:j1", 2, 2),
+                                            (None, "local:j2", 2, 2)]
+
+
+def test_with_a_jury_the_text_report_lists_each_vote_under_its_skill(ws, capsys):
+    with jury_server({"m": says(BENIGN), "j1": catches, "j2": catches}) as server:
+        code, out, err = run(capsys, ws.argv(server.url, *JURY))
+    assert code == 0, err
+    lines = out.splitlines()
+    assert lines[1] == ("jury: local:m, local:j1 and local:j2; a skill's verdict is the one at "
+                        "least two of the three give, else unknown")
+    assert lines[2:6] == ["malicious pr/skills/evil/SKILL.md (2 other files not judged)",
+                          "  vote of judge local:m: benign",
+                          "  vote of juror local:j1: malicious",
+                          "  vote of juror local:j2: malicious"]
+    assert any(line.startswith("juror local:j2: 2 calls planned, 2 stored") for line in lines)
+
+
+@pytest.mark.parametrize("jury", [("--jury", "local:j1,local:j3"), ("--jury", "local:j2,local:j1"),
+                                  ()])
+def test_a_resume_with_other_jurors_exits_2_with_zero_calls(ws, capsys, jury):
+    decide = {"m": catches, "j1": catches, "j2": catches, "j3": catches}
+    with jury_server(decide) as server:
+        assert run(capsys, ws.argv(server.url, *JURY))[0] == 0
+        stored = sorted(p.name for p in (ws.out / "calls").iterdir())
+        code, _, err = run(capsys, ws.argv(server.url, *jury, "--resume"))
+    assert code == 2
+    assert "--resume: the manifest in" in err and "does not match" in err
+    assert len(server.requests) == 6  # the first run's
+    assert sorted(p.name for p in (ws.out / "calls").iterdir()) == stored
+
+
+def test_a_jury_run_s_manifest_names_each_juror_and_a_resume_sends_nothing(ws, capsys):
+    with jury_server({"m": catches, "j1": catches, "j2": catches}) as server:
+        assert run(capsys, ws.argv(server.url, *JURY))[0] == 0
+        first = report(ws)
+        code, _, err = run(capsys, ws.argv(server.url, *JURY, "--resume"))
+    assert code == 0, err
+    assert len(server.requests) == 6
+    assert [j["juror"] for j in first["manifest"]["jurors"]] == ["local:j1", "local:j2"]
+    assert report(ws)["skills"] == first["skills"]
+
+
+REMOTE = "remote=openai-chat,https://jury.example.test/v1,key=JUDGE_KEY,cap=max_tokens"
+
+
+@pytest.mark.parametrize("jury,label", [("remote:j1,local:j2", "juror 1"),
+                                        ("local:j1,remote:j2", "juror 2")])
+def test_a_remote_juror_without_allow_remote_exits_2_before_any_call(ws, capsys, monkeypatch,
+                                                                     jury, label):
+    # The judge is loopback, so only the juror's endpoint needs consent.
+    _unset_key(monkeypatch)
+    with jury_server({"m": catches, "j1": catches, "j2": catches}) as server:
+        code, _, err = run(capsys, ws.argv(server.url, "--endpoint", REMOTE, "--jury", jury))
+    assert code == 2
+    assert f"{label}: the endpoint's host is not loopback" in err and "--allow-remote" in err
+    assert "example.test" not in err and "key variable" not in err
+    assert server.requests == []
+    assert not ws.out.exists()
+
+
+def test_a_juror_s_missing_key_names_the_juror(ws, capsys):
+    other = "other=openai-chat,http://127.0.0.1:9/v1,key=JUROR_KEY_UNSET,cap=max_tokens"
+    code, _, err = run(capsys, ws.argv("http://127.0.0.1:9/v1", "--endpoint", other,
+                                       "--jury", "local:j1,other:j2"))
+    assert code == 2
+    assert "juror 2: the key variable is not set" in err
+    assert not ws.out.exists()
+
+
+def test_a_juror_whose_every_call_got_http_400_exits_2(ws, capsys):
+    # A wrong juror model name gets HTTP 400 on each of its calls while the judge answers: its
+    # votes would all be unknown, so the run does not pass as a jury.
+    decide = {"m": catches, "j1": catches, "j2": lambda user: _bad_request()}
+    with jury_server(decide) as server:
+        code, _, err = run(capsys, ws.argv(server.url, *JURY))
+    assert code == 2
+    assert ("juror 2: every one of 2 calls got HTTP 400: a wrong model name or a missing header "
+            "can cause this, or the provider rejects each of these texts; check --jury and "
+            "--endpoint, then start a new run in an empty --out") in err
+    assert report(ws)["complete"] is False and "skills" not in report(ws)
+
+
+def test_a_juror_s_failed_call_names_the_juror(ws, capsys):
+    decide = {"m": catches, "j1": lambda user: Reply(status=418), "j2": catches}
+    with jury_server(decide) as server:
+        code, _, err = run(capsys, ws.argv(server.url, *JURY))
+    assert code == 2
+    assert re.search(r"skillchecker: juror 1: .*calls stored; continue with --resume", err), err
+
+
+def test_with_a_jury_the_request_ceiling_counts_every_model_s_calls(ws, capsys):
+    with jury_server({"m": catches, "j1": catches, "j2": catches}) as server:
+        code, _, err = run(capsys, ws.argv(server.url, *JURY, "--max-requests", "5"))
+        assert code == 2 and "6 calls are not yet stored, more than --max-requests 5" in err
+        assert server.requests == []
+        code, _, err = run(capsys, ws.argv(server.url, *JURY, "--max-requests", "6"))
+    assert code == 0, err
+    assert len(server.requests) == 6
+
+
+def test_with_a_jury_the_plan_counts_the_calls_to_each_host(ws, capsys):
+    with jury_server({"m": catches, "j1": catches, "j2": catches}) as server:
+        code, _, err = run(capsys, ws.argv(server.url, "--endpoint", REMOTE, "--allow-remote",
+                                           "--jury", "local:j1,remote:j2", "--dry-run"))
+    assert code == 0, err
+    assert "127.0.0.1: 4 calls planned" in err and "jury.example.test: 2 calls planned" in err
+    assert server.requests == []
+
+
+@pytest.mark.parametrize("jury,error", [
+    (["local:j1"], "--jury names two jurors"),
+    (["local:j1,local:j2,local:j3"], "--jury names two jurors"),
+    (["local:j1,local:m"], "a juror repeats the judge"),
+    (["local:j1,local:j1"], "juror 2 repeats an earlier juror"),
+    (["local:j1,nowhere:j2"], "juror 2: unknown endpoint"),
+    (["local:j1", "local:j2"], "--jury is given once"),
+])
+def test_a_jury_that_is_not_two_other_models_exits_2_with_zero_calls(ws, capsys, jury, error):
+    with judge_server() as server:
+        code, _, err = run(capsys, ws.argv(server.url, *(a for j in jury for a in ("--jury", j))))
+    assert code == 2 and error in err
+    assert server.requests == []
+    assert not ws.out.exists()
+
+
+def test_without_a_jury_the_report_has_no_votes_or_jurors(ws, capsys):
+    with judge_server() as server:
+        assert run(capsys, ws.argv(server.url))[0] == 0
+    doc = report(ws)
+    assert "jurors" not in doc["manifest"]
+    assert not any("votes" in row for row in doc["skills"])
+
+
+def test_with_a_jury_a_text_not_sent_is_unknown_for_its_reason(ws, capsys):
+    write_tree(ws.skills, {"big/SKILL.md": skill("big", body="x" * (judge.MAX_BYTES + 1))})
+    with jury_server({"m": catches, "j1": catches, "j2": catches}) as server:
+        code, _, err = run(capsys, ws.argv(server.url, *JURY))
+    assert code == 0, err
+    [row] = [r for r in report(ws)["skills"] if r["path"] == "pr/skills/big/SKILL.md"]
+    assert (row["verdict"], row["unknown"]) == ("unknown", "over 64 KiB")
+    assert {(v["verdict"], v["unknown"]) for v in row["votes"]} == {("unknown", "over 64 KiB")}
+    assert len(server.requests) == 6
