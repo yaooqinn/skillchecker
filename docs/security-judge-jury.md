@@ -335,8 +335,8 @@ recommendation: the one above compared the jury with the verdicts it was chosen 
 
 Run on 2027-01-01 from the protocol's commit `435acda`, after it was pushed; counts measured by
 `jury.py control` from the fresh run's report and stored calls and the two juror runs, rates and
-intervals computed by it. Fresh report SHA-256 `dfc77365...`; the juror reports are the ones
-above.
+intervals computed by it. Fresh report SHA-256 `dfc77365...`; juror reports `64fc2eba...` and
+`aa43a0e2...` and sample `30625a7e...`, the ones above.
 
 **The calls.** The quota check made 1 request, answered by a reply that names `gpt-6.2-astra`.
 The re-ask run completed in one invocation and passed every check of `jury.py control`: 429
@@ -364,7 +364,7 @@ that the jurors outvoted. S1 was right and J1 wrong on 2: 1 charged benign folde
 and the jurors charged again, and 1 correct benign folder. Net 25 - 2 = 23; exact McNemar
 p = 5.6e-6. No discordant folder shares a judged text with another folder, so each pair is a
 draw of its own calls (two pairs of govbench folders share one, and neither pair is
-discordant).
+discordant); `jury.py control` would withhold the build otherwise.
 
 **The decision rule.** All three conditions hold: net 23 > 0; p = 5.6e-6 < 0.05; J1's pooled
 charged FPR 4.8% <= 15.4%. By the rule fixed before the control's calls, **the recommendation

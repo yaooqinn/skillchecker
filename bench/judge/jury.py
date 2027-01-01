@@ -369,6 +369,10 @@ def reask_folders(folders: list[dict], budget: int = REASK_BUDGET) -> tuple[list
 def reask(public: Path, sample_path: Path, tree: Path, budget: int = REASK_BUDGET) -> dict:
     """Copy the folders the re-ask judges into TREE, checked as the sample's copy is."""
     kept, left = reask_folders(_read(sample_path)["folders"], budget)
+    # The sample is a file, so its names are checked before they become paths to write.
+    if any(f["bench"] not in POOL or f["folder"] in ("", ".", "..")
+           or Path(f["folder"]).name != f["folder"] for f in kept):
+        raise JuryError("the sample names a folder that is not one directory of a pool benchmark")
     _copy(public, tree, kept)
     return {"folders": len(kept), "calls": distinct_texts(kept),
             "left_out": [f"{f['bench']}/{f['folder']}" for f in left]}
@@ -408,6 +412,10 @@ def score_control(doc: dict, tree: Path, reask_tree: Path, reask_run: Path,
     attempts = [a["attempts"] for a in report.get("accounting", [])]
     if attempts != [{"this_run": fresh["requests"], "total": fresh["requests"]}]:
         raise JuryError(f"{reask_run}: not one invocation that made every request")
+    # Each stored call took at least one request of this invocation: none was copied in.
+    stored = len(list((reask_run / "calls").iterdir()))
+    if fresh["requests"] < stored:
+        raise JuryError(f"{reask_run}: more stored calls than requests")
     # Folders of the same judged texts get the same verdicts from every model: one draw.
     holders = Counter(t for f in kept for t in {s["text_sha256"] for s in f["skills"]} if t)
     n, right = Counter(), {a: Counter() for a in ARMS}
@@ -437,6 +445,8 @@ def score_control(doc: dict, tree: Path, reask_tree: Path, reask_run: Path,
                 cell[f"{a} right"] += ok[a]
             cell["J0 right and S1 right"] += ok["J0"] and ok["S1"]
     pool = doc["pool"]
+    if any(n[s] != pool[s] for s in ("malicious-error", "benign-error")):
+        raise JuryError("the sample's errors are not the pool's")
     m_total = pool["malicious-error"] + pool["malicious-correct"]
     b_total = pool["benign-error"] + pool["benign-correct"]
 
@@ -460,21 +470,26 @@ def score_control(doc: dict, tree: Path, reask_tree: Path, reask_run: Path,
         return out
 
     arms = {a: arm(a) for a in ARMS}
-    if any(n[s] != pool[s] for s in ("malicious-error", "benign-error")):
-        raise JuryError("the sample's errors are not the pool's")
     b, c = (sum(d[k] for d in discordant.values())
             for k in ("J1 right, S1 wrong", "S1 right, J1 wrong"))
-    calls = reask_run / "calls"
+    rule = decision(b, c, arms["J1"]["pooled"]["charged_fpr"]["value"])
+    # The exact test takes each discordant folder as a draw of its own calls; where a folder
+    # shares a text with another, it is not, so the rule withholds the build.
+    rule["pairs_independent"] = shared == 0
+    rule["build"] = rule["build"] and rule["pairs_independent"]
+    reports = {ref: run / "security-judge.json" for (ref, _), (run, _) in zip(runs, jurors)}
+    reports[frozen["judge"]] = reask_run / "security-judge.json"
     return {
+        "reports_sha256": {ref: hashlib.sha256(p.read_bytes()).hexdigest()
+                           for ref, p in reports.items()},
         "reask": {"folders": len(kept), "left_out": [f"{f['bench']}/{f['folder']}" for f in left],
-                  "requests": fresh["requests"], "stored_calls": len(list(calls.iterdir())),
+                  "requests": fresh["requests"], "stored_calls": stored,
                   "unknown": fresh["unknown"]},
         "n": dict(n), "arms": arms,
         "primary": {"J1 right, S1 wrong": b, "S1 right, J1 wrong": c, "net": b - c,
                     "mcnemar_p": score.mcnemar(b, c),
                     "by_stratum": {s: dict(discordant[s]) for s in STRATA},
-                    "sharing_a_text": shared,
-                    "decision": decision(b, c, arms["J1"]["pooled"]["charged_fpr"]["value"])},
+                    "sharing_a_text": shared, "decision": rule},
         "flips": {label: dict(flips[label]) for label in CLASSES},
         "by_cause": {k: dict(v) for k, v in sorted(by_cause.items())}}
 
@@ -524,6 +539,7 @@ def main(argv: list[str]) -> int:
             else:
                 out = score_control(_read(args.sample), args.tree, args.reask_tree, args.reask,
                                     jurors, causes)
+                out["sample_sha256"] = hashlib.sha256(args.sample.read_bytes()).hexdigest()
             if args.out:
                 args.out.write_text(json.dumps(out, indent=1) + "\n", encoding="utf-8")
     except JuryError as exc:

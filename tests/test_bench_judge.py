@@ -7003,6 +7003,7 @@ def test_the_control_compares_the_fresh_jury_with_the_fresh_judge(tmp_path, monk
     jurors = [(tmp_path / "j1", None), (tmp_path / "j2", None)]
     out = jury.score_control(doc, tree, rtree, tmp_path / "s1", jurors,
                              {"b/m1": "files not shipped"}, budget=4)
+    assert set(out["reports_sha256"]) == {"cp:j1", "cp:j2", FROZEN_HOSTED["judge"]}
     assert out["reask"] == {"folders": 4, "left_out": [], "requests": 4, "stored_calls": 4,
                             "unknown": {}}
     assert out["primary"]["J1 right, S1 wrong"] == 0
@@ -7093,6 +7094,28 @@ def test_the_control_counts_the_discordant_folders_that_share_a_judged_text(tmp_
     out = jury.score_control(doc, tree, rtree, tmp_path / "s1", jurors, {}, budget=4)
     assert out["primary"]["S1 right, J1 wrong"] == 2
     assert out["primary"]["sharing_a_text"] == 2
+    assert out["primary"]["decision"]["pairs_independent"] is False
+
+
+def test_the_control_withholds_the_build_when_a_discordant_folder_shares_a_text(tmp_path,
+                                                                                monkeypatch):
+    # Jurors that are always right fix both errors against a fresh judge that is always wrong
+    # on them; with the pool's FPR bar met, only the shared text keeps the rule from building.
+    doc, tree, rtree = _control(tmp_path, monkeypatch, lambda folder: RERUN[folder][1],
+                                lambda folder: RERUN[folder][0])
+    jurors = [(tmp_path / "j1", None), (tmp_path / "j2", None)]
+    monkeypatch.setattr(jury, "decision", lambda b, c, fpr: {"build": True})
+    assert jury.score_control(doc, tree, rtree, tmp_path / "s1", jurors, {},
+                              budget=4)["primary"]["decision"]["build"] is True
+    g1 = next(f for f in doc["folders"] if f["folder"] == "g1")
+    other = next(f for f in doc["folders"] if f["folder"] in ("g2", "g3"))
+    extra = {**other["skills"][0], "path": "b/g1/other/SKILL.md"}
+    g1["skills"].append(extra)
+    for run in ("j1", "j2", "s1"):  # every model calls the correct benign folder's text benign
+        _add_row(tmp_path / run, {**extra, "verdict": "benign", "unknown": None})
+    rule = jury.score_control(doc, tree, rtree, tmp_path / "s1", jurors, {},
+                              budget=4)["primary"]["decision"]
+    assert rule == {"build": False, "pairs_independent": False}
 
 
 def test_the_control_refuses_a_sample_that_lists_a_folder_twice(tmp_path, monkeypatch):
@@ -7102,6 +7125,39 @@ def test_the_control_refuses_a_sample_that_lists_a_folder_twice(tmp_path, monkey
     doc["folders"].append(doc["folders"][-1])  # the same texts and rows, so every run binds
     with pytest.raises(jury.JuryError, match="more than once"):
         jury.score_control(doc, tree, rtree, tmp_path / "s1", jurors, {}, budget=4)
+    # A SKILL.md listed under a second folder name is refused too.
+    doc["folders"][-1] = {**doc["folders"][-1], "folder": "copy"}
+    with pytest.raises(jury.JuryError, match="more than once"):
+        jury.score_control(doc, tree, rtree, tmp_path / "s1", jurors, {}, budget=4)
+
+
+def test_the_control_refuses_a_sample_whose_errors_are_not_the_pools(tmp_path, monkeypatch):
+    doc, tree, rtree = _control(tmp_path, monkeypatch, lambda folder: "benign",
+                                lambda folder: "benign")
+    jurors = [(tmp_path / "j1", None), (tmp_path / "j2", None)]
+    doc["pool"]["malicious-error"] = 2
+    with pytest.raises(jury.JuryError, match="not the pool's"):
+        jury.score_control(doc, tree, rtree, tmp_path / "s1", jurors, {}, budget=4)
+
+
+def test_the_control_refuses_a_fresh_run_of_calls_it_made_no_request_for(tmp_path,
+                                                                          monkeypatch):
+    doc, tree, rtree = _control(tmp_path, monkeypatch, lambda folder: "benign",
+                                lambda folder: "benign")
+    jurors = [(tmp_path / "j1", None), (tmp_path / "j2", None)]
+    _attempts(tmp_path / "s1", 3, 3)  # 4 stored calls, 3 requests: one was copied in
+    with pytest.raises(jury.JuryError, match="more stored calls than requests"):
+        jury.score_control(doc, tree, rtree, tmp_path / "s1", jurors, {}, budget=4)
+
+
+def test_the_reask_refuses_a_sample_folder_outside_its_benchmark(tmp_path, monkeypatch):
+    pub = _public(tmp_path, monkeypatch)
+    doc = jury.sample(pub, tmp_path / "tree", tmp_path / "sample.json", n=1)
+    doc["folders"][0]["folder"] = "../escape"
+    (tmp_path / "bad.json").write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(jury.JuryError, match="not one directory of a pool benchmark"):
+        jury.reask(pub, tmp_path / "bad.json", tmp_path / "rtree" / "inner", budget=4)
+    assert not (tmp_path / "rtree").exists()
 
 
 def test_a_stratified_estimate_keeps_the_interval_of_a_count_of_zero():
