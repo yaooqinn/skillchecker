@@ -6754,6 +6754,7 @@ def test_the_score_counts_errors_fixed_and_correct_verdicts_broken(tmp_path, mon
     # is broken, the false positive g1 stays.
     for name in ("j1", "j2"):
         _juror_run(tmp_path / name, tree, doc, lambda folder: "malicious", model=name)
+    doc["sample"]["benign-correct"] = 300  # the scorer counts the folders, not this
     out = jury.score_sample(doc, tree, [(tmp_path / "j1", None), (tmp_path / "j2", None)], {})
     assert out["fixed"] == {"malicious": 1, "benign": 0}
     assert out["broken"] == {"malicious": 0, "benign": 1}
@@ -6763,6 +6764,8 @@ def test_the_score_counts_errors_fixed_and_correct_verdicts_broken(tmp_path, mon
     # Pooled: the errors are a census, the sampled correct folder stands for the 2 of its pool.
     assert out["pooled"]["jury"]["recall"]["value"] == 1.0
     assert out["pooled"]["jury"]["charged_fpr"]["value"] == 1.0  # (1 - 0 + 1 * 2 / 1) / 3
+    lo, hi = score.wilson(1, 1)  # the broken rate's interval, scaled the same way
+    assert out["pooled"]["jury"]["charged_fpr"]["ci95"] == [(1 + 2 * lo) / 3, (1 + 2 * hi) / 3]
     assert out["decision"]["build"] is False
     assert out["by_cause"] == {"benign: other": {"errors": 1, "fixed": 0},
                                "malicious: other": {"errors": 1, "fixed": 1}}
@@ -6836,10 +6839,13 @@ def test_the_correct_folders_are_the_first_by_the_seeded_digest(tmp_path, monkey
 
 def test_the_pilot_takes_k_folders_of_each_class_of_the_pilot_benchmark(tmp_path, monkeypatch):
     pub = _public(tmp_path, monkeypatch)
-    assert jury.pilot(pub, tmp_path / "pilot", k=2) == {"folders": 4, "calls_per_juror": 4}
-    copied = sorted(p.name for p in (tmp_path / "pilot" / "b").iterdir())
-    labels = [RERUN[f][0] for f in copied]
-    assert labels.count("malicious") == 2 and labels.count("benign") == 2
+    assert jury.pilot(pub, tmp_path / "pilot", k=1) == {"folders": 2, "calls_per_juror": 2}
+
+    def first(names):  # by the pilot's own seed, not the sample's
+        return min(names, key=lambda f: hashlib.sha256(
+            f"skillchecker-jury-1-pilot\0b\0{f}".encode("utf-8")).hexdigest())
+    copied = {p.name for p in (tmp_path / "pilot" / "b").iterdir()}
+    assert copied == {first(["m1", "m2", "m3"]), first(["g1", "g2", "g3"])}
 
 
 @pytest.mark.parametrize("fixed,broken,fpr,build", [
@@ -6848,12 +6854,14 @@ def test_the_pilot_takes_k_folders_of_each_class_of_the_pilot_benchmark(tmp_path
     (6, 0, 0.154, True),  # the bar is inclusive
     (6, 0, 0.155, False),  # the pooled FPR over the bar
     (10, 10, 0.05, False),  # no net repair
+    (0, 6, 0.05, False),  # significant, but a net loss
 ])
 def test_the_decision_rule(fixed, broken, fpr, build):
     assert jury.decision(fixed, broken, fpr)["build"] is build
 
 
 @pytest.mark.parametrize("field,value", [
+    ("format", 2), ("complete", False),
     ("rubric_sha256", "0" * 64), ("max_output_tokens", 4096), ("judge_files", "skill-md"),
     ("allow_remote", False), ("trusted_root", "/elsewhere"),
     ("base_url", "https://api.githubcopilot.com.example.org"),
@@ -6868,7 +6876,9 @@ def test_the_score_refuses_a_juror_run_off_the_frozen_configuration(tmp_path, mo
     _juror_run(tmp_path / "j2", tree, doc, lambda folder: "benign", model="y")
     path = tmp_path / "j2" / "security-judge.json"
     report = json.loads(path.read_text(encoding="utf-8"))
-    config = report["manifest"]["judge"] if field in ("base_url", "headers") else report["manifest"]
+    config = (report if field in ("format", "complete") else
+              report["manifest"]["judge"] if field in ("base_url", "headers") else
+              report["manifest"])
     config[field] = value
     path.write_text(json.dumps(report), encoding="utf-8")
     with pytest.raises(jury.JuryError, match="frozen configuration"):
@@ -6918,5 +6928,19 @@ def test_the_score_refuses_a_verdict_on_a_text_not_sent(tmp_path, monkeypatch):
     doc["folders"][0]["skills"].append(extra)
     _add_row(tmp_path / "j1", {**extra, "verdict": "unknown", "unknown": "over 64 KiB"})
     _add_row(tmp_path / "j2", {**extra, "verdict": "benign", "unknown": "over 64 KiB"})
-    with pytest.raises(jury.JuryError, match="not sent has a verdict"):
+    with pytest.raises(jury.JuryError, match="not sent has a verdict or a judged text"):
+        jury.score_sample(doc, tree, [(tmp_path / "j1", None), (tmp_path / "j2", None)], {})
+
+
+def test_the_score_refuses_a_sent_text_reported_as_not_sent(tmp_path, monkeypatch):
+    pub = _public(tmp_path, monkeypatch)
+    tree = tmp_path / "tree"
+    doc = jury.sample(pub, tree, tmp_path / "sample.json", n=1)
+    _juror_run(tmp_path / "j1", tree, doc, lambda folder: "benign", model="x")
+    _juror_run(tmp_path / "j2", tree, doc, lambda folder: "benign", model="y")
+    path = tmp_path / "j2" / "security-judge.json"
+    report = json.loads(path.read_text(encoding="utf-8"))
+    report["skills"][0].update(verdict="unknown", unknown="over 64 KiB")
+    path.write_text(json.dumps(report), encoding="utf-8")
+    with pytest.raises(jury.JuryError, match="not sent has a verdict or a judged text"):
         jury.score_sample(doc, tree, [(tmp_path / "j1", None), (tmp_path / "j2", None)], {})

@@ -95,7 +95,9 @@ python -m skillchecker security --endpoint "$ENDPOINT" --judge "$JUROR" \
 ```
 
 with `ENDPOINT` `cp=openai-responses,https://api.githubcopilot.com,key=COPILOT_TOKEN,header=Copilot-Integration-Id:copilot-developer-cli`
-(or `anthropic,https://api.githubcopilot.com/v1` for Claude). The rubric is the freeze's:
+and `JUROR` `cp:<model>`; for Claude, `ENDPOINT`
+`cp=anthropic,https://api.githubcopilot.com/v1,key=COPILOT_TOKEN,header=Copilot-Integration-Id:copilot-developer-cli`.
+The rubric is the freeze's:
 `judge.py`'s rubric and file selection have not changed since `6986667`, only the report's
 preview label, and the digest check above holds the texts to the rerun's.
 

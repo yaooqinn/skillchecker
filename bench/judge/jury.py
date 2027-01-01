@@ -211,16 +211,15 @@ def juror(run: Path, tree: Path, doc: dict, frozen: dict, name: str | None) -> t
 
     # Rows that share a judged text share one call, so every row is checked against it.
     sent = [r for r in report["skills"] if r["unknown"] not in score.NOT_SENT]
+    if any(r["verdict"] != "unknown" or r["text_sha256"] is not None
+           for r in report["skills"] if r["unknown"] in score.NOT_SENT):
+        raise JuryError(f"{run}: a row that was not sent has a verdict or a judged text")
     calls = run / "calls"
     found = {p.name for p in calls.iterdir()} if calls.is_dir() else set()
     if found != {call(r) for r in sent}:
         raise JuryError(f"{run}: the stored calls are not the report's")
     names = {model, name} - {None}
-    for r in report["skills"]:
-        if r["unknown"] in score.NOT_SENT:  # no call, so no verdict
-            if r["verdict"] != "unknown":
-                raise JuryError(f"{run}: a row that was not sent has a verdict")
-            continue
+    for r in sent:
         stored = _read(calls / call(r))
         no_reply = stored["outcome"] == score.KEY or (
             stored["outcome"] in (score.REFUSAL, score.REJECTED) and stored.get("by") == "status")
@@ -232,6 +231,8 @@ def juror(run: Path, tree: Path, doc: dict, frozen: dict, name: str | None) -> t
             raise JuryError(f"{run}: a report row is not its stored call")
     unknown = Counter(r["unknown"] for r in report["skills"] if r["verdict"] == "unknown")
     attempts = run / "attempts.jsonl"
+    if sent and not attempts.exists():
+        raise JuryError(f"{run}: no attempts.jsonl for a run that sent calls")
     requests = sum(1 for _ in open(attempts)) if attempts.exists() else 0
     return ref, {"verdicts": {r["path"]: r["verdict"] for r in report["skills"]},
                  "unknown": dict(unknown), "requests": requests}
@@ -288,7 +289,8 @@ def score_sample(doc: dict, tree: Path, jurors: list[tuple[Path, str | None]],
     fixed = {label: cells[f"{label}-error"]["jury correct"] for label in CLASSES}
     broken = {label: cells[f"{label}-correct"]["jury wrong"] for label in CLASSES}
     b, c = sum(fixed.values()), sum(broken.values())
-    pool, n = doc["pool"], doc["sample"]
+    # The sample sizes are counted from the folders scored, not read from the file.
+    pool, n = doc["pool"], Counter(stratum(f) for f in doc["folders"])
 
     def rates(t):
         m, g = t["malicious"], t["benign"]
