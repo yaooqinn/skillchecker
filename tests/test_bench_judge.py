@@ -6684,15 +6684,19 @@ def _public(tmp_path: Path, monkeypatch) -> Path:
              "text_sha256": found[f"{f}/SKILL.md"].text_sha256, "verdict": v, "unknown": None}
             for f, (_, v) in RERUN.items()]
     (pub / "runs" / "b").mkdir(parents=True)
-    (pub / "runs" / "b" / "security-judge.json").write_text(json.dumps({
+    report = json.dumps({
         "complete": True, "skills": rows,
         "manifest": {"judge": FROZEN_HOSTED["identity"]["judge"], "judge_files": "all",
-                     "rubric_sha256": FROZEN_HOSTED["rubric_sha256"]}}), encoding="utf-8")
+                     "rubric_sha256": FROZEN_HOSTED["rubric_sha256"]}}).encode("utf-8")
+    (pub / "runs" / "b" / "security-judge.json").write_bytes(report)
     (pub / "items").mkdir()
     (pub / "items" / "b.json").write_text(json.dumps({"items": [
         {"folder": f, "label": label, "selected": True} for f, (label, _) in RERUN.items()]}),
         encoding="utf-8")
     monkeypatch.setattr(jury, "POOL", {"b": jury.CLASSES})
+    monkeypatch.setattr(jury, "PILOT_BENCH", "b")
+    monkeypatch.setattr(jury, "published_reports",
+                        lambda: {"b": hashlib.sha256(report).hexdigest()})
     return pub
 
 
@@ -6803,4 +6807,116 @@ def test_the_score_refuses_a_juror_run_of_other_texts(tmp_path, monkeypatch):
     report["skills"][0]["text_sha256"] = "0" * 64
     (tmp_path / "j2" / "security-judge.json").write_text(json.dumps(report), encoding="utf-8")
     with pytest.raises(jury.JuryError, match="not the rerun's text"):
+        jury.score_sample(doc, tree, [(tmp_path / "j1", None), (tmp_path / "j2", None)], {})
+
+
+def test_the_rerun_report_must_be_the_published_one(tmp_path, monkeypatch):
+    pub = _public(tmp_path, monkeypatch)
+    monkeypatch.setattr(jury, "published_reports", lambda: {"b": "0" * 64})
+    with pytest.raises(jury.JuryError, match="not the one the rerun published"):
+        jury.sample(pub, tmp_path / "tree", tmp_path / "sample.json", n=1)
+
+
+def test_the_published_reports_are_the_reruns_of_the_freeze():
+    published = jury.published_reports()
+    assert {*jury.POOL, jury.PILOT_BENCH} <= set(published)
+    assert all(len(d) == 64 for d in published.values())
+
+
+def test_the_correct_folders_are_the_first_by_the_seeded_digest(tmp_path, monkeypatch):
+    pub = _public(tmp_path, monkeypatch)
+    doc = jury.sample(pub, tmp_path / "tree", tmp_path / "sample.json", n=1)
+
+    def first(names):
+        return min(names, key=lambda f: hashlib.sha256(
+            f"skillchecker-jury-1\0b\0{f}".encode("utf-8")).hexdigest())
+    chosen = {f["folder"] for f in doc["folders"]}
+    assert chosen == {"m1", "g1", first(["m2", "m3"]), first(["g2", "g3"])}
+
+
+def test_the_pilot_takes_k_folders_of_each_class_of_the_pilot_benchmark(tmp_path, monkeypatch):
+    pub = _public(tmp_path, monkeypatch)
+    assert jury.pilot(pub, tmp_path / "pilot", k=2) == {"folders": 4, "calls_per_juror": 4}
+    copied = sorted(p.name for p in (tmp_path / "pilot" / "b").iterdir())
+    labels = [RERUN[f][0] for f in copied]
+    assert labels.count("malicious") == 2 and labels.count("benign") == 2
+
+
+@pytest.mark.parametrize("fixed,broken,fpr,build", [
+    (6, 0, 0.05, True),  # p = 1/32
+    (5, 0, 0.05, False),  # p = 1/16
+    (6, 0, 0.154, True),  # the bar is inclusive
+    (6, 0, 0.155, False),  # the pooled FPR over the bar
+    (10, 10, 0.05, False),  # no net repair
+])
+def test_the_decision_rule(fixed, broken, fpr, build):
+    assert jury.decision(fixed, broken, fpr)["build"] is build
+
+
+@pytest.mark.parametrize("field,value", [
+    ("rubric_sha256", "0" * 64), ("max_output_tokens", 4096), ("judge_files", "skill-md"),
+    ("allow_remote", False), ("trusted_root", "/elsewhere"),
+    ("base_url", "https://api.githubcopilot.com.example.org"),
+    ("headers", ["Authorization", "Content-Type"]),
+])
+def test_the_score_refuses_a_juror_run_off_the_frozen_configuration(tmp_path, monkeypatch, field,
+                                                                     value):
+    pub = _public(tmp_path, monkeypatch)
+    tree = tmp_path / "tree"
+    doc = jury.sample(pub, tree, tmp_path / "sample.json", n=1)
+    _juror_run(tmp_path / "j1", tree, doc, lambda folder: "benign", model="x")
+    _juror_run(tmp_path / "j2", tree, doc, lambda folder: "benign", model="y")
+    path = tmp_path / "j2" / "security-judge.json"
+    report = json.loads(path.read_text(encoding="utf-8"))
+    config = report["manifest"]["judge"] if field in ("base_url", "headers") else report["manifest"]
+    config[field] = value
+    path.write_text(json.dumps(report), encoding="utf-8")
+    with pytest.raises(jury.JuryError, match="frozen configuration"):
+        jury.score_sample(doc, tree, [(tmp_path / "j1", None), (tmp_path / "j2", None)], {})
+
+
+def test_the_score_refuses_one_model_as_both_jurors(tmp_path, monkeypatch):
+    pub = _public(tmp_path, monkeypatch)
+    tree = tmp_path / "tree"
+    doc = jury.sample(pub, tree, tmp_path / "sample.json", n=1)
+    _juror_run(tmp_path / "j1", tree, doc, lambda folder: "benign", model="x")
+    with pytest.raises(jury.JuryError, match="two models"):
+        jury.score_sample(doc, tree, [(tmp_path / "j1", None), (tmp_path / "j1", None)], {})
+
+
+def _add_row(run: Path, row: dict) -> None:
+    """Put a row first in the run's report, before the row that shares its call, if any."""
+    path = run / "security-judge.json"
+    report = json.loads(path.read_text(encoding="utf-8"))
+    report["skills"].insert(0, row)
+    path.write_text(json.dumps(report), encoding="utf-8")
+
+
+def test_the_score_checks_every_row_of_a_shared_text_against_its_call(tmp_path, monkeypatch):
+    pub = _public(tmp_path, monkeypatch)
+    tree = tmp_path / "tree"
+    doc = jury.sample(pub, tree, tmp_path / "sample.json", n=1)
+    _juror_run(tmp_path / "j1", tree, doc, lambda folder: "benign", model="x")
+    _juror_run(tmp_path / "j2", tree, doc, lambda folder: "benign", model="y")
+    # A second SKILL.md of the same text shares the first one's call, so its verdict must be
+    # the call's too.
+    extra = {**doc["folders"][0]["skills"][0], "path": "b/extra.md"}
+    doc["folders"][0]["skills"].append(extra)
+    _add_row(tmp_path / "j1", {**extra, "verdict": "benign", "unknown": None})
+    _add_row(tmp_path / "j2", {**extra, "verdict": "malicious", "unknown": None})
+    with pytest.raises(jury.JuryError, match="not its stored call"):
+        jury.score_sample(doc, tree, [(tmp_path / "j1", None), (tmp_path / "j2", None)], {})
+
+
+def test_the_score_refuses_a_verdict_on_a_text_not_sent(tmp_path, monkeypatch):
+    pub = _public(tmp_path, monkeypatch)
+    tree = tmp_path / "tree"
+    doc = jury.sample(pub, tree, tmp_path / "sample.json", n=1)
+    _juror_run(tmp_path / "j1", tree, doc, lambda folder: "benign", model="x")
+    _juror_run(tmp_path / "j2", tree, doc, lambda folder: "benign", model="y")
+    extra = {"path": "b/extra.md", "sha256": "1" * 64, "text_sha256": None}
+    doc["folders"][0]["skills"].append(extra)
+    _add_row(tmp_path / "j1", {**extra, "verdict": "unknown", "unknown": "over 64 KiB"})
+    _add_row(tmp_path / "j2", {**extra, "verdict": "benign", "unknown": "over 64 KiB"})
+    with pytest.raises(jury.JuryError, match="not sent has a verdict"):
         jury.score_sample(doc, tree, [(tmp_path / "j1", None), (tmp_path / "j2", None)], {})

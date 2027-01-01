@@ -9,7 +9,8 @@ correct verdicts.
         --juror RUN[=NAME] --juror RUN[=NAME] [--causes CAUSES.json] [--out SCORE.json]
 
 PUB is the rerun's directory: `items/<bench>.json`, the plan's folders with their labels;
-`runs/<bench>/security-judge.json`, the report; and `tree/<bench>/`, the judged tree. `sample`
+`runs/<bench>/security-judge.json`, the report, which must have the SHA-256 that
+`public-results.json` records for the rerun; and `tree/<bench>/`, the judged tree. `sample`
 and `pilot` copy the folders they choose into TREE (PILOT), one directory per benchmark, and
 check that the frozen code's own file selection gives each SKILL.md the digest and judged-text
 digest the rerun's report holds, so a juror is sent the texts the judge was. Each juror judges
@@ -27,6 +28,7 @@ import shutil
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import score
 
@@ -34,6 +36,8 @@ from skillchecker.llm import judge as J
 
 HERE = Path(__file__).resolve().parent
 FROZEN = HERE / "frozen-hosted.json"
+RESULTS = HERE / "public-results.json"
+FREEZE = "698666766d4ac66f0e7967a3957f386981511857"  # the public rerun's freeze
 CLASSES = ("malicious", "benign")
 # The rerun's benchmarks not designated development data, with the classes it ran.
 POOL = {"skillsbench-1650": CLASSES, "malskills": CLASSES, "govbench": ("malicious",),
@@ -82,19 +86,30 @@ def _read(path: Path) -> dict:
         raise JuryError(f"{path}: {exc}") from None
 
 
+def published_reports() -> dict[str, str]:
+    """Each benchmark's report SHA-256 that public-results.json records for the rerun."""
+    runs = [r for r in _read(RESULTS)["reruns"] if r["freeze"] == FREEZE]
+    if len(runs) != 1:
+        raise JuryError(f"{RESULTS.name} records {len(runs)} reruns of the freeze {FREEZE}")
+    return {bench: v["report_sha256"] for bench, v in runs[0]["benchmarks"].items()}
+
+
 def _rel(path: str, root: Path) -> str:
     p = Path(path)
     return (p.relative_to(root) if p.is_absolute() else p).as_posix()
 
 
-def rerun(public: Path, bench: str, frozen: dict) -> list[dict]:
-    """The rerun's folders of one benchmark, each with its label and its SKILL.md rows."""
-    report = _read(public / "runs" / bench / "security-judge.json")
-    config = report["manifest"]
-    if not (report.get("complete") is True and config["judge"] == frozen["identity"]["judge"]
-            and config["rubric_sha256"] == frozen["rubric_sha256"]
-            and config["judge_files"] == "all"):
-        raise JuryError(f"{bench}: the report is not a complete run of the frozen judge")
+def rerun(public: Path, bench: str, published: dict[str, str]) -> list[dict]:
+    """The rerun's folders of one benchmark, each with its label and its SKILL.md rows, from
+    the report whose SHA-256 public-results.json records for the rerun."""
+    path = public / "runs" / bench / "security-judge.json"
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise JuryError(f"{path}: {exc}") from None
+    if hashlib.sha256(data).hexdigest() != published[bench]:
+        raise JuryError(f"{bench}: the report is not the one the rerun published")
+    report = json.loads(data)
     root = public / "tree" / bench
     rows = defaultdict(list)
     for r in report["skills"]:
@@ -138,8 +153,8 @@ def distinct_texts(folders: list[dict]) -> int:
 
 def sample(public: Path, tree: Path, out: Path, n: int = N_CORRECT) -> dict:
     """Every error of the pool, and the first n correctly judged folders of each class."""
-    frozen = _read(FROZEN)
-    pool = [f for bench, classes in POOL.items() for f in rerun(public, bench, frozen)
+    published = published_reports()
+    pool = [f for bench, classes in POOL.items() for f in rerun(public, bench, published)
             if f["label"] in classes]
     by = defaultdict(list)
     for f in pool:
@@ -157,7 +172,7 @@ def sample(public: Path, tree: Path, out: Path, n: int = N_CORRECT) -> dict:
 
 def pilot(public: Path, tree: Path, k: int = PILOT_PER_CLASS) -> dict:
     """The first k folders of each class of a development benchmark, by the pilot's seed."""
-    folders = rerun(public, PILOT_BENCH, _read(FROZEN))
+    folders = rerun(public, PILOT_BENCH, published_reports())
     chosen = [f for label in CLASSES
               for f in first_by_seed([f for f in folders if f["label"] == label], k,
                                      SEED + "-pilot")]
@@ -178,7 +193,7 @@ def juror(run: Path, tree: Path, doc: dict, frozen: dict, name: str | None) -> t
             and config["max_output_tokens"] == frozen["max_output_tokens"]
             and config["judge_files"] == "all" and config["allow_remote"] is True
             and config["trusted_root"] == os.path.realpath(tree)
-            and config["judge"]["base_url"].startswith(want["base_url"])
+            and urlsplit(config["judge"]["base_url"])[:2] == urlsplit(want["base_url"])[:2]
             and "Copilot-Integration-Id" in config["judge"]["headers"]):
         raise JuryError(f"{run}: not a complete run of the frozen configuration on {tree}")
     skills = {s["path"]: s for f in doc["folders"] for s in f["skills"]}
@@ -190,15 +205,23 @@ def juror(run: Path, tree: Path, doc: dict, frozen: dict, name: str | None) -> t
                                                skills[r["path"]]["text_sha256"]):
             raise JuryError(f"{run}: {r['path']} was not the rerun's text")
     rubric = config["rubric_sha256"]
-    expected = {score._call_name(ref, score._sent(r, report), rubric): r for r in report["skills"]
-                if r["unknown"] not in score.NOT_SENT}
+
+    def call(r):
+        return score._call_name(ref, score._sent(r, report), rubric)
+
+    # Rows that share a judged text share one call, so every row is checked against it.
+    sent = [r for r in report["skills"] if r["unknown"] not in score.NOT_SENT]
     calls = run / "calls"
     found = {p.name for p in calls.iterdir()} if calls.is_dir() else set()
-    if found != set(expected):
+    if found != {call(r) for r in sent}:
         raise JuryError(f"{run}: the stored calls are not the report's")
     names = {model, name} - {None}
-    for call, r in expected.items():
-        stored = _read(calls / call)
+    for r in report["skills"]:
+        if r["unknown"] in score.NOT_SENT:  # no call, so no verdict
+            if r["verdict"] != "unknown":
+                raise JuryError(f"{run}: a row that was not sent has a verdict")
+            continue
+        stored = _read(calls / call(r))
         no_reply = stored["outcome"] == score.KEY or (
             stored["outcome"] in (score.REFUSAL, score.REJECTED) and stored.get("by") == "status")
         if not (stored.get("model") in names or stored.get("model") is None and no_reply):
@@ -208,8 +231,10 @@ def juror(run: Path, tree: Path, doc: dict, frozen: dict, name: str | None) -> t
         if scored != (r["verdict"], r["unknown"]):
             raise JuryError(f"{run}: a report row is not its stored call")
     unknown = Counter(r["unknown"] for r in report["skills"] if r["verdict"] == "unknown")
+    attempts = run / "attempts.jsonl"
+    requests = sum(1 for _ in open(attempts)) if attempts.exists() else 0
     return ref, {"verdicts": {r["path"]: r["verdict"] for r in report["skills"]},
-                 "unknown": dict(unknown), "requests": sum(1 for _ in open(run / "attempts.jsonl"))}
+                 "unknown": dict(unknown), "requests": requests}
 
 
 def _pooled(k_census: int, broken: int, n: int, big_n: int, total: int, sign: int) -> dict:
@@ -217,9 +242,18 @@ def _pooled(k_census: int, broken: int, n: int, big_n: int, total: int, sign: in
     broken rate of the sampled correct stratum scaled to its pool size. The interval is the
     broken rate's Wilson interval scaled the same way; the census part has no sampling error."""
     lo, hi = score.wilson(broken, n) if n else (0.0, 0.0)
-    point = k_census + sign * big_n * broken / n
+    point = k_census + (sign * big_n * broken / n if n else 0)
     bounds = sorted(k_census + sign * big_n * x for x in (lo, hi))
     return {"value": point / total, "ci95": [b / total for b in bounds], "n": total}
+
+
+def decision(fixed: int, broken: int, pooled_fpr: float) -> dict:
+    """The protocol's rule: build only on a positive net repair, significant by the exact
+    McNemar test, with the pooled charged FPR within the bar."""
+    p = score.mcnemar(fixed, broken)
+    parts = {"net_positive": fixed - broken > 0, "p_below_0.05": p < 0.05,
+             "pooled_fpr_within_bar": pooled_fpr <= score.FPR_BAR[0] / score.FPR_BAR[1]}
+    return {**parts, "build": all(parts.values())}
 
 
 def score_sample(doc: dict, tree: Path, jurors: list[tuple[Path, str | None]],
@@ -228,6 +262,9 @@ def score_sample(doc: dict, tree: Path, jurors: list[tuple[Path, str | None]],
     if len(jurors) != 2:
         raise JuryError("the jury takes two jurors beside the judge")
     runs = [juror(run, tree, doc, frozen, name) for run, name in jurors]
+    models = {ref.split(":", 1)[1] for ref, _ in runs}
+    if len(models) != 2 or frozen["judge"].split(":", 1)[1] in models:
+        raise JuryError("the two jurors must be two models, neither of them the judge's")
     errors = {f"{f['bench']}/{f['folder']}" for f in doc["folders"] if stratum(f).endswith("error")}
     if not set(causes) <= errors or not set(causes.values()) <= set(CAUSES):
         raise JuryError("a cause names a folder that is not an error of the sample, or no cause")
@@ -268,9 +305,13 @@ def score_sample(doc: dict, tree: Path, jurors: list[tuple[Path, str | None]],
                                    pool["malicious-correct"], m_total, -1),
                  "charged_fpr": _pooled(pool["benign-error"] - fixed["benign"], broken["benign"],
                                         n["benign-correct"], pool["benign-correct"], b_total, 1)}}
-    fpr_bar = score.FPR_BAR[0] / score.FPR_BAR[1]
     p = score.mcnemar(b, c)
     fpr = pooled["jury"]["charged_fpr"]["value"]
+    # The net change in the pool: each error fixed counts once, each correct verdict broken
+    # stands for its class's pool size over its sample size.
+    weighted = {label: (fixed[label] - broken[label] * pool[f"{label}-correct"]
+                        / n[f"{label}-correct"]) if n[f"{label}-correct"] else fixed[label]
+                for label in CLASSES}
     return {
         "jurors": {ref: {"unknown": r["unknown"], "requests": r["requests"],
                          "alone": dict(sorted(alone[ref].items()))} for ref, r in runs},
@@ -278,10 +319,9 @@ def score_sample(doc: dict, tree: Path, jurors: list[tuple[Path, str | None]],
         "sample": {who: {"table": {k: dict(v) for k, v in t.items()}, **rates(t)}
                    for who, t in tables.items()},
         "fixed": fixed, "broken": broken, "net": b - c, "mcnemar_p": p,
+        "pooled_net": weighted,
         "pooled": pooled, "by_cause": {k: dict(v) for k, v in sorted(by_cause.items())},
-        "decision": {"net_positive": b - c > 0, "p_below_0.05": p < 0.05,
-                     "pooled_fpr_within_bar": fpr <= fpr_bar,
-                     "build": b - c > 0 and p < 0.05 and fpr <= fpr_bar}}
+        "decision": decision(b, c, fpr)}
 
 
 def main(argv: list[str]) -> int:

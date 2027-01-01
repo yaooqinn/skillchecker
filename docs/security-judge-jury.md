@@ -13,12 +13,14 @@ that holds for classifying a skill as malicious is what this measures.
 
 ## What this measures, and what it does not
 
-- **Repair, not a head-to-head.** Half of the sample is every error the judge made in one run,
-  so it was selected by the judge's own mistakes. The sample measures how often the jury
-  repairs those errors and how often it breaks a correct verdict. It is not an unbiased
-  comparison of the two on the same draw, and some of the judge's errors may be its run-to-run
-  variance, which a rerun of the judge alone would also move: two runs of the same texts
-  disagreed on 8 of 169 benign skills ([Public benchmark results](security-judge.md#the-rerun-at-the-freeze-6986667)).
+- **Repair, not a head-to-head.** 134 of the sample's 434 folders are every error the judge
+  made in one run, so that part was selected by the judge's own mistakes. The sample measures
+  how often the jury repairs those errors and how often it breaks a correct verdict. It is not
+  an unbiased comparison of the two on the same draw: every error can be fixed, while only 300
+  of the 1,919 correct verdicts are put at risk, so the test of fixed against broken counts
+  favors repair, and the pooled figures below are what weighs the two. Some of the judge's
+  errors may also be its run-to-run variance, which a rerun of the judge alone would also move:
+  two runs of the same texts disagreed on 8 of 169 benign skills ([Public benchmark results](security-judge.md#the-rerun-at-the-freeze-6986667)).
 - **The pooled effect is a reweighting.** The errors are a census; the correctly judged folders
   are a sample of each class, so each one broken stands for its class's pool size over its
   sample size ([Metrics](#metrics)).
@@ -36,7 +38,9 @@ that holds for classifying a skill as malicious is what this measures.
 The rerun of the freeze at `6986667` on the public benchmarks, 2026-12-28: `gpt-6.2-astra`
 through the GitHub Copilot API, rubric `e752ef26...`, `--judge-files all`
 ([The rerun](security-judge.md#the-rerun-at-the-freeze-6986667)). Its reports, one per
-benchmark with one row per `SKILL.md`, were kept with the run outside this repository.
+benchmark with one row per `SKILL.md`, were kept with the run outside this repository;
+`jury.py` reads each only when its SHA-256 is the `report_sha256` that
+[`public-results.json`](../bench/judge/public-results.json) records for the rerun.
 
 **The pool** is the benchmarks not designated development data, with the classes the rerun ran:
 SkillsBench-1650, MalSkills, govbench (malicious only), agent-skill-poisoning, SkillGuard v2
@@ -96,10 +100,11 @@ with `ENDPOINT` `cp=openai-responses,https://api.githubcopilot.com,key=COPILOT_T
 preview label, and the digest check above holds the texts to the rerun's.
 
 `jury.py score` binds each juror's run before it reads a verdict: complete, report format 3,
-the frozen rubric, output cap and `--judge-files all`, the Copilot API's host and header, one
-row per sampled `SKILL.md` with the rerun's digests, and stored calls that are the report's and
-each name the configured model (or the name the provider writes for it, given as `RUN=NAME`) or,
-with no reply, none.
+the frozen rubric, output cap and `--judge-files all`, the Copilot API's scheme, host and
+header, one row per sampled `SKILL.md` with the rerun's digests, every row's verdict that of its
+stored call (or `unknown` for a text not sent), stored calls that are the report's and each
+name the configured model (or the name the provider writes for it, given as `RUN=NAME`) or,
+with no reply, none; and two juror models, neither the judge's.
 
 **Budget.** At most 1,000 calls in all, retries included: 1 call to check the account's quota
 before this protocol (one synthetic skill, not from any benchmark), at most 30 for the pilot,
@@ -161,7 +166,7 @@ juror calls, 937 of the 1,000.
 | Recall | 150/238 = 63.0% [56.7, 68.9] | 165/238 = 69.3% [63.2, 74.8] |
 | Charged FPR | 46/196 = 23.5% [18.1, 29.9] | 37/196 = 18.9% [14.0, 24.9] |
 
-The sample's rates are not the pool's: half of it is the judge's errors.
+The sample's rates are not the pool's: 134 of its 434 folders are the judge's errors.
 
 **Fixed and broken.** The jury fixed 25 of the 134 errors, 18.7% [13.0, 26.1]: 15 of the 88
 misses and 10 of the 46 charged benign folders. It broke 1 of the 300 correct verdicts, 0.3%
@@ -179,7 +184,9 @@ correct benign ones; `mai-code-2` on 20, 20, 0 and 7.
 
 The jury's intervals come from the broken rates alone (0/150 malicious, 1/150 benign); with no
 malicious verdict broken in the sample, the recall's upper bound is its point estimate. The
-intervals of the judge and the jury overlap on both rates.
+intervals of the judge and the jury overlap on both rates. Weighted to the pool, the net change
+is positive in both classes: 15 - 0 = +15.0 malicious folders caught, and
+10 - 1 x 776/150 = +4.8 benign folders cleared (computed).
 
 **By cause**, over the 134 errors:
 
@@ -203,13 +210,15 @@ charged FPR 5.0% <= 15.4%. By the rule fixed before the run, **the recommendatio
 
 **What the result cannot say.**
 
-- The error half was chosen by the judge's own mistakes, so the 25 fixes measure repair, and
+- The 134 errors were chosen by the judge's own mistakes, so the 25 fixes measure repair, and
   part of them may be the judge's run-to-run variance, which a second call of the judge alone
   would also have moved; this measurement made no such rerun and cannot separate the two.
 - The pooled gain is small: an estimated 15 more of 1,231 malicious folders caught and about 5
   fewer of 822 benign folders charged, and the intervals of the judge and the jury overlap.
 - The judge's vote is its recorded verdict of 2026-12-28, the jurors' are calls of 2027-01-01.
   A `--jury` would make all three calls at once, three calls per skill in place of one; a jury
-  of three fresh calls is not what was measured here.
+  of three fresh calls is not what was measured here. The vote here is per folder, on each
+  model's folder verdict; a jury that votes per `SKILL.md` can give another folder verdict from
+  the same replies where a folder holds more than one.
 - One run per juror, one date; a provider can change a model behind its name. The benchmarks
   are public and not held out.
