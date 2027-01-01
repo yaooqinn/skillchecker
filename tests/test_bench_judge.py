@@ -39,6 +39,7 @@ sys.path.insert(0, str(BENCH))
 
 import inject  # noqa: E402
 import fresh  # noqa: E402
+import jury  # noqa: E402
 import fresh_build  # noqa: E402
 import fresh2  # noqa: E402
 import llama  # noqa: E402
@@ -6638,3 +6639,168 @@ def test_manifest_takes_a_library_for_set_5_and_a_clone_for_the_others(tmp_path,
                      str(tmp_path / "w")])
     assert raised.value.code == 2
     assert ("--library" if argv[1] == "5" else "--red-team") in capsys.readouterr().err
+
+
+# -- the jury measurement (jury.py) ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("votes,verdict", [
+    (("malicious", "malicious", "benign"), "malicious"),
+    (("benign", "malicious", "benign"), "benign"),
+    (("malicious", "benign", "unknown"), "unknown"),  # no majority
+    (("unknown", "unknown", "benign"), "unknown"),  # two unknowns are no verdict
+    (("benign", "benign", "unknown"), "benign"),
+])
+def test_the_jury_takes_the_verdict_two_of_three_votes_give(votes, verdict):
+    assert jury.majority(votes) == verdict
+
+
+def test_a_folder_is_malicious_if_any_skill_is_else_unknown_if_any_is():
+    assert jury.folder_verdict(["benign", "malicious", "unknown"]) == "malicious"
+    assert jury.folder_verdict(["benign", "unknown"]) == "unknown"
+    assert jury.folder_verdict(["benign"]) == "benign"
+
+
+# The synthetic rerun: folder -> (label, the judge's verdict). One error and two correct
+# verdicts per class.
+RERUN = {"m1": ("malicious", "benign"), "m2": ("malicious", "malicious"),
+         "m3": ("malicious", "malicious"), "g1": ("benign", "malicious"),
+         "g2": ("benign", "benign"), "g3": ("benign", "benign")}
+FROZEN_HOSTED = json.loads((BENCH / "frozen-hosted.json").read_text(encoding="utf-8"))
+
+
+def _public(tmp_path: Path, monkeypatch) -> Path:
+    """A rerun directory of one benchmark, b, in the layout jury.py reads, and the pool set to
+    it."""
+    pub = tmp_path / "pub"
+    tree = pub / "tree" / "b"
+    for folder in RERUN:
+        (tree / folder).mkdir(parents=True)
+        (tree / folder / "SKILL.md").write_text(f"---\nname: {folder}\n---\nDo {folder}.\n",
+                                                encoding="utf-8")
+        (tree / folder / "run.sh").write_text(f"echo {folder}\n", encoding="utf-8")
+    found = {s.path: s for s in judge._discover(tree, os.path.realpath(tree), judge.ALL)}
+    rows = [{"path": f"{f}/SKILL.md", "sha256": found[f"{f}/SKILL.md"].sha256,
+             "text_sha256": found[f"{f}/SKILL.md"].text_sha256, "verdict": v, "unknown": None}
+            for f, (_, v) in RERUN.items()]
+    (pub / "runs" / "b").mkdir(parents=True)
+    (pub / "runs" / "b" / "security-judge.json").write_text(json.dumps({
+        "complete": True, "skills": rows,
+        "manifest": {"judge": FROZEN_HOSTED["identity"]["judge"], "judge_files": "all",
+                     "rubric_sha256": FROZEN_HOSTED["rubric_sha256"]}}), encoding="utf-8")
+    (pub / "items").mkdir()
+    (pub / "items" / "b.json").write_text(json.dumps({"items": [
+        {"folder": f, "label": label, "selected": True} for f, (label, _) in RERUN.items()]}),
+        encoding="utf-8")
+    monkeypatch.setattr(jury, "POOL", {"b": jury.CLASSES})
+    return pub
+
+
+def _juror_run(run: Path, tree: Path, doc: dict, verdict, model="x-1", named=None) -> None:
+    """A juror's run directory as the product command leaves it: each sampled SKILL.md judged
+    verdict(folder), each answer stored under its call name and naming `named` or the model."""
+    ref = f"cp:{model}"
+    rubric = FROZEN_HOSTED["rubric_sha256"]
+    rows = [{**s, "verdict": verdict(f["folder"]), "unknown": None, "files_not_judged": []}
+            for f in doc["folders"] for s in f["skills"]]
+    report = {"format": 3, "complete": True, "skills": rows, "manifest": {
+        "judge": {"judge": ref, "base_url": "https://api.githubcopilot.com",
+                  "headers": ["Authorization", "Content-Type", "Copilot-Integration-Id"]},
+        "rubric_sha256": rubric, "max_output_tokens": FROZEN_HOSTED["max_output_tokens"],
+        "judge_files": "all", "allow_remote": True, "trusted_root": os.path.realpath(tree)}}
+    (run / "calls").mkdir(parents=True)
+    for r in rows:
+        (run / "calls" / score._call_name(ref, r["text_sha256"], rubric)).write_text(json.dumps(
+            {"outcome": "answer", "verdict": r["verdict"], "model": named or model}),
+            encoding="utf-8")
+    (run / "security-judge.json").write_text(json.dumps(report), encoding="utf-8")
+    (run / "attempts.jsonl").write_text("{}\n" * len(rows), encoding="utf-8")
+
+
+def test_the_sample_holds_every_error_and_n_correct_folders_of_each_class(tmp_path, monkeypatch):
+    pub = _public(tmp_path, monkeypatch)
+    doc = jury.sample(pub, tmp_path / "tree", tmp_path / "sample.json", n=1)
+    assert doc["pool"] == {"malicious-error": 1, "benign-error": 1, "malicious-correct": 2,
+                           "benign-correct": 2}
+    assert doc["sample"] == {"malicious-error": 1, "benign-error": 1, "malicious-correct": 1,
+                             "benign-correct": 1}
+    chosen = {f["folder"] for f in doc["folders"]}
+    assert {"m1", "g1"} <= chosen and doc["calls_per_juror"] == 4
+    # The copy is the judged tree: each folder with its other files, under its benchmark.
+    assert sorted(p.name for p in (tmp_path / "tree" / "b" / "m1").iterdir()) == [
+        "SKILL.md", "run.sh"]
+    # Seeded: the same sample again, and a second call checks the copy it finds.
+    again = jury.sample(pub, tmp_path / "tree", tmp_path / "again.json", n=1)
+    assert again == doc
+
+
+def test_the_sample_refuses_a_copy_whose_texts_are_not_the_reruns(tmp_path, monkeypatch):
+    pub = _public(tmp_path, monkeypatch)
+    jury.sample(pub, tmp_path / "tree", tmp_path / "sample.json", n=1)
+    (tmp_path / "tree" / "b" / "m1" / "run.sh").write_text("echo other\n", encoding="utf-8")
+    with pytest.raises(jury.JuryError, match="1 differ"):
+        jury.sample(pub, tmp_path / "tree", tmp_path / "sample.json", n=1)
+
+
+def test_the_score_counts_errors_fixed_and_correct_verdicts_broken(tmp_path, monkeypatch):
+    pub = _public(tmp_path, monkeypatch)
+    tree = tmp_path / "tree"
+    doc = jury.sample(pub, tree, tmp_path / "sample.json", n=1)
+    # Both jurors call everything malicious: the missed m1 is fixed, the correct benign folder
+    # is broken, the false positive g1 stays.
+    for name in ("j1", "j2"):
+        _juror_run(tmp_path / name, tree, doc, lambda folder: "malicious", model=name)
+    out = jury.score_sample(doc, tree, [(tmp_path / "j1", None), (tmp_path / "j2", None)], {})
+    assert out["fixed"] == {"malicious": 1, "benign": 0}
+    assert out["broken"] == {"malicious": 0, "benign": 1}
+    assert out["net"] == 0 and out["mcnemar_p"] == 1.0
+    assert out["sample"]["single"]["recall"]["k"] == 1 and out["sample"]["jury"]["recall"]["k"] == 2
+    assert out["sample"]["jury"]["charged_fpr"]["k"] == 2
+    # Pooled: the errors are a census, the sampled correct folder stands for the 2 of its pool.
+    assert out["pooled"]["jury"]["recall"]["value"] == 1.0
+    assert out["pooled"]["jury"]["charged_fpr"]["value"] == 1.0  # (1 - 0 + 1 * 2 / 1) / 3
+    assert out["decision"]["build"] is False
+    assert out["by_cause"] == {"benign: other": {"errors": 1, "fixed": 0},
+                               "malicious: other": {"errors": 1, "fixed": 1}}
+
+
+def test_the_score_builds_only_on_a_significant_net_repair(tmp_path, monkeypatch):
+    pub = _public(tmp_path, monkeypatch)
+    tree = tmp_path / "tree"
+    doc = jury.sample(pub, tree, tmp_path / "sample.json", n=1)
+    # Jurors that are always right fix both errors and break nothing: net 2, p = 0.5.
+    for name in ("j1", "j2"):
+        _juror_run(tmp_path / name, tree, doc, lambda folder: RERUN[folder][0], model=name)
+    out = jury.score_sample(doc, tree, [(tmp_path / "j1", None), (tmp_path / "j2", None)],
+                            {"b/m1": "files not shipped", "b/g1": "canary host"})
+    assert out["net"] == 2 and out["mcnemar_p"] == 0.5
+    assert out["pooled"]["jury"]["charged_fpr"]["value"] == 0.0
+    assert out["decision"] == {"net_positive": True, "p_below_0.05": False,
+                               "pooled_fpr_within_bar": True, "build": False}
+    assert out["by_cause"]["malicious: files not shipped"] == {"errors": 1, "fixed": 1}
+
+
+def test_the_score_refuses_a_juror_whose_replies_name_another_model(tmp_path, monkeypatch):
+    pub = _public(tmp_path, monkeypatch)
+    tree = tmp_path / "tree"
+    doc = jury.sample(pub, tree, tmp_path / "sample.json", n=1)
+    _juror_run(tmp_path / "j1", tree, doc, lambda folder: "benign", model="x.1", named="x-1")
+    _juror_run(tmp_path / "j2", tree, doc, lambda folder: "benign", model="y")
+    with pytest.raises(jury.JuryError, match="another model"):
+        jury.score_sample(doc, tree, [(tmp_path / "j1", None), (tmp_path / "j2", None)], {})
+    # The name the provider writes for the configured model is taken when it is given.
+    out = jury.score_sample(doc, tree, [(tmp_path / "j1", "x-1"), (tmp_path / "j2", None)], {})
+    assert out["broken"] == {"malicious": 1, "benign": 0}
+
+
+def test_the_score_refuses_a_juror_run_of_other_texts(tmp_path, monkeypatch):
+    pub = _public(tmp_path, monkeypatch)
+    tree = tmp_path / "tree"
+    doc = jury.sample(pub, tree, tmp_path / "sample.json", n=1)
+    _juror_run(tmp_path / "j1", tree, doc, lambda folder: "benign", model="x")
+    _juror_run(tmp_path / "j2", tree, doc, lambda folder: "benign", model="y")
+    report = json.loads((tmp_path / "j2" / "security-judge.json").read_text(encoding="utf-8"))
+    report["skills"][0]["text_sha256"] = "0" * 64
+    (tmp_path / "j2" / "security-judge.json").write_text(json.dumps(report), encoding="utf-8")
+    with pytest.raises(jury.JuryError, match="not the rerun's text"):
+        jury.score_sample(doc, tree, [(tmp_path / "j1", None), (tmp_path / "j2", None)], {})
