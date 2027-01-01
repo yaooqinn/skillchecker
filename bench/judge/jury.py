@@ -68,14 +68,9 @@ def folder_verdict(verdicts) -> str:
     return min(verdicts, key=ORDER.__getitem__)
 
 
-def majority(votes) -> str:
-    """The verdict at least two of the three votes give, else unknown. An unknown vote counts
-    against a verdict, as the scorer counts one against the judge."""
-    votes = list(votes)
-    if len(votes) != 3:
-        raise JuryError(f"a jury takes 3 votes, not {len(votes)}")
-    verdict, n = Counter(votes).most_common(1)[0]
-    return verdict if n >= 2 and verdict != "unknown" else "unknown"
+# The verdict at least two of the three votes give, else unknown: the product's rule, so that
+# `security --jury` votes as this measurement scored.
+majority = J.majority
 
 
 def first_by_seed(folders: list[dict], n: int, seed: str = SEED) -> list[dict]:

@@ -1651,7 +1651,7 @@ def test_the_call_an_invocation_stopped_at_is_named_by_the_text_its_mode_sends(t
     model = measure._model(measure.JUDGE, measure._endpoint("http://127.0.0.1:1"))
     every = ["--judge-files", "all"]
     assert measure._next_call(tmp / "split", tmp, run, model, every) == "split/a/SKILL.md"
-    [call] = judge._plan(model, judge._discover(tmp / "split", os.path.realpath(tmp), "all"))
+    [call] = judge._plan([model], judge._discover(tmp / "split", os.path.realpath(tmp), "all"))
     (run / "calls" / call.name).write_text("{}", encoding="utf-8")
     assert measure._next_call(tmp / "split", tmp, run, model, every) is None
     # By default the SKILL.md alone is judged: another call, not stored.

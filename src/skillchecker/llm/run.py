@@ -158,24 +158,24 @@ def read_models(refs: list[str], known: dict[str, Endpoint], label: str) -> list
     return found
 
 
-def clients(models: list[Model], label: str, args, keyring: Keyring, policy: Policy,
+def clients(models: list[Model], labels: list[str], args, keyring: Keyring, policy: Policy,
             files: "RunFiles") -> dict[str, Client]:
-    """One client per model, by its reference. Every key is loaded first: the first client
-    freezes the keyring."""
-    for n, m in enumerate(models, 1):
+    """One client per model, by its reference; an error names a model by its label, such as
+    "router 2". Every key is loaded first: the first client freezes the keyring."""
+    for label, m in zip(labels, models, strict=True):
         if m.endpoint.key_variable is not None:
             try:
                 keyring.load(m.endpoint.key_variable)
             except SetupError as exc:
-                raise RunError(f"{label} {n}: {exc}") from None
+                raise RunError(f"{label}: {exc}") from None
     attempts = Attempts(args.max_requests, log=files.attempt)
     made = {}
-    for n, m in enumerate(models, 1):
+    for label, m in zip(labels, models, strict=True):
         try:
             made[m.ref] = Client(m.endpoint, m.model, keyring, attempts, policy,
                                  args.max_output_tokens)
         except SetupError as exc:
-            raise RunError(f"{label} {n}: {exc}") from None
+            raise RunError(f"{label}: {exc}") from None
     return made
 
 

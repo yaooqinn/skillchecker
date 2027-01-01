@@ -941,7 +941,8 @@ def _trigger(args, keyring: Keyring, started: float) -> int:
         return prepared.code
 
     requests, head = prepared.requests, prepared.head
-    clients = run.clients(routers, "router", args, keyring, policy, files)
+    clients = run.clients(routers, [f"router {n}" for n in range(1, len(routers) + 1)], args,
+                          keyring, policy, files)
     _check_inputs(args, prepared, keyring)
     manifest = _manifest(args, gate, prepared, routers, clients)
     if args.resume:

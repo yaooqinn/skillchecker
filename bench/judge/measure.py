@@ -180,7 +180,7 @@ def _next_call(tree: Path, tmp: Path, run: Path, model: Model, options: list[str
     skills = judge._discover(tree, os.path.realpath(tmp), msb.judged_files(options))
     calls = run / "calls"
     stored = {p.name for p in calls.iterdir()} if calls.is_dir() else set()
-    first = next((c for c in judge._plan(model, skills) if c.name not in stored), None)
+    first = next((c for c in judge._plan([model], skills) if c.name not in stored), None)
     return None if first is None else next(s.path for s in skills if s.text_sha256 == first.skill)
 
 
