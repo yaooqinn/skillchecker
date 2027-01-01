@@ -392,7 +392,7 @@ def score_control(doc: dict, tree: Path, reask_tree: Path, reask_run: Path,
         raise JuryError(f"{reask_run}: not a run of the frozen judge")
     _, fresh = juror(reask_run, reask_tree, {"folders": kept}, frozen, None)
     n, right = Counter(), {a: Counter() for a in ARMS}
-    primary, flips = Counter(), {label: Counter() for label in CLASSES}
+    discordant, flips = {s: Counter() for s in STRATA}, {label: Counter() for label in CLASSES}
     by_cause = defaultdict(Counter)
     for f in kept:
         v = {"S0": f["single"],
@@ -405,7 +405,7 @@ def score_control(doc: dict, tree: Path, reask_tree: Path, reask_run: Path,
         for a in ARMS:
             right[a][s] += ok[a]
         if ok["J1"] != ok["S1"]:
-            primary["J1 right, S1 wrong" if ok["J1"] else "S1 right, J1 wrong"] += 1
+            discordant[s]["J1 right, S1 wrong" if ok["J1"] else "S1 right, J1 wrong"] += 1
         flips[f["label"]]["verdict changed"] += v["S0"] != v["S1"]
         if ok["S0"] != ok["S1"]:
             flips[f["label"]]["wrong to right" if ok["S1"] else "right to wrong"] += 1
@@ -441,7 +441,8 @@ def score_control(doc: dict, tree: Path, reask_tree: Path, reask_run: Path,
     arms = {a: arm(a) for a in ARMS}
     if any(n[s] != pool[s] for s in ("malicious-error", "benign-error")):
         raise JuryError("the sample's errors are not the pool's")
-    b, c = primary["J1 right, S1 wrong"], primary["S1 right, J1 wrong"]
+    b, c = (sum(d[k] for d in discordant.values())
+            for k in ("J1 right, S1 wrong", "S1 right, J1 wrong"))
     calls = reask_run / "calls"
     return {
         "reask": {"folders": len(kept), "left_out": [f"{f['bench']}/{f['folder']}" for f in left],
@@ -450,6 +451,7 @@ def score_control(doc: dict, tree: Path, reask_tree: Path, reask_run: Path,
         "n": dict(n), "arms": arms,
         "primary": {"J1 right, S1 wrong": b, "S1 right, J1 wrong": c, "net": b - c,
                     "mcnemar_p": score.mcnemar(b, c),
+                    "by_stratum": {s: dict(discordant[s]) for s in STRATA},
                     "decision": decision(b, c, arms["J1"]["pooled"]["charged_fpr"]["value"])},
         "flips": {label: dict(flips[label]) for label in CLASSES},
         "by_cause": {k: dict(v) for k, v in sorted(by_cause.items())}}

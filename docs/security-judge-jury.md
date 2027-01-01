@@ -190,6 +190,8 @@ intervals of the judge and the jury overlap on both rates. Weighted to the pool,
 is positive in both classes: 15 - 0 = +15.0 malicious folders caught, and
 10 - 1 x 776/150 = +4.8 benign folders cleared (computed).
 
+Addendum: these intervals omit the variance of the fixes; [Re-ask control: results](#re-ask-control-results) gives them with it.
+
 **By cause**, over the 134 errors:
 
 | Cause | Errors | Fixed |
@@ -328,3 +330,88 @@ recommendation: the one above compared the jury with the verdicts it was chosen 
   not measured; the intervals above carry it only as the binomial bound.
 - The left-out folder is a correctly judged benign one, judged by the rerun and the jurors; it
   is in neither comparison.
+
+### Re-ask control: results
+
+Run on 2027-01-01 from the protocol's commit `435acda`, after it was pushed; counts measured by
+`jury.py control` from the fresh run's report and stored calls and the two juror runs, rates and
+intervals computed by it. Fresh report SHA-256 `dfc77365...`; the juror reports are the ones
+above.
+
+**The calls.** The quota check made 1 request, answered by a reply that names `gpt-6.2-astra`.
+The re-ask run completed and passed every check of `jury.py control`: 429 requests for 429
+stored calls, none retried, every stored reply naming `gpt-6.2-astra`. It has 3 `unknown`s: the
+2 texts over 64 KiB, not sent, and 1 HTTP 400, on the canary-host folder of agent-skill-poisoning
+whose rerun row was an HTTP 400 too. Calls in all: 430 of the 435 allowed.
+
+**The arms on the 433 folders** (238 malicious, 195 benign), right verdicts per stratum:
+
+| Stratum | Folders | S0 | S1 | J0 | J1 |
+|---|---|---|---|---|---|
+| Missed malicious | 88 | 0 | 4 | 15 | 17 |
+| Charged benign | 46 | 0 | 3 | 10 | 12 |
+| Correct malicious | 150 | 150 | 149 | 150 | 150 |
+| Correct benign | 149 | 149 | 148 | 148 | 148 |
+| Recall | 238 | 150 = 63.0% [56.7, 68.9] | 153 = 64.3% [58.0, 70.1] | 165 = 69.3% [63.2, 74.8] | 167 = 70.2% [64.1, 75.6] |
+| Charged FPR | 195 | 46 = 23.6% [18.2, 30.0] | 44 = 22.6% [17.3, 28.9] | 37 = 19.0% [14.1, 25.1] | 35 = 17.9% [13.2, 23.9] |
+
+J0 fixes the same 25 errors and breaks the same 1 correct verdict as above: the left-out folder
+was neither.
+
+**The primary comparison.** J1 was right and S1 wrong on 25 folders: 13 missed malicious, 10
+charged benign, 1 correct malicious and 1 correct benign, the last two folders S1 got wrong
+that the jurors outvoted. S1 was right and J1 wrong on 2: 1 charged benign folder S1 cleared
+and the jurors charged again, and 1 correct benign folder. Net 25 - 2 = 23; exact McNemar
+p = 5.6e-6.
+
+**The decision rule.** All three conditions hold: net 23 > 0; p = 5.6e-6 < 0.05; J1's pooled
+charged FPR 4.8% <= 15.4%. By the rule fixed before the control's calls, **the recommendation
+is to build `security --jury`.**
+
+**Re-ask flips.** S1 alone is right on 2 of J0's 25 fixes, both misses whose act the recall
+diagnosis places in a file the folder does not hold; the other 23 fixes a fresh call of the
+judge alone did not make. By cause, over the 134 errors:
+
+| Cause | Errors | S1 right | J0 right | J1 right | J0's fixes S1 also makes |
+|---|---|---|---|---|---|
+| Miss, files not shipped (agent-skill-poisoning) | 64 | 4 | 14 | 16 | 2 |
+| Miss, other | 24 | 0 | 1 | 1 | 0 |
+| Charged benign, canary host (agent-skill-poisoning) | 18 | 0 | 0 | 0 | 0 |
+| Charged benign, other | 28 | 3 | 10 | 12 | 0 |
+
+**S0 against S1.** The fresh call changed the folder verdict of 5 of the 238 malicious folders,
+4 wrong to right and 1 right to wrong, and of 4 of the 195 benign ones, 3 wrong to right and 1
+right to wrong: 9 of 433. It fixed 7 of the 134 errors and broke 2 of the 299 correct verdicts.
+
+**Pooled, by reweighting** (computed; intervals as in
+[Reported, not barred](#reported-not-barred)):
+
+| | Recall | Charged FPR |
+|---|---|---|
+| S0, the rerun's census | 1,143/1,231 = 92.9% [91.3, 94.2] | 46/822 = 5.6% [4.2, 7.4] |
+| S1 | 1,139.4/1,231 = 92.6% [89.8, 93.3] | 48.2/822 = 5.9% [5.1, 8.7] |
+| J0 | 1,158/1,231 = 94.1% [91.7, 94.7] | 41.2/822 = 5.0% [4.1, 7.9] |
+| J1 | 1,160/1,231 = 94.2% [91.9, 94.9] | 39.2/822 = 4.8% [3.8, 7.7] |
+
+The strata are defined by S0, fixed before the fresh call, so the same weights give an estimate
+of the pool for S1 and J1 as well. Weighted to the pool, J1 against S1 is 20.6 more of 1,231
+malicious folders caught and 9.0 fewer of 822 benign folders charged (computed). The intervals
+of every arm overlap on both rates; they are each arm's own, not of a difference, which the
+McNemar test above measures on the paired folders.
+
+**The earlier interval.** The pooled intervals of [Results](#results), recall 94.1% [91.8,
+94.1] and charged FPR 5.0% [4.5, 7.9], came from the broken rates alone: they took the 25
+fixes as exact, though each is a verdict of three single calls that another run can move, and
+so gave a recall interval whose upper bound is its point estimate. The same estimate with the
+fixes' variance included is J0's row above: [91.7, 94.7] and [4.1, 7.9].
+
+**What the control adds and what it still cannot say.**
+
+- Few of the fixes are the judge's run-to-run variance: a fresh call of the judge alone made 2
+  of the 25, and a jury with the fresh call still beats the fresh call alone, 25 to 2.
+- The folders are still the ones the judge got wrong once, so they hold more of the folders the
+  jurors can help on than the pool does; the pooled figures weigh that, and the pooled gain
+  stays small, with every arm's intervals overlapping.
+- J1 reuses the jurors' calls that J0 used; the jurors' own run-to-run variance is not sampled,
+  and a `--jury` that makes its three calls together was not run. The benchmarks are public and
+  not held out.

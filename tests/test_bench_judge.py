@@ -6993,6 +6993,9 @@ def test_the_control_compares_the_fresh_jury_with_the_fresh_judge(tmp_path, monk
     assert out["primary"]["J1 right, S1 wrong"] == 0
     assert out["primary"]["S1 right, J1 wrong"] == 2 and out["primary"]["net"] == -2
     assert out["primary"]["mcnemar_p"] == 0.5 and out["primary"]["decision"]["build"] is False
+    assert out["primary"]["by_stratum"] == {
+        "malicious-error": {}, "benign-error": {"S1 right, J1 wrong": 1},
+        "malicious-correct": {}, "benign-correct": {"S1 right, J1 wrong": 1}}
     assert out["flips"] == {"malicious": {"verdict changed": 1, "wrong to right": 1},
                             "benign": {"verdict changed": 1, "wrong to right": 1}}
     # The recorded jury's one fix, m1, the fresh judge alone makes too.
