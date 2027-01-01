@@ -6,6 +6,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-31
+
 ### Upgrading from 0.26.0
 
 - **`host.vscode.name-matches-dir` is a warning (#181):** a skill whose `name` is not its
@@ -3910,7 +3912,8 @@ First preview release.
 - A GitHub Action that prints findings as annotations and sets an `exit-code` output.
 - Runs on Linux and macOS with Python 3.10 or later. Windows is not supported.
 
-[Unreleased]: https://github.com/yaooqinn/skillchecker/compare/v0.26.0...HEAD
+[Unreleased]: https://github.com/yaooqinn/skillchecker/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/yaooqinn/skillchecker/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/yaooqinn/skillchecker/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/yaooqinn/skillchecker/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/yaooqinn/skillchecker/compare/v0.23.0...v0.24.0
