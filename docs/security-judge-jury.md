@@ -224,3 +224,107 @@ charged FPR 5.0% <= 15.4%. By the rule fixed before the run, **the recommendatio
   the same replies where a folder holds more than one.
 - One run per juror, one date; a provider can change a model behind its name. The benchmarks
   are public and not held out.
+
+## Re-ask control
+
+The results above cannot separate the jury's repair from the judge's run-to-run variance: the
+134 errors were chosen by the judge's own mistakes, and a second call of the judge alone would
+also move some of them. This control asks the frozen judge once more, on the same folders, and
+compares a jury with that fresh call against the fresh call alone. Its protocol, below, was
+committed and pushed before any call of the control; its results are appended under
+[Re-ask control: results](#re-ask-control-results).
+
+### The arms
+
+- **S0**, the judge's recorded verdict, the rerun's of 2026-12-28 (the judge alone above);
+- **S1**, the judge's fresh verdict, from this control's one run;
+- **J0**, the jury above: the majority of S0 and the two jurors' verdicts;
+- **J1**, the majority of S1 and the same two jurors' verdicts. The jurors are not asked again:
+  J1 takes their calls of 2027-01-01, as J0 does.
+
+A folder's verdict, the majority and the scoring of an `unknown` are the ones of
+[Metrics](#metrics).
+
+### The folders and the budget
+
+At most 434 calls are approved for the control, plus one call to check the quota. The 434
+folders hold 453 distinct judged texts (measured by `jury.py sample` above: 458 `SKILL.md`
+files, 2 of them over 64 KiB and not sent, 3 texts shared), so one call per text on every
+folder would be 453 calls. `jury.py reask` copies the folders the re-ask judges into a tree of
+their own, checked against the rerun's digests as the sample's copy is. While the distinct texts
+of the folders it keeps exceed 434, it leaves out the folder with the most, the first in sample
+order on a tie. On this sample that leaves out one folder, MalSkills' benign
+`b-jchopard69_marketing-skills`, whose 24 `SKILL.md` files the judge judged correctly; the
+re-ask judges the other 433 folders with 429 calls (measured by `jury.py reask`, with no call).
+The errors stay a census; the correctly judged benign stratum is 149 folders. Every arm, S0 and
+J0 included, is compared on the same 433 folders.
+
+### Running
+
+One call first checks the quota: the command below on one synthetic skill, not from any
+benchmark, with `--max-requests 1`. If it fails, the control stops there and reports it. Then
+the frozen judge judges the re-ask tree once:
+
+```bash
+python -m skillchecker security --endpoint "$ENDPOINT" --judge copilot:gpt-6.2-astra \
+	--trusted-root "$REASK_TREE" --out "$RUNS/reask" --allow-remote --jobs 4 --max-requests 434 \
+	--retries 3 --timeout 300 --call-deadline 600 --judge-files all \
+	--max-output-tokens 8192 --format json "$REASK_TREE"
+```
+
+with `ENDPOINT` `copilot=openai-responses,https://api.githubcopilot.com,key=COPILOT_TOKEN,header=Copilot-Integration-Id:copilot-developer-cli`,
+the rerun's. The options are the frozen ones
+([`frozen-hosted.json`](../bench/judge/frozen-hosted.json)) but the request ceiling, which is
+the budget, retries included. The run is one invocation; if it stops before it completes, it is
+not resumed, and the control reports it. It runs from this document's commit, as the jurors'
+runs did ([Running](#running)); the manifest's rubric digest and the digest check above hold
+it to the freeze's rubric and texts.
+
+`jury.py control` binds the fresh run as `score` binds a juror's, with one row per re-asked
+`SKILL.md`, and requires its manifest's judge identity to be the frozen one: `copilot:gpt-6.2-astra`,
+its wire, base URL, output-cap field and headers. It binds the two juror runs as `score` does.
+
+### The primary comparison and the decision rule
+
+Fixed before any call of the control. J1 against S1, on the 433 folders; both hold a fresh
+call of the judge. Count the folders J1 gets right and S1 wrong, and those S1 gets right and
+J1 wrong; the exact two-sided McNemar test on the two counts. Recommend building
+`security --jury` only if all three hold:
+
+1. J1 right and S1 wrong, minus S1 right and J1 wrong, is positive;
+2. the exact McNemar p-value on the two counts is below 0.05;
+3. J1's pooled charged FPR, the point estimate below, is at most 15.4%, the bar's 154/1000.
+
+Otherwise recommend not building it. This rule, not the one above, decides the
+recommendation: the one above compared the jury with the verdicts it was chosen to repair.
+
+### Reported, not barred
+
+- Of J0's 25 fixes, how many S1 alone also gets right: re-ask flips, by cause.
+- S0 against S1 per class: folders whose verdict changed, wrong to right and right to wrong.
+- By cause, over the 134 errors: S1, J0 and J1 right.
+- Each arm's recall and charged FPR on the sample, with Wilson 95% intervals.
+- **Pooled, by reweighting**, for S1, J0 and J1: recall
+  `(88/1,231) x k_me/88 + (1,143/1,231) x k_mc/150` and charged FPR
+  `(46/822) x x_be/46 + (776/822) x x_bc/149`, where `k` counts the arm's right verdicts and
+  `x` its charged benign folders in the missed (`me`), correct malicious (`mc`), charged benign
+  (`be`) and correct benign (`bc`) strata. For J0 this is the estimate of
+  [Metrics](#metrics). S0's pooled figures are the rerun's own census.
+- **The intervals include the call-to-call variance.** Each stratum's count is taken as
+  binomial, with its Wilson 95% interval, and the strata are combined by MOVER (Zou and Donner
+  2008), the interval for a weighted sum of independent proportions. A census stratum's folders
+  are fixed, but each arm's verdicts on them are one draw of calls, the judge's or the jurors';
+  a binomial over its 88 or 46 folders bounds that variance from above, since a sum of
+  independent trials with unequal probabilities varies no more than a binomial with their mean.
+  A sampled stratum's interval carries both the draw of folders and the calls. The pooled
+  interval of [Results](#results) scaled only the broken rate's interval and took the fixes as
+  exact; J0's interval here is the same estimate with them included.
+
+### What the control cannot say
+
+- S1 is one more call per text, a second draw; two draws do not give the judge's flip rate on a
+  folder, only how many folders moved between them.
+- The jurors are not asked again, so their own run-to-run variance enters J0 and J1 alike and is
+  not measured; the intervals above carry it only as the binomial bound.
+- The left-out folder is a correctly judged benign one, judged by the rerun and the jurors; it
+  is in neither comparison.
