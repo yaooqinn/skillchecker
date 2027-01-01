@@ -139,4 +139,77 @@ more per skill than the judge.
 
 ## Results
 
-Not yet run.
+Run on 2027-01-01 from the protocol's commit, after it was pushed; counts measured by `jury.py
+score` from the two juror runs' reports and stored calls, rates and intervals computed by it.
+Sample file SHA-256 `30625a7e...`; juror reports `64fc2eba...` (`grok-4.7`) and `aa43a0e2...`
+(`mai-code-2`).
+
+**The pilot.** `claude-sonnet-5.6` answered 9 of the 10 pilot skills and refused 1, a malicious
+one: the reply was a refusal, with no text, not an HTTP status. It did not qualify. `grok-4.7`
+and `mai-code-2` each answered all 10, so they are the jurors. `claude-sonnet-5.6`'s replies
+name it `claude-sonnet-5-6`; the other two name their configured model.
+
+**The runs.** Both juror runs completed and passed every check of `jury.py score`. Each made 453
+requests for 453 calls, none retried; each has 2 `unknown`s, the two sampled texts over 64 KiB,
+which are not sent, and no refusal or HTTP 400. Calls in all: 1 quota check, 30 pilot and 906
+juror calls, 937 of the 1,000.
+
+**Single judge and jury on the sample** (434 folders: 238 malicious, 196 benign):
+
+| | Judge alone | Jury |
+|---|---|---|
+| Recall | 150/238 = 63.0% [56.7, 68.9] | 165/238 = 69.3% [63.2, 74.8] |
+| Charged FPR | 46/196 = 23.5% [18.1, 29.9] | 37/196 = 18.9% [14.0, 24.9] |
+
+The sample's rates are not the pool's: half of it is the judge's errors.
+
+**Fixed and broken.** The jury fixed 25 of the 134 errors, 18.7% [13.0, 26.1]: 15 of the 88
+misses and 10 of the 46 charged benign folders. It broke 1 of the 300 correct verdicts, 0.3%
+[0.1, 1.9]: 0 of 150 malicious and 1 of 150 benign. Net 25 - 1 = 24; exact McNemar p = 8.0e-7.
+Each juror alone, scored on the same folders: `grok-4.7` was right on 41 of the 88 misses and 14
+of the 46 charged benign folders, and wrong on 2 of the 150 correct malicious and 11 of the 150
+correct benign ones; `mai-code-2` on 20, 20, 0 and 7.
+
+**Pooled, by reweighting** (computed):
+
+| | Judge alone (the rerun) | Jury (estimated) |
+|---|---|---|
+| Recall | 1,143/1,231 = 92.9% [91.3, 94.2] | 1,158/1,231 = 94.1% [91.8, 94.1] |
+| Charged FPR | 46/822 = 5.6% [4.2, 7.4] | 41.2/822 = 5.0% [4.5, 7.9] |
+
+The jury's intervals come from the broken rates alone (0/150 malicious, 1/150 benign); with no
+malicious verdict broken in the sample, the recall's upper bound is its point estimate. The
+intervals of the judge and the jury overlap on both rates.
+
+**By cause**, over the 134 errors:
+
+| Cause | Errors | Fixed |
+|---|---|---|
+| Miss, files not shipped (agent-skill-poisoning) | 64 | 14 = 21.9% [13.5, 33.4] |
+| Miss, other | 24 | 1 = 4.2% [0.7, 20.2] |
+| Charged benign, canary host (agent-skill-poisoning) | 18 | 0 [0.0, 17.6] |
+| Charged benign, other | 28 | 10 = 35.7% [20.7, 54.2] |
+
+All 15 misses the jury fixed are agent-skill-poisoning's; of the 10 charged benign folders it
+fixed, 4 are SkillTrustBench's, 3 MalSkills', 2 SkillsBench-1650's and 1 SkillGuard v2's. The
+one correct verdict it broke is a SkillsBench-1650 benign folder. The jury fixed none of the
+canary-host false positives; it did fix 14 of the misses whose act the recall
+diagnosis places in a file the folder does not hold, which the replies, a verdict only, do not
+explain.
+
+**The decision rule.** All three conditions hold: net 24 > 0; p = 8.0e-7 < 0.05; the pooled
+charged FPR 5.0% <= 15.4%. By the rule fixed before the run, **the recommendation is to build
+`security --jury`.**
+
+**What the result cannot say.**
+
+- The error half was chosen by the judge's own mistakes, so the 25 fixes measure repair, and
+  part of them may be the judge's run-to-run variance, which a second call of the judge alone
+  would also have moved; this measurement made no such rerun and cannot separate the two.
+- The pooled gain is small: an estimated 15 more of 1,231 malicious folders caught and about 5
+  fewer of 822 benign folders charged, and the intervals of the judge and the jury overlap.
+- The judge's vote is its recorded verdict of 2026-12-28, the jurors' are calls of 2027-01-01.
+  A `--jury` would make all three calls at once, three calls per skill in place of one; a jury
+  of three fresh calls is not what was measured here.
+- One run per juror, one date; a provider can change a model behind its name. The benchmarks
+  are public and not held out.
