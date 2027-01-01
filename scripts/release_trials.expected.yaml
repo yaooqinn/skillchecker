@@ -1,50 +1,6 @@
-# The differences of the 0.27.0 release trials against 0.26.0 that the changelog explains, for
-# the corpus with its slow repositories (scripts/corpus.py --slow); without them, the entries of
-# alirezarezvani_claude-skills, hashgraph-online_awesome-codex-plugins and
-# sickn33_agentic-awesome-skills match nothing. Since 0.26.0, `lint` changed only the `vscode`
-# host's skill rules (#181), so every difference is in the all-hosts JSON case, and each removed
-# finding pairs with an added one of the same rule, path and fingerprint: no finding comes or
-# goes, and no exit code, summary or stderr changes.
-# - host.vscode.not-in-root: its message and `source` changed (Changed, `vscode` skill rule
-#   texts), 21,975 findings in all; a tree not listed below has no such finding. No tree has
-#   a config with `user-dirs`, so no finding of the rule goes (Upgrading from 0.26.0, Personal
-#   skill folders).
-# - host.vscode.name-matches-dir: it is a warning, not an error, with a new message (Upgrading
-#   from 0.26.0). Its one finding, on tests/fixtures/repo/.agents/skills/name-mismatch, is in
-#   fixtures/repo, archive and checkout; no public repository has one.
-- {target: fixtures/copilot-marketplace, rule: host.vscode.not-in-root}
-- {target: fixtures/repo, rule: host.vscode.name-matches-dir}
-- {target: archive, rule: host.vscode.name-matches-dir}
-- {target: archive, rule: host.vscode.not-in-root}
-- {target: checkout, rule: host.vscode.name-matches-dir}
-- {target: checkout, rule: host.vscode.not-in-root}
-- {target: skills-folder, rule: host.vscode.not-in-root}
-- {target: addyosmani_agent-skills, rule: host.vscode.not-in-root}
-- {target: alirezarezvani_claude-skills, rule: host.vscode.not-in-root}
-- {target: anthropics_claude-plugins-official, rule: host.vscode.not-in-root}
-- {target: anthropics_skills, rule: host.vscode.not-in-root}
-- {target: athola_claude-night-market, rule: host.vscode.not-in-root}
-- {target: ChuckSRQ_awesome-hermes-skills, rule: host.vscode.not-in-root}
-- {target: Everyone-Needs-A-Copilot_claude-copilot, rule: host.vscode.not-in-root}
-- {target: fabioc-aloha_Alex_Skill_Mall, rule: host.vscode.not-in-root}
-- {target: geekjourneyx_md2wechat-skill, rule: host.vscode.not-in-root}
-- {target: github_awesome-copilot, rule: host.vscode.not-in-root}
-- {target: github_plugin-marketplace-starter, rule: host.vscode.not-in-root}
-- {target: hanimaru1121_claude-skills, rule: host.vscode.not-in-root}
-- {target: hashgraph-online_awesome-codex-plugins, rule: host.vscode.not-in-root}
-- {target: itgoyo_hermes-skills, rule: host.vscode.not-in-root}
-- {target: Jeffallan_claude-skills, rule: host.vscode.not-in-root}
-- {target: K-Dense-AI_scientific-agent-skills, rule: host.vscode.not-in-root}
-- {target: microsoft_skills, rule: host.vscode.not-in-root}
-- {target: mvanhorn_last30days-skill, rule: host.vscode.not-in-root}
-- {target: navikt_copilot, rule: host.vscode.not-in-root}
-- {target: NousResearch_hermes-agent, rule: host.vscode.not-in-root}
-- {target: obra_superpowers, rule: host.vscode.not-in-root}
-- {target: openai_codex, rule: host.vscode.not-in-root}
-- {target: openai_skills, rule: host.vscode.not-in-root}
-- {target: PabloLION_bmad-plugin, rule: host.vscode.not-in-root}
-- {target: sickn33_agentic-awesome-skills, rule: host.vscode.not-in-root}
-- {target: trailofbits_skills, rule: host.vscode.not-in-root}
-- {target: TrudAX_d365fo-xpp-skills, rule: host.vscode.not-in-root}
-- {target: vchelaru_FlatRedBall2, rule: host.vscode.not-in-root}
-- {target: wshobson_agents, rule: host.vscode.not-in-root}
+# The differences of the 0.28.0 release trials against 0.27.0 that the changelog explains: none.
+# Since 0.27.0, no file that `lint` runs changed: under src/, only `security --judge` (the
+# opt-in `--jury`, #533) and the LLM run helpers it shares with `eval trigger` changed, and
+# neither runs under `lint`. So no tree of the script's own nor of the corpus
+# (scripts/corpus.yaml) is expected to differ, with or without its slow repositories.
+[]
