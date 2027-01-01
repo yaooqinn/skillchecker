@@ -9,6 +9,7 @@ loaded key.
 import argparse
 import contextlib
 import hashlib
+import ipaddress
 import json
 import os
 import secrets
@@ -482,7 +483,10 @@ def _voter(m: Model) -> tuple:
     against one URL spelled twice, not against two hosts that serve one model."""
     parts = urlsplit(m.endpoint.base_url.url)
     port = parts.port or {"http": 80, "https": 443}[parts.scheme]
-    return parts.scheme, parts.hostname.rstrip("."), port, parts.path, m.model
+    host = parts.hostname.rstrip(".")
+    with contextlib.suppress(ValueError):  # an IP address in its one compressed form
+        host = ipaddress.ip_address(host).compressed
+    return parts.scheme, host, port, parts.path, m.model
 
 
 def _plan(models: list[Model], skills: list[Skill]) -> list[Call]:
@@ -594,15 +598,27 @@ def _accounting_lines(rows: list[dict]) -> list[str]:
             for line in run.accounting_lines([row], "judge" if "judge" in row else "juror")]
 
 
-def _rejected_only(models: list[Model], plan: list[Call],
-                   records: dict[str, dict]) -> list[tuple[Model, int]]:
-    """Each model with two or more stored calls, every one of them HTTP 400, with the count."""
+def _rejected(models: list[Model], plan: list[Call],
+              records: dict[str, dict]) -> tuple[list[tuple[Model, int]], list[tuple[Model, int]]]:
+    """Each model with two or more stored calls, every one of them HTTP 400, with the count;
+    and of those, each whose every planned call is stored. A wrong model or a missing header
+    gets HTTP 400 on every call from some providers, as a text the provider rejects does on
+    one: with no other outcome, that model judged no skill. One call cannot tell the two apart,
+    so a model of one call keeps its 400 as unknown."""
     found = []
     for m in models:
         mine = [records[c.name] for c in plan if c.ref == m.ref and c.name in records]
         if len(mine) > 1 and all(r["outcome"] == Kind.REJECTED.value for r in mine):
             found.append((m, len(mine)))
-    return found
+    return found, [(m, n) for m, n in found if n == sum(c.ref == m.ref for c in plan)]
+
+
+def _rejected_error(m: Model, n: int, judge: Model, labels: dict[str, str]) -> JudgeError:
+    option = "--judge" if m is judge else "--jury"
+    return JudgeError(f"{labels[m.ref]}: every one of {n} calls got HTTP 400: a wrong model "
+                      "name or a missing header can cause this, or the provider rejects each of "
+                      f"these texts; check {option} and --endpoint, then start a new run in an "
+                      "empty --out")
 
 
 # -- the run ---------------------------------------------------------------------------------
@@ -642,12 +658,18 @@ def _judge(args, keyring: Keyring, started: float) -> int:
         if stored != json.loads(serialize(manifest, keyring, "document")):
             raise JudgeError(f"--resume: the manifest in {args.out} does not match this run's "
                              "inputs; start a new run in an empty --out")
+    exchange = Exchange(prompt, parse_verdict, "verdict", rejected=True)
     # From planning to the report, this invocation alone holds the run. A dry run writes
     # nothing, so it takes no lock.
     with contextlib.nullcontext() if args.dry_run else files.lock(fresh=not args.resume):
         plan = _plan(models, skills)
         done = files.stored()
         to_send = [c for c in plan if c.name not in done]
+        # A model whose calls are all stored, each an HTTP 400, stops the run after any more
+        # calls too, so a resume sends none.
+        _, finished = _rejected(models, plan, files.records(plan, exchange.field, models))
+        if finished and to_send:
+            raise _rejected_error(*finished[0], judge, labels)
         if args.max_requests is not None and len(to_send) > args.max_requests:
             raise JudgeError(f"{len(to_send)} calls are not yet stored, more than "
                              f"--max-requests {args.max_requests}")
@@ -670,32 +692,21 @@ def _judge(args, keyring: Keyring, started: float) -> int:
 
         if not args.resume:
             files.create(manifest)
-        exchange = Exchange(prompt, parse_verdict, "verdict", rejected=True)
         errors = send(to_send, clients, exchange, files, args.jobs)
         records = files.records(plan, exchange.field, models)
         unanswered = [c for c, exc in errors if isinstance(exc, (ProtocolError, TransportError))]
         accounting = _accounting(judge, jurors, plan, records, unanswered, files)
         head = {"format": FORMAT, "judged": SCOPE if args.judge_files == SKILL_MD else SCOPE_ALL}
-        # A wrong model or a missing header gets HTTP 400 on every call from some providers,
-        # as a text the provider rejects does on one: with no other outcome, no skill was judged
-        # by that model. One call cannot tell the two apart, so a model of one call keeps its
-        # 400 as unknown.
-        rejected_only = _rejected_only(models, plan, records)
-        # A model that sent all its calls and got HTTP 400 on each stops a resume too, so it
-        # is named before an error that a resume would get past.
-        finished = [(m, n) for m, n in rejected_only if n == sum(c.ref == m.ref for c in plan)]
+        rejected_only, finished = _rejected(models, plan, records)
         if errors or rejected_only:
             write(args.out / "security-judge.json", serialize({
                 **head, "complete": False, "manifest": manifest, "accounting": accounting},
                 keyring, "document"))
             say(_accounting_lines(accounting), keyring, sys.stderr)
+            # A model that sent all its calls, each an HTTP 400, is named before an error
+            # that a resume would get past, since the resume would then stop on those 400s.
             if finished or not errors:
-                m, n = (finished or rejected_only)[0]
-                option = "--judge" if m is judge else "--jury"
-                raise JudgeError(f"{labels[m.ref]}: every one of {n} calls got HTTP 400: a "
-                                 "wrong model name or a missing header can cause this, or the "
-                                 f"provider rejects each of these texts; check {option} and "
-                                 "--endpoint, then start a new run in an empty --out")
+                raise _rejected_error(*(finished or rejected_only)[0], judge, labels)
             call, exc = errors[0]
             raise JudgeError(f"{labels[call.ref]}: {exc}; {len(records)} of {len(plan)} calls "
                              "stored; continue with --resume")

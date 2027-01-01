@@ -40,10 +40,13 @@ outside `--trusted-root` and `--out` and not be the `--log` file.
 
 `skillchecker security --judge` reads each `SKILL.md` under its path and the key
 variable of the judge's endpoint, and sends each `SKILL.md` whole to that endpoint. With
+`--jury` it also reads each juror's key variable and sends each juror's endpoint what it sends
+the judge's. With
 `--judge-files all` it also reads the other files of each skill folder, up to 64 KiB and one byte
 each, and sends those that are text and fit, such as scripts and configs, with the `SKILL.md`,
 and the names of the others.
-An endpoint whose host is not loopback needs `--allow-remote`. A loopback URL is local transport, not local
+An endpoint whose host is not loopback, the judge's or a juror's, needs `--allow-remote`. A
+loopback URL is local transport, not local
 inference: for skills that must not leave the machine, run a server you control that runs the
 model itself. It writes only the run directory and the `--log` file, which must be outside
 `--trusted-root`.

@@ -184,8 +184,9 @@ which `bench/judge/jury.py` imports, so the two cannot differ.
 
 - `--jury` is given once, with two references, each `ENDPOINT:MODEL` as `--judge` takes it. No
   two of the three may be the same model at the same URL, under one endpoint name or two, with
-  or without the scheme's default port or a trailing dot on the host; two host names that serve
-  one model are not detected. Anything else exits `2` before any key is loaded.
+  or without the scheme's default port, a trailing dot on the host or another spelling of an IP
+  address; two host names that serve one model are not detected. Anything else exits `2` before
+  any key is loaded.
 - **Consent.** Every model's endpoint is checked as the judge's is: one whose host is not
   loopback needs `--allow-remote`, and without it the run exits `2` before any key is loaded,
   naming the model by its role and position (`juror 2`), not by its host. Each juror's provider
@@ -202,7 +203,8 @@ which `bench/judge/jury.py` imports, so the two cannot differ.
   `judge` then each `juror`. `--format text` adds a line that names the three models after the
   statement of what was judged, and under each skill a line per vote.
 - **Errors.** A model whose every stored call, two or more, got HTTP 400 exits `2`, naming it,
-  as the judge alone does; so does a call left unanswered, with `--resume` to continue.
+  as the judge alone does; once every call of that model is stored, a `--resume` sends nothing
+  and exits `2` again. A call left unanswered exits `2` too, with `--resume` to continue.
 
 The measured jurors are the documented example, not a default:
 

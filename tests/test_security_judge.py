@@ -1305,8 +1305,13 @@ def test_a_juror_that_got_http_400_on_all_its_calls_is_named_before_another_s_fa
               "j2": lambda user: Reply(status=418) if EVIL not in user else MALICIOUS}
     with jury_server(decide) as server:
         code, _, err = run(capsys, ws.argv(server.url, *JURY))
-    assert code == 2
-    assert "juror 1: every one of 2 calls got HTTP 400" in err and "--resume" not in err
+        assert code == 2
+        assert "juror 1: every one of 2 calls got HTTP 400" in err and "--resume" not in err
+        sent = len(server.requests)
+        # A resume cannot complete the run, so it sends nothing.
+        code, _, err = run(capsys, ws.argv(server.url, *JURY, "--resume"))
+    assert code == 2 and "juror 1: every one of 2 calls got HTTP 400" in err
+    assert len(server.requests) == sent
 
 
 def test_with_a_jury_the_request_ceiling_counts_every_model_s_calls(ws, capsys):
@@ -1341,13 +1346,15 @@ def test_with_a_jury_the_plan_counts_the_calls_to_each_host(ws, capsys):
     # Nor is the same URL with its default port or a root-label dot spelled out.
     (["a:x,b:x"], "juror 2 repeats juror 1: the same model at the same URL"),
     (["a:x,c:x"], "juror 2 repeats juror 1: the same model at the same URL"),
+    (["v6a:x,v6b:x"], "juror 2 repeats juror 1: the same model at the same URL"),
 ])
 def test_a_jury_that_is_not_two_other_models_exits_2_with_zero_calls(ws, capsys, jury, error):
     with judge_server() as server:
         alias = f"alias=openai-chat,{server.url},key=JUDGE_KEY,cap=max_tokens"
         spelled = [f"{name}=openai-chat,https://{host}/v1,key=JUDGE_KEY,cap=max_tokens"
                    for name, host in [("a", "jury.example.test"), ("b", "JURY.example.test:443"),
-                                      ("c", "jury.example.test.")]]
+                                      ("c", "jury.example.test."), ("v6a", "[2001:db8::1]"),
+                                      ("v6b", "[2001:0db8:0:0:0:0:0:1]")]]
         code, _, err = run(capsys, ws.argv(server.url, "--endpoint", alias,
                                            *(a for e in spelled for a in ("--endpoint", e)),
                                            *(a for j in jury for a in ("--jury", j))))
