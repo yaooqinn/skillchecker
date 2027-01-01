@@ -183,8 +183,9 @@ which `bench/judge/jury.py` imports, so the two cannot differ.
 ### Inputs, cost and the report
 
 - `--jury` is given once, with two references, each `ENDPOINT:MODEL` as `--judge` takes it. No
-  two of the three may be the same model at the same URL, under one endpoint name or two.
-  Anything else exits `2` before any key is loaded.
+  two of the three may be the same model at the same URL, under one endpoint name or two, with
+  or without the scheme's default port or a trailing dot on the host; two host names that serve
+  one model are not detected. Anything else exits `2` before any key is loaded.
 - **Consent.** Every model's endpoint is checked as the judge's is: one whose host is not
   loopback needs `--allow-remote`, and without it the run exits `2` before any key is loaded,
   naming the model by its role and position (`juror 2`), not by its host. Each juror's provider
@@ -614,7 +615,8 @@ per juror and a majority rule ([The vote](#the-vote)).
   copies of one text are two entries with one verdict), the totals per verdict, of `unknown`s
   per kind (`unknown_by_kind`) and of files not judged, the statement of what was judged
   (`"judged"`: only `SKILL.md`, or `SKILL.md` with the other text files of its folder), and the
-  accounting of `eval trigger`, per judge. It holds no model text: a reply
+  accounting of `eval trigger`, per model: the judge's row, and with `--jury` each juror's
+  ([Jury](#jury)). It holds no model text: a reply
   becomes one of two verdicts, and the model a reply names is counted as matching the
   configured one or not, never quoted. Stored calls hold the reply text and `--log` holds the skill
   text, so upload only this file.

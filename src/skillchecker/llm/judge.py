@@ -19,6 +19,7 @@ from collections import Counter
 from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from ..files import is_link
 from . import run
@@ -466,14 +467,22 @@ def _read_jury(given: list[str] | None, known: dict, judge: Model) -> list[Model
         raise JudgeError("--jury names two jurors, ENDPOINT:MODEL,ENDPOINT:MODEL: the jury "
                          "measured is the judge and two jurors")
     jurors = read_models(refs, known, "juror")
-    # A model is its URL and name: another endpoint name for the same URL is not another voter.
-    seen = {(judge.endpoint.base_url.url, judge.model): "the judge"}
+    seen = {_voter(judge): "the judge"}
     for n, j in enumerate(jurors, 1):
-        same = seen.setdefault((j.endpoint.base_url.url, j.model), f"juror {n}")
+        same = seen.setdefault(_voter(j), f"juror {n}")
         if same != f"juror {n}":
             raise JudgeError(f"juror {n} repeats {same}: the same model at the same URL; the "
                              "jury is three models")
     return jurors
+
+
+def _voter(m: Model) -> tuple:
+    """A model as a vote counts it: its name at its URL, whatever the endpoint is named, with
+    the host's root-label dot dropped and the scheme's default port filled in. It guards
+    against one URL spelled twice, not against two hosts that serve one model."""
+    parts = urlsplit(m.endpoint.base_url.url)
+    port = parts.port or {"http": 80, "https": 443}[parts.scheme]
+    return parts.scheme, parts.hostname.rstrip("."), port, parts.path, m.model
 
 
 def _plan(models: list[Model], skills: list[Skill]) -> list[Call]:
@@ -672,13 +681,16 @@ def _judge(args, keyring: Keyring, started: float) -> int:
         # by that model. One call cannot tell the two apart, so a model of one call keeps its
         # 400 as unknown.
         rejected_only = _rejected_only(models, plan, records)
+        # A model that sent all its calls and got HTTP 400 on each stops a resume too, so it
+        # is named before an error that a resume would get past.
+        finished = [(m, n) for m, n in rejected_only if n == sum(c.ref == m.ref for c in plan)]
         if errors or rejected_only:
             write(args.out / "security-judge.json", serialize({
                 **head, "complete": False, "manifest": manifest, "accounting": accounting},
                 keyring, "document"))
             say(_accounting_lines(accounting), keyring, sys.stderr)
-            if not errors:
-                m, n = rejected_only[0]
+            if finished or not errors:
+                m, n = (finished or rejected_only)[0]
                 option = "--judge" if m is judge else "--jury"
                 raise JudgeError(f"{labels[m.ref]}: every one of {n} calls got HTTP 400: a "
                                  "wrong model name or a missing header can cause this, or the "

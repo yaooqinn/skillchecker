@@ -1172,6 +1172,21 @@ def test_with_a_jury_each_model_judges_each_text_once_with_the_same_prompt(ws, c
     assert {r.json()["max_tokens"] for r in server.requests} == {77}
 
 
+def test_with_a_jury_each_model_is_sent_each_bundle_once(ws, capsys):
+    # Two copies of one skill are one text, and with --judge-files all each juror is sent the
+    # judge's bundle, the bundled files included.
+    write_tree(ws.skills, {"copy/SKILL.md": SKILLS["good/SKILL.md"]})
+    with jury_server({"m": catches, "j1": catches, "j2": catches}) as server:
+        code, _, err = run(capsys, ws.argv(server.url, *JURY, "--judge-files", "all"))
+    assert code == 0, err
+    sent = [(r.json()["model"], _tags(r.json()["messages"][1]["content"])[1])
+            for r in server.requests]
+    assert len(sent) == 6 and len(set(sent)) == 6
+    [bundle] = {text for _, text in sent if EVIL in text}
+    assert "===== bundled file: scripts/run.sh =====\necho run\n" in bundle
+    assert sorted(model for model, text in sent if text == bundle) == ["j1", "j2", "m"]
+
+
 def test_with_a_jury_the_report_records_each_vote_and_each_model_s_calls(ws, capsys):
     decide = {"m": says(BENIGN), "j1": catches, "j2": says("not json")}
     with jury_server(decide) as server:
@@ -1282,6 +1297,18 @@ def test_a_juror_s_failed_call_names_the_juror(ws, capsys):
     assert re.search(r"skillchecker: juror 1: .*calls stored; continue with --resume", err), err
 
 
+def test_a_juror_that_got_http_400_on_all_its_calls_is_named_before_another_s_failed_call(
+        ws, capsys):
+    # With one job, juror 1 sends both its calls, each an HTTP 400, before juror 2's second
+    # call fails: a resume would send that call and stop on juror 1's 400s, so this run says so.
+    decide = {"m": catches, "j1": lambda user: _bad_request(),
+              "j2": lambda user: Reply(status=418) if EVIL not in user else MALICIOUS}
+    with jury_server(decide) as server:
+        code, _, err = run(capsys, ws.argv(server.url, *JURY))
+    assert code == 2
+    assert "juror 1: every one of 2 calls got HTTP 400" in err and "--resume" not in err
+
+
 def test_with_a_jury_the_request_ceiling_counts_every_model_s_calls(ws, capsys):
     with jury_server({"m": catches, "j1": catches, "j2": catches}) as server:
         code, _, err = run(capsys, ws.argv(server.url, *JURY, "--max-requests", "5"))
@@ -1311,11 +1338,18 @@ def test_with_a_jury_the_plan_counts_the_calls_to_each_host(ws, capsys):
     # Another name for the same endpoint is not another voter.
     (["alias:m,local:j2"], "juror 1 repeats the judge: the same model at the same URL"),
     (["local:j1,alias:j1"], "juror 2 repeats juror 1: the same model at the same URL"),
+    # Nor is the same URL with its default port or a root-label dot spelled out.
+    (["a:x,b:x"], "juror 2 repeats juror 1: the same model at the same URL"),
+    (["a:x,c:x"], "juror 2 repeats juror 1: the same model at the same URL"),
 ])
 def test_a_jury_that_is_not_two_other_models_exits_2_with_zero_calls(ws, capsys, jury, error):
     with judge_server() as server:
         alias = f"alias=openai-chat,{server.url},key=JUDGE_KEY,cap=max_tokens"
+        spelled = [f"{name}=openai-chat,https://{host}/v1,key=JUDGE_KEY,cap=max_tokens"
+                   for name, host in [("a", "jury.example.test"), ("b", "JURY.example.test:443"),
+                                      ("c", "jury.example.test.")]]
         code, _, err = run(capsys, ws.argv(server.url, "--endpoint", alias,
+                                           *(a for e in spelled for a in ("--endpoint", e)),
                                            *(a for j in jury for a in ("--jury", j))))
     assert code == 2 and error in err
     assert server.requests == []
