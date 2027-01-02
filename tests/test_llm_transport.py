@@ -471,8 +471,8 @@ def test_a_403_whose_body_says_the_model_provider_refused_is_a_refusal_sent_once
     (403, b'{"error":{"code":"forbidden"}}'),
     (403, b'{"error":"forbidden"}'),
     (403, b"forbidden\n"),
-    (403, b'{"error":{"message":"The model provider refused this request","code":"forbidden",'
-          b'"code":"other"}}'),
+    (403, b'{"error":{"message":"The model provider refused this request: no.","code":"other",'
+          b'"code":"forbidden"}}'),
     (403, _padded(json.loads(PROVIDER_REFUSED), 64 * 1024 + 1)),
     (400, PROVIDER_REFUSED), (422, PROVIDER_REFUSED), (500, PROVIDER_REFUSED),
 ], ids=["other-code", "message-only", "type-not-code", "error-not-object", "code-outside-error",
