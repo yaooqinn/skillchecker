@@ -92,12 +92,24 @@ def _read(path: Path) -> dict:
         raise JuryError(f"{path}: {exc}") from None
 
 
-def published_reports() -> dict[str, str]:
-    """Each benchmark's report SHA-256 that public-results.json records for the rerun."""
+def _published() -> dict:
+    """The rerun of the freeze that public-results.json records."""
     runs = [r for r in _read(RESULTS)["reruns"] if r["freeze"] == FREEZE]
     if len(runs) != 1:
         raise JuryError(f"{RESULTS.name} records {len(runs)} reruns of the freeze {FREEZE}")
-    return {bench: v["report_sha256"] for bench, v in runs[0]["benchmarks"].items()}
+    return runs[0]
+
+
+def published_reports() -> dict[str, str]:
+    """Each benchmark's report SHA-256 that public-results.json records for the rerun."""
+    return {bench: v["report_sha256"] for bench, v in _published()["benchmarks"].items()}
+
+
+def published_tables() -> dict[str, dict]:
+    """Each benchmark's folders by label and recorded verdict that public-results.json records
+    for the rerun, the classes not run left out: it binds the items' labels."""
+    return {bench: {label: row for label, row in v["all"]["table"].items() if row}
+            for bench, v in _published()["benchmarks"].items()}
 
 
 def _rel(path: str, root: Path) -> str:
@@ -124,6 +136,8 @@ def rerun(public: Path, bench: str, published: dict[str, str]) -> list[dict]:
                                           "text_sha256": r["text_sha256"],
                                           "verdict": r["verdict"]})
     items = [i for i in _read(public / "items" / f"{bench}.json")["items"] if i["selected"]]
+    if len({i["folder"] for i in items}) != len(items):
+        raise JuryError(f"{bench}: the plan lists a folder more than once")
     if {i["folder"] for i in items} != set(rows):
         raise JuryError(f"{bench}: the report's folders are not the plan's")
     return [{"bench": bench, "folder": i["folder"], "label": i["label"],
@@ -497,6 +511,7 @@ def score_control(doc: dict, tree: Path, reask_tree: Path, reask_run: Path,
 # -- the full rerun with --jury ----------------------------------------------------------------
 
 JURORS = ("copilot:grok-4.7", "copilot:mai-code-2")  # the measured jurors, in the run's order
+VERSION = "0.28.0"  # the release the full rerun runs
 # The re-ask control's pooled jury (J1), as the doc prints it: the full rerun's expectation.
 EXPECTED = {"recall": (94.2, 91.9, 94.9), "charged_fpr": (4.8, 3.8, 7.7)}
 
@@ -507,12 +522,18 @@ def full_run(public: Path, bench: str, published: dict[str, str], runs: Path,
     jurors: each folder of the rerun with the jury's folder verdict and each model's; and the
     run's requests and stored calls per model."""
     folders = rerun(public, bench, published)
+    table = defaultdict(Counter)
+    for f in folders:
+        table[f["label"]][f["single"]] += 1
+    if {k: dict(v) for k, v in table.items()} != published_tables()[bench]:
+        raise JuryError(f"{bench}: the plan's labels do not give the rerun's published table")
     run, root = runs / bench, public / "tree" / bench
     report = _read(run / "security-judge.json")
     config, judge = report["manifest"], frozen["identity"]["judge"]
     jurors = [{"juror": ref, **{k: v for k, v in judge.items() if k != "judge"}}
               for ref in JURORS]
     if not (report.get("format") == 3 and report.get("complete") is True
+            and config.get("skillchecker") == VERSION and config.get("max_bytes") == J.MAX_BYTES
             and config["judge"] == judge and config.get("jurors") == jurors
             and config["rubric_sha256"] == frozen["rubric_sha256"]
             and config["max_output_tokens"] == frozen["max_output_tokens"]
@@ -566,7 +587,10 @@ def full_run(public: Path, bench: str, published: dict[str, str], runs: Path,
         outcomes[ref][call["outcome"]] += 1
     if any(a["returned_model"]["changed"] for a in report["accounting"]):
         raise JuryError(f"{run}: a reply names another model than the configured one")
+    # attempts.jsonl holds every request, retries and resumes included: each stored call took one.
     requests = _requests(run)
+    if any(requests[ref] < sum(outcomes[ref].values()) for ref in refs):
+        raise JuryError(f"{run}: fewer requests than stored calls; attempts.jsonl is not the run's")
     scored = []
     for f in folders:
         skills = [rows[s["path"]] for s in f["skills"]]
@@ -580,21 +604,25 @@ def full_run(public: Path, bench: str, published: dict[str, str], runs: Path,
                                                  if r["verdict"] == "unknown"))}
 
 
-def _class(folders: list[dict], label: str, verdict) -> dict:
-    """Recall over a malicious class or charged FPR over a benign one, with the bar's check as
-    exact fractions: an unknown counts against the verdict."""
+def _class(folders: list[dict], label: str, verdict, bar: bool) -> dict:
+    """Recall over a malicious class or charged FPR over a benign one: an unknown counts against
+    the verdict. With `bar`, the bar's check as exact fractions."""
     n = len(folders)
     if label == "malicious":
         k = sum(verdict(f) == "malicious" for f in folders)
-        need = -(-score.RECALL_BAR[0] * n // score.RECALL_BAR[1])
-        return {"recall": score.rate(k, n), "bar_met": k >= need}
-    k = sum(verdict(f) != "benign" for f in folders)
-    return {"charged_fpr": score.rate(k, n),
-            "bar_met": k <= score.FPR_BAR[0] * n // score.FPR_BAR[1]}
+        met = k >= -(-score.RECALL_BAR[0] * n // score.RECALL_BAR[1])
+        out = {"recall": score.rate(k, n)}
+    else:
+        k = sum(verdict(f) != "benign" for f in folders)
+        met = k <= score.FPR_BAR[0] * n // score.FPR_BAR[1]
+        out = {"charged_fpr": score.rate(k, n)}
+    return {**out, "bar_met": met} if bar else out
 
 
-def _classes(folders: list[dict]) -> dict:
-    """Each class's figures for the jury, the judge's vote alone and each juror's vote alone."""
+def _classes(folders: list[dict], bar: bool) -> dict:
+    """Each class's figures for the jury, the judge's vote alone and each juror's vote alone;
+    with `bar`, the bar's check for the jury and the judge. The bar is per class, so a pool,
+    which mixes benchmarks, is reported without it."""
     who = {"jury": lambda f: f["jury"], "judge": lambda f: f["votes"][0],
            **{ref: (lambda f, i=i: f["votes"][i]) for i, ref in enumerate(JURORS, 1)}}
     out = {}
@@ -602,7 +630,8 @@ def _classes(folders: list[dict]) -> dict:
         mine = [f for f in folders if f["label"] == label]
         if mine:
             out[label] = {"folders": len(mine),
-                          **{w: _class(mine, label, v) for w, v in who.items()}}
+                          **{w: _class(mine, label, v, bar and w in ("jury", "judge"))
+                             for w, v in who.items()}}
     return out
 
 
@@ -620,16 +649,26 @@ def score_full(public: Path, runs: Path, stopped: frozenset[str] = frozenset()) 
     whose run could not complete: it is not scored, and the pool holds the others."""
     frozen, published = _read(FROZEN), published_reports()
     plan = _read(public / "plan.json")["benchmarks"]
+    if set(plan) != set(published):
+        raise JuryError("the plan's benchmarks are not the rerun's")
     if not stopped <= set(plan):
         raise JuryError("a stopped benchmark is not one of the plan's")
     benches, pool = {}, []
     for bench in plan:
         if bench in stopped:
+            run = runs / bench
+            report = run / "security-judge.json"
+            # A stopped run sent calls and did not complete; one that did is scored, not stopped.
+            if not (run / "calls").is_dir() or report.is_file() and _read(report).get("complete"):
+                raise JuryError(f"{bench} is given as stopped, but its run completed or sent "
+                                "no call")
             benches[bench] = {"status": plan[bench]["status"], "stopped": True,
-                              "requests": dict(_requests(runs / bench))}
+                              "requests": dict(_requests(run)),
+                              "calls_stored": len(list((run / "calls").iterdir()))}
             continue
         folders, run = full_run(public, bench, published, runs, frozen)
-        benches[bench] = {"status": plan[bench]["status"], **run, "classes": _classes(folders)}
+        benches[bench] = {"status": plan[bench]["status"], **run,
+                          "classes": _classes(folders, bar=True)}
         pool += [f for f in folders if f["label"] in POOL.get(bench, ())]
     if {f["bench"] for f in pool} != set(POOL) - stopped:
         raise JuryError("the runs do not hold every benchmark of the pool")
@@ -645,13 +684,15 @@ def score_full(public: Path, runs: Path, stopped: frozenset[str] = frozenset()) 
             shared += any(holders[s["text_sha256"]] > 1 for s in f["skills"] if s["text_sha256"])
     b, c = (sum(p[k] for p in pair.values())
             for k in ("jury right, judge wrong", "judge right, jury wrong"))
-    pooled = _classes(pool)
+    pooled = _classes(pool, bar=False)
     inside = {}
     for label, metric in (("malicious", "recall"), ("benign", "charged_fpr")):
         point, lo, hi = EXPECTED[metric]
-        measured = round(100 * pooled[label]["jury"][metric]["value"], 1)
+        # A pool left with no folder of a class has no rate to compare.
+        measured = (round(100 * pooled[label]["jury"][metric]["value"], 1) if label in pooled
+                    else None)
         inside[metric] = {"expected": point, "ci95": [lo, hi], "measured": measured,
-                          "inside": lo <= measured <= hi}
+                          "inside": measured is not None and lo <= measured <= hi}
     # The expectation is of the whole pool; on a smaller one it is reported, not comparable.
     inside["same_pool"] = not stopped & set(POOL)
     return {"benchmarks": benches, "stopped": sorted(stopped),
@@ -662,8 +703,9 @@ def score_full(public: Path, runs: Path, stopped: frozenset[str] = frozenset()) 
                         "sharing_a_text": shared},
             "expected": inside,
             "requests": sum(sum(v["requests"].values()) for v in benches.values()),
-            "stored_calls": sum(sum(sum(o.values()) for o in v["stored_calls"].values())
-                                for v in benches.values() if not v.get("stopped"))}
+            "stored_calls": sum(v["calls_stored"] if v.get("stopped") else
+                                sum(sum(o.values()) for o in v["stored_calls"].values())
+                                for v in benches.values())}
 
 
 def main(argv: list[str]) -> int:

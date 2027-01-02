@@ -585,7 +585,8 @@ where the public rerun had its two; both jurors answered those, so the jury gave
 `unknown` are the 3 texts over 64 KiB, not sent, in SkillsGoat, SkillsBench-1650 and
 agent-skill-poisoning; no row is `unknown` for want of a majority. Requests in all: 1 quota check,
 7,237 for the completed benchmarks and 544 for the stopped one, 7,782 of the 23,000 (measured).
-The invocations took 12,798 s in all (3 h 33 min): MaliciousSkillBench 234 s and 2,196 s,
+The invocations took 12,798 s in all (3 h 33 min), as the runner's log records them (`jury.py
+full` does not read it): MaliciousSkillBench 234 s and 2,196 s,
 SkillsGoat 500 s, SCOPE-R 1,575 s, SkillsBench-1650 2,304 s, MalSkills 1,294 s, govbench 286 s,
 agent-skill-poisoning 2,614 s, SkillGuard v2 723 s, SkillTrustBench 1,047 s, 11 s and 14 s.
 
@@ -633,8 +634,9 @@ other five's 90.6%, so neither comparison tests the prediction.
 
 **What the rerun shows, and what it cannot say.**
 
-- On the five pool benchmarks it completed, the jury and the single judge of the same run differ
-  on 27 of 1,571 folders, 15 to 12: no measurable difference (p = 0.70). The jury caught 7 more of
+- On the five pool benchmarks it completed, one of the jury and the single judge of the same run
+  was right and the other wrong on 27 of 1,571 folders, 15 to 12 for the jury: no measurable
+  difference (p = 0.70). The jury caught 7 more of
   915 malicious folders and charged 4 more of 656 benign ones; the intervals of the two overlap
   on both rates.
 - The re-ask control found the jury right where a fresh judge alone was wrong on 25 folders and

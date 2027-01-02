@@ -166,8 +166,8 @@ What it does not mean:
   does; the pooled figures weigh that.
 - **The shipped command on the whole pool.** A full rerun of `--jury` from the 0.28.0 release,
   all three calls in one run, completed five of the six pool benchmarks: there the jury and the
-  judge's own vote differed on 27 of 1,571 folders, 15 to 12 in the jury's favour, exact McNemar
-  p = 0.70, no measurable difference; recall 91.5% against 90.7% and charged false-positive rate
+  judge's own vote was right where the other was wrong on 15 and 12 of 1,571 folders, exact
+  McNemar p = 0.70, no measurable difference; recall 91.5% against 90.7% and charged false-positive rate
   5.6% against 5.0%. SkillTrustBench stopped on an HTTP 403 that `grok-4.7`'s provider gave one
   text each time, which the command takes as a run error
   ([Full rerun: results](security-judge-jury.md#full-rerun-results)).

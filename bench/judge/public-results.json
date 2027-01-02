@@ -5500,6 +5500,7 @@
     }
    },
    "skilltrustbench-v1.1-556": {
+    "calls_stored": 541,
     "requests": {
      "copilot:gpt-6.2-astra": 181,
      "copilot:grok-4.7": 183,
@@ -5553,7 +5554,7 @@
    "p": 0.7011,
    "sharing_a_text": 0
   },
-  "note": "The full rerun with security --judge --jury (docs/security-judge-jury.md, Full rerun with --jury (0.28.0)): skillchecker 0.28.0, the frozen judge and the jurors below, on the rerun of the freeze 6986667's benchmarks, classes and folders. Per class, judge is the judge's own vote in the same run's rows and jury the rows' majority verdict; each juror's vote alone is given without a bar. A benchmark marked stopped did not complete and is not scored; pooled_non_development holds the pool's other benchmarks. requests count every request of the runs, retries and resumes included, and not the one quota check before them.",
+  "note": "The full rerun with security --judge --jury (docs/security-judge-jury.md, Full rerun with --jury (0.28.0)): skillchecker 0.28.0, the frozen judge and the jurors below, on the rerun of the freeze 6986667's benchmarks, classes and folders. Per class, judge is the judge's own vote in the same run's rows and jury the rows' majority verdict; each juror's vote alone is given without a bar, and so is the pool, which mixes benchmarks. A benchmark marked stopped did not complete and is not scored; pooled_non_development holds the pool's other benchmarks. requests count every request of the runs, retries and resumes included, and not the one quota check before them.",
   "pool": [
    "agent-skill-poisoning",
    "govbench",
@@ -5577,7 +5578,6 @@
     },
     "folders": 656,
     "judge": {
-     "bar_met": true,
      "charged_fpr": {
       "k": 33,
       "n": 656,
@@ -5588,7 +5588,6 @@
      }
     },
     "jury": {
-     "bar_met": true,
      "charged_fpr": {
       "k": 37,
       "n": 656,
@@ -5614,7 +5613,6 @@
     },
     "folders": 915,
     "judge": {
-     "bar_met": true,
      "recall": {
       "k": 830,
       "n": 915,
@@ -5625,7 +5623,6 @@
      }
     },
     "jury": {
-     "bar_met": true,
      "recall": {
       "k": 837,
       "n": 915,
