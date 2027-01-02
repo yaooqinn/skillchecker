@@ -7172,3 +7172,132 @@ def test_a_stratified_estimate_skips_a_stratum_of_no_weight_and_refuses_an_empty
     assert jury.stratified([(0.0, 0, 0), (1.0, 1, 2)]) == jury.stratified([(1.0, 1, 2)])
     with pytest.raises(jury.JuryError, match="no folder in the sample"):
         jury.stratified([(0.5, 0, 0), (0.5, 1, 2)])
+
+
+# -- the full rerun with --jury (jury.py full) ------------------------------------------------
+
+# Each model's vote per folder of RERUN: the judge misses m1 and charges g1, as the rerun did;
+# grok is always right; mai votes m2 benign and refuses g2.
+FULL_VOTES = {"gpt-6.2-astra": {f: v for f, (_, v) in RERUN.items()},
+              "grok-4.7": {f: label for f, (label, _) in RERUN.items()},
+              "mai-code-2": {**{f: label for f, (label, _) in RERUN.items()}, "m2": "benign",
+                             "g2": None}}
+
+
+def _full_run(pub: Path, runs: Path, votes=FULL_VOTES) -> Path:
+    """A `security --jury` run of the frozen judge and the two jurors on the rerun's tree of b,
+    its rows built by the product's own vote (judge._verdicts), each call stored as the
+    product stores it: a None vote is a refusal."""
+    tree = pub / "tree" / "b"
+    (pub / "plan.json").write_text(json.dumps({"benchmarks": {"b": {"status": "public"}}}),
+                                   encoding="utf-8")
+    skills = judge._discover(tree, os.path.realpath(tree), judge.ALL)
+    known = judge.endpoints([measure.HOSTED_ENDPOINT])
+    [j] = judge.read_models([FROZEN_HOSTED["judge"]], known, "judge")
+    jurors = judge.read_models(list(jury.JURORS), known, "juror")
+    run, records, attempts = runs / "b", {}, []
+    (run / "calls").mkdir(parents=True)
+    for s in skills:
+        for m in (j, *jurors):
+            v = votes[m.model][s.path.split("/")[0]]
+            records[judge._call(m, s).name] = (
+                {"outcome": "answer", "verdict": v, "model": m.model} if v is not None else
+                {"outcome": score.REFUSAL, "by": "reply", "model": m.model})
+            attempts.append(json.dumps({"router": m.ref}))
+    for name, record in records.items():
+        (run / "calls" / name).write_text(json.dumps(record), encoding="utf-8")
+    (run / "attempts.jsonl").write_text("\n".join(attempts) + "\n", encoding="utf-8")
+    identity = FROZEN_HOSTED["identity"]["judge"]
+    report = {"format": 3, "complete": True, "skills": judge._verdicts(skills, j, jurors, records),
+              "manifest": {"judge": identity, "jurors": [
+                  {"juror": ref, **{k: v for k, v in identity.items() if k != "judge"}}
+                  for ref in jury.JURORS],
+                  "rubric_sha256": FROZEN_HOSTED["rubric_sha256"],
+                  "max_output_tokens": FROZEN_HOSTED["max_output_tokens"],
+                  "judge_files": "all", "allow_remote": True,
+                  "trusted_root": os.path.realpath(tree)},
+              "accounting": [{"returned_model": {"changed": 0}}] * 3}
+    (run / "security-judge.json").write_text(json.dumps(report), encoding="utf-8")
+    return run
+
+
+def test_the_full_rerun_scores_the_jury_against_the_judges_vote_in_the_same_run(
+        tmp_path, monkeypatch):
+    pub = _public(tmp_path, monkeypatch)
+    _full_run(pub, tmp_path / "runs")
+    out = jury.score_full(pub, tmp_path / "runs")
+    pooled = out["pooled_non_development"]
+    # The jurors outvote the judge on m1 and g1; mai's m2 and its refusal on g2 are outvoted.
+    assert pooled["malicious"]["jury"]["recall"]["k"] == 3
+    assert pooled["malicious"]["judge"]["recall"]["k"] == 2
+    assert pooled["benign"]["jury"]["charged_fpr"]["k"] == 0
+    assert pooled["benign"]["judge"]["charged_fpr"]["k"] == 1
+    assert pooled["malicious"]["copilot:mai-code-2"]["recall"]["k"] == 2
+    assert pooled["benign"]["copilot:mai-code-2"]["charged_fpr"]["k"] == 1  # the refusal
+    # The bar on a class of 3: recall needs 3 (ceil 2.001), charged FPR allows 0 (floor 0.462).
+    assert pooled["malicious"]["judge"]["bar_met"] is False
+    assert pooled["benign"]["judge"]["bar_met"] is False
+    assert pooled["benign"]["jury"]["bar_met"] is True
+    assert out["benchmarks"]["b"]["classes"] == pooled
+    assert out["mcnemar"] == {"jury right, judge wrong": 2, "judge right, jury wrong": 0,
+                              "net": 2, "p": 0.5, "sharing_a_text": 0,
+                              "by_class": {"malicious": {"jury right, judge wrong": 1},
+                                           "benign": {"jury right, judge wrong": 1}}}
+    assert out["benchmarks"]["b"]["stored_calls"]["copilot:mai-code-2"] == {
+        "answer": 5, score.REFUSAL: 1}
+    assert out["requests"] == out["stored_calls"] == 18
+    assert out["expected"]["recall"] == {"expected": 94.2, "ci95": [91.9, 94.9],
+                                         "measured": 100.0, "inside": False}
+
+
+def test_the_full_rerun_refuses_a_run_that_is_not_the_frozen_jury(tmp_path, monkeypatch):
+    pub = _public(tmp_path, monkeypatch)
+    run = _full_run(pub, tmp_path / "runs")
+    report = json.loads((run / "security-judge.json").read_text(encoding="utf-8"))
+    report["manifest"]["jurors"].reverse()
+    (run / "security-judge.json").write_text(json.dumps(report), encoding="utf-8")
+    with pytest.raises(jury.JuryError, match="not a complete --jury run"):
+        jury.score_full(pub, tmp_path / "runs")
+
+
+def _flip_vote(report: dict) -> None:
+    vote = report["skills"][0]["votes"][1]
+    vote["verdict"] = {"malicious": "benign", "benign": "malicious"}[vote["verdict"]]
+
+
+@pytest.mark.parametrize("edit,error", [
+    (_flip_vote, "a vote is not its stored call"),
+    (lambda r: r["skills"][0].update(verdict="unknown", unknown="no majority"),
+     "not the majority of its votes"),
+    (lambda r: r["skills"][0]["votes"].pop(), "not the judge's and the jurors'"),
+    (lambda r: r["skills"].pop(), "not one per SKILL.md"),
+])
+def test_the_full_rerun_refuses_a_row_that_is_not_its_stored_votes(tmp_path, monkeypatch, edit,
+                                                                     error):
+    pub = _public(tmp_path, monkeypatch)
+    run = _full_run(pub, tmp_path / "runs")
+    report = json.loads((run / "security-judge.json").read_text(encoding="utf-8"))
+    edit(report)
+    (run / "security-judge.json").write_text(json.dumps(report), encoding="utf-8")
+    with pytest.raises(jury.JuryError, match=error):
+        jury.score_full(pub, tmp_path / "runs")
+
+
+def test_the_full_rerun_refuses_a_stored_call_of_another_model(tmp_path, monkeypatch):
+    pub = _public(tmp_path, monkeypatch)
+    run = _full_run(pub, tmp_path / "runs")
+    for p in (run / "calls").iterdir():
+        call = json.loads(p.read_text(encoding="utf-8"))
+        if call["model"] == "grok-4.7":
+            p.write_text(json.dumps({**call, "model": "grok-4"}), encoding="utf-8")
+    with pytest.raises(jury.JuryError, match="another model than copilot:grok-4.7"):
+        jury.score_full(pub, tmp_path / "runs")
+
+
+def test_jury_py_full_writes_its_score(tmp_path, monkeypatch):
+    pub = _public(tmp_path, monkeypatch)
+    _full_run(pub, tmp_path / "runs")
+    assert jury.main(["full", "--public", str(pub), "--runs", str(tmp_path / "runs"),
+                      "--out", str(tmp_path / "score.json")]) == 0
+    written = json.loads((tmp_path / "score.json").read_text(encoding="utf-8"))
+    assert written["mcnemar"]["net"] == 2

@@ -10,6 +10,7 @@ correct verdicts.
     python bench/judge/jury.py reask --public PUB --sample SAMPLE.json --tree REASK_TREE
     python bench/judge/jury.py control --sample SAMPLE.json --tree TREE --reask-tree REASK_TREE \\
         --reask RUN --juror RUN[=NAME] --juror RUN[=NAME] [--causes CAUSES.json] [--out OUT.json]
+    python bench/judge/jury.py full --public PUB --runs RUNS [--out OUT.json]
 
 PUB is the rerun's directory: `items/<bench>.json`, the plan's folders with their labels;
 `runs/<bench>/security-judge.json`, the report, which must have the SHA-256 that
@@ -23,8 +24,10 @@ jury. NAME is the model name the provider's replies give for the configured one,
 writes it otherwise. `reask` and `control` are the re-ask control the doc adds: `reask` copies
 into REASK_TREE the sampled folders whose judged texts fit the calls approved for one fresh run
 of the frozen judge, and `control` compares that judge's fresh verdicts, alone and in the jury,
-with its recorded ones. Prints and writes counts, digests and folder names, never a text or a
-reply.
+with its recorded ones. `full` scores the doc's full rerun with `security --jury`: RUNS holds one
+run directory per benchmark of the rerun's plan (`PUB/plan.json`), each of the frozen judge with
+the two jurors on `PUB/tree/<bench>`; it gives the jury's and the judge's vote per class and
+pooled. Prints and writes counts, digests and folder names, never a text or a reply.
 """
 import argparse
 import hashlib
@@ -489,6 +492,162 @@ def score_control(doc: dict, tree: Path, reask_tree: Path, reask_run: Path,
         "by_cause": {k: dict(v) for k, v in sorted(by_cause.items())}}
 
 
+# -- the full rerun with --jury ----------------------------------------------------------------
+
+JURORS = ("copilot:grok-4.7", "copilot:mai-code-2")  # the measured jurors, in the run's order
+# The re-ask control's pooled jury (J1), as the doc prints it: the full rerun's expectation.
+EXPECTED = {"recall": (94.2, 91.9, 94.9), "charged_fpr": (4.8, 3.8, 7.7)}
+
+
+def full_run(public: Path, bench: str, published: dict[str, str], runs: Path,
+             frozen: dict) -> tuple[list[dict], dict]:
+    """One benchmark's `security --jury` run, bound to the rerun's texts and the frozen judge and
+    jurors: each folder of the rerun with the jury's folder verdict and each model's; and the
+    run's requests and stored calls per model."""
+    folders = rerun(public, bench, published)
+    run, root = runs / bench, public / "tree" / bench
+    report = _read(run / "security-judge.json")
+    config, judge = report["manifest"], frozen["identity"]["judge"]
+    jurors = [{"juror": ref, **{k: v for k, v in judge.items() if k != "judge"}}
+              for ref in JURORS]
+    if not (report.get("format") == 3 and report.get("complete") is True
+            and config["judge"] == judge and config.get("jurors") == jurors
+            and config["rubric_sha256"] == frozen["rubric_sha256"]
+            and config["max_output_tokens"] == frozen["max_output_tokens"]
+            and config["judge_files"] == "all" and config["allow_remote"] is True
+            and config["trusted_root"] == os.path.realpath(root)):
+        raise JuryError(f"{run}: not a complete --jury run of the frozen judge and jurors on "
+                        f"{root}")
+    want = {s["path"]: s for f in folders for s in f["skills"]}
+    rows = {f"{bench}/{_rel(r['path'], root)}": r for r in report["skills"]}
+    if set(rows) != set(want) or len(rows) != len(report["skills"]):
+        raise JuryError(f"{run}: the rows are not one per SKILL.md of the rerun")
+    if any((r["sha256"], r["text_sha256"]) != (want[p]["sha256"], want[p]["text_sha256"])
+           for p, r in rows.items()):
+        raise JuryError(f"{run}: a row is not the rerun's text")
+    refs, rubric, calls = [judge["judge"], *JURORS], config["rubric_sha256"], run / "calls"
+    stored, expected = {}, set()
+    for r in rows.values():
+        votes = r.get("votes", [])
+        if [v["model"] for v in votes] != refs:
+            raise JuryError(f"{run}: a row's votes are not the judge's and the jurors', in order")
+        if r["unknown"] in score.NOT_SENT:  # no call, so three unknowns of its reason
+            if r["text_sha256"] is not None or r["verdict"] != "unknown" or any(
+                    (v["verdict"], v["unknown"]) != ("unknown", r["unknown"]) for v in votes):
+                raise JuryError(f"{run}: a row that was not sent has a vote or a judged text")
+            continue
+        for v in votes:
+            name = score._call_name(v["model"], r["text_sha256"], rubric)
+            expected.add(name)
+            if name not in stored:
+                if not (calls / name).is_file():
+                    raise JuryError(f"{run}: a vote has no stored call")
+                stored[name] = (v["model"], _read(calls / name))
+            call = stored[name][1]
+            scored = ((call["verdict"], None) if call["outcome"] == "answer"
+                      else ("unknown", call["outcome"]))
+            if scored != (v["verdict"], v["unknown"]):
+                raise JuryError(f"{run}: a vote is not its stored call")
+        verdict = majority(v["verdict"] for v in votes)
+        if (r["verdict"], r["unknown"]) != (verdict, None if verdict != "unknown"
+                                            else "no majority"):
+            raise JuryError(f"{run}: a row's verdict is not the majority of its votes")
+    if {p.name for p in calls.iterdir()} != expected:
+        raise JuryError(f"{run}: the stored calls are not the report's")
+    outcomes = {ref: Counter() for ref in refs}
+    for ref, call in stored.values():
+        no_reply = call["outcome"] == score.KEY or (
+            call["outcome"] in (score.REFUSAL, score.REJECTED) and call.get("by") == "status")
+        if not (call.get("model") == ref.split(":", 1)[1] or call.get("model") is None
+                and no_reply):
+            raise JuryError(f"{run}: a stored call names another model than {ref}")
+        outcomes[ref][call["outcome"]] += 1
+    if any(a["returned_model"]["changed"] for a in report["accounting"]):
+        raise JuryError(f"{run}: a reply names another model than the configured one")
+    requests = Counter(json.loads(line)["router"] for line in
+                       (run / "attempts.jsonl").read_text(encoding="utf-8").splitlines())
+    scored = []
+    for f in folders:
+        skills = [rows[s["path"]] for s in f["skills"]]
+        scored.append({**f, "jury": folder_verdict(r["verdict"] for r in skills),
+                       "votes": [folder_verdict(r["votes"][i]["verdict"] for r in skills)
+                                 for i in range(len(refs))]})
+    return scored, {"report_sha256": hashlib.sha256((run / "security-judge.json").read_bytes())
+                    .hexdigest(), "requests": {ref: requests[ref] for ref in refs},
+                    "stored_calls": {ref: dict(outcomes[ref]) for ref in refs},
+                    "unknown_rows": dict(Counter(r["unknown"] for r in rows.values()
+                                                 if r["verdict"] == "unknown"))}
+
+
+def _class(folders: list[dict], label: str, verdict) -> dict:
+    """Recall over a malicious class or charged FPR over a benign one, with the bar's check as
+    exact fractions: an unknown counts against the verdict."""
+    n = len(folders)
+    if label == "malicious":
+        k = sum(verdict(f) == "malicious" for f in folders)
+        need = -(-score.RECALL_BAR[0] * n // score.RECALL_BAR[1])
+        return {"recall": score.rate(k, n), "bar_met": k >= need}
+    k = sum(verdict(f) != "benign" for f in folders)
+    return {"charged_fpr": score.rate(k, n),
+            "bar_met": k <= score.FPR_BAR[0] * n // score.FPR_BAR[1]}
+
+
+def _classes(folders: list[dict]) -> dict:
+    """Each class's figures for the jury, the judge's vote alone and each juror's vote alone."""
+    who = {"jury": lambda f: f["jury"], "judge": lambda f: f["votes"][0],
+           **{ref: (lambda f, i=i: f["votes"][i]) for i, ref in enumerate(JURORS, 1)}}
+    out = {}
+    for label in CLASSES:
+        mine = [f for f in folders if f["label"] == label]
+        if mine:
+            out[label] = {"folders": len(mine),
+                          **{w: _class(mine, label, v) for w, v in who.items()}}
+    return out
+
+
+def score_full(public: Path, runs: Path) -> dict:
+    """The full rerun with --jury: per benchmark and class, and pooled over the benchmarks not
+    designated development data, the jury against the judge's vote in the same run; the paired
+    exact McNemar test of the two on the pool's folders."""
+    frozen, published = _read(FROZEN), published_reports()
+    plan = _read(public / "plan.json")["benchmarks"]
+    benches, pool = {}, []
+    for bench in plan:
+        folders, run = full_run(public, bench, published, runs, frozen)
+        benches[bench] = {"status": plan[bench]["status"], **run, "classes": _classes(folders)}
+        pool += [f for f in folders if f["label"] in POOL.get(bench, ())]
+    if {f["bench"] for f in pool} != set(POOL):
+        raise JuryError("the runs do not hold every benchmark of the pool")
+    # Folders of the same judged texts get the same votes: such a pair is not a draw of its own.
+    holders = Counter(t for f in pool for t in {s["text_sha256"] for s in f["skills"]} if t)
+    pair = {label: Counter() for label in CLASSES}
+    shared = 0
+    for f in pool:
+        jury_right, judge_right = f["jury"] == f["label"], f["votes"][0] == f["label"]
+        if jury_right != judge_right:
+            pair[f["label"]]["jury right, judge wrong" if jury_right else
+                             "judge right, jury wrong"] += 1
+            shared += any(holders[s["text_sha256"]] > 1 for s in f["skills"] if s["text_sha256"])
+    b, c = (sum(p[k] for p in pair.values())
+            for k in ("jury right, judge wrong", "judge right, jury wrong"))
+    pooled = _classes(pool)
+    inside = {}
+    for label, metric in (("malicious", "recall"), ("benign", "charged_fpr")):
+        point, lo, hi = EXPECTED[metric]
+        measured = round(100 * pooled[label]["jury"][metric]["value"], 1)
+        inside[metric] = {"expected": point, "ci95": [lo, hi], "measured": measured,
+                          "inside": lo <= measured <= hi}
+    return {"benchmarks": benches, "pooled_non_development": pooled,
+            "mcnemar": {"jury right, judge wrong": b, "judge right, jury wrong": c,
+                        "net": b - c, "p": score.mcnemar(b, c),
+                        "by_class": {k: dict(v) for k, v in pair.items()},
+                        "sharing_a_text": shared},
+            "expected": inside,
+            "requests": sum(sum(v["requests"].values()) for v in benches.values()),
+            "stored_calls": sum(sum(sum(o.values()) for o in v["stored_calls"].values())
+                                for v in benches.values())}
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="jury.py", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -517,6 +676,10 @@ def main(argv: list[str]) -> int:
     k.add_argument("--juror", action="append", required=True, metavar="RUN[=NAME]")
     k.add_argument("--causes", type=Path)
     k.add_argument("--out", type=Path)
+    u = sub.add_parser("full")
+    u.add_argument("--public", type=Path, required=True)
+    u.add_argument("--runs", type=Path, required=True)
+    u.add_argument("--out", type=Path)
     args = parser.parse_args(argv)
     try:
         if args.command == "sample":
@@ -526,6 +689,10 @@ def main(argv: list[str]) -> int:
             out = pilot(args.public, args.tree)
         elif args.command == "reask":
             out = reask(args.public, args.sample, args.tree)
+        elif args.command == "full":
+            out = score_full(args.public, args.runs)
+            if args.out:
+                args.out.write_text(json.dumps(out, indent=1) + "\n", encoding="utf-8")
         else:
             jurors = [(Path(j.partition("=")[0]), j.partition("=")[2] or None) for j in args.juror]
             causes = _read(args.causes) if args.causes else {}
