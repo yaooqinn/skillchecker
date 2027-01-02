@@ -7294,6 +7294,52 @@ def test_the_full_rerun_refuses_a_stored_call_of_another_model(tmp_path, monkeyp
         jury.score_full(pub, tmp_path / "runs")
 
 
+def test_the_full_rerun_scores_the_others_when_a_benchmark_is_stopped(tmp_path, monkeypatch):
+    pub = _public(tmp_path, monkeypatch)
+    _full_run(pub, tmp_path / "runs")
+    monkeypatch.setattr(jury, "POOL", {"b": jury.CLASSES, "c": ("malicious",)})
+    (pub / "plan.json").write_text(json.dumps({"benchmarks": {
+        "b": {"status": "public"}, "c": {"status": "public"}}}), encoding="utf-8")
+    # c stopped after two requests, with no complete report: a run cannot score it.
+    (tmp_path / "runs" / "c").mkdir()
+    (tmp_path / "runs" / "c" / "attempts.jsonl").write_text(
+        '{"router": "copilot:grok-4.7"}\n' * 2, encoding="utf-8")
+    with pytest.raises(jury.JuryError, match="security-judge.json"):
+        jury.score_full(pub, tmp_path / "runs")
+    out = jury.score_full(pub, tmp_path / "runs", frozenset({"c"}))
+    assert out["stopped"] == ["c"] and out["pool"] == ["b"]
+    assert out["benchmarks"]["c"] == {"status": "public", "stopped": True,
+                                      "requests": {"copilot:grok-4.7": 2}}
+    assert out["requests"] == 18 + 2
+    assert out["pooled_non_development"]["malicious"]["jury"]["recall"]["k"] == 3
+    assert out["expected"]["same_pool"] is False
+    with pytest.raises(jury.JuryError, match="not one of the plan's"):
+        jury.score_full(pub, tmp_path / "runs", frozenset({"d"}))
+
+
+def test_the_published_jury_entry_pools_its_scored_benchmarks():
+    entry = json.loads((BENCH / "public-results.json").read_text(encoding="utf-8"))["jury"]
+    assert entry["pool"] == sorted(set(jury.POOL) - set(entry["stopped"]))
+    assert all(entry["benchmarks"][b].get("stopped") for b in entry["stopped"])
+    for label, metric in (("malicious", "recall"), ("benign", "charged_fpr")):
+        pooled = entry["pooled_non_development"][label]
+        for who in ("judge", "jury", *jury.JURORS):
+            parts = [entry["benchmarks"][b]["classes"][label][who][metric]
+                     for b in entry["pool"] if label in jury.POOL[b]]
+            assert pooled[who][metric]["k"] == sum(p["k"] for p in parts)
+            assert pooled[who][metric]["n"] == sum(p["n"] for p in parts) == pooled["folders"]
+    # Each bar is the exact fraction of its class: TP >= 667/1000 of it, FP <= 154/1000 of it.
+    for v in entry["benchmarks"].values():
+        for label, c in v.get("classes", {}).items():
+            for who in ("judge", "jury"):
+                if label == "malicious":
+                    k = c[who]["recall"]["k"]
+                    assert c[who]["bar_met"] == (1000 * k >= 667 * c["folders"])
+                else:
+                    k = c[who]["charged_fpr"]["k"]
+                    assert c[who]["bar_met"] == (1000 * k <= 154 * c["folders"])
+
+
 def test_jury_py_full_writes_its_score(tmp_path, monkeypatch):
     pub = _public(tmp_path, monkeypatch)
     _full_run(pub, tmp_path / "runs")

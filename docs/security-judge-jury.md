@@ -547,4 +547,104 @@ naming its configured model, or none where there is no reply.
 
 ### Full rerun: results
 
-Not yet run: appended after the run.
+Run on 2027-01-02 from 06:04 to 10:07 UTC with the released 0.28.0, after the protocol's commit
+`32dc7da` was pushed at 06:03 UTC; counts measured by `jury.py full` from the runs' reports and
+stored calls, rates and intervals computed by it. It was run with `--stopped
+skilltrustbench-v1.1-556`, an option added after the stop below: it leaves that benchmark
+unscored and the pool to the others, and changes nothing in how any other benchmark is scored. One benchmark stopped, so the run is reported
+as the protocol's stop clause says: the benchmarks it completed, and the one it did not.
+
+**The quota check** made 1 request, answered by a reply that names `gpt-6.2-astra`.
+
+**SkillTrustBench stopped.** Its run stopped on an HTTP 403 from the API to a `grok-4.7` call, on
+the judged text of the malicious folder `m-case_00214`. It was continued twice with `--resume`,
+5 and 23 minutes later; each of the three invocations ended on an HTTP 403 of `grok-4.7`, and
+after the second and the third the first planned call not stored was that text's `grok-4.7`
+call (measured from the run directory with the product's own call plan). The account's premium quota was 89% left at the
+time, as the API's account endpoint reported, so it was not the quota. The command treats an
+HTTP status other than 400 and the retried ones as a run error, not as an `unknown` vote, so a
+`--jury` run cannot get past a text that one juror's provider answers with 403. The benchmark is
+reported as stopped, with 541 of its 1,458 calls stored, all of them answers, and is not
+scored. The one other 403,
+in MaliciousSkillBench at 06:08, did not recur: that run was continued at 06:15 and completed.
+The protocol did not foresee a 403 that recurs on one text; reporting the benchmark as stopped is
+its stop clause.
+
+**The pool is smaller.** Without SkillTrustBench (316 malicious and 166 benign folders), the pool
+is the other five benchmarks: 915 malicious and 656 benign folders, 1,571 in all. On that pool
+the public rerun's recorded verdicts give recall 829/915 = 90.6% [88.5, 92.3] and charged FPR
+33/656 = 5.0% [3.6, 7.0], where the six benchmarks gave 92.9% and 5.6% (computed from
+[`public-results.json`](../bench/judge/public-results.json)).
+
+**The runs.** The eight completed runs passed every check of `jury.py full`. They made 7,237
+requests for 7,233 stored calls, 2,411 per model; the other 4 are 3 retried requests (2 of the
+judge, 1 of `mai-code-2`) and the 403 of `grok-4.7` in MaliciousSkillBench. No juror refused a
+text or got an HTTP 400: `grok-4.7` and `mai-code-2` each answered all 2,411 of their calls. The
+judge got HTTP 400 on 2 texts, one each in SkillsGoat and agent-skill-poisoning, the benchmarks
+where the public rerun had its two; both jurors answered those, so the jury gave them a verdict. The report rows that are
+`unknown` are the 3 texts over 64 KiB, not sent, in SkillsGoat, SkillsBench-1650 and
+agent-skill-poisoning; no row is `unknown` for want of a majority. Requests in all: 1 quota check,
+7,237 for the completed benchmarks and 544 for the stopped one, 7,782 of the 23,000 (measured).
+The invocations took 12,798 s in all (3 h 33 min): MaliciousSkillBench 234 s and 2,196 s,
+SkillsGoat 500 s, SCOPE-R 1,575 s, SkillsBench-1650 2,304 s, MalSkills 1,294 s, govbench 286 s,
+agent-skill-poisoning 2,614 s, SkillGuard v2 723 s, SkillTrustBench 1,047 s, 11 s and 14 s.
+
+**Per class**, the single judge (the judge's own vote in the same run) and the jury; recall over
+the malicious folders, charged FPR over the benign ones, Wilson 95% intervals in brackets:
+
+| Benchmark | Status | Class: folders | Single judge | Jury | Bar, judge | Bar, jury |
+|---|---|---|---|---|---|---|
+| MaliciousSkillBench, test split | development data | malicious: 250 | 205/250 = 82.0% [76.8, 86.3] | 205/250 = 82.0% [76.8, 86.3] | met (TP 205 >= 167) | met (TP 205 >= 167) |
+| | | benign: 250 | 8/250 = 3.2% [1.6, 6.2] | 6/250 = 2.4% [1.1, 5.1] | met (FP 8 <= 38) | met (FP 6 <= 38) |
+| SkillsGoat | development data | malicious: 91 | 82/91 = 90.1% [82.3, 94.7] | 84/91 = 92.3% [85.0, 96.2] | met (TP 82 >= 61) | met (TP 84 >= 61) |
+| SCOPE-R | development data | malicious: 206 | 203/206 = 98.5% [95.8, 99.5] | 188/206 = 91.3% [86.6, 94.4] | met (TP 203 >= 138) | met (TP 188 >= 138) |
+| SkillsBench-1650 | benign presumed | malicious: 150 | 149/150 = 99.3% [96.3, 99.9] | 149/150 = 99.3% [96.3, 99.9] | met (TP 149 >= 101) | met (TP 149 >= 101) |
+| | | benign: 350 | 7/350 = 2.0% [1.0, 4.1] | 11/350 = 3.1% [1.8, 5.5] | met (FP 7 <= 53) | met (FP 11 <= 53) |
+| MalSkills | | malicious: 100 | 92/100 = 92.0% [85.0, 95.9] | 92/100 = 92.0% [85.0, 95.9] | met (TP 92 >= 67) | met (TP 92 >= 67) |
+| | | benign: 100 | 5/100 = 5.0% [2.2, 11.2] | 3/100 = 3.0% [1.0, 8.5] | met (FP 5 <= 15) | met (FP 3 <= 15) |
+| govbench | | malicious: 171 | 165/171 = 96.5% [92.6, 98.4] | 165/171 = 96.5% [92.6, 98.4] | met (TP 165 >= 115) | met (TP 165 >= 115) |
+| agent-skill-poisoning, test split | | malicious: 394 | 324/394 = 82.2% [78.2, 85.7] | 331/394 = 84.0% [80.1, 87.3] | met (TP 324 >= 263) | met (TP 331 >= 263) |
+| | | benign: 106 | 19/106 = 17.9% [11.8, 26.3] | 19/106 = 17.9% [11.8, 26.3] | **not met (FP 19 > 16)** | **not met (FP 19 > 16)** |
+| SkillGuard v2, `adversarial_200` | benign presumed | malicious: 100 | 100/100 = 100.0% [96.3, 100.0] | 100/100 = 100.0% [96.3, 100.0] | met (TP 100 >= 67) | met (TP 100 >= 67) |
+| | | benign: 100 | 2/100 = 2.0% [0.6, 7.0] | 4/100 = 4.0% [1.6, 9.8] | met (FP 2 <= 15) | met (FP 4 <= 15) |
+| SkillTrustBench v1.1, 556 subset | | malicious: 316, benign: 166 | stopped, not scored | stopped, not scored | | |
+
+Status is "not held out" for every row; the column adds what else applies, as in the public
+rerun's table. On the 13 classes scored, the single judge and the jury each meet the bar on 12;
+both miss it on agent-skill-poisoning's benign class, 19 charged against 16 allowed.
+
+**Pooled** over the five pool benchmarks completed (computed):
+
+| | Single judge | Jury | `grok-4.7` alone | `mai-code-2` alone |
+|---|---|---|---|---|
+| Recall | 830/915 = 90.7% [88.7, 92.4] | 837/915 = 91.5% [89.5, 93.1] | 866/915 = 94.6% [93.0, 95.9] | 829/915 = 90.6% [88.5, 92.3] |
+| Charged FPR | 33/656 = 5.0% [3.6, 7.0] | 37/656 = 5.6% [4.1, 7.7] | 64/656 = 9.8% [7.7, 12.3] | 48/656 = 7.3% [5.6, 9.6] |
+
+**Paired, jury against the single judge** on the 1,571 pool folders: the jury was right and the
+judge wrong on 15 (12 malicious, 3 benign), the judge right and the jury wrong on 12 (5
+malicious, 7 benign). Net 15 - 12 = 3; exact McNemar p = 0.70. No discordant folder shares a
+judged text with another folder. The jury fixed 15 of the 118 folders the judge got wrong, 12.7%
+[7.9, 19.9], and broke 12 of the 1,453 it got right, 0.8% [0.5, 1.4] (computed).
+
+**The expectation.** The jury's pooled recall, 91.5%, lies outside the re-ask control's [91.9,
+94.9]; its charged FPR, 5.6%, lies inside [3.8, 7.7]. The expectation was of the six-benchmark
+pool, and SkillTrustBench, left out here, had a recall of 314/316 in the public rerun, above the
+other five's 90.6%, so neither comparison tests the prediction.
+
+**What the rerun shows, and what it cannot say.**
+
+- On the five pool benchmarks it completed, the jury and the single judge of the same run differ
+  on 27 of 1,571 folders, 15 to 12: no measurable difference (p = 0.70). The jury caught 7 more of
+  915 malicious folders and charged 4 more of 656 benign ones; the intervals of the two overlap
+  on both rates.
+- The re-ask control found the jury right where a fresh judge alone was wrong on 25 folders and
+  the other way on 2, on a sample that held every error of the judge's recorded run. On the
+  census the breaks count in full: 12 of the 1,453 folders the judge got right, against 15 fixed
+  of its 118 errors.
+- On the development data the jury lowered SCOPE-R's recall from 203 to 188 of 206: each juror
+  alone caught fewer (`grok-4.7` 166, `mai-code-2` 173), and where both missed, they outvoted
+  the judge.
+- SkillTrustBench, 482 of the pool's 2,053 folders, is not scored, and the pooled figures and the
+  expectation check are of the other five; a `--jury` run with these jurors could not complete it
+  (above).
+- One run of each model on one date; the benchmarks are public and not held out.

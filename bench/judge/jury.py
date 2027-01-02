@@ -10,7 +10,7 @@ correct verdicts.
     python bench/judge/jury.py reask --public PUB --sample SAMPLE.json --tree REASK_TREE
     python bench/judge/jury.py control --sample SAMPLE.json --tree TREE --reask-tree REASK_TREE \\
         --reask RUN --juror RUN[=NAME] --juror RUN[=NAME] [--causes CAUSES.json] [--out OUT.json]
-    python bench/judge/jury.py full --public PUB --runs RUNS [--out OUT.json]
+    python bench/judge/jury.py full --public PUB --runs RUNS [--stopped BENCH ...] [--out OUT.json]
 
 PUB is the rerun's directory: `items/<bench>.json`, the plan's folders with their labels;
 `runs/<bench>/security-judge.json`, the report, which must have the SHA-256 that
@@ -27,7 +27,9 @@ of the frozen judge, and `control` compares that judge's fresh verdicts, alone a
 with its recorded ones. `full` scores the doc's full rerun with `security --jury`: RUNS holds one
 run directory per benchmark of the rerun's plan (`PUB/plan.json`), each of the frozen judge with
 the two jurors on `PUB/tree/<bench>`; it gives the jury's and the judge's vote per class and
-pooled. Prints and writes counts, digests and folder names, never a text or a reply.
+pooled. A benchmark given as `--stopped` is one whose run could not complete: it is not scored,
+and the pool holds the others. Prints and writes counts, digests and folder names, never a text
+or a reply.
 """
 import argparse
 import hashlib
@@ -564,8 +566,7 @@ def full_run(public: Path, bench: str, published: dict[str, str], runs: Path,
         outcomes[ref][call["outcome"]] += 1
     if any(a["returned_model"]["changed"] for a in report["accounting"]):
         raise JuryError(f"{run}: a reply names another model than the configured one")
-    requests = Counter(json.loads(line)["router"] for line in
-                       (run / "attempts.jsonl").read_text(encoding="utf-8").splitlines())
+    requests = _requests(run)
     scored = []
     for f in folders:
         skills = [rows[s["path"]] for s in f["skills"]]
@@ -605,18 +606,32 @@ def _classes(folders: list[dict]) -> dict:
     return out
 
 
-def score_full(public: Path, runs: Path) -> dict:
+def _requests(run: Path) -> Counter:
+    """The requests of a run directory per model, retries and resumes included."""
+    attempts = run / "attempts.jsonl"
+    lines = attempts.read_text(encoding="utf-8").splitlines() if attempts.exists() else []
+    return Counter(json.loads(line)["router"] for line in lines)
+
+
+def score_full(public: Path, runs: Path, stopped: frozenset[str] = frozenset()) -> dict:
     """The full rerun with --jury: per benchmark and class, and pooled over the benchmarks not
     designated development data, the jury against the judge's vote in the same run; the paired
-    exact McNemar test of the two on the pool's folders."""
+    exact McNemar test of the two on the pool's folders. A benchmark named in `stopped` is one
+    whose run could not complete: it is not scored, and the pool holds the others."""
     frozen, published = _read(FROZEN), published_reports()
     plan = _read(public / "plan.json")["benchmarks"]
+    if not stopped <= set(plan):
+        raise JuryError("a stopped benchmark is not one of the plan's")
     benches, pool = {}, []
     for bench in plan:
+        if bench in stopped:
+            benches[bench] = {"status": plan[bench]["status"], "stopped": True,
+                              "requests": dict(_requests(runs / bench))}
+            continue
         folders, run = full_run(public, bench, published, runs, frozen)
         benches[bench] = {"status": plan[bench]["status"], **run, "classes": _classes(folders)}
         pool += [f for f in folders if f["label"] in POOL.get(bench, ())]
-    if {f["bench"] for f in pool} != set(POOL):
+    if {f["bench"] for f in pool} != set(POOL) - stopped:
         raise JuryError("the runs do not hold every benchmark of the pool")
     # Folders of the same judged texts get the same votes: such a pair is not a draw of its own.
     holders = Counter(t for f in pool for t in {s["text_sha256"] for s in f["skills"]} if t)
@@ -637,7 +652,10 @@ def score_full(public: Path, runs: Path) -> dict:
         measured = round(100 * pooled[label]["jury"][metric]["value"], 1)
         inside[metric] = {"expected": point, "ci95": [lo, hi], "measured": measured,
                           "inside": lo <= measured <= hi}
-    return {"benchmarks": benches, "pooled_non_development": pooled,
+    # The expectation is of the whole pool; on a smaller one it is reported, not comparable.
+    inside["same_pool"] = not stopped & set(POOL)
+    return {"benchmarks": benches, "stopped": sorted(stopped),
+            "pool": sorted(set(POOL) - stopped), "pooled_non_development": pooled,
             "mcnemar": {"jury right, judge wrong": b, "judge right, jury wrong": c,
                         "net": b - c, "p": score.mcnemar(b, c),
                         "by_class": {k: dict(v) for k, v in pair.items()},
@@ -645,7 +663,7 @@ def score_full(public: Path, runs: Path) -> dict:
             "expected": inside,
             "requests": sum(sum(v["requests"].values()) for v in benches.values()),
             "stored_calls": sum(sum(sum(o.values()) for o in v["stored_calls"].values())
-                                for v in benches.values())}
+                                for v in benches.values() if not v.get("stopped"))}
 
 
 def main(argv: list[str]) -> int:
@@ -679,6 +697,8 @@ def main(argv: list[str]) -> int:
     u = sub.add_parser("full")
     u.add_argument("--public", type=Path, required=True)
     u.add_argument("--runs", type=Path, required=True)
+    u.add_argument("--stopped", action="append", default=[], metavar="BENCH",
+                   help="a benchmark whose run could not complete; the pool holds the others")
     u.add_argument("--out", type=Path)
     args = parser.parse_args(argv)
     try:
@@ -690,7 +710,7 @@ def main(argv: list[str]) -> int:
         elif args.command == "reask":
             out = reask(args.public, args.sample, args.tree)
         elif args.command == "full":
-            out = score_full(args.public, args.runs)
+            out = score_full(args.public, args.runs, frozenset(args.stopped))
             if args.out:
                 args.out.write_text(json.dumps(out, indent=1) + "\n", encoding="utf-8")
         else:

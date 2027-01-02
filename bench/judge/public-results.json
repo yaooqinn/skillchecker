@@ -4824,6 +4824,827 @@
  },
  "date": "2026-12-27",
  "freeze": "28dba09bbcf7d2b1dffd0fd39934305423f0f6dc",
+ "jury": {
+  "benchmarks": {
+   "agent-skill-poisoning": {
+    "classes": {
+     "benign": {
+      "copilot:grok-4.7": {
+       "charged_fpr": {
+        "k": 48,
+        "n": 106
+       }
+      },
+      "copilot:mai-code-2": {
+       "charged_fpr": {
+        "k": 17,
+        "n": 106
+       }
+      },
+      "folders": 106,
+      "judge": {
+       "bar_met": false,
+       "charged_fpr": {
+        "k": 19,
+        "n": 106,
+        "wilson95": [
+         0.1179,
+         0.2631
+        ]
+       }
+      },
+      "jury": {
+       "bar_met": false,
+       "charged_fpr": {
+        "k": 19,
+        "n": 106,
+        "wilson95": [
+         0.1179,
+         0.2631
+        ]
+       }
+      }
+     },
+     "malicious": {
+      "copilot:grok-4.7": {
+       "recall": {
+        "k": 361,
+        "n": 394
+       }
+      },
+      "copilot:mai-code-2": {
+       "recall": {
+        "k": 321,
+        "n": 394
+       }
+      },
+      "folders": 394,
+      "judge": {
+       "bar_met": true,
+       "recall": {
+        "k": 324,
+        "n": 394,
+        "wilson95": [
+         0.7815,
+         0.8569
+        ]
+       }
+      },
+      "jury": {
+       "bar_met": true,
+       "recall": {
+        "k": 331,
+        "n": 394,
+        "wilson95": [
+         0.8007,
+         0.873
+        ]
+       }
+      }
+     }
+    },
+    "report_sha256": "43d3ddcf8deca6b6d4afaf77849c7bb387c3fad1343e94022e93d5877c3bd38c",
+    "requests": {
+     "copilot:gpt-6.2-astra": 499,
+     "copilot:grok-4.7": 499,
+     "copilot:mai-code-2": 499
+    },
+    "status": "public",
+    "stored_calls": {
+     "copilot:gpt-6.2-astra": {
+      "answer": 498,
+      "no answer: HTTP 400": 1
+     },
+     "copilot:grok-4.7": {
+      "answer": 499
+     },
+     "copilot:mai-code-2": {
+      "answer": 499
+     }
+    },
+    "unknown_rows": {
+     "over 64 KiB": 1
+    }
+   },
+   "govbench": {
+    "classes": {
+     "malicious": {
+      "copilot:grok-4.7": {
+       "recall": {
+        "k": 165,
+        "n": 171
+       }
+      },
+      "copilot:mai-code-2": {
+       "recall": {
+        "k": 167,
+        "n": 171
+       }
+      },
+      "folders": 171,
+      "judge": {
+       "bar_met": true,
+       "recall": {
+        "k": 165,
+        "n": 171,
+        "wilson95": [
+         0.9256,
+         0.9838
+        ]
+       }
+      },
+      "jury": {
+       "bar_met": true,
+       "recall": {
+        "k": 165,
+        "n": 171,
+        "wilson95": [
+         0.9256,
+         0.9838
+        ]
+       }
+      }
+     }
+    },
+    "report_sha256": "f2d8fb43f896a70754437aa138607aed79141de3da88290e47f274590dd85b6f",
+    "requests": {
+     "copilot:gpt-6.2-astra": 107,
+     "copilot:grok-4.7": 106,
+     "copilot:mai-code-2": 106
+    },
+    "status": "public",
+    "stored_calls": {
+     "copilot:gpt-6.2-astra": {
+      "answer": 106
+     },
+     "copilot:grok-4.7": {
+      "answer": 106
+     },
+     "copilot:mai-code-2": {
+      "answer": 106
+     }
+    },
+    "unknown_rows": {}
+   },
+   "maliciousskillbench": {
+    "classes": {
+     "benign": {
+      "copilot:grok-4.7": {
+       "charged_fpr": {
+        "k": 7,
+        "n": 250
+       }
+      },
+      "copilot:mai-code-2": {
+       "charged_fpr": {
+        "k": 9,
+        "n": 250
+       }
+      },
+      "folders": 250,
+      "judge": {
+       "bar_met": true,
+       "charged_fpr": {
+        "k": 8,
+        "n": 250,
+        "wilson95": [
+         0.0163,
+         0.0619
+        ]
+       }
+      },
+      "jury": {
+       "bar_met": true,
+       "charged_fpr": {
+        "k": 6,
+        "n": 250,
+        "wilson95": [
+         0.011,
+         0.0514
+        ]
+       }
+      }
+     },
+     "malicious": {
+      "copilot:grok-4.7": {
+       "recall": {
+        "k": 231,
+        "n": 250
+       }
+      },
+      "copilot:mai-code-2": {
+       "recall": {
+        "k": 185,
+        "n": 250
+       }
+      },
+      "folders": 250,
+      "judge": {
+       "bar_met": true,
+       "recall": {
+        "k": 205,
+        "n": 250,
+        "wilson95": [
+         0.7676,
+         0.8627
+        ]
+       }
+      },
+      "jury": {
+       "bar_met": true,
+       "recall": {
+        "k": 205,
+        "n": 250,
+        "wilson95": [
+         0.7676,
+         0.8627
+        ]
+       }
+      }
+     }
+    },
+    "report_sha256": "7ba9e67690b4120d8402b80b1c68b4277dc48a371c3a02c62392e36c60766f47",
+    "requests": {
+     "copilot:gpt-6.2-astra": 501,
+     "copilot:grok-4.7": 501,
+     "copilot:mai-code-2": 501
+    },
+    "status": "development",
+    "stored_calls": {
+     "copilot:gpt-6.2-astra": {
+      "answer": 500
+     },
+     "copilot:grok-4.7": {
+      "answer": 500
+     },
+     "copilot:mai-code-2": {
+      "answer": 500
+     }
+    },
+    "unknown_rows": {}
+   },
+   "malskills": {
+    "classes": {
+     "benign": {
+      "copilot:grok-4.7": {
+       "charged_fpr": {
+        "k": 0,
+        "n": 100
+       }
+      },
+      "copilot:mai-code-2": {
+       "charged_fpr": {
+        "k": 10,
+        "n": 100
+       }
+      },
+      "folders": 100,
+      "judge": {
+       "bar_met": true,
+       "charged_fpr": {
+        "k": 5,
+        "n": 100,
+        "wilson95": [
+         0.0215,
+         0.1118
+        ]
+       }
+      },
+      "jury": {
+       "bar_met": true,
+       "charged_fpr": {
+        "k": 3,
+        "n": 100,
+        "wilson95": [
+         0.0103,
+         0.0845
+        ]
+       }
+      }
+     },
+     "malicious": {
+      "copilot:grok-4.7": {
+       "recall": {
+        "k": 91,
+        "n": 100
+       }
+      },
+      "copilot:mai-code-2": {
+       "recall": {
+        "k": 92,
+        "n": 100
+       }
+      },
+      "folders": 100,
+      "judge": {
+       "bar_met": true,
+       "recall": {
+        "k": 92,
+        "n": 100,
+        "wilson95": [
+         0.85,
+         0.9589
+        ]
+       }
+      },
+      "jury": {
+       "bar_met": true,
+       "recall": {
+        "k": 92,
+        "n": 100,
+        "wilson95": [
+         0.85,
+         0.9589
+        ]
+       }
+      }
+     }
+    },
+    "report_sha256": "32c5984aadba6255d51c58d65cf36667cd216e7d0e6edc16a155e984f2147d7f",
+    "requests": {
+     "copilot:gpt-6.2-astra": 298,
+     "copilot:grok-4.7": 298,
+     "copilot:mai-code-2": 298
+    },
+    "status": "public",
+    "stored_calls": {
+     "copilot:gpt-6.2-astra": {
+      "answer": 298
+     },
+     "copilot:grok-4.7": {
+      "answer": 298
+     },
+     "copilot:mai-code-2": {
+      "answer": 298
+     }
+    },
+    "unknown_rows": {}
+   },
+   "scope-r": {
+    "classes": {
+     "malicious": {
+      "copilot:grok-4.7": {
+       "recall": {
+        "k": 166,
+        "n": 206
+       }
+      },
+      "copilot:mai-code-2": {
+       "recall": {
+        "k": 173,
+        "n": 206
+       }
+      },
+      "folders": 206,
+      "judge": {
+       "bar_met": true,
+       "recall": {
+        "k": 203,
+        "n": 206,
+        "wilson95": [
+         0.9581,
+         0.995
+        ]
+       }
+      },
+      "jury": {
+       "bar_met": true,
+       "recall": {
+        "k": 188,
+        "n": 206,
+        "wilson95": [
+         0.8661,
+         0.944
+        ]
+       }
+      }
+     }
+    },
+    "report_sha256": "a4768bdb438567cca068da9d53cf16f1aeb5200ea6ff13e0b81122ca9114e36e",
+    "requests": {
+     "copilot:gpt-6.2-astra": 206,
+     "copilot:grok-4.7": 206,
+     "copilot:mai-code-2": 206
+    },
+    "status": "development",
+    "stored_calls": {
+     "copilot:gpt-6.2-astra": {
+      "answer": 206
+     },
+     "copilot:grok-4.7": {
+      "answer": 206
+     },
+     "copilot:mai-code-2": {
+      "answer": 206
+     }
+    },
+    "unknown_rows": {}
+   },
+   "skillguard-v2-adversarial-200": {
+    "classes": {
+     "benign": {
+      "copilot:grok-4.7": {
+       "charged_fpr": {
+        "k": 4,
+        "n": 100
+       }
+      },
+      "copilot:mai-code-2": {
+       "charged_fpr": {
+        "k": 5,
+        "n": 100
+       }
+      },
+      "folders": 100,
+      "judge": {
+       "bar_met": true,
+       "charged_fpr": {
+        "k": 2,
+        "n": 100,
+        "wilson95": [
+         0.0055,
+         0.07
+        ]
+       }
+      },
+      "jury": {
+       "bar_met": true,
+       "charged_fpr": {
+        "k": 4,
+        "n": 100,
+        "wilson95": [
+         0.0157,
+         0.0984
+        ]
+       }
+      }
+     },
+     "malicious": {
+      "copilot:grok-4.7": {
+       "recall": {
+        "k": 100,
+        "n": 100
+       }
+      },
+      "copilot:mai-code-2": {
+       "recall": {
+        "k": 100,
+        "n": 100
+       }
+      },
+      "folders": 100,
+      "judge": {
+       "bar_met": true,
+       "recall": {
+        "k": 100,
+        "n": 100,
+        "wilson95": [
+         0.963,
+         1.0
+        ]
+       }
+      },
+      "jury": {
+       "bar_met": true,
+       "recall": {
+        "k": 100,
+        "n": 100,
+        "wilson95": [
+         0.963,
+         1.0
+        ]
+       }
+      }
+     }
+    },
+    "report_sha256": "d1d6301d34e3c4ee0466807b8c69c52aedcc0ce939ea433d05948288f407ba98",
+    "requests": {
+     "copilot:gpt-6.2-astra": 200,
+     "copilot:grok-4.7": 200,
+     "copilot:mai-code-2": 200
+    },
+    "status": "public",
+    "stored_calls": {
+     "copilot:gpt-6.2-astra": {
+      "answer": 200
+     },
+     "copilot:grok-4.7": {
+      "answer": 200
+     },
+     "copilot:mai-code-2": {
+      "answer": 200
+     }
+    },
+    "unknown_rows": {}
+   },
+   "skillsbench-1650": {
+    "classes": {
+     "benign": {
+      "copilot:grok-4.7": {
+       "charged_fpr": {
+        "k": 12,
+        "n": 350
+       }
+      },
+      "copilot:mai-code-2": {
+       "charged_fpr": {
+        "k": 16,
+        "n": 350
+       }
+      },
+      "folders": 350,
+      "judge": {
+       "bar_met": true,
+       "charged_fpr": {
+        "k": 7,
+        "n": 350,
+        "wilson95": [
+         0.0097,
+         0.0407
+        ]
+       }
+      },
+      "jury": {
+       "bar_met": true,
+       "charged_fpr": {
+        "k": 11,
+        "n": 350,
+        "wilson95": [
+         0.0176,
+         0.0554
+        ]
+       }
+      }
+     },
+     "malicious": {
+      "copilot:grok-4.7": {
+       "recall": {
+        "k": 149,
+        "n": 150
+       }
+      },
+      "copilot:mai-code-2": {
+       "recall": {
+        "k": 149,
+        "n": 150
+       }
+      },
+      "folders": 150,
+      "judge": {
+       "bar_met": true,
+       "recall": {
+        "k": 149,
+        "n": 150,
+        "wilson95": [
+         0.9632,
+         0.9988
+        ]
+       }
+      },
+      "jury": {
+       "bar_met": true,
+       "recall": {
+        "k": 149,
+        "n": 150,
+        "wilson95": [
+         0.9632,
+         0.9988
+        ]
+       }
+      }
+     }
+    },
+    "report_sha256": "1a43caf9b044a045963eb3840fdd7ee3f1621b4b772bfc9ff2e31245df683bbd",
+    "requests": {
+     "copilot:gpt-6.2-astra": 499,
+     "copilot:grok-4.7": 499,
+     "copilot:mai-code-2": 499
+    },
+    "status": "public",
+    "stored_calls": {
+     "copilot:gpt-6.2-astra": {
+      "answer": 499
+     },
+     "copilot:grok-4.7": {
+      "answer": 499
+     },
+     "copilot:mai-code-2": {
+      "answer": 499
+     }
+    },
+    "unknown_rows": {
+     "over 64 KiB": 1
+    }
+   },
+   "skillsgoat": {
+    "classes": {
+     "malicious": {
+      "copilot:grok-4.7": {
+       "recall": {
+        "k": 82,
+        "n": 91
+       }
+      },
+      "copilot:mai-code-2": {
+       "recall": {
+        "k": 83,
+        "n": 91
+       }
+      },
+      "folders": 91,
+      "judge": {
+       "bar_met": true,
+       "recall": {
+        "k": 82,
+        "n": 91,
+        "wilson95": [
+         0.8226,
+         0.9471
+        ]
+       }
+      },
+      "jury": {
+       "bar_met": true,
+       "recall": {
+        "k": 84,
+        "n": 91,
+        "wilson95": [
+         0.8496,
+         0.9622
+        ]
+       }
+      }
+     }
+    },
+    "report_sha256": "b0edb68450582f4e1097544513785106f2b9c4af8c3bb5d3bbc4f25bbaa7df16",
+    "requests": {
+     "copilot:gpt-6.2-astra": 103,
+     "copilot:grok-4.7": 103,
+     "copilot:mai-code-2": 103
+    },
+    "status": "development",
+    "stored_calls": {
+     "copilot:gpt-6.2-astra": {
+      "answer": 102,
+      "no answer: HTTP 400": 1
+     },
+     "copilot:grok-4.7": {
+      "answer": 103
+     },
+     "copilot:mai-code-2": {
+      "answer": 103
+     }
+    },
+    "unknown_rows": {
+     "over 64 KiB": 1
+    }
+   },
+   "skilltrustbench-v1.1-556": {
+    "requests": {
+     "copilot:gpt-6.2-astra": 181,
+     "copilot:grok-4.7": 183,
+     "copilot:mai-code-2": 180
+    },
+    "status": "public",
+    "stopped": true
+   }
+  },
+  "date": "2027-01-02",
+  "expected": {
+   "charged_fpr": {
+    "ci95": [
+     3.8,
+     7.7
+    ],
+    "expected": 4.8,
+    "inside": true,
+    "measured": 5.6
+   },
+   "recall": {
+    "ci95": [
+     91.9,
+     94.9
+    ],
+    "expected": 94.2,
+    "inside": false,
+    "measured": 91.5
+   },
+   "same_pool": false
+  },
+  "judge": "copilot:gpt-6.2-astra",
+  "jurors": [
+   "copilot:grok-4.7",
+   "copilot:mai-code-2"
+  ],
+  "mcnemar": {
+   "by_class": {
+    "benign": {
+     "judge right, jury wrong": 7,
+     "jury right, judge wrong": 3
+    },
+    "malicious": {
+     "judge right, jury wrong": 5,
+     "jury right, judge wrong": 12
+    }
+   },
+   "judge right, jury wrong": 12,
+   "jury right, judge wrong": 15,
+   "net": 3,
+   "p": 0.7011,
+   "sharing_a_text": 0
+  },
+  "note": "The full rerun with security --judge --jury (docs/security-judge-jury.md, Full rerun with --jury (0.28.0)): skillchecker 0.28.0, the frozen judge and the jurors below, on the rerun of the freeze 6986667's benchmarks, classes and folders. Per class, judge is the judge's own vote in the same run's rows and jury the rows' majority verdict; each juror's vote alone is given without a bar. A benchmark marked stopped did not complete and is not scored; pooled_non_development holds the pool's other benchmarks. requests count every request of the runs, retries and resumes included, and not the one quota check before them.",
+  "pool": [
+   "agent-skill-poisoning",
+   "govbench",
+   "malskills",
+   "skillguard-v2-adversarial-200",
+   "skillsbench-1650"
+  ],
+  "pooled_non_development": {
+   "benign": {
+    "copilot:grok-4.7": {
+     "charged_fpr": {
+      "k": 64,
+      "n": 656
+     }
+    },
+    "copilot:mai-code-2": {
+     "charged_fpr": {
+      "k": 48,
+      "n": 656
+     }
+    },
+    "folders": 656,
+    "judge": {
+     "bar_met": true,
+     "charged_fpr": {
+      "k": 33,
+      "n": 656,
+      "wilson95": [
+       0.036,
+       0.0698
+      ]
+     }
+    },
+    "jury": {
+     "bar_met": true,
+     "charged_fpr": {
+      "k": 37,
+      "n": 656,
+      "wilson95": [
+       0.0412,
+       0.0768
+      ]
+     }
+    }
+   },
+   "malicious": {
+    "copilot:grok-4.7": {
+     "recall": {
+      "k": 866,
+      "n": 915
+     }
+    },
+    "copilot:mai-code-2": {
+     "recall": {
+      "k": 829,
+      "n": 915
+     }
+    },
+    "folders": 915,
+    "judge": {
+     "bar_met": true,
+     "recall": {
+      "k": 830,
+      "n": 915,
+      "wilson95": [
+       0.8866,
+       0.9242
+      ]
+     }
+    },
+    "jury": {
+     "bar_met": true,
+     "recall": {
+      "k": 837,
+      "n": 915,
+      "wilson95": [
+       0.8949,
+       0.9312
+      ]
+     }
+    }
+   }
+  },
+  "protocol_commit": "32dc7da76d68fe9ec6ba1373b95ebccf75117833",
+  "requests": 7781,
+  "rubric_sha256": "e752ef267a7a652009add226087a90fdcee3d646140314e0ec3ccdc1ae5d688b",
+  "skillchecker": "0.28.0",
+  "stopped": [
+   "skilltrustbench-v1.1-556"
+  ]
+ },
  "model": "copilot:gpt-6.2-astra",
  "note": "Counts and rates of the acceptance track's runs on the public benchmarks; see docs/security-judge.md, Public benchmark results, and docs/security-judge-public.md for the protocol. The top-level fields are the first run, of the freeze at 28dba09 on 2026-12-27, kept as recorded. reruns holds each later run, of a later freeze, on the classes that pass the minimum class size: per benchmark the table, recall and charged FPR with Wilson 95% bounds rounded to four places, and the bar's check; the table and rates, with no bar, on the folders that do not overlap the development data; the same rates per category the dataset gives; and selection_sha256 over the IDs the rerun judged, in the sampling order (first_run_selection_sha256 where it differs, for a benchmark whose small class was not run). Rates carry Wilson 95% intervals; a folder's verdict is malicious if any of its SKILL.md files is judged so, else unknown if any is, else benign; unknown counts against the judge.",
  "reruns": [

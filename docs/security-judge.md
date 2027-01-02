@@ -164,6 +164,13 @@ What it does not mean:
 - **Not held out.** The benchmarks are public, and the sample holds every folder the judge got
   wrong in its recorded run, so it holds more of the folders a jury can help on than the pool
   does; the pooled figures weigh that.
+- **The shipped command on the whole pool.** A full rerun of `--jury` from the 0.28.0 release,
+  all three calls in one run, completed five of the six pool benchmarks: there the jury and the
+  judge's own vote differed on 27 of 1,571 folders, 15 to 12 in the jury's favour, exact McNemar
+  p = 0.70, no measurable difference; recall 91.5% against 90.7% and charged false-positive rate
+  5.6% against 5.0%. SkillTrustBench stopped on an HTTP 403 that `grok-4.7`'s provider gave one
+  text each time, which the command takes as a run error
+  ([Full rerun: results](security-judge-jury.md#full-rerun-results)).
 - **By folder, not by `SKILL.md`.** The measurement took each model's folder verdict
   (`malicious` if any of its `SKILL.md` files is, else `unknown` if any is, else `benign`) and
   then the vote; the command votes on each `SKILL.md`. The two are the same for a folder with
