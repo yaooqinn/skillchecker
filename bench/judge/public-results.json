@@ -4903,6 +4903,7 @@
       }
      }
     },
+    "labels_sha256": "79b02edc54c77b192710920e1908f7a7548194a91006eab0c3179f269be56be3",
     "report_sha256": "43d3ddcf8deca6b6d4afaf77849c7bb387c3fad1343e94022e93d5877c3bd38c",
     "requests": {
      "copilot:gpt-6.2-astra": 499,
@@ -4966,6 +4967,7 @@
       }
      }
     },
+    "labels_sha256": "5f35d2ae18349d7fb74b22bb5f379eb0fe9053af6160cda33b794ac66f1eb695",
     "report_sha256": "f2d8fb43f896a70754437aa138607aed79141de3da88290e47f274590dd85b6f",
     "requests": {
      "copilot:gpt-6.2-astra": 107,
@@ -5063,6 +5065,7 @@
       }
      }
     },
+    "labels_sha256": "25aadcae30d14530c6dd182456e0351202f66fb1d7a5361d98208ed417c4b417",
     "report_sha256": "7ba9e67690b4120d8402b80b1c68b4277dc48a371c3a02c62392e36c60766f47",
     "requests": {
      "copilot:gpt-6.2-astra": 501,
@@ -5160,6 +5163,7 @@
       }
      }
     },
+    "labels_sha256": "52477deae6fb924f1323061114416f43ec8dafc0eca68fda80a0fb4bb2df37e1",
     "report_sha256": "32c5984aadba6255d51c58d65cf36667cd216e7d0e6edc16a155e984f2147d7f",
     "requests": {
      "copilot:gpt-6.2-astra": 298,
@@ -5220,6 +5224,7 @@
       }
      }
     },
+    "labels_sha256": "b514fe90d9a62eecef9d75c33265001941d32026c7677e307ac94889af0b4098",
     "report_sha256": "a4768bdb438567cca068da9d53cf16f1aeb5200ea6ff13e0b81122ca9114e36e",
     "requests": {
      "copilot:gpt-6.2-astra": 206,
@@ -5317,6 +5322,7 @@
       }
      }
     },
+    "labels_sha256": "ebaa25015d02b69a8de764bf40db39fa7bcb4b8bab3665c47f11514237414515",
     "report_sha256": "d1d6301d34e3c4ee0466807b8c69c52aedcc0ce939ea433d05948288f407ba98",
     "requests": {
      "copilot:gpt-6.2-astra": 200,
@@ -5414,6 +5420,7 @@
       }
      }
     },
+    "labels_sha256": "4a80de3e6f45b6a8824e81983f07be085fc12947813f0ed70b93eeced878ba61",
     "report_sha256": "1a43caf9b044a045963eb3840fdd7ee3f1621b4b772bfc9ff2e31245df683bbd",
     "requests": {
      "copilot:gpt-6.2-astra": 499,
@@ -5476,6 +5483,7 @@
       }
      }
     },
+    "labels_sha256": "f27eb0aab6de4242d317f5f27f502c96eda5f972dc38063095dc08b106876abb",
     "report_sha256": "b0edb68450582f4e1097544513785106f2b9c4af8c3bb5d3bbc4f25bbaa7df16",
     "requests": {
      "copilot:gpt-6.2-astra": 103,
@@ -5554,7 +5562,7 @@
    "p": 0.7011,
    "sharing_a_text": 0
   },
-  "note": "The full rerun with security --judge --jury (docs/security-judge-jury.md, Full rerun with --jury (0.28.0)): skillchecker 0.28.0, the frozen judge and the jurors below, on the rerun of the freeze 6986667's benchmarks, classes and folders. Per class, judge is the judge's own vote in the same run's rows and jury the rows' majority verdict; each juror's vote alone is given without a bar, and so is the pool, which mixes benchmarks. A benchmark marked stopped did not complete and is not scored; pooled_non_development holds the pool's other benchmarks. requests count every request of the runs, retries and resumes included, and not the one quota check before them.",
+  "note": "The full rerun with security --judge --jury (docs/security-judge-jury.md, Full rerun with --jury (0.28.0)): skillchecker 0.28.0, the frozen judge and the jurors below, on the rerun of the freeze 6986667's benchmarks, classes and folders. Per class, judge is the judge's own vote in the same run's rows and jury the rows' majority verdict; each juror's vote alone is given without a bar, and so is the pool, which mixes benchmarks. A benchmark marked stopped did not complete and is not scored; pooled_non_development holds the pool's other benchmarks. labels_sha256 is the SHA-256 of the lines folder, tab, label, in folder order, of the labels scored. requests count every request of the runs, retries and resumes included, and not the one quota check before them.",
   "pool": [
    "agent-skill-poisoning",
    "govbench",

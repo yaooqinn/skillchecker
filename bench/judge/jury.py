@@ -10,7 +10,7 @@ correct verdicts.
     python bench/judge/jury.py reask --public PUB --sample SAMPLE.json --tree REASK_TREE
     python bench/judge/jury.py control --sample SAMPLE.json --tree TREE --reask-tree REASK_TREE \\
         --reask RUN --juror RUN[=NAME] --juror RUN[=NAME] [--causes CAUSES.json] [--out OUT.json]
-    python bench/judge/jury.py full --public PUB --runs RUNS [--stopped BENCH ...] [--out OUT.json]
+    python bench/judge/jury.py full --public PUB --runs RUNS [--stopped BENCH]... [--out OUT.json]
 
 PUB is the rerun's directory: `items/<bench>.json`, the plan's folders with their labels;
 `runs/<bench>/security-judge.json`, the report, which must have the SHA-256 that
@@ -27,9 +27,9 @@ of the frozen judge, and `control` compares that judge's fresh verdicts, alone a
 with its recorded ones. `full` scores the doc's full rerun with `security --jury`: RUNS holds one
 run directory per benchmark of the rerun's plan (`PUB/plan.json`), each of the frozen judge with
 the two jurors on `PUB/tree/<bench>`; it gives the jury's and the judge's vote per class and
-pooled. A benchmark given as `--stopped` is one whose run could not complete: it is not scored,
-and the pool holds the others. Prints and writes counts, digests and folder names, never a text
-or a reply.
+pooled. A benchmark given as `--stopped`, once per benchmark, is one whose run did not complete
+or did not start: it is not scored, and the pool holds the others. Prints and writes counts,
+digests and folder names, never a text or a reply.
 """
 import argparse
 import hashlib
@@ -548,6 +548,10 @@ def full_run(public: Path, bench: str, published: dict[str, str], runs: Path,
     if any((r["sha256"], r["text_sha256"]) != (want[p]["sha256"], want[p]["text_sha256"])
            for p, r in rows.items()):
         raise JuryError(f"{run}: a row is not the rerun's text")
+    # The manifest, which a resume is held to, names the same texts as the rows.
+    if sorted((s["path"], s["sha256"], s["text_sha256"]) for s in config["skills"]) != sorted(
+            (r["path"], r["sha256"], r["text_sha256"]) for r in report["skills"]):
+        raise JuryError(f"{run}: the manifest's skills are not the report's rows")
     refs, rubric, calls = [judge["judge"], *JURORS], config["rubric_sha256"], run / "calls"
     stored, expected = {}, set()
     for r in rows.values():
@@ -587,10 +591,14 @@ def full_run(public: Path, bench: str, published: dict[str, str], runs: Path,
         outcomes[ref][call["outcome"]] += 1
     if any(a["returned_model"]["changed"] for a in report["accounting"]):
         raise JuryError(f"{run}: a reply names another model than the configured one")
-    # attempts.jsonl holds every request, retries and resumes included: each stored call took one.
+    # attempts.jsonl holds every request, retries and resumes included, as the report counts them;
+    # each stored call took at least one.
     requests = _requests(run)
-    if any(requests[ref] < sum(outcomes[ref].values()) for ref in refs):
-        raise JuryError(f"{run}: fewer requests than stored calls; attempts.jsonl is not the run's")
+    counted = {a.get("judge") or a.get("juror"): a["attempts"]["total"]
+               for a in report["accounting"]}
+    if any(requests[ref] != counted.get(ref) or requests[ref] < sum(outcomes[ref].values())
+           for ref in refs):
+        raise JuryError(f"{run}: attempts.jsonl is not the requests the report counts")
     scored = []
     for f in folders:
         skills = [rows[s["path"]] for s in f["skills"]]
@@ -656,18 +664,25 @@ def score_full(public: Path, runs: Path, stopped: frozenset[str] = frozenset()) 
     benches, pool = {}, []
     for bench in plan:
         if bench in stopped:
+            # A run that did not complete, or never started (as when the quota ran out before
+            # it); one that completed is scored, not stopped. Its requests, none for a run that
+            # never started, and its stored calls, the *.json files, not a write left unfinished.
             run = runs / bench
             report = run / "security-judge.json"
-            # A stopped run sent calls and did not complete; one that did is scored, not stopped.
-            if not (run / "calls").is_dir() or report.is_file() and _read(report).get("complete"):
-                raise JuryError(f"{bench} is given as stopped, but its run completed or sent "
-                                "no call")
+            if report.is_file() and _read(report).get("complete"):
+                raise JuryError(f"{bench} is given as stopped, but its run completed")
+            calls = run / "calls"
             benches[bench] = {"status": plan[bench]["status"], "stopped": True,
                               "requests": dict(_requests(run)),
-                              "calls_stored": len(list((run / "calls").iterdir()))}
+                              "calls_stored": len(list(calls.glob("*.json")))
+                              if calls.is_dir() else 0}
             continue
         folders, run = full_run(public, bench, published, runs, frozen)
+        # The rerun published no label per folder: this digest pins the labels scored here.
+        labels = "".join(f"{f['folder']}\t{f['label']}\n" for f in sorted(
+            folders, key=lambda f: f["folder"]))
         benches[bench] = {"status": plan[bench]["status"], **run,
+                          "labels_sha256": hashlib.sha256(labels.encode("utf-8")).hexdigest(),
                           "classes": _classes(folders, bar=True)}
         pool += [f for f in folders if f["label"] in POOL.get(bench, ())]
     if {f["bench"] for f in pool} != set(POOL) - stopped:

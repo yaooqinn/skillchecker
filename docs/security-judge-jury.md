@@ -561,9 +561,10 @@ the judged text of the malicious folder `m-case_00214`. It was continued twice w
 5 and 23 minutes later; each of the three invocations ended on an HTTP 403 of `grok-4.7`, and
 after the second and the third the first planned call not stored was that text's `grok-4.7`
 call (measured from the run directory with the product's own call plan). The account's premium quota was 89% left at the
-time, as the API's account endpoint reported, so it was not the quota. The command treats an
-HTTP status other than 400 and the retried ones as a run error, not as an `unknown` vote, so a
-`--jury` run cannot get past a text that one juror's provider answers with 403. The benchmark is
+time, as the API's account endpoint reported, so it was not the quota. The command keeps an
+HTTP 400, and a 422 that the provider marks as a policy refusal, as an `unknown` vote, and
+retries the statuses it retries; any other status, 403 among them, is a run error, so a `--jury`
+run cannot get past a text that one juror's provider answers with 403. The benchmark is
 reported as stopped, with 541 of its 1,458 calls stored, all of them answers, and is not
 scored. The one other 403,
 in MaliciousSkillBench at 06:08, did not recur: that run was continued at 06:15 and completed.
@@ -576,7 +577,12 @@ the public rerun's recorded verdicts give recall 829/915 = 90.6% [88.5, 92.3] an
 33/656 = 5.0% [3.6, 7.0], where the six benchmarks gave 92.9% and 5.6% (computed from
 [`public-results.json`](../bench/judge/public-results.json)).
 
-**The runs.** The eight completed runs passed every check of `jury.py full`. They made 7,237
+**The runs.** The eight completed runs passed every check of `jury.py full`. The labels are the
+public rerun's plan, checked against the table of labels by recorded verdict that
+[`public-results.json`](../bench/judge/public-results.json) publishes for each benchmark; the
+rerun published no label per folder, so a swap of labels between two folders of the same recorded
+verdict would not show there. The `jury` entry records the SHA-256 of the labels scored here
+(`labels_sha256`), so a later scoring can be held to them. They made 7,237
 requests for 7,233 stored calls, 2,411 per model; the other 4 are 3 retried requests (2 of the
 judge, 1 of `mai-code-2`) and the 403 of `grok-4.7` in MaliciousSkillBench. No juror refused a
 text or got an HTTP 400: `grok-4.7` and `mai-code-2` each answered all 2,411 of their calls. The

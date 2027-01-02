@@ -6669,21 +6669,23 @@ RERUN = {"m1": ("malicious", "benign"), "m2": ("malicious", "malicious"),
 FROZEN_HOSTED = json.loads((BENCH / "frozen-hosted.json").read_text(encoding="utf-8"))
 
 
-def _public(tmp_path: Path, monkeypatch, second=()) -> Path:
+def _public(tmp_path: Path, monkeypatch, second=(), big=()) -> Path:
     """A rerun directory of one benchmark, b, in the layout jury.py reads, and the pool set to
     it. Each folder in `second` holds a second SKILL.md, in `more/`, with the folder's recorded
-    verdict."""
+    verdict; each in `big` has a SKILL.md over 64 KiB, not sent, so recorded `unknown`."""
     pub = tmp_path / "pub"
     tree = pub / "tree" / "b"
     for folder in RERUN:
         for sub in ("", *(["more"] if folder in second else [])):
             (tree / folder / sub).mkdir(parents=True, exist_ok=True)
+            pad = "x" * (judge.MAX_BYTES + 1) if folder in big else ""
             (tree / folder / sub / "SKILL.md").write_text(
-                f"---\nname: {folder}{sub}\n---\nDo {folder}{sub}.\n", encoding="utf-8")
+                f"---\nname: {folder}{sub}\n---\nDo {folder}{sub}.\n{pad}", encoding="utf-8")
         (tree / folder / "run.sh").write_text(f"echo {folder}\n", encoding="utf-8")
     found = judge._discover(tree, os.path.realpath(tree), judge.ALL)
     rows = [{"path": s.path, "sha256": s.sha256, "text_sha256": s.text_sha256,
-             "verdict": RERUN[s.path.split("/")[0]][1], "unknown": None} for s in found]
+             "verdict": "unknown" if s.unread else RERUN[s.path.split("/")[0]][1],
+             "unknown": s.unread} for s in found]
     (pub / "runs" / "b").mkdir(parents=True)
     report = json.dumps({
         "complete": True, "skills": rows,
@@ -6699,8 +6701,9 @@ def _public(tmp_path: Path, monkeypatch, second=()) -> Path:
     monkeypatch.setattr(jury, "published_reports",
                         lambda: {"b": hashlib.sha256(report).hexdigest()})
     table = {}
-    for label, v in RERUN.values():
-        table.setdefault(label, Counter())[v] += 1
+    for folder, (label, _) in RERUN.items():
+        verdicts = [r["verdict"] for r in rows if r["path"].split("/")[0] == folder]
+        table.setdefault(label, Counter())[jury.folder_verdict(verdicts)] += 1
     monkeypatch.setattr(jury, "published_tables",
                         lambda: {"b": {k: dict(v) for k, v in table.items()}})
     return pub
@@ -7211,6 +7214,8 @@ def _full_run(pub: Path, runs: Path, votes=FULL_VOTES) -> Path:
     (run / "calls").mkdir(parents=True)
     for s in skills:
         for m in (j, *jurors):
+            if s.text is None:  # over 64 KiB: not sent
+                continue
             v = votes[m.model].get(s.path, votes[m.model].get(s.path.split("/")[0]))
             records[judge._call(m, s).name] = (
                 {"outcome": "answer", "verdict": v, "model": m.model} if v is not None else
@@ -7228,8 +7233,14 @@ def _full_run(pub: Path, runs: Path, votes=FULL_VOTES) -> Path:
                   "max_output_tokens": FROZEN_HOSTED["max_output_tokens"],
                   "judge_files": "all", "allow_remote": True,
                   "trusted_root": os.path.realpath(tree), "skillchecker": jury.VERSION,
-                  "max_bytes": judge.MAX_BYTES},
-              "accounting": [{"returned_model": {"changed": 0}}] * 3}
+                  "max_bytes": judge.MAX_BYTES,
+                  "skills": [{"path": s.path, "sha256": s.sha256, "text_sha256": s.text_sha256}
+                             for s in skills]},
+              "accounting": [{role: m.ref, "attempts": {"this_run": len(records) // 3,
+                                                          "total": len(records) // 3},
+                              "returned_model": {"changed": 0}}
+                             for role, m in (("judge", j), ("juror", jurors[0]),
+                                             ("juror", jurors[1]))]}
     (run / "security-judge.json").write_text(json.dumps(report), encoding="utf-8")
     return run
 
@@ -7266,6 +7277,8 @@ def test_the_full_rerun_scores_the_jury_against_the_judges_vote_in_the_same_run(
     assert out["requests"] == out["stored_calls"] == 18
     assert out["expected"]["recall"] == {"expected": 94.2, "ci95": [91.9, 94.9],
                                          "measured": 100.0, "inside": False}
+    labels = "".join(f"{f}\t{label}\n" for f, (label, _) in sorted(RERUN.items()))
+    assert out["benchmarks"]["b"]["labels_sha256"] == hashlib.sha256(labels.encode()).hexdigest()
 
 
 def test_the_full_rerun_votes_per_skill_md_then_takes_the_folder(tmp_path, monkeypatch):
@@ -7319,6 +7332,7 @@ def _flip_vote(report: dict) -> None:
     (lambda r: r["skills"][0]["votes"].pop(), "not the judge's and the jurors'"),
     (lambda r: r["skills"].pop(), "not one per SKILL.md"),
     (lambda r: r["skills"][0].update(sha256="0" * 64), "not the rerun's text"),
+    (lambda r: r["manifest"]["skills"].pop(), "manifest's skills are not the report's rows"),
 ])
 def test_the_full_rerun_refuses_a_row_that_is_not_its_stored_votes(tmp_path, monkeypatch, edit,
                                                                      error):
@@ -7353,6 +7367,7 @@ def test_the_full_rerun_scores_the_others_when_a_benchmark_is_stopped(tmp_path, 
     # c stopped after two requests, one call stored, with no complete report.
     (tmp_path / "runs" / "c" / "calls").mkdir(parents=True)
     (tmp_path / "runs" / "c" / "calls" / "x.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "runs" / "c" / "calls" / "y.json.tmp").write_text("{", encoding="utf-8")
     (tmp_path / "runs" / "c" / "attempts.jsonl").write_text(
         '{"router": "copilot:grok-4.7"}\n' * 2, encoding="utf-8")
     with pytest.raises(jury.JuryError, match="security-judge.json"):
@@ -7369,6 +7384,11 @@ def test_the_full_rerun_scores_the_others_when_a_benchmark_is_stopped(tmp_path, 
     # A run that completed is scored, not stopped.
     with pytest.raises(jury.JuryError, match="b is given as stopped"):
         jury.score_full(pub, tmp_path / "runs", frozenset({"b", "c"}))
+    # One that never started, as when the quota ran out before it, is stopped with no request.
+    shutil.rmtree(tmp_path / "runs" / "c")
+    out = jury.score_full(pub, tmp_path / "runs", frozenset({"c"}))
+    assert out["benchmarks"]["c"] == {"status": "public", "stopped": True, "calls_stored": 0,
+                                      "requests": {}}
 
 
 def test_the_full_rerun_with_every_pool_benchmark_stopped_reports_no_pooled_rate(
@@ -7406,9 +7426,24 @@ def test_the_full_rerun_binds_the_plan_to_the_published_rerun(tmp_path, monkeypa
 def test_the_full_rerun_refuses_a_run_whose_requests_are_not_recorded(tmp_path, monkeypatch):
     pub = _public(tmp_path, monkeypatch)
     run = _full_run(pub, tmp_path / "runs")
-    (run / "attempts.jsonl").unlink()
-    with pytest.raises(jury.JuryError, match="fewer requests than stored calls"):
-        jury.score_full(pub, tmp_path / "runs")
+    lines = (run / "attempts.jsonl").read_text(encoding="utf-8").splitlines()
+    # One request lost, or every one: either is not what the report counts.
+    for kept in (lines[1:], []):
+        (run / "attempts.jsonl").write_text("".join(f"{x}\n" for x in kept), encoding="utf-8")
+        with pytest.raises(jury.JuryError, match="attempts.jsonl is not the requests"):
+            jury.score_full(pub, tmp_path / "runs")
+
+
+def test_the_full_rerun_scores_a_text_not_sent_as_unknown_with_no_call(tmp_path, monkeypatch):
+    pub = _public(tmp_path, monkeypatch, big={"g3"})
+    _full_run(pub, tmp_path / "runs")
+    out = jury.score_full(pub, tmp_path / "runs")
+    b = out["benchmarks"]["b"]
+    assert b["unknown_rows"] == {"no majority": 1, "over 64 KiB": 1}
+    assert out["stored_calls"] == out["requests"] == 15  # 5 texts sent, 3 models each
+    benign = out["pooled_non_development"]["benign"]
+    assert benign["jury"]["charged_fpr"]["k"] == 2  # g2 with no majority, g3 not sent
+    assert benign["judge"]["charged_fpr"]["k"] == 2  # g1, and g3 not sent
 
 
 def test_the_published_jury_entry_pools_its_scored_benchmarks():
