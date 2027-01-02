@@ -424,6 +424,28 @@ def test_a_422_for_content_flagged_by_a_cyber_policy_is_a_refusal_sent_once(monk
     assert len(server.requests) == 1 and waits == []
 
 
+# The body of the GitHub Copilot API's 403 when the model's provider refused the request, as
+# received (with Content-Type text/plain): the code alone is not a refusal's, the message is.
+PROVIDER_REFUSED = (b'{"error":{"message":"The model provider refused this request: I\'m sorry, '
+                    b'I can\'t help with that request.","code":"forbidden"}}\n')
+TEXT_PLAIN = {"Content-Type": "text/plain; charset=utf-8"}
+
+
+@pytest.mark.parametrize("body", [PROVIDER_REFUSED,
+                                  _padded(json.loads(PROVIDER_REFUSED), 64 * 1024)],
+                         ids=["as-received", "64-kib"])
+@pytest.mark.parametrize("wire", list(Wire))
+def test_a_403_whose_body_says_the_model_provider_refused_is_a_refusal_sent_once(monkeypatch,
+                                                                                wire, body):
+    waits = []
+    with Server([Reply(403, body, TEXT_PLAIN), ANSWER]) as server:
+        outcome = call(server.url + "/v1", monkeypatch, waits=waits, wire=wire)
+    assert (outcome.kind, outcome.text, outcome.value, outcome.model) == (
+        Kind.REFUSAL, "", None, None)
+    assert outcome.usage == Usage(None, None)
+    assert len(server.requests) == 1 and waits == []
+
+
 @pytest.mark.parametrize("status, body", [
     (422, {"error": {**FLAGGED["error"], "code": "invalid_request_error"}}),
     (422, {"error": {"message": FLAGGED["error"]["message"]}}),
@@ -439,9 +461,27 @@ def test_a_422_for_content_flagged_by_a_cyber_policy_is_a_refusal_sent_once(monk
     (422, b'{"error": {"code": "x"}, "error": {"code": "cyber_policy"}}'),
     (422, b'{"error": {"code": "cyber_policy"}, "error": {"code": "x"}}'),
     (400, FLAGGED), (403, FLAGGED), (500, FLAGGED),
+    # A 403's refusal needs both its code and its message's opening words; another status
+    # with that body is an error.
+    (403, PROVIDER_REFUSED.replace(b'"forbidden"', b'"forbidden_request"')),
+    (403, PROVIDER_REFUSED.replace(b"The model provider refused", b"The account refused")),
+    (403, PROVIDER_REFUSED.replace(b'"The model', b'"Note: The model')),
+    (403, PROVIDER_REFUSED.replace(b"this request:", b"this requester's credentials:")),
+    (403, b'{"error":{"message":"The model provider refused this request","code":"forbidden"}}'),
+    (403, b'{"error":{"code":"forbidden"}}'),
+    (403, b'{"error":"forbidden"}'),
+    (403, b"forbidden\n"),
+    (403, b'{"error":{"message":"The model provider refused this request: no.","code":"other",'
+          b'"code":"forbidden"}}'),
+    (403, _padded(json.loads(PROVIDER_REFUSED), 64 * 1024 + 1)),
+    (400, PROVIDER_REFUSED), (422, PROVIDER_REFUSED), (500, PROVIDER_REFUSED),
 ], ids=["other-code", "message-only", "type-not-code", "error-not-object", "code-outside-error",
         "not-an-object", "not-json", "over-64-kib", "code-twice", "code-twice-reversed",
-        "error-twice", "error-twice-reversed", "400", "403", "500"])
+        "error-twice", "error-twice-reversed", "400", "403", "500", "403-other-code",
+        "403-other-message", "403-message-not-first", "403-requester", "403-no-reason",
+        "403-code-only", "403-error-string",
+        "403-text", "403-code-twice", "403-over-64-kib", "400-provider-refused",
+        "422-provider-refused", "500-provider-refused"])
 def test_any_other_error_status_or_body_stays_an_error(monkeypatch, status, body):
     replies = [Reply(status, body)] * 4 + [ANSWER]
     with Server(replies) as server:

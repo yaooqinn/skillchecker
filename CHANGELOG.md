@@ -6,6 +6,20 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **An HTTP 403 that says the model's provider refused the text is a refusal, not a run
+  error.** The GitHub Copilot API answered one text sent to a `--jury` juror with HTTP 403 in
+  each of three invocations, so a `security --judge --jury` run stopped there and each
+  `--resume` stopped on it again (#535); one more request for that text got the JSON body
+  `{"error": {"code": "forbidden", "message": "The model provider refused this request: ..."}}`.
+  Such a 403, on any wire, is now the call's
+  `no answer: refusal`, stored by status and not sent again, as an HTTP 422 `cyber_policy`
+  already is: in `security --judge` that model's vote is `unknown` and, with `--jury`, the other
+  two votes decide. The body is read only to find that code and the message's opening words,
+  and nothing of it is kept. Any other HTTP 403, as for a refused key or account, still stops
+  the run and exits `2`; it is never retried.
+
 ## [0.28.0] - 2027-01-01
 
 ### Added

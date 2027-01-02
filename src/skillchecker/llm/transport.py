@@ -13,8 +13,8 @@ framing break HTTP or http.client's size limits: a Content-Length that is not on
 a Transfer-Encoding other than one 'chunked', both together, a chunk-size line that is not
 hexadecimal, chunk data not followed by CRLF, or a trailer section after the last chunk whose
 lines are not HTTP fields ending in CRLF. Each attempt is counted and logged, then sent. An
-error body is not read, but for HTTP 422, whose body tells a refusal of the request's content
-from an error (see FLAGGED_STATUS); that reply is not retried either way.
+error body is not read, but for HTTP 422 and 403, whose body can tell a refusal of the
+request's content from an error (see FLAGGED_BY_STATUS); neither reply is retried either way.
 
 Deadlines: each socket operation has a timeout, and each attempt a wall-clock deadline;
 each is at most a day. Every connect, write, TLS handshake and read of the attempt waits at
@@ -54,10 +54,14 @@ from urllib.parse import urlsplit
 RETRY_STATUSES = frozenset({408, 429, 500, 502, 503, 504, 529})
 MAX_REPLY_BYTES = 4 * 1024 * 1024
 # A provider that refuses a request for its content can answer with an error status. Such a
-# reply is a refusal of that call, not an error: HTTP 422 whose body is JSON with an "error"
-# object whose "code" is "cyber_policy". Only that body is read, up to MAX_FLAGGED_BYTES.
-FLAGGED_STATUS = 422
-FLAGGED_CODE = "cyber_policy"
+# reply is a refusal of that call, not an error, when its body is JSON whose "error" object
+# marks it, by status: for HTTP 422, the code "cyber_policy", which OpenAI documents for
+# "Safety systems blocked the request"; for HTTP 403, the code "forbidden" and a message that
+# opens with the words below, colon included, as the GitHub Copilot API answers a text the
+# model's provider refused, the provider's reason after the colon. That code names no cause, so
+# the message decides. Only the body of such a status is read, up to MAX_FLAGGED_BYTES.
+FLAGGED_BY_STATUS = {422: ("cyber_policy", None),
+                     403: ("forbidden", "The model provider refused this request:")}
 MAX_FLAGGED_BYTES = 64 * 1024
 ERROR_TEXT_CHARS = 300
 _CHUNK = 64 * 1024
@@ -92,7 +96,7 @@ class RequestCeiling(LLMError):
 
 class Flagged:
     """What Transport.post returns for a reply that refuses the request's content with an error
-    status (see FLAGGED_STATUS). It holds nothing the server sent."""
+    status (see FLAGGED_BY_STATUS). It holds nothing the server sent."""
 
     def __repr__(self) -> str:
         return "FLAGGED"
@@ -851,8 +855,10 @@ class Transport:
 
     def _status_error(self, exc: urllib.error.HTTPError) -> Exception | Flagged:
         """The status decides what happens. The reason phrase is never quoted, and the body is
-        never read but for a FLAGGED_STATUS, to tell a refusal: the server chooses both."""
-        flagged = exc.code == FLAGGED_STATUS and self._flagged(exc.fp)
+        never read but for a status in FLAGGED_BY_STATUS, to tell a refusal: the server chooses
+        both."""
+        mark = FLAGGED_BY_STATUS.get(exc.code)
+        flagged = mark is not None and self._flagged(exc.fp, *mark)
         exc.close()
         if flagged:
             return FLAGGED
@@ -863,10 +869,11 @@ class Transport:
             return BadRequest(f"{where}: HTTP 400")
         return self._by_status(status, exc.headers.get("Retry-After"), f"HTTP {status}")
 
-    def _flagged(self, response) -> bool:
-        """Whether an error reply's body is JSON whose "error" object has the code
-        FLAGGED_CODE. A body that is larger than MAX_FLAGGED_BYTES, broken, cut short or not
-        read before the call deadline is not: the status then decides, as for any other."""
+    def _flagged(self, response, code: str, opening: str | None) -> bool:
+        """Whether an error reply's body is JSON whose "error" object has the code `code` and,
+        unless `opening` is None, a message that starts with `opening`. A body that is larger
+        than MAX_FLAGGED_BYTES, broken, cut short or not read before the call deadline is not:
+        the status then decides, as for any other."""
         # A declared length over the cap rules a match out before a slow body is waited for.
         if not _framed(response) or (response.length or 0) > MAX_FLAGGED_BYTES:
             return False
@@ -881,7 +888,10 @@ class Transport:
         except (ValueError, RecursionError):
             return False
         error = reply.get("error") if isinstance(reply, dict) else None
-        return isinstance(error, dict) and error.get("code") == FLAGGED_CODE
+        if not isinstance(error, dict) or error.get("code") != code:
+            return False
+        message = error.get("message")
+        return opening is None or isinstance(message, str) and message.startswith(opening)
 
     def _by_status(self, status: int, retry_after: str | None, message: str) -> Exception:
         """The status decides, from the endpoint or from a proxy refusing CONNECT: one that is

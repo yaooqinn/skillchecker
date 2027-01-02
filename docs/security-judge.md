@@ -141,6 +141,17 @@ replies and skill text ([Threat model](#threat-model)).
 `--jury ENDPOINT:MODEL,ENDPOINT:MODEL` adds two juror models to the judge. It is opt-in: the
 default stays the judge alone, and a run without `--jury` writes the report it wrote before.
 
+**It is kept for evaluation, not for accuracy.** With the jurors measured, the full rerun of the
+shipped command found no measurable gain over the judge alone: on the five pool benchmarks it
+completed, the jury was right where the judge's own vote in the same run was wrong on 15
+folders and wrong where it was right on 12, of 1,571, exact McNemar p = 0.70
+([Full rerun: results](security-judge-jury.md#full-rerun-results)). The jurors were not chosen
+for accuracy: of three candidates served by the same API, each from a vendor other than the
+judge's, they were the first two in a fixed order that gave a verdict on each of 10 pilot
+folders, whatever the verdict ([The jurors](security-judge-jury.md#the-jurors)). A jury run
+makes three times the calls of the judge alone. The option stays because it records every
+model's vote on every text in one run, which an evaluation of other jurors or judges can reuse.
+
 ### What the jury measurement found
 
 [security-judge-jury.md](security-judge-jury.md) measured a jury of three: the acceptance track's
@@ -169,7 +180,8 @@ What it does not mean:
   judge's own vote was right where the other was wrong on 15 and 12 of 1,571 folders, exact
   McNemar p = 0.70, no measurable difference; recall 91.5% against 90.7% and charged false-positive rate
   5.6% against 5.0%. SkillTrustBench stopped on an HTTP 403 that `grok-4.7`'s provider gave one
-  text each time, which the command takes as a run error
+  text each time, which 0.28.0 took as a run error; such a 403 is now that juror's `unknown`
+  vote ([Reply and verdict](#reply-and-verdict))
   ([Full rerun: results](security-judge-jury.md#full-rerun-results)).
 - **By folder, not by `SKILL.md`.** The measurement took each model's folder verdict
   (`malicious` if any of its `SKILL.md` files is, else `unknown` if any is, else `benign`) and
@@ -211,7 +223,11 @@ which `bench/judge/jury.py` imports, so the two cannot differ.
   statement of what was judged, and under each skill a line per vote.
 - **Errors.** A model whose every stored call, two or more, got HTTP 400 exits `2`, naming it,
   as the judge alone does; once every call of that model is stored, a `--resume` sends nothing
-  and exits `2` again. A call left unanswered exits `2` too, with `--resume` to continue.
+  and exits `2` again. A call left unanswered exits `2` too, with `--resume` to continue. An
+  HTTP 403 that says the model's provider refused the text is that model's vote `unknown`
+  with the kind `no answer: refusal`, and the other two votes decide; any other HTTP 403, as
+  for a refused key, leaves the call unanswered, is not retried, and stops the run with exit `2`
+  ([Reply and verdict](#reply-and-verdict)).
 
 The measured jurors are the documented example, not a default:
 
@@ -567,7 +583,14 @@ value or text around the JSON is `no answer: parse`. The other outcomes are the 
 with HTTP 422 and the error code `cyber_policy`, as the GitHub Copilot API does for content it
 flags, gives `no answer: refusal` too: that skill is `unknown`, and the run goes on. So does an
 `openai-chat` reply with an empty `choices` list that names its model, which a hosted provider
-sent for some calls without saying why.
+sent for some calls without saying why. So does the Copilot API's HTTP 403 whose JSON body has
+the error code `forbidden` and a message that opens with "The model provider refused this
+request:", the provider's reason after the colon. The full rerun of `--jury` got HTTP 403 for
+one text sent to `grok-4.7` in each of its
+three invocations, and one more request, sent later to read the reply, got that body
+([security-judge-jury.md](security-judge-jury.md#full-rerun-results)). The code `forbidden` names
+no cause, so the message decides; any other HTTP 403 stops the run and exits `2`, as before, so
+a refused key or account cannot pass as a run of `unknown` votes.
 
 An HTTP 400 from the endpoint, which a hosted provider sent for one benign skill that quotes
 attack patterns ([security-judge-recall.md](security-judge-recall.md#probe-2-setup-steps)), is
