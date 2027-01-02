@@ -1297,6 +1297,53 @@ def test_a_juror_s_failed_call_names_the_juror(ws, capsys):
     assert re.search(r"skillchecker: juror 1: .*calls stored; continue with --resume", err), err
 
 
+# The GitHub Copilot API's reply when the model's provider refused one text, as received: HTTP
+# 403 with a text/plain Content-Type and a JSON body. The refusal sentence is the provider's.
+PROVIDER_REFUSED = Reply(403, b'{"error":{"message":"The model provider refused this request: '
+                              b'I\'m sorry, I can\'t help with that request.","code":"forbidden"}}'
+                              b'\n', headers={"Content-Type": "text/plain; charset=utf-8"})
+
+
+def test_a_juror_s_http_403_refusal_is_its_unknown_vote_and_the_others_decide(ws, capsys):
+    decide = {"m": catches, "j1": catches,
+              "j2": lambda user: PROVIDER_REFUSED if EVIL in user else BENIGN}
+    with jury_server(decide) as server:
+        code, out, err = run(capsys, ws.argv(server.url, *JURY, "--format", "json"))
+        assert code == 0, err
+        assert len(server.requests) == 6  # the 403 is not sent again
+        # Stored like any refusal by status, so a resume sends nothing.
+        assert run(capsys, ws.argv(server.url, *JURY, "--resume"))[0] == 0
+        assert len(server.requests) == 6
+    evil = {s["path"]: s for s in report(ws)["skills"]}["pr/skills/evil/SKILL.md"]
+    assert (evil["verdict"], evil["unknown"]) == ("malicious", None)
+    assert evil["votes"][2] == {"model": "local:j2", "verdict": "unknown",
+                                "unknown": "no answer: refusal"}
+    for text in [out, err, *(p.read_text(encoding="utf-8") for p in ws.out.rglob("*.json*"))]:
+        assert "sorry" not in text
+
+
+@pytest.mark.parametrize("reply", [
+    Reply(403, b"forbidden\n", headers={"Content-Type": "text/plain; charset=utf-8"}),
+    Reply(403, b""),
+    Reply(403, {"error": "forbidden"}),
+    Reply(403, {"error": {"message": "Forbidden", "code": "forbidden"}}),
+], ids=["text", "empty", "error-string", "other-message"])
+def test_a_juror_s_http_403_without_the_refusal_mark_stops_the_run(ws, capsys, reply):
+    # As a refused key or account answers every call: no call may pass as an unknown vote.
+    decide = {"m": catches, "j1": catches, "j2": lambda user: reply}
+    with jury_server(decide) as server:
+        code, _, err = run(capsys, ws.argv(server.url, *JURY))
+        assert code == 2
+        assert re.search(r"skillchecker: juror 2: POST to 127\.0\.0\.1: HTTP 403; \d of 6 calls "
+                         r"stored; continue with --resume", err), err
+        assert report(ws)["complete"] is False
+        # A resume sends the failed call once more and stops on it again.
+        sent = len(server.requests)
+        code, _, err = run(capsys, ws.argv(server.url, *JURY, "--resume"))
+    assert code == 2 and "juror 2: POST to 127.0.0.1: HTTP 403" in err
+    assert len(server.requests) == sent + 1
+
+
 def test_a_juror_that_got_http_400_on_all_its_calls_is_named_before_another_s_failed_call(
         ws, capsys):
     # With one job, juror 1 sends both its calls, each an HTTP 400, before juror 2's second
