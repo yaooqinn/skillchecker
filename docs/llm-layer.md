@@ -145,8 +145,8 @@ run described below used the `openai-responses` wire:
   ([senpi#2297](https://github.com/code-yeongyu/senpi/issues/2297)). No GitHub document of the
   API's errors was found. So for a `403` the message decides: a `403` whose JSON body has an
   object `error` with `code` `"forbidden"` and a `message` that starts with `"The model provider
-  refused this request"` is a refusal; any other `403` stays an error, so a refused key stops
-  the run instead of becoming one refusal per call.
+  refused this request:"`, colon included, is a refusal; any other `403` stays an error, so a
+  refused key stops the run instead of becoming one refusal per call.
 - A content filter can also answer `200` with no choice and not say so. In one `security
   --judge` run of 833 calls (`openai-chat` wire, a hosted provider's OpenAI-compatible
   endpoint), 69 replies held `"choices": []`, so no `finish_reason`, message or `refusal`; their
@@ -329,8 +329,9 @@ or relax the bar.
   the call deadline to tell a content refusal from an error (see
   [One call](#one-call-from-request-to-outcome)). Only its `error.code`, and for a 403 whether
   `error.message` opens with the refusal's words, are used, and nothing of it is quoted or
-  stored. A 422 or 403 whose head declares a longer body, or whose framing breaks the rules
-  below, is not read and stays an HTTP 422 or 403 transport error, not a protocol error. A status
+  stored. A 422 or 403 whose head declares a longer body or breaks the framing rules below is
+  not read, and one whose framing breaks while its body is read is no refusal either: both stay
+  an HTTP 422 or 403 transport error, not a protocol error. A status
   line or header that breaks HTTP or `http.client`'s limits (a line over 64 KiB, over 100
   headers) is a protocol error. So is bad framing, which `http.client` would read as a body
   that ends at the close or as a connection cut short. Checked before the body is read: a
@@ -423,7 +424,7 @@ of the adapter table. Each call ends in exactly one outcome:
 | answer | the "answer when" status, and the reply text parses | no | yes |
 | no answer: parse | the "answer when" status, and the reply text does not parse | no | yes |
 | no answer: truncated | `status: "incomplete"` with reason `max_output_tokens` (Responses), `finish_reason: "length"` (chat), or `stop_reason` `"max_tokens"` or `"model_context_window_exceeded"` (Anthropic) | no | yes |
-| no answer: refusal | a `refusal` part in a message (Responses), incomplete reason `content_filter` (Responses), `message.refusal` set, even to `""`, or `finish_reason: "content_filter"` (chat), a chat `200` whose `choices` is an empty list, that names its model as a string and whose `object`, if any, is `"chat.completion"` (stored with empty text, and the reply's usage and model), `stop_reason: "refusal"` (Anthropic); on any wire, an endpoint's HTTP `422` whose body is UTF-8 JSON, framed as a reply must be, of at most 64 KiB, with no name repeated in an object, holding an object `error` whose `code` is `"cyber_policy"`, or an endpoint's HTTP `403` whose body is such JSON (whatever its `Content-Type`) holding an object `error` whose `code` is `"forbidden"` and whose `message` is a string that starts with `"The model provider refused this request"` (stored with empty text, unknown usage, no model and `"by": "status"`, which no refusal in a reply has) | no | yes |
+| no answer: refusal | a `refusal` part in a message (Responses), incomplete reason `content_filter` (Responses), `message.refusal` set, even to `""`, or `finish_reason: "content_filter"` (chat), a chat `200` whose `choices` is an empty list, that names its model as a string and whose `object`, if any, is `"chat.completion"` (stored with empty text, and the reply's usage and model), `stop_reason: "refusal"` (Anthropic); on any wire, an endpoint's HTTP `422` whose body is UTF-8 JSON, framed as a reply must be, of at most 64 KiB, with no name repeated in an object, holding an object `error` whose `code` is `"cyber_policy"`, or an endpoint's HTTP `403` whose body is such JSON (whatever its `Content-Type`) holding an object `error` whose `code` is `"forbidden"` and whose `message` is a string that starts with `"The model provider refused this request:"` (stored with empty text, unknown usage, no model and `"by": "status"`, which no refusal in a reply has) | no | yes |
 | no answer: key | any outcome above whose stored call would hold a loaded key (see [Output, logs and run files](#output-logs-and-run-files)) | no | yes, as its outcome and reason only |
 | no answer: HTTP 400 | only in a command that asks for it, `security --judge` ([security-judge.md](security-judge.md#reply-and-verdict)): an endpoint's HTTP `400`, whose body is not read (stored with empty text, unknown usage, no model and `"by": "status"`); in `eval trigger` it is a transport error | no | yes |
 | protocol error | a `200` whose `Content-Type` is not `application/json` (for example `text/plain` or `text/event-stream`), whose body is not UTF-8 JSON in the provider's envelope, or whose status is anything not listed above, such as Responses `failed`, a nonterminal status, `tool_calls` or `pause_turn`; a tool call or other tool activity in any wire's reply, whatever its status (a Responses item other than `message` or `reasoning`, such as `mcp_approval_request`; a chat `tool_calls` or `function_call` with an entry); a completed Responses reply with no `message` item, or whose answer message has a status other than `completed` or none, or a `phase` other than `final_answer`, null or none; an Anthropic reply whose `type` is not `message`; a message or reply whose role is not `assistant`; a chat reply whose `choices` is not a list, or holds more than one choice or one that is not an object, or is empty in a reply that names no model or whose `object` is not `"chat.completion"`; an Anthropic block other than `text`, `thinking` or `redacted_thinking`, such as `web_search_tool_result`; a chat `stop` with neither content nor refusal; a status line, headers or framing that break HTTP or its size limits; a command's reply parser that raises, reported with fixed text, since a parser's own message can quote the reply | no | no |

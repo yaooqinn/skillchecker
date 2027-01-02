@@ -18,7 +18,7 @@ All notable changes to this project are listed here. The format follows
   already is: in `security --judge` that model's vote is `unknown` and, with `--jury`, the other
   two votes decide. The body is read only to find that code and the message's opening words,
   and nothing of it is kept. Any other HTTP 403, as for a refused key or account, still stops
-  the run at once and exits `2`; it is never retried.
+  the run and exits `2`; it is never retried.
 
 ## [0.28.0] - 2027-01-01
 

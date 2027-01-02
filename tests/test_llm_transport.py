@@ -431,11 +431,14 @@ PROVIDER_REFUSED = (b'{"error":{"message":"The model provider refused this reque
 TEXT_PLAIN = {"Content-Type": "text/plain; charset=utf-8"}
 
 
+@pytest.mark.parametrize("body", [PROVIDER_REFUSED,
+                                  _padded(json.loads(PROVIDER_REFUSED), 64 * 1024)],
+                         ids=["as-received", "64-kib"])
 @pytest.mark.parametrize("wire", list(Wire))
 def test_a_403_whose_body_says_the_model_provider_refused_is_a_refusal_sent_once(monkeypatch,
-                                                                                wire):
+                                                                                wire, body):
     waits = []
-    with Server([Reply(403, PROVIDER_REFUSED, TEXT_PLAIN), ANSWER]) as server:
+    with Server([Reply(403, body, TEXT_PLAIN), ANSWER]) as server:
         outcome = call(server.url + "/v1", monkeypatch, waits=waits, wire=wire)
     assert (outcome.kind, outcome.text, outcome.value, outcome.model) == (
         Kind.REFUSAL, "", None, None)
@@ -463,6 +466,8 @@ def test_a_403_whose_body_says_the_model_provider_refused_is_a_refusal_sent_once
     (403, PROVIDER_REFUSED.replace(b'"forbidden"', b'"forbidden_request"')),
     (403, PROVIDER_REFUSED.replace(b"The model provider refused", b"The account refused")),
     (403, PROVIDER_REFUSED.replace(b'"The model', b'"Note: The model')),
+    (403, PROVIDER_REFUSED.replace(b"this request:", b"this requester's credentials:")),
+    (403, b'{"error":{"message":"The model provider refused this request","code":"forbidden"}}'),
     (403, b'{"error":{"code":"forbidden"}}'),
     (403, b'{"error":"forbidden"}'),
     (403, b"forbidden\n"),
@@ -473,7 +478,8 @@ def test_a_403_whose_body_says_the_model_provider_refused_is_a_refusal_sent_once
 ], ids=["other-code", "message-only", "type-not-code", "error-not-object", "code-outside-error",
         "not-an-object", "not-json", "over-64-kib", "code-twice", "code-twice-reversed",
         "error-twice", "error-twice-reversed", "400", "403", "500", "403-other-code",
-        "403-other-message", "403-message-not-first", "403-code-only", "403-error-string",
+        "403-other-message", "403-message-not-first", "403-requester", "403-no-reason",
+        "403-code-only", "403-error-string",
         "403-text", "403-code-twice", "403-over-64-kib", "400-provider-refused",
         "422-provider-refused", "500-provider-refused"])
 def test_any_other_error_status_or_body_stays_an_error(monkeypatch, status, body):

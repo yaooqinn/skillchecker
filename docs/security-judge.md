@@ -226,7 +226,7 @@ which `bench/judge/jury.py` imports, so the two cannot differ.
   and exits `2` again. A call left unanswered exits `2` too, with `--resume` to continue. An
   HTTP 403 that says the model's provider refused the text is that model's vote `unknown`
   with the kind `no answer: refusal`, and the other two votes decide; any other HTTP 403, as
-  for a refused key, leaves the call unanswered and exits `2` at once
+  for a refused key, leaves the call unanswered, is not retried, and stops the run with exit `2`
   ([Reply and verdict](#reply-and-verdict)).
 
 The measured jurors are the documented example, not a default:
@@ -585,7 +585,8 @@ flags, gives `no answer: refusal` too: that skill is `unknown`, and the run goes
 `openai-chat` reply with an empty `choices` list that names its model, which a hosted provider
 sent for some calls without saying why. So does the Copilot API's HTTP 403 whose JSON body has
 the error code `forbidden` and a message that opens with "The model provider refused this
-request". The full rerun of `--jury` got HTTP 403 for one text sent to `grok-4.7` in each of its
+request:", the provider's reason after the colon. The full rerun of `--jury` got HTTP 403 for
+one text sent to `grok-4.7` in each of its
 three invocations, and one more request, sent later to read the reply, got that body
 ([security-judge-jury.md](security-judge-jury.md#full-rerun-results)). The code `forbidden` names
 no cause, so the message decides; any other HTTP 403 stops the run and exits `2`, as before, so

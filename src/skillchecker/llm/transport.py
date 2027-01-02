@@ -57,11 +57,11 @@ MAX_REPLY_BYTES = 4 * 1024 * 1024
 # reply is a refusal of that call, not an error, when its body is JSON whose "error" object
 # marks it, by status: for HTTP 422, the code "cyber_policy", which OpenAI documents for
 # "Safety systems blocked the request"; for HTTP 403, the code "forbidden" and a message that
-# opens with the words below, as the GitHub Copilot API answers a text the model's provider
-# refused. That code names no cause, so the message decides. Only the body of such a status is
-# read, up to MAX_FLAGGED_BYTES.
+# opens with the words below, colon included, as the GitHub Copilot API answers a text the
+# model's provider refused, the provider's reason after the colon. That code names no cause, so
+# the message decides. Only the body of such a status is read, up to MAX_FLAGGED_BYTES.
 FLAGGED_BY_STATUS = {422: ("cyber_policy", None),
-                     403: ("forbidden", "The model provider refused this request")}
+                     403: ("forbidden", "The model provider refused this request:")}
 MAX_FLAGGED_BYTES = 64 * 1024
 ERROR_TEXT_CHARS = 300
 _CHUNK = 64 * 1024
